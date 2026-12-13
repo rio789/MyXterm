@@ -80,6 +80,8 @@ navigation-settings = Settings
 navigation-about = About
 navigation-show-labels = Show labels
 navigation-hide-labels = Hide labels
+navigation-show-sidebar = Show sessions sidebar
+navigation-hide-sidebar = Hide sessions sidebar
 
 menus-command-a-multi = Multi-input
 menus-command-a-xquartz = Start XQuartz (X11)

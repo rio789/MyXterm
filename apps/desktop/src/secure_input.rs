@@ -321,7 +321,7 @@ pub fn secret_key(key: &str, m: &Modifiers, mac: bool) -> SecretKey {
 pub struct SecureInput {
     buf: SecretBuf,
     focus: FocusHandle,
-    placeholder: &'static str,
+    placeholder: gpui::SharedString,
     probe: Rc<dyn KeyboardProbe>,
     /// The input source as last read (on focus and on every key), for the hint.
     source: Option<InputSource>,
@@ -350,7 +350,7 @@ impl SecureInput {
         SecureInput {
             buf: SecretBuf::new(),
             focus: cx.focus_handle(),
-            placeholder,
+            placeholder: placeholder.into(),
             probe: Rc::new(SystemKeyboard),
             source: None,
             was_focused: false,
@@ -360,6 +360,20 @@ impl SecureInput {
             composing: false,
             dropped: false,
         }
+    }
+
+    /// Updates the hint without changing the secret or the field's focus.
+    pub(crate) fn set_placeholder(&mut self, placeholder: String) -> bool {
+        if self.placeholder.as_ref() == placeholder {
+            return false;
+        }
+        self.placeholder = placeholder.into();
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn placeholder(&self) -> &str {
+        self.placeholder.as_ref()
     }
 
     /// Follows the field's focus and its window's activation for Secure Keyboard Entry. The frame alone is not
@@ -581,7 +595,7 @@ impl Render for SecureInput {
             .child(if n == 0 {
                 div()
                     .text_color(c(color::TEXT_TERTIARY))
-                    .child(self.placeholder)
+                    .child(self.placeholder.clone())
             } else {
                 div().text_color(c(color::TEXT)).child(shown)
             })

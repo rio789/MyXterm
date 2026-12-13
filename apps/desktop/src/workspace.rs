@@ -295,9 +295,9 @@ impl Tab {
         match self {
             Tab::Terminal(t) => t.pane().view.read(cx).title().to_string(),
             Tab::About(_) => "About MyXterm".into(),
-            Tab::Credentials(_) => "Credentials".into(),
-            Tab::Tunnels(_) => "Tunnels".into(),
-            Tab::NetTools(_) => "Network tools".into(),
+            Tab::Credentials(_) => text(cx, "menus-command-a-creds", "Credentials"),
+            Tab::Tunnels(_) => text(cx, "menus-command-a-tunnels", "Tunnels"),
+            Tab::NetTools(_) => text(cx, "menus-command-a-nettools", "Network tools"),
             Tab::Keys(_) => "SSH keys".into(),
             Tab::RunOn(_) => "Run on hosts".into(),
             Tab::Settings => "Settings".into(),
@@ -3741,6 +3741,8 @@ impl Workspace {
         let list = self.tree_list(cx);
         let has_filter = !self.filter.is_empty();
         div()
+            .id("session-sidebar")
+            .debug_selector(|| "session-sidebar".into())
             .w(px(self.session_sidebar_width(window)))
             .h_full()
             .flex_none()
@@ -3750,6 +3752,13 @@ impl Workspace {
             .border_r_1()
             .border_color(c(color::SEPARATOR))
             .text_size(px(size::UI_TEXT))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|ws, ev: &MouseDownEvent, _, cx| {
+                    ws.open_root_hosts_menu(ev.position, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .child(
                 // Title row: same plane and height as the tab bar so the traffic lights sit on one strip.
                 div()
@@ -5386,8 +5395,8 @@ impl Workspace {
     /// It fills the page below the header and sits at 38 % of that height, not in a fixed top band.
     pub(crate) fn empty_state(
         icon_name: &'static str,
-        title: &'static str,
-        text: &'static str,
+        title: impl Into<gpui::SharedString>,
+        text: impl Into<gpui::SharedString>,
         action: impl IntoElement,
     ) -> gpui::Div {
         let mut above = div();
@@ -5424,14 +5433,14 @@ impl Workspace {
                             .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(color::TEXT))
-                            .child(title),
+                            .child(title.into()),
                     )
                     .child(
                         div()
                             .max_w(px(380.0))
                             .text_center()
                             .text_color(c(color::TEXT_SECONDARY))
-                            .child(text),
+                            .child(text.into()),
                     )
                     .child(div().mt_3().child(action)),
             )
@@ -5442,7 +5451,7 @@ impl Workspace {
     pub(crate) fn button(
         id: &'static str,
         icon_name: &'static str,
-        label: &'static str,
+        label: impl Into<gpui::SharedString>,
         primary: bool,
     ) -> gpui::Stateful<gpui::Div> {
         Self::button_kind(
@@ -5865,7 +5874,7 @@ impl Workspace {
 
         // Cards: group by top-level folder; while searching, one flat result grid with the folder path on each
         // card. The saved sessions arrive sorted by folder, then name.
-        let mut groups: Vec<(String, Vec<&Entry>, Option<Vec<String>>)> = Vec::new();
+        let mut groups = Vec::new();
         if !list_mode {
             let entries = self.saved_entries();
             let saved: Vec<&Entry> = order
@@ -6202,7 +6211,7 @@ impl Workspace {
                                     .text_size(px(20.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c(color::TEXT))
-                                    .child(text(cx, "hosts-title", "Hosts")),
+                                    .child(text(cx, "sessions-title", "Sessions")),
                             )
                             .child(
                                 div()
@@ -6949,6 +6958,14 @@ impl Workspace {
         };
         self.menu = Some(ContextMenu { target, at });
         cx.notify();
+    }
+
+    pub(super) fn open_root_hosts_menu(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_menu(MenuTarget::Hosts(Vec::new()), at, cx);
     }
 
     /// The stored login password saved session `id` signs in with: (credential id, label). Reads the credential
@@ -9673,6 +9690,11 @@ mod hosts_ui_tests {
         in_profile("workspace::hosts_ui_tests::navigation_rail_labels_menu");
     }
 
+    #[test]
+    fn session_tree_blank_context_menu_opens() {
+        in_profile("workspace::hosts_ui_tests::blank_session_tree_context_menu");
+    }
+
     #[gpui::test]
     #[ignore = "runs in a throw-away profile, started by navigation_rail_context_menu_opens"]
     fn navigation_rail_labels_menu(cx: &mut TestAppContext) {
@@ -9692,11 +9714,34 @@ mod hosts_ui_tests {
         });
     }
 
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by session_tree_blank_context_menu_opens"]
+    fn blank_session_tree_context_menu(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 0);
+        let tree = cx.debug_bounds("session-sidebar").expect("session sidebar");
+        let at = gpui::point(
+            tree.origin.x + tree.size.width - px(12.0),
+            tree.origin.y + tree.size.height - px(12.0),
+        );
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+
+        ws.read_with(cx, |ws, _| {
+            assert!(matches!(
+                ws.menu.as_ref().map(|menu| &menu.target),
+                Some(MenuTarget::Hosts(folder)) if folder.is_empty()
+            ));
+        });
+    }
+
     #[test]
     fn session_sidebar_width_obeys_drag_limits() {
         assert_eq!(clamp_session_sidebar_width(100.0, 1600.0), SIDEBAR_MIN_W);
         assert_eq!(clamp_session_sidebar_width(600.0, 1600.0), SIDEBAR_MAX_W);
-        assert_eq!(clamp_session_sidebar_width(600.0, 700.0), 304.0);
+        assert_eq!(clamp_session_sidebar_width(600.0, 700.0), 320.0);
     }
 
     #[test]
@@ -9753,6 +9798,7 @@ mod hosts_ui_tests {
             "nav-credentials",
             "nav-settings",
             "nav-about",
+            "nav-sidebar",
         ];
         ws.update(cx, |ws, cx| {
             ws.sidebar_open = true;
@@ -9785,7 +9831,7 @@ mod hosts_ui_tests {
         assert!(cx.debug_bounds("cb-network").is_none());
         assert!(cx.debug_bounds("cb-creds").is_none());
 
-        let navigation_labels = |expected: [&str; 8], app: &App| {
+        let navigation_labels = |expected: [&str; 9], app: &App| {
             for (key, fallback, expected) in [
                 ("navigation-new-session", "New session", expected[0]),
                 ("navigation-connect", "Connect", expected[1]),
@@ -9795,6 +9841,11 @@ mod hosts_ui_tests {
                 ("navigation-credentials", "Credentials", expected[5]),
                 ("navigation-settings", "Settings", expected[6]),
                 ("navigation-about", "About", expected[7]),
+                (
+                    "navigation-hide-sidebar",
+                    "Hide sessions sidebar",
+                    expected[8],
+                ),
             ] {
                 assert_eq!(crate::i18n::text(app, key, fallback), expected);
             }
@@ -9814,6 +9865,14 @@ mod hosts_ui_tests {
                     "隐藏文字"
                 }
             );
+            assert_eq!(
+                crate::i18n::text(app, "navigation-show-sidebar", "Show sessions sidebar"),
+                if expected[0] == "New session" {
+                    "Show sessions sidebar"
+                } else {
+                    "显示会话"
+                }
+            );
         };
         ws.read_with(cx, |_, app| {
             navigation_labels(
@@ -9826,6 +9885,7 @@ mod hosts_ui_tests {
                     "Credentials",
                     "Settings",
                     "About",
+                    "Hide sessions sidebar",
                 ],
                 app,
             )
@@ -9845,15 +9905,92 @@ mod hosts_ui_tests {
                     "凭据",
                     "设置",
                     "关于",
+                    "隐藏会话",
                 ],
                 app,
             )
         });
+
+        let open_content_x = cx
+            .debug_bounds("new-tab-control")
+            .expect("new tab control with sidebar open")
+            .origin
+            .x;
+        let sidebar_toggle = cx
+            .debug_bounds("nav-sidebar")
+            .expect("sidebar toggle button")
+            .center();
+        cx.simulate_mouse_down(sidebar_toggle, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(sidebar_toggle, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        ws.read_with(cx, |ws, _| assert!(!ws.sidebar_open));
+        let closed_content_x = cx
+            .debug_bounds("new-tab-control")
+            .expect("new tab control with sidebar closed")
+            .origin
+            .x;
+        assert!(closed_content_x < open_content_x);
+
+        let sidebar_toggle = cx
+            .debug_bounds("nav-sidebar")
+            .expect("sidebar toggle button remains visible")
+            .center();
+        cx.simulate_mouse_down(sidebar_toggle, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(sidebar_toggle, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        ws.read_with(cx, |ws, _| assert!(ws.sidebar_open));
+        assert_eq!(
+            cx.debug_bounds("new-tab-control")
+                .expect("new tab control after reopening sidebar")
+                .origin
+                .x,
+            open_content_x
+        );
     }
 
     #[test]
     fn localizing_hosts_preserves_the_shared_search_query() {
         in_profile("workspace::hosts_ui_tests::search_language_switch");
+    }
+
+    #[test]
+    fn open_tool_tabs_follow_the_interface_language() {
+        in_profile("workspace::hosts_ui_tests::tool_tab_language_switch");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by open_tool_tabs_follow_the_interface_language"]
+    fn tool_tab_language_switch(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory};
+
+        let (ws, cx) = open(cx, 0);
+        ws.update_in(cx, |ws, window, cx| {
+            ws.open_tunnels(window, cx);
+            ws.open_nettools(window, cx);
+            ws.open_credentials(window, cx);
+        });
+
+        for (language, expected) in [
+            (
+                Language::English,
+                ["Tunnels", "Network tools", "Credentials"],
+            ),
+            (Language::SimplifiedChinese, ["隧道", "网络工具", "凭据"]),
+            (
+                Language::English,
+                ["Tunnels", "Network tools", "Credentials"],
+            ),
+        ] {
+            cx.update(|_, cx| change_language_in_memory(language, cx));
+            cx.run_until_parked();
+            ws.read_with(cx, |ws, cx| {
+                let titles: Vec<_> = ws.tabs[1..]
+                    .iter()
+                    .map(|tab| ws.tab_title(tab, cx))
+                    .collect();
+                assert_eq!(titles, expected);
+            });
+        }
     }
 
     #[gpui::test]
@@ -10785,7 +10922,8 @@ mod settings_scroll_ui_tests {
                     .unwrap_or_else(|| panic!("{w}x{h} {name}: a scrollbar thumb"));
                 cx.simulate_mouse_move(thumb, None, Modifiers::none());
                 cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::none());
-                let to = gpui::point(thumb.x, thumb.y + px(60.0));
+                // Leave room below the thumb for the track click, even when the page barely overflows.
+                let to = gpui::point(thumb.x, thumb.y + px(12.0));
                 cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
                 cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
                 cx.run_until_parked();

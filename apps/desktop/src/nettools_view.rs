@@ -7,6 +7,7 @@
 //! Idle cost is zero: no timers, no animation; the RTT bars and the sparkline are static shapes.
 
 use crate::assets::icon;
+use crate::i18n::text as i18n_text;
 use crate::text_input::TextInput;
 use crate::theme::{self, c, color, size};
 use crate::workspace::{Workspace, keycap};
@@ -46,6 +47,16 @@ impl Tool {
         self as usize
     }
 
+    fn label_key(self) -> &'static str {
+        match self {
+            Self::Ping => "nettools-ping",
+            Self::Ports => "nettools-port-check",
+            Self::Dns => "nettools-dns",
+            Self::Trace => "nettools-traceroute",
+            Self::Wol => "nettools-wake-on-lan",
+        }
+    }
+
     fn name(self) -> &'static str {
         TOOLS[self.index()].1
     }
@@ -61,17 +72,87 @@ enum Status {
     Failed(String),
 }
 
+enum StartError {
+    PingCount,
+    Engine(String),
+}
+
+impl StartError {
+    fn message(&self, cx: &App) -> String {
+        let (key, fallback) = match self {
+            Self::PingCount => (
+                "nettools-count-error",
+                "Count: enter a number from 1 to 100.",
+            ),
+            // The engine returns display strings. Translate its fixed form-validation messages
+            // here, and keep any OS or engine diagnostic intact.
+            Self::Engine(message) => (
+                match message.as_str() {
+                    "Enter a host name or an IP address." => "nettools-error-host-required",
+                    "That name is too long (253 characters at most)." => {
+                        "nettools-error-host-too-long"
+                    }
+                    "A host can't start with ‘-’." => "nettools-error-host-dash",
+                    "That isn't a valid IPv6 address with a zone (e.g. fe80::1%en0)." => {
+                        "nettools-error-ipv6-zone"
+                    }
+                    "That isn't a valid IP address. For a port, use the Port check tool's Ports field." => {
+                        "nettools-error-ip"
+                    }
+                    "Use letters, digits, ‘-’, ‘_’ and dots (e.g. switch01.lab.example or 192.0.2.10)." => {
+                        "nettools-error-host-format"
+                    }
+                    "Enter one or more ports, e.g. 22,443 or 8000-8010." => {
+                        "nettools-error-ports-required"
+                    }
+                    "At most 64 ports per check: this is a reachability test, not a port scanner." => {
+                        "nettools-error-ports-limit"
+                    }
+                    "Enter a MAC address such as 00:11:22:33:44:55, 00-11-22-33-44-55 or 0011.2233.4455." => {
+                        "nettools-error-mac"
+                    }
+                    "Enter an IPv4 broadcast address such as 192.0.2.255 (empty = 255.255.255.255)." => {
+                        "nettools-error-broadcast"
+                    }
+                    "Neither traceroute nor tracepath is installed. Install the “traceroute” package." => {
+                        "nettools-error-traceroute-missing"
+                    }
+                    _ => {
+                        return i18n_text(cx, "nettools-start-error", "Could not start: %message%")
+                            .replace("%message%", message);
+                    }
+                },
+                message.as_str(),
+            ),
+        };
+        i18n_text(cx, key, fallback)
+    }
+}
+
 enum Row {
     Command(String),
     Note(String),
     Reply(nt::Reply),
-    Lost { seq: u32, reason: Option<String> },
+    Lost {
+        seq: u32,
+        reason: Option<String>,
+    },
     Summary(PingSummary),
-    Port { port: u16, state: Option<PortState> },
-    Addr { kind: &'static str, ip: String },
+    Port {
+        port: u16,
+        state: Option<PortState>,
+    },
+    Addr {
+        kind: &'static str,
+        ip: String,
+    },
     Timing(f64),
     Hop(Hop),
-    Wol(String),
+    Wol {
+        mac: String,
+        to: std::net::SocketAddrV4,
+        copies: u32,
+    },
 }
 
 #[derive(Default)]
@@ -112,9 +193,10 @@ pub struct NettoolsView {
     mac: Entity<TextInput>,
     broadcast: Entity<TextInput>,
     resolve_names: bool,
+    locale_revision: Option<u64>,
     /// The selected session's host, offered as a one-click target when it isn't the current one.
     suggestion: Option<String>,
-    error: Option<String>,
+    error: Option<StartError>,
     copied: bool,
     focus: FocusHandle,
 }
@@ -162,10 +244,43 @@ impl NettoolsView {
             mac: field("e.g. 00:11:22:33:44:55 or 0011.2233.4455", "", 32, cx),
             broadcast: field("255.255.255.255", "", 15, cx),
             resolve_names: false,
+            locale_revision: None,
             suggestion: None,
             error: None,
             copied: false,
             focus: cx.focus_handle(),
+        }
+    }
+
+    fn refresh_placeholders(&mut self, cx: &mut Context<Self>) {
+        let revision = crate::i18n::revision(cx);
+        if self.locale_revision == Some(revision) {
+            return;
+        }
+        self.locale_revision = Some(revision);
+        for (input, key, fallback) in [
+            (
+                &self.target,
+                "nettools-target-placeholder",
+                "host name or IP, e.g. 192.0.2.10 or switch01.lab.example",
+            ),
+            (
+                &self.ports,
+                "nettools-ports-placeholder",
+                "e.g. 22,80,443,3389,8000-8010",
+            ),
+            (
+                &self.mac,
+                "nettools-mac-placeholder",
+                "e.g. 00:11:22:33:44:55 or 0011.2233.4455",
+            ),
+        ] {
+            let placeholder = i18n_text(cx, key, fallback);
+            input.update(cx, |input, cx| {
+                if input.set_placeholder(&placeholder) {
+                    cx.notify();
+                }
+            });
         }
     }
 
@@ -217,7 +332,11 @@ impl NettoolsView {
                     },
                     notify,
                 ),
-                _ => Err("Count: enter a number from 1 to 100.".into()),
+                _ => {
+                    self.error = Some(StartError::PingCount);
+                    cx.notify();
+                    return;
+                }
             },
             Tool::Ports => nt::port_check(
                 &target,
@@ -230,7 +349,7 @@ impl NettoolsView {
             Tool::Wol => nt::wake_on_lan(&text(&self.mac, cx), &text(&self.broadcast, cx), notify),
         };
         match started {
-            Err(e) => self.error = Some(e),
+            Err(e) => self.error = Some(StartError::Engine(e)),
             Ok(run) => {
                 let task = cx.spawn(async move |this, cx| {
                     while let Some(e) = rx.next().await {
@@ -303,9 +422,7 @@ impl NettoolsView {
                 st.push(Row::Timing(a.elapsed_ms));
             }
             Event::Hop(h) => st.push(Row::Hop(h)),
-            Event::WolSent { mac, to, copies } => st.push(Row::Wol(format!(
-                "Sent {copies} magic packets for {mac} to {to}. The computer should wake within a few seconds if Wake-on-LAN is enabled on it."
-            ))),
+            Event::WolSent { mac, to, copies } => st.push(Row::Wol { mac, to, copies }),
             Event::Finished(o) => {
                 st.run = None;
                 st.status = Some(match o {
@@ -352,7 +469,7 @@ impl NettoolsView {
     }
 
     fn form(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let row = |label: &'static str, control: gpui::AnyElement| {
+        let row = |label: String, control: gpui::AnyElement| {
             div()
                 .flex()
                 .items_center()
@@ -367,7 +484,7 @@ impl NettoolsView {
                 )
                 .child(div().flex_1().min_w_0().child(control))
         };
-        let caption = |text: &'static str| {
+        let caption = |text: String| {
             div()
                 .text_size(px(size::UI_SECONDARY))
                 .text_color(c(color::TEXT_TERTIARY))
@@ -383,11 +500,14 @@ impl NettoolsView {
             .flex_col()
             .gap_2();
         if self.tool != Tool::Wol {
-            d = d.child(row("Target", self.target.clone().into_any_element()));
+            d = d.child(row(
+                i18n_text(cx, "nettools-target", "Target"),
+                self.target.clone().into_any_element(),
+            ));
             if let Some(host) = self.suggestion.clone() {
                 let h = host.clone();
                 d = d.child(row(
-                    "",
+                    String::new(),
                     div()
                         .id("nt-suggest")
                         .flex()
@@ -404,7 +524,14 @@ impl NettoolsView {
                             cx.notify();
                         }))
                         .child(icon("server", 12.0, color::ACCENT))
-                        .child(format!("Use the selected session's host: {host}"))
+                        .child(
+                            i18n_text(
+                                cx,
+                                "nettools-suggest",
+                                "Use the selected session's host: %host%",
+                            )
+                            .replace("%host%", &host),
+                        )
                         .into_any_element(),
                 ));
             }
@@ -412,38 +539,40 @@ impl NettoolsView {
         match self.tool {
             Tool::Ping => {
                 d = d.child(row(
-                    "Count",
+                    i18n_text(cx, "nettools-count", "Count"),
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
                         .child(div().w(px(64.0)).child(self.count.clone()))
-                        .child(caption(
-                            "echo requests (1\u{2013}100), 2 s wait for each reply",
-                        ))
+                        .child(caption(i18n_text(
+                            cx,
+                            "nettools-ping-hint",
+                            "echo requests (1–100), 2 s wait for each reply",
+                        )))
                         .into_any_element(),
                 ));
             }
             Tool::Ports => {
                 d = d
-                    .child(row("Ports", self.ports.clone().into_any_element()))
+                    .child(row(i18n_text(cx, "nettools-ports", "Ports"), self.ports.clone().into_any_element()))
                     .child(row(
-                        "",
-                        caption("Up to 64 ports, 16 at a time, 3 s each. A reachability check with a full TCP connect, not a port scanner: no SYN scans, no host ranges.")
+                        String::new(),
+                        caption(i18n_text(cx, "nettools-ports-hint", "Up to 64 ports, 16 at a time, 3 s each. A reachability check with a full TCP connect, not a port scanner: no SYN scans, no host ranges."))
                             .into_any_element(),
                     ));
             }
             Tool::Dns => {
                 d = d.child(row(
-                    "",
-                    caption("A and AAAA records from this computer's resolver (hosts file, VPN DNS included). Reverse (PTR) lookup isn't available yet.")
+                    String::new(),
+                    caption(i18n_text(cx, "nettools-dns-hint", "A and AAAA records from this computer's resolver (hosts file, VPN DNS included). Reverse (PTR) lookup isn't available yet."))
                         .into_any_element(),
                 ));
             }
             Tool::Trace => {
                 let on = self.resolve_names;
                 d = d.child(row(
-                    "",
+                    String::new(),
                     div()
                         .flex()
                         .flex_col()
@@ -470,28 +599,29 @@ impl NettoolsView {
                                         .border_color(c(if on { color::ACCENT } else { color::CONTROL_BORDER }))
                                         .when(on, |d| d.bg(c(color::ACCENT)).child(icon("check", 12.0, color::ON_FILL))),
                                 )
-                                .child("Resolve hop names (slower)"),
+                                .child(i18n_text(cx, "nettools-resolve-hops", "Resolve hop names (slower)")),
                         )
-                        .child(caption("Up to 30 hops, 3 probes per hop, 2 s wait, using this computer's traceroute."))
+                        .child(caption(i18n_text(cx, "nettools-trace-hint", "Up to 30 hops, 3 probes per hop, 2 s wait, using this computer's traceroute.")))
                         .into_any_element(),
                 ));
             }
             Tool::Wol => {
                 d = d
-                    .child(row("MAC address", self.mac.clone().into_any_element()))
-                    .child(row("Broadcast", self.broadcast.clone().into_any_element()))
+                    .child(row(i18n_text(cx, "nettools-mac", "MAC address"), self.mac.clone().into_any_element()))
+                    .child(row(i18n_text(cx, "nettools-broadcast", "Broadcast"), self.broadcast.clone().into_any_element()))
                     .child(row(
-                        "",
-                        caption("Sends 3 magic packets to UDP port 9. Reaches the local network (or a directed broadcast such as 192.0.2.255 that your router forwards).")
+                        String::new(),
+                        caption(i18n_text(cx, "nettools-wol-hint", "Sends 3 magic packets to UDP port 9. Reaches the local network (or a directed broadcast such as 192.0.2.255 that your router forwards)."))
                             .into_any_element(),
                     ));
             }
         }
         let running = self.state().run.is_some();
         let has_rows = !self.state().rows.is_empty();
-        d.when_some(self.error.clone(), |d, e| {
-            d.child(div().text_color(c(color::ERROR)).child(e))
-        })
+        d.when_some(
+            self.error.as_ref().map(|error| error.message(cx)),
+            |d, message| d.child(div().text_color(c(color::ERROR)).child(message)),
+        )
         .child(
             div()
                 .flex()
@@ -508,21 +638,21 @@ impl NettoolsView {
                         .text_color(c(color::TEXT_TERTIARY))
                         .child(keycap("↩"))
                         .child(if self.tool == Tool::Wol {
-                            " send   "
+                            i18n_text(cx, "nettools-send", "Send")
                         } else {
-                            " run   "
+                            i18n_text(cx, "nettools-run", "Run")
                         })
-                        .child(keycap("esc"))
-                        .child(" stop"),
+                        .child(div().ml_2().child(keycap("esc")))
+                        .child(i18n_text(cx, "nettools-stop", "Stop")),
                 )
                 .child(
                     Workspace::button(
                         "nt-copy",
                         if self.copied { "check" } else { "copy" },
                         if self.copied {
-                            "Copied"
+                            i18n_text(cx, "nettools-copied", "Copied")
                         } else {
-                            "Copy results"
+                            i18n_text(cx, "nettools-copy", "Copy results")
                         },
                         false,
                     )
@@ -536,16 +666,21 @@ impl NettoolsView {
                     }),
                 )
                 .child(if running {
-                    Workspace::button("nt-stop", "close", "Stop", false)
-                        .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+                    Workspace::button(
+                        "nt-stop",
+                        "close",
+                        i18n_text(cx, "nettools-stop", "Stop"),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
                 } else {
                     Workspace::button(
                         "nt-run",
                         "chevron-right",
                         if self.tool == Tool::Wol {
-                            "Send"
+                            i18n_text(cx, "nettools-send", "Send")
                         } else {
-                            "Run"
+                            i18n_text(cx, "nettools-run", "Run")
                         },
                         true,
                     )
@@ -555,7 +690,7 @@ impl NettoolsView {
         .into_any_element()
     }
 
-    fn results(&self) -> gpui::AnyElement {
+    fn results(&self, cx: &App) -> gpui::AnyElement {
         let st = self.state();
         let status = st.status();
         if status == Status::Idle {
@@ -567,10 +702,14 @@ impl NettoolsView {
                 .gap_2()
                 .text_color(c(color::TEXT_TERTIARY))
                 .child(icon(TOOLS[self.tool.index()].2, 28.0, color::TEXT_TERTIARY))
-                .child("Results appear here. Nothing runs until you press Run.")
+                .child(i18n_text(
+                    cx,
+                    "nettools-empty",
+                    "Results appear here. Nothing runs until you press Run.",
+                ))
                 .into_any_element();
         }
-        let (label_color, label) = (status_color(&status), status_label(&status));
+        let (label_color, label) = (status_color(&status), localized_status(&status, cx));
         let mut list = div()
             .flex()
             .flex_col()
@@ -599,19 +738,19 @@ impl NettoolsView {
                     ),
             );
         for row in &st.rows {
-            list = list.child(self.row_view(row, st));
+            list = list.child(self.row_view(row, st, cx));
         }
         if st.truncated {
-            list = list.child(
-                div()
-                    .text_color(c(color::TEXT_TERTIARY))
-                    .child("(more results were not kept)"),
-            );
+            list = list.child(div().text_color(c(color::TEXT_TERTIARY)).child(i18n_text(
+                cx,
+                "nettools-truncated",
+                "(more results were not kept)",
+            )));
         }
         list.into_any_element()
     }
 
-    fn row_view(&self, row: &Row, st: &ToolState) -> gpui::AnyElement {
+    fn row_view(&self, row: &Row, st: &ToolState, cx: &App) -> gpui::AnyElement {
         let line = || div().flex().items_center().gap_3().min_h(px(18.0));
         let cell = |w: f32, text: String, col: u32| {
             div().w(px(w)).flex_none().text_color(c(col)).child(text)
@@ -666,8 +805,8 @@ impl NettoolsView {
             Row::Lost { seq, reason } => line()
                 .child(cell(70.0, format!("seq {seq}"), color::TEXT_TERTIARY))
                 .child(div().text_color(c(color::WARN)).child(match reason {
-                    Some(r) => format!("no reply \u{2014} {r}"),
-                    None => "timeout, no reply".to_string(),
+                    Some(r) => i18n_text(cx, "nettools-no-reply-detail", "No reply — %reason%").replace("%reason%", r),
+                    None => i18n_text(cx, "nettools-no-reply", "Timed out, no reply"),
                 }))
                 .into_any_element(),
             Row::Summary(s) => {
@@ -707,7 +846,7 @@ impl NettoolsView {
                             } else {
                                 color::WARN
                             }))
-                            .child(summary_text(s)),
+                            .child(localized_summary(s, cx)),
                     )
                     .when(!st.spark.is_empty(), |d| d.child(spark))
                     .into_any_element()
@@ -715,16 +854,16 @@ impl NettoolsView {
             Row::Port { port, state } => {
                 let (col, text) = match state {
                     None => (color::TEXT_TERTIARY, "\u{2026}".to_string()),
-                    Some(PortState::Open(ms)) => (color::OK, format!("open      {}", fmt_ms(*ms))),
+                    Some(PortState::Open(ms)) => (color::OK, i18n_text(cx, "nettools-port-open", "Open · %time%").replace("%time%", &fmt_ms(*ms))),
                     Some(PortState::Closed) => (
                         color::TEXT_SECONDARY,
-                        "closed    (connection refused)".into(),
+                        i18n_text(cx, "nettools-port-closed", "Closed (connection refused)"),
                     ),
                     Some(PortState::Filtered) => (
                         color::WARN,
-                        "filtered  (no answer before the timeout)".into(),
+                        i18n_text(cx, "nettools-port-filtered", "Filtered (no answer before timeout)"),
                     ),
-                    Some(PortState::Error(e)) => (color::ERROR, format!("error     {e}")),
+                    Some(PortState::Error(e)) => (color::ERROR, i18n_text(cx, "nettools-failed", "Error: %message%").replace("%message%", e)),
                 };
                 line()
                     .child(cell(80.0, format!("{port}/tcp"), color::TEXT))
@@ -737,7 +876,7 @@ impl NettoolsView {
                 .into_any_element(),
             Row::Timing(ms) => line()
                 .text_color(c(color::TEXT_TERTIARY))
-                .child(format!("answered in {}", fmt_ms(*ms)))
+                .child(i18n_text(cx, "nettools-dns-time", "Answered in %time%").replace("%time%", &fmt_ms(*ms)))
                 .into_any_element(),
             Row::Hop(h) => line()
                 .child(cell(
@@ -747,7 +886,11 @@ impl NettoolsView {
                 ))
                 .child(cell(
                     300.0,
-                    hop_addr(h),
+                    if h.host.is_none() && h.ip.is_none() && h.note.is_none() {
+                        i18n_text(cx, "nettools-hop-no-answer", "* no answer")
+                    } else {
+                        hop_addr(h)
+                    },
                     if h.silent() {
                         color::TEXT_TERTIARY
                     } else {
@@ -760,9 +903,12 @@ impl NettoolsView {
                         .child(hop_rtts(h)),
                 )
                 .into_any_element(),
-            Row::Wol(text) => line()
+            Row::Wol { mac, to, copies } => line()
                 .text_color(c(color::OK))
-                .child(text.clone())
+                .child(i18n_text(cx, "nettools-wol-sent", "Sent %copies% magic packets for %mac% to %to%. The computer should wake within a few seconds if Wake-on-LAN is enabled on it.")
+                    .replace("%copies%", &copies.to_string())
+                    .replace("%to%", &to.to_string())
+                    .replace("%mac%", mac))
                 .into_any_element(),
         }
     }
@@ -779,6 +925,23 @@ fn status_label(s: &Status) -> String {
     }
 }
 
+fn localized_status(status: &Status, cx: &App) -> String {
+    match status {
+        Status::Idle => i18n_text(cx, "nettools-ready", "Ready"),
+        Status::Running => i18n_text(cx, "nettools-running", "Running…"),
+        Status::Done => i18n_text(cx, "nettools-done", "Done"),
+        Status::Stopped => i18n_text(cx, "nettools-stopped", "Stopped"),
+        Status::TimedOut => i18n_text(
+            cx,
+            "nettools-timed-out",
+            "Timed out (the run's time limit was reached)",
+        ),
+        Status::Failed(message) => {
+            i18n_text(cx, "nettools-failed", "Error: %message%").replace("%message%", message)
+        }
+    }
+}
+
 fn status_color(s: &Status) -> u32 {
     match s {
         Status::Idle | Status::Stopped => color::TEXT_SECONDARY,
@@ -787,6 +950,25 @@ fn status_color(s: &Status) -> u32 {
         Status::TimedOut => color::WARN,
         Status::Failed(_) => color::ERROR,
     }
+}
+
+fn localized_summary(s: &PingSummary, cx: &App) -> String {
+    let mut summary = i18n_text(
+        cx,
+        "nettools-ping-summary",
+        "%sent% sent · %received% received · %loss%% loss",
+    )
+    .replace("%sent%", &s.sent.to_string())
+    .replace("%received%", &s.received.to_string())
+    .replace("%loss%", &format!("{:.0}", s.loss_pct()));
+    if let (Some(min), Some(avg), Some(max)) = (s.min_ms, s.avg_ms, s.max_ms) {
+        summary.push_str(" · ");
+        summary.push_str(
+            &i18n_text(cx, "nettools-ping-times", "Min/avg/max %times% ms")
+                .replace("%times%", &format!("{min:.2}/{avg:.2}/{max:.2}")),
+        );
+    }
+    summary
 }
 
 fn summary_text(s: &PingSummary) -> String {
@@ -864,12 +1046,15 @@ fn row_text(row: &Row) -> String {
             hop_addr(h),
             hop_rtts(h)
         ),
-        Row::Wol(t) => t.clone(),
+        Row::Wol { mac, to, copies } => format!(
+            "Sent {copies} magic packets for {mac} to {to}. The computer should wake within a few seconds if Wake-on-LAN is enabled on it."
+        ),
     }
 }
 
 impl Render for NettoolsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_placeholders(cx);
         let header = div().flex().items_center().gap_3().child(
             div()
                 .flex_1()
@@ -880,15 +1065,16 @@ impl Render for NettoolsView {
                         .text_size(px(20.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c(color::TEXT))
-                        .child("Network tools"),
+                        .child(i18n_text(cx, "menus-command-a-nettools", "Network tools")),
                 )
                 .child(
                     div()
                         .text_size(px(size::UI_SECONDARY))
                         .text_color(c(color::TEXT_TERTIARY))
-                        .child(format!(
-                            "Run from {}. Nothing is sent until you press Run.",
-                            crate::platform::local_label()
+                        .child(i18n_text(
+                            cx,
+                            "nettools-intro",
+                            "Run from this computer. Nothing is sent until you start a tool.",
                         )),
                 ),
         );
@@ -939,7 +1125,7 @@ impl Render for NettoolsView {
                             color::TEXT_TERTIARY
                         },
                     ))
-                    .child(label)
+                    .child(i18n_text(cx, tool.label_key(), label))
                     // A running tool is marked (static dot, no animation).
                     .when(busy, |d| {
                         d.child(div().size(px(6.0)).rounded_full().bg(c(color::ACCENT)))
@@ -970,7 +1156,7 @@ impl Render for NettoolsView {
                     .child(header)
                     .child(segments)
                     .child(self.form(cx))
-                    .child(self.results()),
+                    .child(self.results(cx)),
             );
         // BUG-110: the scroll position and the scrollbar.
         self.scroll.wrap(page)
@@ -991,6 +1177,51 @@ impl Drop for NettoolsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn network_tool_placeholder_updates_without_losing_the_target(cx: &mut gpui::TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+
+        cx.update(|cx| install_initial_language(Language::English, cx));
+        let (view, cx) =
+            cx.add_window_view(|_, cx| NettoolsView::new(Some("192.0.2.10".into()), cx));
+        cx.run_until_parked();
+
+        for (language, expected) in [
+            (
+                Language::SimplifiedChinese,
+                "主机名或 IP，例如 192.0.2.10 或 switch01.lab.example",
+            ),
+            (
+                Language::English,
+                "host name or IP, e.g. 192.0.2.10 or switch01.lab.example",
+            ),
+        ] {
+            cx.update(|_, cx| change_language_in_memory(language, cx));
+            cx.refresh()
+                .expect("refresh network tools after locale change");
+            cx.run_until_parked();
+            view.read_with(cx, |view, cx| {
+                let target = view.target.read(cx);
+                assert_eq!(target.placeholder(), expected);
+                assert_eq!(target.text(), "192.0.2.10");
+            });
+        }
+
+        view.update(cx, |view, cx| {
+            view.target.update(cx, |input, cx| input.set_text("", cx));
+            view.start(cx);
+        });
+        for (language, expected) in [
+            (Language::English, "Enter a host name or an IP address."),
+            (Language::SimplifiedChinese, "请输入主机名或 IP 地址。"),
+        ] {
+            cx.update(|_, cx| change_language_in_memory(language, cx));
+            view.read_with(cx, |view, cx| {
+                assert_eq!(view.error.as_ref().unwrap().message(cx), expected);
+            });
+        }
+    }
 
     #[test]
     fn copied_text_is_plain_and_complete() {

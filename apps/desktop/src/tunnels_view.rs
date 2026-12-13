@@ -6,6 +6,7 @@
 //! never drops a running tunnel. Authentication is key/agent only (BatchMode); see ADR-0005.
 
 use crate::assets::icon;
+use crate::i18n::{revision, text};
 use crate::text_input::TextInput;
 use crate::theme::{self, c, color, size};
 use crate::workspace::{Workspace, env_plate, keycap, plate};
@@ -15,11 +16,13 @@ use gpui::{
 };
 use myxterm_sessions::{Entry, Kind as SessionKind};
 use myxterm_tunnels::{
-    Event, Kind, RunOptions, SshVia, State, Tunnel, TunnelStore, Tunnels, Via, conflicts,
+    Error as StoreError, Event, Field, Kind, RunOptions, SshVia, StartError, State, Tunnel,
+    TunnelStore, Tunnels, ValidationError, Via, conflicts,
 };
 use std::collections::HashMap;
 
 struct Form {
+    locale_revision: u64,
     editing: Option<String>,
     name: Entity<TextInput>,
     port: Entity<TextInput>,
@@ -34,20 +37,244 @@ struct Form {
     /// Chosen saved session id (None = explicit destination).
     session: Option<String>,
     autostart: bool,
-    error: Option<String>,
+    error: Option<FormError>,
+}
+
+impl Form {
+    fn refresh_placeholders(&self, cx: &mut Context<TunnelsView>) {
+        for (field, placeholder) in [
+            (
+                &self.name,
+                text(cx, "tunnels-placeholder-name", "e.g. Grafana via bastion"),
+            ),
+            (
+                &self.target_host,
+                text(
+                    cx,
+                    "tunnels-placeholder-target-host",
+                    "host as seen from the SSH server, e.g. 127.0.0.1",
+                ),
+            ),
+            (
+                &self.carrier_query,
+                text(
+                    cx,
+                    "tunnels-placeholder-carrier-query",
+                    "Find a saved SSH session, or type user@host",
+                ),
+            ),
+        ] {
+            field.update(cx, |input, cx| {
+                if input.set_placeholder(&placeholder) {
+                    cx.notify();
+                }
+            });
+        }
+    }
+}
+
+enum LoadError {
+    NoHome,
+    Read(StoreError),
+}
+
+enum FormError {
+    InvalidListenPort(String),
+    InvalidTargetPort(String),
+    ListenPortRequired,
+    CarrierRequired,
+    Invalid(ValidationError),
+    Save(StoreError),
+}
+
+impl FormError {
+    fn message(&self, cx: &App) -> String {
+        match self {
+            Self::InvalidListenPort(value) => text(
+                cx,
+                "tunnels-error-invalid-listen-port",
+                "Listen port: `%value%` is not a port number",
+            )
+            .replace("%value%", value),
+            Self::InvalidTargetPort(value) => text(
+                cx,
+                "tunnels-error-invalid-target-port",
+                "Target port: `%value%` is not a port number",
+            )
+            .replace("%value%", value),
+            Self::ListenPortRequired => text(
+                cx,
+                "tunnels-error-listen-port-required",
+                "Listen port is required",
+            ),
+            Self::CarrierRequired => text(
+                cx,
+                "tunnels-error-carrier-required",
+                "Choose the SSH server that carries the tunnel.",
+            ),
+            Self::Invalid(error) => validation_message(error, cx),
+            Self::Save(error) => text(
+                cx,
+                "tunnels-error-save",
+                "Couldn't save the tunnel: %reason%",
+            )
+            .replace("%reason%", &error.to_string()),
+        }
+    }
+}
+
+enum Notice {
+    Saved(String),
+    Updated(String),
+    InvalidCarrier(ValidationError),
+    Start(StartError),
+    Delete(StoreError),
+}
+
+impl Notice {
+    fn message(&self, cx: &App) -> String {
+        match self {
+            Self::Saved(name) => {
+                text(cx, "tunnels-notice-saved", "Saved “%name%”.").replace("%name%", name)
+            }
+            Self::Updated(name) => {
+                text(cx, "tunnels-notice-updated", "Updated “%name%”.").replace("%name%", name)
+            }
+            Self::InvalidCarrier(error) => validation_message(error, cx),
+            Self::Start(error) => match error {
+                StartError::Invalid(error) => validation_message(error, cx),
+                StartError::AlreadyRunning => text(
+                    cx,
+                    "tunnels-error-already-running",
+                    "This tunnel is already running",
+                ),
+                StartError::PortInUse { host, port } => text(
+                    cx,
+                    "tunnels-error-port-in-use",
+                    "Port %port% on %host% is already in use",
+                )
+                .replace("%port%", &port.to_string())
+                .replace("%host%", host),
+                StartError::CantListen { address, reason } => interpolate_pair(
+                    &text(
+                        cx,
+                        "tunnels-error-cant-listen",
+                        "Can't listen on %address%: %reason%",
+                    ),
+                    ("%address%", address),
+                    ("%reason%", reason),
+                ),
+            },
+            Self::Delete(error) => text(cx, "tunnels-error-delete", "Couldn't delete: %reason%")
+                .replace("%reason%", &error.to_string()),
+        }
+    }
+}
+
+fn validation_message(error: &ValidationError, cx: &App) -> String {
+    // ValidationError has a typed field but its individual reasons are backend strings.
+    let reason = error.message.as_str();
+    let quoted_value = |prefix| {
+        reason
+            .strip_prefix(prefix)
+            .and_then(|value| value.strip_suffix('`'))
+    };
+    match (error.field, reason) {
+        (Field::Name, "name is required") => {
+            text(cx, "tunnels-error-name-required", "Name is required")
+        }
+        (Field::Group, "group name is empty") => {
+            text(cx, "tunnels-error-group-empty", "Group name is empty")
+        }
+        (Field::BindPort | Field::TargetPort, "port must be 1–65535") => {
+            text(cx, "tunnels-error-port-range", "Port must be 1–65535")
+        }
+        (Field::Target, "target host is required") => text(
+            cx,
+            "tunnels-error-target-host-required",
+            "Target host is required",
+        ),
+        (Field::Target, _) if let Some(host) = quoted_value("invalid target host `") => text(
+            cx,
+            "tunnels-error-invalid-target-host",
+            "Invalid target host `%host%`",
+        )
+        .replace("%host%", host),
+        (Field::TargetPort, "target port is required") => text(
+            cx,
+            "tunnels-error-target-port-required",
+            "Target port is required",
+        ),
+        (Field::Via, "SSH port must be 1–65535") => text(
+            cx,
+            "tunnels-error-ssh-port-range",
+            "SSH port must be 1–65535",
+        ),
+        (Field::Via, "choose a saved session or an SSH destination") => text(
+            cx,
+            "tunnels-error-choose-carrier",
+            "Choose a saved session or an SSH destination",
+        ),
+        (Field::Via, "the saved session for this tunnel no longer exists") => text(
+            cx,
+            "tunnels-error-missing-carrier",
+            "The saved session for this tunnel no longer exists",
+        ),
+        (Field::Via, _) if let Some(host) = quoted_value("invalid host `") => text(
+            cx,
+            "tunnels-error-invalid-ssh-host",
+            "Invalid SSH host `%host%`",
+        )
+        .replace("%host%", host),
+        (Field::Via, _) if let Some(user) = quoted_value("invalid user name `") => text(
+            cx,
+            "tunnels-error-invalid-ssh-user",
+            "Invalid SSH user name `%user%`",
+        )
+        .replace("%user%", user),
+        (Field::Via, _) if let Some(port) = quoted_value("invalid port `") => text(
+            cx,
+            "tunnels-error-invalid-ssh-port",
+            "Invalid SSH port `%port%`",
+        )
+        .replace("%port%", port),
+        (Field::Via, _) => text(
+            cx,
+            "tunnels-error-invalid-carrier",
+            "Invalid SSH carrier: %reason%",
+        )
+        .replace("%reason%", &error.message),
+        _ => text(
+            cx,
+            "tunnels-error-invalid-settings",
+            "Invalid tunnel settings: %reason%",
+        )
+        .replace("%reason%", &error.message),
+    }
+}
+
+// Replace the markers in the template only. Names, destinations and diagnostics may contain marker text.
+fn interpolate_pair(template: &str, first: (&str, &str), second: (&str, &str)) -> String {
+    template
+        .split_inclusive(first.0)
+        .map(|segment| match segment.strip_suffix(first.0) {
+            Some(prefix) => prefix.replace(second.0, second.1) + first.1,
+            None => segment.replace(second.0, second.1),
+        })
+        .collect()
 }
 
 pub struct TunnelsView {
     /// The page's scroll position and scrollbar (BUG-110).
     pub(crate) scroll: crate::page_scroll::PageScroll,
-    store: Result<TunnelStore, String>,
+    store: Result<TunnelStore, LoadError>,
     runner: Tunnels,
     states: HashMap<String, State>,
     last_log: HashMap<String, String>,
     sessions: Vec<Entry>,
     form: Option<Form>,
     confirm_delete: Option<String>,
-    notice: Option<String>,
+    notice: Option<Notice>,
     focus: FocusHandle,
     _events: gpui::Task<()>,
     _query_sub: Option<gpui::Subscription>,
@@ -59,7 +286,7 @@ impl Focusable for TunnelsView {
     }
 }
 
-fn open_store() -> Result<TunnelStore, String> {
+fn open_store() -> Result<TunnelStore, LoadError> {
     let path = if std::env::var_os("MYXTERM_DEMO").is_some() {
         Some(
             std::env::temp_dir()
@@ -69,22 +296,35 @@ fn open_store() -> Result<TunnelStore, String> {
     } else {
         TunnelStore::default_path()
     };
-    let path = path.ok_or("no home directory")?;
-    TunnelStore::load(path).map_err(|e| e.to_string())
+    let path = path.ok_or(LoadError::NoHome)?;
+    TunnelStore::load(path).map_err(LoadError::Read)
 }
 
-fn state_chip(state: &State) -> gpui::Div {
+fn state_chip(state: &State, cx: &App) -> gpui::Div {
     let col = match state {
         State::Up => color::OK,
         State::Starting { .. } => color::ACCENT,
         State::Failed { .. } => color::ERROR,
         State::Stopped => color::TEXT_TERTIARY,
     };
-    plate(
-        state.label().to_uppercase(),
-        col,
-        matches!(state, State::Up),
-    )
+    let label = match state {
+        State::Stopped => text(cx, "tunnels-state-stopped", "Stopped"),
+        State::Starting { attempt: 1 } => text(cx, "tunnels-state-starting", "Starting…"),
+        State::Starting { attempt } => text(
+            cx,
+            "tunnels-state-reconnecting",
+            "Reconnecting… (try %attempt%)",
+        )
+        .replace("%attempt%", &attempt.to_string()),
+        State::Up => text(cx, "tunnels-state-up", "Up"),
+        State::Failed {
+            retry_in: Some(delay),
+            ..
+        } => text(cx, "tunnels-state-retrying", "Retrying in %seconds% s")
+            .replace("%seconds%", &delay.as_secs().max(1).to_string()),
+        State::Failed { .. } => text(cx, "tunnels-state-failed", "Failed"),
+    };
+    plate(label.to_uppercase(), col, matches!(state, State::Up))
 }
 
 impl TunnelsView {
@@ -176,12 +416,8 @@ impl TunnelsView {
             && let Some(t) = store.get(id).cloned()
         {
             self.notice = match t.via.resolve(&self.sessions) {
-                Ok(carrier) => self
-                    .runner
-                    .start(&t, &carrier.ssh)
-                    .err()
-                    .map(|e| e.to_string()),
-                Err(e) => Some(e.to_string()),
+                Ok(carrier) => self.runner.start(&t, &carrier.ssh).err().map(Notice::Start),
+                Err(e) => Some(Notice::InvalidCarrier(e)),
             };
         }
         cx.notify();
@@ -204,24 +440,22 @@ impl TunnelsView {
         };
         let num = |p: Option<u16>| p.map(|p| p.to_string()).unwrap_or_default();
         let form = Form {
+            locale_revision: revision(cx),
             editing: editing.map(|t| t.id),
-            name: cx.new(|cx| TextInput::new("e.g. Grafana via bastion", &t.name, cx).max_len(64)),
+            name: cx.new(|cx| TextInput::new("", &t.name, cx).max_len(64)),
             port: Self::field("8080", &num((t.bind_port != 0).then_some(t.bind_port)), cx),
-            target_host: Self::field(
-                "host as seen from the SSH server, e.g. 127.0.0.1",
-                t.target_host.as_deref().unwrap_or(""),
-                cx,
-            ),
+            target_host: Self::field("", t.target_host.as_deref().unwrap_or(""), cx),
             target_port: Self::field("80", &num(t.target_port), cx),
             other: !destination.is_empty(),
             destination: Self::field("user@ssh-server[:port]", &destination, cx),
-            carrier_query: Self::field("Find a saved SSH session, or type user@host", "", cx),
+            carrier_query: Self::field("", "", cx),
             kind: t.kind,
             // Never preselect a carrier: tunnelling through the wrong (e.g. PROD) host must be a deliberate choice.
             session,
             autostart: t.autostart,
             error: None,
         };
+        form.refresh_placeholders(cx);
         let q = form.carrier_query.clone();
         self._query_sub = Some(
             cx.subscribe(&q, |_, _, _: &crate::text_input::InputEvent, cx| {
@@ -240,16 +474,16 @@ impl TunnelsView {
             return;
         };
         let text = |e: &Entity<TextInput>| e.read(cx).text().trim().to_string();
-        let port = |s: String, what: &str| -> Result<Option<u16>, String> {
-            if s.is_empty() {
-                return Ok(None);
-            }
-            s.parse()
-                .map(Some)
-                .map_err(|_| format!("{what}: `{s}` is not a port number"))
-        };
-        let built = (|| -> Result<Tunnel, String> {
-            let bind_port = port(text(&f.port), "listen port")?.ok_or("listen port is required")?;
+        let port =
+            |s: String, invalid: fn(String) -> FormError| -> Result<Option<u16>, FormError> {
+                if s.is_empty() {
+                    return Ok(None);
+                }
+                s.parse().map(Some).map_err(|_| invalid(s))
+            };
+        let built = (|| -> Result<Tunnel, FormError> {
+            let bind_port = port(text(&f.port), FormError::InvalidListenPort)?
+                .ok_or(FormError::ListenPortRequired)?;
             let via = match (&f.session, f.other) {
                 (Some(id), _) => Via::Session(id.clone()),
                 (None, true) => Via::Ssh(SshVia {
@@ -262,9 +496,7 @@ impl TunnelsView {
                     destination: text(&f.carrier_query),
                     ..SshVia::default()
                 }),
-                (None, false) => {
-                    return Err("Choose the SSH server that carries the tunnel.".into());
-                }
+                (None, false) => return Err(FormError::CarrierRequired),
             };
             let mut t = Tunnel::new(&text(&f.name), f.kind, bind_port, via);
             if let Some(id) = &f.editing
@@ -278,24 +510,20 @@ impl TunnelsView {
             if f.kind != Kind::Dynamic {
                 let h = text(&f.target_host);
                 t.target_host = (!h.is_empty()).then_some(h);
-                t.target_port = port(text(&f.target_port), "target port")?;
+                t.target_port = port(text(&f.target_port), FormError::InvalidTargetPort)?;
             }
             t.autostart = f.autostart;
-            t.validate().map_err(|e| e.to_string())?;
+            t.validate().map_err(FormError::Invalid)?;
             Ok(t)
         })();
         let result = built.and_then(|t| {
             let name = t.name.clone();
             if t.id.is_empty() {
-                store
-                    .add(t)
-                    .map(|_| format!("Saved \u{201c}{name}\u{201d}."))
+                store.add(t).map(|_| Notice::Saved(name))
             } else {
-                store
-                    .update(t)
-                    .map(|_| format!("Updated \u{201c}{name}\u{201d}."))
+                store.update(t).map(|_| Notice::Updated(name))
             }
-            .map_err(|e| e.to_string())
+            .map_err(FormError::Save)
         });
         match result {
             Ok(msg) => {
@@ -319,7 +547,7 @@ impl TunnelsView {
         if let Ok(store) = self.store.as_mut()
             && let Err(e) = store.remove(id)
         {
-            self.notice = Some(format!("Couldn't delete: {e}"));
+            self.notice = Some(Notice::Delete(e));
         }
         cx.notify();
     }
@@ -390,29 +618,39 @@ impl TunnelsView {
                         .child(e.label()),
                 )
                 .child(
-                    Self::chip("via-change", false, "Change").on_click(cx.listener(
-                        |this, _, window, cx| {
-                            if let Some(f) = this.form.as_mut() {
-                                f.session = None;
-                                f.other = false;
-                                window.focus(&f.carrier_query.focus_handle(cx), cx);
-                            }
-                            cx.notify();
-                        },
-                    )),
-                );
-        }
-        if f.other {
-            return div().flex().items_center().gap_2().child(
-                Self::chip("via-saved", false, "Use a saved session instead").on_click(
-                    cx.listener(|this, _, window, cx| {
+                    Self::chip(
+                        "via-change",
+                        false,
+                        text(cx, "tunnels-change-carrier", "Change"),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
                         if let Some(f) = this.form.as_mut() {
+                            f.session = None;
                             f.other = false;
                             window.focus(&f.carrier_query.focus_handle(cx), cx);
                         }
                         cx.notify();
-                    }),
-                ),
+                    })),
+                );
+        }
+        if f.other {
+            return div().flex().items_center().gap_2().child(
+                Self::chip(
+                    "via-saved",
+                    false,
+                    text(
+                        cx,
+                        "tunnels-use-saved-session",
+                        "Use a saved session instead",
+                    ),
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if let Some(f) = this.form.as_mut() {
+                        f.other = false;
+                        window.focus(&f.carrier_query.focus_handle(cx), cx);
+                    }
+                    cx.notify();
+                })),
             );
         }
         let q = f.carrier_query.read(cx).text();
@@ -464,26 +702,32 @@ impl TunnelsView {
         let typed = q.trim().to_string();
         if typed.contains('@') {
             list = list.child(
-                Self::chip("via-typed", false, format!("Use {typed} directly")).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        if let Some(f) = this.form.as_mut() {
-                            f.other = true;
-                            f.session = None;
-                            let t = typed.clone();
-                            f.destination.update(cx, |d, cx| d.set_text(&t, cx));
-                        }
-                        cx.notify();
-                    }),
-                ),
+                Self::chip(
+                    "via-typed",
+                    false,
+                    text(cx, "tunnels-use-destination", "Use %destination% directly")
+                        .replace("%destination%", &typed),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(f) = this.form.as_mut() {
+                        f.other = true;
+                        f.session = None;
+                        let t = typed.clone();
+                        f.destination.update(cx, |d, cx| d.set_text(&t, cx));
+                    }
+                    cx.notify();
+                })),
             );
         } else if ranked.is_empty() {
             list = list.child(
                 div()
                     .text_size(px(size::UI_SECONDARY))
                     .text_color(c(color::TEXT_TERTIARY))
-                    .child(
+                    .child(text(
+                        cx,
+                        "tunnels-no-matching-session",
                         "No saved SSH session matches. Type user@host to use a server directly.",
-                    ),
+                    )),
             );
         }
         div()
@@ -494,7 +738,7 @@ impl TunnelsView {
     }
 
     fn form_view(&self, f: &Form, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let row = |label: &'static str, control: gpui::AnyElement| {
+        let row = |label: String, control: gpui::AnyElement| {
             div()
                 .flex()
                 .items_center()
@@ -510,13 +754,25 @@ impl TunnelsView {
                 .child(div().flex_1().min_w_0().child(control))
         };
         let mut kinds = div().flex().gap_2();
-        for (k, label) in [
+        for (k, id, label) in [
             // Short labels: the long ones ran past the form at 1280 px (lab test). The hint under the row explains.
-            (Kind::Local, "Local → remote"),
-            (Kind::Remote, "Remote → local"),
-            (Kind::Dynamic, "SOCKS proxy"),
+            (
+                Kind::Local,
+                "Local → remote",
+                text(cx, "tunnels-kind-local", "Local → remote"),
+            ),
+            (
+                Kind::Remote,
+                "Remote → local",
+                text(cx, "tunnels-kind-remote", "Remote → local"),
+            ),
+            (
+                Kind::Dynamic,
+                "SOCKS proxy",
+                text(cx, "tunnels-kind-dynamic", "SOCKS proxy"),
+            ),
         ] {
-            kinds = kinds.child(Self::chip(label, f.kind == k, label).on_click(cx.listener(
+            kinds = kinds.child(Self::chip(id, f.kind == k, label).on_click(cx.listener(
                 move |this, _, _, cx| {
                     if let Some(f) = this.form.as_mut() {
                         f.kind = k;
@@ -543,20 +799,26 @@ impl TunnelsView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(color::TEXT))
                     .child(if f.editing.is_some() {
-                        "Edit tunnel"
+                        text(cx, "tunnels-edit-title", "Edit tunnel")
                     } else {
-                        "New tunnel"
+                        text(cx, "tunnels-new", "New tunnel")
                     }),
             )
-            .child(row("Name", f.name.clone().into_any_element()))
-            .child(row("Type", kinds.into_any_element()))
             .child(row(
-                "Listen port",
+                text(cx, "tunnels-name", "Name"),
+                f.name.clone().into_any_element(),
+            ))
+            .child(row(
+                text(cx, "tunnels-type", "Type"),
+                kinds.into_any_element(),
+            ))
+            .child(row(
+                text(cx, "tunnels-listen-port", "Listen port"),
                 div().w(px(110.0)).child(f.port.clone()).into_any_element(),
             ));
         if f.kind != Kind::Dynamic {
             d = d.child(row(
-                "Target",
+                text(cx, "tunnels-target", "Target"),
                 div()
                     .flex()
                     .gap_2()
@@ -565,12 +827,18 @@ impl TunnelsView {
                     .into_any_element(),
             ));
         }
-        d = d.child(row("Through SSH", carriers.into_any_element()));
+        d = d.child(row(
+            text(cx, "tunnels-through-ssh", "Through SSH"),
+            carriers.into_any_element(),
+        ));
         if f.other {
-            d = d.child(row("SSH server", f.destination.clone().into_any_element()));
+            d = d.child(row(
+                text(cx, "tunnels-ssh-server", "SSH server"),
+                f.destination.clone().into_any_element(),
+            ));
         }
         d.child(row(
-            "",
+            String::new(),
             div()
                 .id("t-autostart")
                 .flex()
@@ -602,11 +870,15 @@ impl TunnelsView {
                                 .child(icon("check", 12.0, color::ON_FILL))
                         }),
                 )
-                .child("Start when MyXterm opens (never for PROD sessions)")
+                .child(text(
+                    cx,
+                    "tunnels-autostart",
+                    "Start when MyXterm opens (never for PROD sessions)",
+                ))
                 .into_any_element(),
         ))
-        .when_some(f.error.clone(), |d, e| {
-            d.child(div().text_color(c(color::ERROR)).child(e))
+        .when_some(f.error.as_ref(), |d, e| {
+            d.child(div().text_color(c(color::ERROR)).child(e.message(cx)))
         })
         .child(
             div()
@@ -622,22 +894,36 @@ impl TunnelsView {
                         .text_size(px(size::CAPTION))
                         .text_color(c(color::TEXT_TERTIARY))
                         .child(keycap("↩"))
-                        .child(" save   ")
+                        .child(text(cx, "tunnels-shortcut-save", "save"))
                         .child(keycap("esc"))
-                        .child(" cancel   · listens on 127.0.0.1 only · key / agent sign-in"),
+                        .child(text(cx, "tunnels-shortcut-cancel", "cancel"))
+                        .child(text(
+                            cx,
+                            "tunnels-form-hint",
+                            "· listens on 127.0.0.1 only · key / agent sign-in",
+                        )),
                 )
                 .child(
-                    Workspace::button("t-cancel", "close", "Cancel", false).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.form = None;
-                            window.focus(&this.focus, cx);
-                            cx.notify();
-                        },
-                    )),
+                    Workspace::button(
+                        "t-cancel",
+                        "close",
+                        text(cx, "tunnels-cancel", "Cancel"),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.form = None;
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    })),
                 )
                 .child(
-                    Workspace::button("t-save", "check", "Save tunnel", true)
-                        .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                    Workspace::button(
+                        "t-save",
+                        "check",
+                        text(cx, "tunnels-save", "Save tunnel"),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                 ),
         )
         .into_any_element()
@@ -646,6 +932,13 @@ impl TunnelsView {
 
 impl Render for TunnelsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let current_revision = revision(cx);
+        if let Some(form) = &mut self.form
+            && form.locale_revision != current_revision
+        {
+            form.locale_revision = current_revision;
+            form.refresh_placeholders(cx);
+        }
         let mut body = div().flex_1().flex().flex_col().gap_3();
         if let Some(n) = &self.notice {
             body = body.child(
@@ -655,26 +948,39 @@ impl Render for TunnelsView {
                     .rounded(px(6.0))
                     .bg(c(color::SURFACE))
                     .text_color(c(color::TEXT_SECONDARY))
-                    .child(n.clone()),
+                    .child(n.message(cx)),
             );
         }
         if let Some(f) = &self.form {
             body = body.child(self.form_view(f, cx));
         }
+        let new_tunnel = text(cx, "tunnels-new", "New tunnel");
         match &self.store {
-            Err(e) => {
-                body = body.child(div().text_color(c(color::WARN)).child(format!(
-                    "Saved tunnels couldn't be read: {e}. The file was left untouched."
-                )))
+            Err(error) => {
+                let reason = match error {
+                    LoadError::NoHome => text(cx, "tunnels-error-no-home", "No home directory"),
+                    LoadError::Read(error) => error.to_string(),
+                };
+                let message = text(
+                    cx,
+                    "tunnels-error-load",
+                    "Saved tunnels couldn't be read: %reason%. The file was left untouched.",
+                )
+                .replace("%reason%", &reason);
+                body = body.child(div().text_color(c(color::WARN)).child(message));
             }
             Ok(store) if store.tunnels().is_empty() && self.form.is_none() => {
                 // DES-007 §5.12: the empty state carries the action itself (the header button hides meanwhile).
                 body = body.child(Workspace::empty_state(
                     "link",
-                    "No tunnels yet",
-                    "Forward a remote port to this computer (e.g. a database or a web console behind a bastion), or run a SOCKS proxy.",
-                    Workspace::button("t-new-empty", "plus", "New tunnel", true)
-                                    .on_click(cx.listener(|this, _, window, cx| this.open_form(None, window, cx))),
+                    text(cx, "tunnels-empty-title", "No tunnels yet"),
+                    text(
+                        cx,
+                        "tunnels-empty-description",
+                        "Forward a remote port to this computer (e.g. a database or a web console behind a bastion), or run a SOCKS proxy.",
+                    ),
+                    Workspace::button("t-new-empty", "plus", new_tunnel.clone(), true)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_form(None, window, cx))),
                 ))
             }
             Ok(store) => {
@@ -687,7 +993,14 @@ impl Render for TunnelsView {
                             .rounded(px(6.0))
                             .bg(c(color::SURFACE))
                             .text_color(c(color::WARN))
-                            .child(format!("Conflict: {cl}")),
+                            .child(
+                                text(
+                                    cx,
+                                    "tunnels-conflict",
+                                    "Conflict: both tunnels listen on %address%",
+                                )
+                                .replace("%address%", &cl.address),
+                            ),
                     );
                 }
                 let mut list = div()
@@ -701,11 +1014,10 @@ impl Render for TunnelsView {
                     let state = self.states.get(&t.id).cloned().unwrap_or(State::Stopped);
                     let active = state.is_active();
                     let carrier = match &t.via {
-                        Via::Session(id) => self
-                            .sessions
-                            .iter()
-                            .find(|e| &e.id == id)
-                            .map_or_else(|| "missing session".to_string(), |e| e.name.clone()),
+                        Via::Session(id) => self.sessions.iter().find(|e| &e.id == id).map_or_else(
+                            || text(cx, "tunnels-missing-session", "missing session"),
+                            |e| e.name.clone(),
+                        ),
                         Via::Ssh(v) => v.destination.clone(),
                     };
                     let (id1, id2, id3, edit) =
@@ -731,7 +1043,7 @@ impl Render for TunnelsView {
                                     .flex()
                                     .items_center()
                                     .gap_3()
-                                    .child(state_chip(&state))
+                                    .child(state_chip(&state, cx))
                                     .child(
                                         div()
                                             .flex_1()
@@ -748,27 +1060,33 @@ impl Render for TunnelsView {
                                                     .font_family(theme::MONO_FONT)
                                                     .text_size(px(size::CAPTION))
                                                     .text_color(c(color::TEXT_TERTIARY))
-                                                    .child(format!(
-                                                        "{} · via {carrier}",
-                                                        t.summary()
-                                                    )),
+                                                    .child(tunnel_summary(t, &carrier, cx)),
                                             ),
                                     )
                                     .when_some(url, |d, url| {
                                         d.child(
-                                            Workspace::button("t-open", "globe", "Open", false)
-                                                .id(("open", i))
-                                                .h(px(28.0))
-                                                .on_click(cx.listener(move |_, _, _, cx| {
-                                                    cx.open_url(&url)
-                                                })),
+                                            Workspace::button(
+                                                "t-open",
+                                                "globe",
+                                                text(cx, "tunnels-open", "Open"),
+                                                false,
+                                            )
+                                            .id(("open", i))
+                                            .h(px(28.0))
+                                            .on_click(
+                                                cx.listener(move |_, _, _, cx| cx.open_url(&url)),
+                                            ),
                                         )
                                     })
                                     .child(
                                         Workspace::button(
                                             "t-run",
                                             if active { "close" } else { "plug" },
-                                            if active { "Stop" } else { "Start" },
+                                            if active {
+                                                text(cx, "tunnels-stop", "Stop")
+                                            } else {
+                                                text(cx, "tunnels-start", "Start")
+                                            },
                                             !active,
                                         )
                                         .id(("run", i))
@@ -780,21 +1098,32 @@ impl Render for TunnelsView {
                                         ),
                                     )
                                     .child(
-                                        Workspace::button("t-edit", "gear", "Edit", false)
-                                            .id(("edit", i))
-                                            .h(px(28.0))
-                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                        Workspace::button(
+                                            "t-edit",
+                                            "gear",
+                                            text(cx, "tunnels-edit", "Edit"),
+                                            false,
+                                        )
+                                        .id(("edit", i))
+                                        .h(px(28.0))
+                                        .on_click(
+                                            cx.listener(move |this, _, window, cx| {
                                                 this.open_form(Some(edit.clone()), window, cx)
-                                            })),
+                                            }),
+                                        ),
                                     )
                                     .child(
                                         Workspace::button(
                                             "t-del",
                                             "close",
                                             if confirming {
-                                                "Click to delete"
+                                                text(
+                                                    cx,
+                                                    "tunnels-confirm-delete",
+                                                    "Click to delete",
+                                                )
                                             } else {
-                                                "Delete"
+                                                text(cx, "tunnels-delete", "Delete")
                                             },
                                             false,
                                         )
@@ -877,28 +1206,75 @@ impl Render for TunnelsView {
                                             .text_size(px(20.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(c(color::TEXT))
-                                            .child("Tunnels"),
+                                            .child(text(cx, "menus-command-a-tunnels", "Tunnels")),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(size::UI_SECONDARY))
                                             .text_color(c(color::TEXT_TERTIARY))
-                                            .child("SSH port forwarding. Tunnels keep running when this tab is closed; they stop when MyXterm quits."),
+                                            .child(text(
+                                                cx,
+                                                "tunnels-description",
+                                                "SSH port forwarding. Tunnels keep running when this tab is closed; they stop when MyXterm quits.",
+                                            )),
                                     ),
                             )
                             .when(
                                 self.form.is_none()
                                     && self.store.as_ref().is_ok_and(|st| !st.tunnels().is_empty()),
                                 |d| {
-                                d.child(
-                                    Workspace::button("t-new", "plus", "New tunnel", true)
-                                        .on_click(cx.listener(|this, _, window, cx| this.open_form(None, window, cx))),
-                                )
-                            }),
+                                    d.child(
+                                        Workspace::button("t-new", "plus", new_tunnel, true)
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.open_form(None, window, cx)
+                                            })),
+                                    )
+                                },
+                            ),
                     )
                     .child(body),
             );
         // BUG-110: the scroll position and the scrollbar.
         self.scroll.wrap(page)
+    }
+}
+
+fn tunnel_summary(tunnel: &Tunnel, carrier: &str, cx: &App) -> String {
+    let summary = tunnel.summary();
+    // Reuse the backend's endpoint formatting, including IPv6 brackets. Translate its direction label here.
+    let (summary, template) = match summary
+        .strip_prefix("remote ")
+        .filter(|_| tunnel.kind == Kind::Remote)
+    {
+        Some(endpoints) => (
+            endpoints,
+            text(
+                cx,
+                "tunnels-summary-remote",
+                "remote %endpoints% · via %carrier%",
+            ),
+        ),
+        None => (
+            summary.as_str(),
+            text(cx, "tunnels-summary", "%endpoints% · via %carrier%"),
+        ),
+    };
+    interpolate_pair(&template, ("%endpoints%", summary), ("%carrier%", carrier))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::interpolate_pair;
+
+    #[test]
+    fn interpolating_tunnel_text_preserves_marker_text_in_values() {
+        assert_eq!(
+            interpolate_pair(
+                "%carrier%：%endpoints% · %carrier%",
+                ("%endpoints%", "[fe80::1%carrier%]:8080"),
+                ("%carrier%", "SSH %endpoints%"),
+            ),
+            "SSH %endpoints%：[fe80::1%carrier%]:8080 · SSH %endpoints%",
+        );
     }
 }

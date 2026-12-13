@@ -117,7 +117,7 @@ const NAV_BUTTONS: [Btn; 6] = [
     },
 ];
 
-const NAV_BOTTOM_BUTTONS: [Btn; 2] = [
+const NAV_BOTTOM_BUTTONS: [Btn; 3] = [
     Btn {
         cmd: "a-settings",
         id: "nav-settings",
@@ -130,6 +130,13 @@ const NAV_BOTTOM_BUTTONS: [Btn; 2] = [
         id: "nav-about",
         label: "About",
         label_key: "navigation-about",
+        group: 0,
+    },
+    Btn {
+        cmd: "a-sidebar",
+        id: "nav-sidebar",
+        label: "Hide sessions sidebar",
+        label_key: "navigation-hide-sidebar",
         group: 0,
     },
 ];
@@ -318,7 +325,23 @@ impl Workspace {
             };
             let blocked = self.command_blocked(button.cmd, cx);
             let enabled = blocked.is_none();
-            let label = button.label(cx);
+            let label = if button.cmd == "a-sidebar" {
+                text(
+                    cx,
+                    if self.sidebar_open {
+                        "navigation-hide-sidebar"
+                    } else {
+                        "navigation-show-sidebar"
+                    },
+                    if self.sidebar_open {
+                        "Hide sessions sidebar"
+                    } else {
+                        "Show sessions sidebar"
+                    },
+                )
+            } else {
+                button.label(cx)
+            };
             let tip: SharedString = match blocked {
                 Some(reason) => format!("{label}: {}", reason.to_lowercase()).into(),
                 None if button.cmd == "a-connect" => format!(
@@ -331,10 +354,13 @@ impl Workspace {
             };
             let action = cmd.action;
             let selector = button.id;
-            let fg = if enabled {
-                color::TEXT_SECONDARY
-            } else {
+            let sidebar_active = button.cmd == "a-sidebar" && self.sidebar_open;
+            let fg = if !enabled {
                 color::TEXT_TERTIARY
+            } else if sidebar_active {
+                color::ACCENT
+            } else {
+                color::TEXT_SECONDARY
             };
             let item = focusable(
                 div()
@@ -352,6 +378,7 @@ impl Workspace {
             .rounded(px(size::R_MD))
             .text_size(px(10.0))
             .text_color(c(fg))
+            .when(sidebar_active, |d| d.bg(c(color::HOVER)))
             .when(!enabled, |d| d.opacity(0.45))
             .when(enabled, |d| {
                 d.cursor_pointer()

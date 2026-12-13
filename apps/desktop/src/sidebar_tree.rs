@@ -1236,7 +1236,8 @@ impl Workspace {
                     }
                     ws.set_cursor(Some(key));
                     window.focus(&ws.tree.focus, cx);
-                    ws.open_menu(MenuTarget::Folder(p_menu.clone()), ev.position, cx)
+                    ws.open_menu(MenuTarget::Folder(p_menu.clone()), ev.position, cx);
+                    cx.stop_propagation();
                 }),
             )
             .on_mouse_down(
@@ -1440,7 +1441,8 @@ impl Workspace {
                         }
                         ws.set_cursor(k_menu.clone());
                         window.focus(&ws.tree.focus, cx);
-                        ws.open_menu(MenuTarget::Session(menu_id.clone()), ev.position, cx)
+                        ws.open_menu(MenuTarget::Session(menu_id.clone()), ev.position, cx);
+                        cx.stop_propagation();
                     }),
                 )
             })

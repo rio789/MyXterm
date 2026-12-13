@@ -3017,7 +3017,7 @@ platforms = ["macos"]
 mobaxterm = "none"
 source = "Royal TSX multi-language support (royalapps.com/ts/mac/features-all); UI_REVIEW_R1 open item 'which languages ship'"
 acceptance = '''
-1. The user can choose English or Simplified Chinese in Settings; the selection takes effect immediately in the application menus, command bar and palette, Hosts, Settings, the update-consent strip, and the session editor's title, protocol tabs, field labels, hints, placeholders and actions. The selection is restored from settings.toml on the next launch. [macos, windows, linux]
+1. The user can choose English or Simplified Chinese in Settings. The selection takes effect immediately in the application menus, command bar and palette, Hosts, Settings, the update-consent strip, the session editor, and the Tunnels, Network tools and Credentials tabs and pages. The selection is restored from settings.toml on the next launch. [macos, windows, linux]
 2. Missing keys use English. Valid external en-US.ftl and zh-CN.ftl overrides reload while the app runs. Invalid or unreadable edits retain the last working translations, expose an error, and recover after the file is fixed or removed. [macos, windows, linux]
 3. Changing locale preserves hostnames, search text, user-entered data and terminal output. [macos, windows, linux]
 4. Build and run the native application on Apple Silicon macOS; record other platforms as unverified until tested. [macos]

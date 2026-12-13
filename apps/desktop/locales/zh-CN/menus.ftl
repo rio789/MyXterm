@@ -80,6 +80,8 @@ navigation-settings = 设置
 navigation-about = 关于
 navigation-show-labels = 显示文字
 navigation-hide-labels = 隐藏文字
+navigation-show-sidebar = 显示会话
+navigation-hide-sidebar = 隐藏会话
 
 menus-command-a-multi = 多窗格输入
 menus-command-a-xquartz = 启动 XQuartz（X11）

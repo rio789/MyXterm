@@ -11,6 +11,7 @@
 //! reports only the length; the value is wiped at once.
 
 use crate::assets::icon;
+use crate::i18n::{revision, text};
 use crate::secure_input::SecureInput;
 use crate::text_input::TextInput;
 use crate::theme::{c, color, size};
@@ -30,6 +31,69 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 pub(crate) type Store = CredentialStore<Box<dyn SecretStore>>;
+
+/// Keep status messages live across a language switch, even after an operation has finished.
+enum Message {
+    Raw(String),
+    Localized {
+        key: &'static str,
+        fallback: &'static str,
+        values: Vec<(&'static str, Message)>,
+    },
+}
+
+macro_rules! message {
+    ($key:literal, $fallback:expr $(, $token:literal => $value:expr)* $(,)?) => {
+        Message::Localized {
+            key: concat!("credentials-", $key),
+            fallback: $fallback,
+            values: vec![$(($token, Message::from($value))),*],
+        }
+    };
+}
+
+impl From<String> for Message {
+    fn from(value: String) -> Self {
+        Self::Raw(value)
+    }
+}
+
+impl From<&str> for Message {
+    fn from(value: &str) -> Self {
+        Self::Raw(value.to_owned())
+    }
+}
+
+impl Message {
+    fn render(&self, cx: &App) -> String {
+        let (key, fallback, values) = match self {
+            Self::Raw(value) => return value.clone(),
+            Self::Localized {
+                key,
+                fallback,
+                values,
+            } => (key, fallback, values),
+        };
+        let template = text(cx, key, fallback);
+        if values.is_empty() {
+            return template;
+        }
+        let mut result = String::new();
+        let mut rest = template.as_str();
+        // Only scan the template: a name, path or diagnostic can contain literal tokens.
+        while let Some((offset, token, value)) = values
+            .iter()
+            .filter_map(|(token, value)| rest.find(*token).map(|offset| (offset, token, value)))
+            .min_by_key(|(offset, _, _)| *offset)
+        {
+            result.push_str(&rest[..offset]);
+            result.push_str(&value.render(cx));
+            rest = &rest[offset + token.len()..];
+        }
+        result.push_str(rest);
+        result
+    }
+}
 
 /// Tells the workspace the credential list changed (the session editor's picker re-reads it).
 pub enum CredentialsEvent {
@@ -59,18 +123,18 @@ enum TestState {
         previous: Option<Box<ExecIdentity>>,
     },
     Running,
-    Done(Result<String, TestError>),
+    Done(Result<Message, TestError>),
 }
 
 /// A failed Test: MyXterm's own message, the program involved, and what the CLI printed (kept apart, F15).
 struct TestError {
-    message: String,
+    message: Message,
     program: Option<String>,
     cli_text: Option<String>,
 }
 
 impl TestError {
-    fn plain(message: impl Into<String>) -> TestError {
+    fn plain(message: impl Into<Message>) -> TestError {
         TestError {
             message: message.into(),
             program: None,
@@ -80,25 +144,145 @@ impl TestError {
 
     fn from_vault(e: &VaultError, program: Option<&ExecIdentity>) -> TestError {
         TestError {
-            message: e.to_string(),
+            message: vault_test_message(e),
             program: program.map(|i| i.executed.display().to_string()),
             cli_text: e.cli_text(),
         }
     }
 }
 
+fn vault_test_message(error: &VaultError) -> Message {
+    match error {
+        VaultError::Locked { provider, .. } => match provider {
+            ProviderKind::OnePassword => message!(
+                "locked-op",
+                "1Password is locked or not signed in. Unlock the 1Password app and turn on Settings > Developer > Integrate with 1Password CLI."
+            ),
+            ProviderKind::Bitwarden => message!(
+                "locked-bw",
+                "Bitwarden is locked or not logged in. Run `bw unlock` in a terminal and start MyXterm from that shell; MyXterm never asks for your Bitwarden master password."
+            ),
+            ProviderKind::KeePassXc => message!(
+                "locked-kp",
+                "KeePassXC needs the database password, and no password prompt is available here."
+            ),
+        },
+        VaultError::Provider {
+            provider, problem, ..
+        } => {
+            use external::Problem;
+            let cli = provider.cli_name();
+            match problem {
+                Problem::Exit(code) => {
+                    let status = match code {
+                        Some(code) => {
+                            message!("test-exit", "%cli% exited with status %code%.", "%cli%" => cli, "%code%" => code.to_string())
+                        }
+                        None => message!("test-stopped", "%cli% was stopped.", "%cli%" => cli),
+                    };
+                    let hint = match provider {
+                        ProviderKind::OnePassword => message!(
+                            "test-exit-op",
+                            "If 1Password is locked or CLI integration is off, unlock the 1Password app and turn on Settings > Developer > Integrate with 1Password CLI. Also check the reference."
+                        ),
+                        ProviderKind::Bitwarden => message!(
+                            "test-exit-bw",
+                            "Check the item id (`bw list items --search <name>`)."
+                        ),
+                        ProviderKind::KeePassXc => message!(
+                            "test-exit-kp",
+                            "Check the database password and entry path. A database that requires a key file or hardware key is not supported yet."
+                        ),
+                    };
+                    message!("test-exit-hint", "%status% %hint%", "%status%" => status, "%hint%" => hint)
+                }
+                Problem::TooLarge => {
+                    message!("test-output-too-large", "%cli% printed more than %size% bytes; that isn't a password, nothing was used.", "%cli%" => cli, "%size%" => external::MAX_STDOUT.to_string())
+                }
+                Problem::Empty => {
+                    message!("test-empty", "%cli% returned an empty value.", "%cli%" => cli)
+                }
+                Problem::BadValue => {
+                    message!("test-bad-value", "%cli% returned a value with a line break or control character. A password must be one line; nothing was used.", "%cli%" => cli)
+                }
+                Problem::TooLong => {
+                    message!("test-value-too-long", "%cli% returned a value too long for a password.", "%cli%" => cli)
+                }
+                Problem::Start => {
+                    message!("test-start-failed", "%cli% could not be started.", "%cli%" => cli)
+                }
+                Problem::UnsupportedOs => providers_unsupported(),
+                Problem::Busy => {
+                    message!("test-busy", "Too many requests are already waiting for %cli%.", "%cli%" => cli)
+                }
+                Problem::Internal => {
+                    message!("test-internal", "Internal error while running %cli%.", "%cli%" => cli)
+                }
+            }
+        }
+        VaultError::Cancelled => message!("test-no-send", "Cancelled; nothing was sent."),
+        VaultError::Timeout(detail) => {
+            message!("test-timeout", "The password manager took too long to respond. %error%", "%error%" => detail.as_str())
+        }
+        VaultError::NotInstalled(detail) => {
+            message!("test-not-installed", "The password manager CLI was not found. %error%", "%error%" => detail.as_str())
+        }
+        VaultError::Unsupported => message!(
+            "test-no-store",
+            "There is no OS keychain backend on this platform yet. MyXterm never writes secrets to a file."
+        ),
+        VaultError::Untrusted(reason) => match &reason.problem {
+            TrustProblem::NotConfirmed | TrustProblem::Changed => {
+                message!("test-not-trusted", "The program was not run. Review and confirm it in Credentials. %error%", "%error%" => error.to_string())
+            }
+            TrustProblem::Missing => {
+                message!("test-trusted-missing", "The confirmed program is no longer available. MyXterm did not run it or search for a replacement. %error%", "%error%" => error.to_string())
+            }
+            TrustProblem::Unsafe(detail) => {
+                message!("test-unsafe", "%cli% was not run because it could not be trusted: %error%", "%cli%" => reason.provider.cli_name(), "%error%" => detail.as_str())
+            }
+        },
+        VaultError::Invalid(detail) => {
+            message!("invalid-data", "Invalid credential data: %error%", "%error%" => detail.as_str())
+        }
+        _ => {
+            message!("test-failed", "Credential test failed: %error%", "%error%" => error.to_string())
+        }
+    }
+}
+
+fn operation_error(detail: String) -> Message {
+    if detail == crate::vault_io::LOST {
+        message!("operation-lost", crate::vault_io::LOST)
+    } else {
+        detail.into()
+    }
+}
+
 /// What a confirmed program receives, for the confirmation card.
-fn receives(kind: ProviderKind) -> &'static str {
+fn receives(kind: ProviderKind) -> Message {
     match kind {
-        ProviderKind::OnePassword => {
+        ProviderKind::OnePassword => message!(
+            "receives-op",
             "It will be able to read your 1Password vaults through the 1Password app's authorization."
-        }
-        ProviderKind::Bitwarden => {
+        ),
+        ProviderKind::Bitwarden => message!(
+            "receives-bw",
             "It will receive your Bitwarden session key (BW_SESSION), which unlocks your whole vault."
-        }
-        ProviderKind::KeePassXc => {
+        ),
+        ProviderKind::KeePassXc => message!(
+            "receives-kp",
             "It will receive the master password of the database you test with."
-        }
+        ),
+    }
+}
+
+fn executable_owner(identity: &ExecIdentity) -> Message {
+    match (identity.owner_uid, &identity.owner_name) {
+        (Some(0), _) => "root".into(),
+        (Some(_), Some(name)) => message!("owner-you", "you (%name%)", "%name%" => name.as_str()),
+        (Some(uid), None) => message!("owner-uid", "uid %id%", "%id%" => uid.to_string()),
+        (None, _) => message!("owner-unchecked", "not checked on this OS"),
     }
 }
 
@@ -121,7 +305,7 @@ struct Form {
     show_cli: bool,
     test_cancel: Option<Cancel>,
     _test: Option<Task<()>>,
-    error: Option<String>,
+    error: Option<Message>,
     /// Focus handles of the form's chips, checkboxes and buttons (its text fields have their own), made on first use.
     stops: RefCell<Vec<(CredStop, FocusHandle)>>,
 }
@@ -282,6 +466,87 @@ impl Form {
                 .any(|e| e.focus_handle(cx).is_focused(window))
     }
 
+    fn refresh_placeholders(&self, cx: &mut Context<CredentialsView>) {
+        let fields = [
+            (
+                &self.label,
+                text(
+                    cx,
+                    "credentials-placeholder-name",
+                    "e.g. Lab admin, Core switches (RADIUS)",
+                ),
+            ),
+            (
+                &self.username,
+                text(cx, "credentials-placeholder-login", "login name (optional)"),
+            ),
+            (
+                &self.hosts,
+                text(
+                    cx,
+                    "credentials-placeholder-hosts",
+                    "e.g. *.lab.example, 192.0.2.* (empty = any host)",
+                ),
+            ),
+            (
+                &self.ext.bw_id,
+                text(
+                    cx,
+                    "credentials-placeholder-bw",
+                    "item id (UUID) from `bw list items --search <name>`",
+                ),
+            ),
+            (&self.ext.kp_db, kdbx_placeholder(cx)),
+            (
+                &self.ext.kp_entry,
+                text(
+                    cx,
+                    "credentials-placeholder-entry",
+                    "entry path in the database, e.g. Network/core-switch",
+                ),
+            ),
+        ];
+        for (field, placeholder) in fields {
+            field.update(cx, |input, cx| {
+                if input.set_placeholder(&placeholder) {
+                    cx.notify();
+                }
+            });
+        }
+
+        let (key, fallback) = match self.mode {
+            FormMode::Add => (
+                "credentials-placeholder-secret",
+                "password or key passphrase",
+            ),
+            FormMode::Rotate { .. } => (
+                "credentials-placeholder-rotate",
+                "new password or passphrase",
+            ),
+        };
+        for (field, placeholder) in [
+            (&self.secret, text(cx, key, fallback)),
+            (
+                &self.confirm,
+                text(cx, "credentials-placeholder-again", "type it again"),
+            ),
+            (
+                &self.ext.kp_password,
+                text(
+                    cx,
+                    "credentials-placeholder-kp-password",
+                    "only for Test: used once, never stored",
+                ),
+            ),
+        ] {
+            field.update(cx, |input, cx| {
+                if input.set_placeholder(placeholder) {
+                    cx.notify();
+                }
+            });
+        }
+    }
+
     /// Stops a running Test and wipes every secret field.
     fn discard(self, cx: &mut Context<CredentialsView>) {
         if let Some(c) = &self.test_cancel {
@@ -293,7 +558,7 @@ impl Form {
     }
 
     /// The reference typed for the chosen provider, validated (a KeePassXC database must exist).
-    fn external_ref(&self, cx: &App) -> Result<Option<ExternalRef>, String> {
+    fn external_ref(&self, cx: &App) -> Result<Option<ExternalRef>, Message> {
         let text = |e: &Entity<TextInput>| e.read(cx).text().trim().to_string();
         let r = match self.source {
             None => return Ok(None),
@@ -309,7 +574,25 @@ impl Form {
                 entry_path: text(&self.ext.kp_entry),
             },
         };
-        r.validate().map_err(|e| e.to_string())?;
+        r.validate().map_err(|error| match (&r, &error) {
+            (ExternalRef::OnePassword { .. }, VaultError::Invalid(_)) => message!(
+                "reference-invalid-op",
+                "Enter a 1Password reference like op://vault/item/field, with no control characters and at most 512 characters."
+            ),
+            (ExternalRef::Bitwarden { .. }, VaultError::Invalid(_)) => message!(
+                "reference-invalid-bw",
+                "Enter a Bitwarden item UUID, such as 0b2c5f3e-1a2b-4c3d-9e8f-0123456789ab. Use `bw list items` to find it."
+            ),
+            (ExternalRef::KeePassXc { database_path, .. }, VaultError::Invalid(_)) => {
+                if r.validate_syntax().is_ok() {
+                    let name = database_path.file_name().unwrap_or_default().to_string_lossy();
+                    message!("reference-missing-kp", "The KeePassXC database %name% doesn't exist or isn't a file.", "%name%" => name.as_ref())
+                } else {
+                    message!("reference-invalid-kp", "Enter an absolute path to a .kdbx database and an entry path such as Network/core-switch. The entry must not start with a hyphen or contain control characters.")
+                }
+            }
+            _ => vault_test_message(&error),
+        })?;
         Ok(Some(r))
     }
 }
@@ -327,32 +610,57 @@ fn dirs_home() -> Option<PathBuf> {
 }
 
 /// One line about how each provider unlocks, shown under the source chips.
-fn provider_note(kind: ProviderKind) -> String {
+fn provider_note(kind: ProviderKind, cx: &App) -> String {
     if !external::SUPPORTED {
-        return "Password managers as credential sources are not available on Windows yet: MyXterm can't yet stop a CLI together with the helpers it starts there.".into();
+        return providers_unsupported().render(cx);
     }
-    let note: String = match kind {
-        ProviderKind::OnePassword => "Read with the 1Password CLI (op) when a session connects. Turn on Settings > Developer > Integrate with 1Password CLI; the 1Password app asks for Touch ID / Windows Hello. MyXterm never sees your 1Password password.".into(),
-        ProviderKind::Bitwarden => format!(
-            "Read with the Bitwarden CLI (bw). Run `bw unlock` in a terminal and start MyXterm from that shell; MyXterm never asks for your master password. {}",
-            if external::launch_session_present() {
-                "An unlocked session (BW_SESSION) was present when MyXterm started; only bw receives it."
-            } else {
-                "No BW_SESSION when MyXterm started, so Bitwarden counts as locked."
-            }
+    let note = match kind {
+        ProviderKind::OnePassword => message!(
+            "provider-op",
+            "Read with the 1Password CLI (op) when a session connects. Turn on Settings > Developer > Integrate with 1Password CLI; the 1Password app asks for Touch ID / Windows Hello. MyXterm never sees your 1Password password."
         ),
-        ProviderKind::KeePassXc => "Read with keepassxc-cli. The database password is asked each time it's needed, goes straight to keepassxc-cli and is never stored. Databases that need a key file or hardware key aren't supported yet.".into(),
+        ProviderKind::Bitwarden => {
+            message!("provider-bw", "Read with the Bitwarden CLI (bw). Run `bw unlock` in a terminal and start MyXterm from that shell; MyXterm never asks for your master password. %status%", "%status%" =>
+            if external::launch_session_present() {
+                message!("provider-bw-unlocked", "An unlocked session (BW_SESSION) was present when MyXterm started; only bw receives it.")
+            } else {
+                message!("provider-bw-locked", "No BW_SESSION when MyXterm started, so Bitwarden counts as locked.")
+            })
+        }
+        ProviderKind::KeePassXc => message!(
+            "provider-kp",
+            "Read with keepassxc-cli. The database password is asked each time it's needed, goes straight to keepassxc-cli and is never stored. Databases that need a key file or hardware key aren't supported yet."
+        ),
     };
-    format!("{note} Allowed hosts are required for password managers.")
+    message!("provider-hosts", "%note% Allowed hosts are required for password managers.", "%note%" => note).render(cx)
 }
 
-fn kdbx_placeholder() -> &'static str {
+fn providers_unsupported() -> Message {
+    message!(
+        "providers-unsupported",
+        "Password managers as credential sources are not available on Windows yet: MyXterm can't yet stop a CLI together with the helpers it starts there."
+    )
+}
+
+fn kdbx_placeholder(cx: &App) -> String {
     if cfg!(windows) {
-        r"e.g. C:\Users\you\Documents\Passwords.kdbx"
+        text(
+            cx,
+            "credentials-placeholder-kp-win",
+            r"e.g. C:\Users\you\Documents\Passwords.kdbx",
+        )
     } else if cfg!(target_os = "macos") {
-        "e.g. ~/Documents/Passwords.kdbx (absolute path or ~/)"
+        text(
+            cx,
+            "credentials-placeholder-kp-mac",
+            "e.g. ~/Documents/Passwords.kdbx (absolute path or ~/)",
+        )
     } else {
-        "e.g. ~/Passwords.kdbx (absolute path or ~/)"
+        text(
+            cx,
+            "credentials-placeholder-kp-unix",
+            "e.g. ~/Passwords.kdbx (absolute path or ~/)",
+        )
     }
 }
 
@@ -363,15 +671,16 @@ pub struct CredentialsView {
     /// credential id → number of saved sessions that reference it.
     usage: HashMap<String, usize>,
     form: Option<Form>,
+    form_locale_revision: Option<u64>,
     confirm_delete: Option<String>,
     /// A row whose "may be sent unencrypted" is about to be turned on (second click confirms).
     confirm_unencrypted: Option<String>,
-    notice: Option<String>,
+    notice: Option<Message>,
     /// A secret-store operation is running on the vault thread (BUG-019): what it is doing ("Saving ... in the macOS
     /// Keychain…"), later why it is slow. Save, Delete and the toggles wait while it is set.
-    busy: Option<String>,
+    busy: Option<Message>,
     /// The last secret-store operation failed: shown in the warning colour, never hidden by a later notice.
-    failure: Option<String>,
+    failure: Option<Message>,
     _job: Option<Task<()>>,
     /// Linux without a Secret Service provider: why nothing can be stored (never a plaintext fallback).
     keyring_problem: Option<String>,
@@ -445,6 +754,7 @@ impl CredentialsView {
             store: open_store(),
             usage,
             form: None,
+            form_locale_revision: None,
             confirm_delete: None,
             confirm_unencrypted: None,
             notice: None,
@@ -489,7 +799,7 @@ impl CredentialsView {
         self.confirm_unencrypted = None;
         let id = id.to_string();
         self.store_job(
-            format!("Updating \u{201c}{label}\u{201d} in the {}\u{2026}", store_name()),
+            message!("updating", "Updating “%label%” in %store%…", "%label%" => label.as_str(), "%store%" => localized_store()),
             move |store| {
                 let mut c = store.details(&id).map_err(|e| e.to_string())?;
                 c.allow_unencrypted = !current;
@@ -502,14 +812,10 @@ impl CredentialsView {
             move |v, r, _, cx| {
                 match r {
                     Ok(()) if current => {
-                        v.notice = Some(format!(
-                            "\u{201c}{label}\u{201d} is sent only over encrypted connections again."
-                        ))
+                        v.notice = Some(message!("updated-encrypted", "“%label%” is sent only over encrypted connections again.", "%label%" => label))
                     }
-                    Ok(()) => v.notice = Some(format!(
-                        "\u{201c}{label}\u{201d} may now be sent over plain FTP, Telnet and serial to its allowed hosts (never to PROD sessions). The identity strip says so whenever it is used."
-                    )),
-                    Err(e) => v.failure = Some(format!("Couldn't change \u{201c}{label}\u{201d}: {e}")),
+                    Ok(()) => v.notice = Some(message!("updated-unencrypted", "“%label%” may now be sent over plain FTP, Telnet and serial to its allowed hosts (never to PROD sessions). The identity strip says so whenever it is used.", "%label%" => label)),
+                    Err(e) => v.failure = Some(message!("change-failed", "Couldn't change “%label%”: %error%", "%label%" => label, "%error%" => operation_error(e))),
                 }
                 cx.emit(CredentialsEvent::Changed);
             },
@@ -525,7 +831,7 @@ impl CredentialsView {
     /// "Remember this password". Nothing falls back to another store (ADR-0008).
     fn store_job<T: Send + 'static>(
         &mut self,
-        busy: String,
+        busy: Message,
         job: impl FnOnce(&mut Store) -> Result<T, String> + Send + 'static,
         done: impl FnOnce(&mut Self, Result<T, String>, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
@@ -550,7 +856,7 @@ impl CredentialsView {
                 crate::vault_io::Waited::Done(r) => r,
                 crate::vault_io::Waited::Late(rx) => {
                     let _ = this.update(cx, |v, cx| {
-                        v.busy = Some(crate::vault_io::slow_text(store_name()));
+                        v.busy = Some(slow_store_message());
                         cx.notify();
                     });
                     rx.await.ok()
@@ -589,21 +895,16 @@ impl CredentialsView {
         cx.notify();
     }
 
-    fn field(
-        placeholder: &str,
-        value: &str,
-        mono: bool,
-        cx: &mut Context<Self>,
-    ) -> Entity<TextInput> {
+    fn field(mono: bool, cx: &mut Context<Self>) -> Entity<TextInput> {
         cx.new(|cx| {
-            let t = TextInput::new(placeholder, value, cx).max_len(256);
+            let t = TextInput::new("", "", cx).max_len(256);
             if mono { t.mono() } else { t }
         })
     }
 
     /// A password or passphrase field: a wiped fixed buffer, never a `String` (BUG-074).
-    fn secret_field(placeholder: &'static str, cx: &mut Context<Self>) -> Entity<SecureInput> {
-        cx.new(|cx| SecureInput::new(placeholder, cx))
+    fn secret_field(cx: &mut Context<Self>) -> Entity<SecureInput> {
+        cx.new(|cx| SecureInput::new("", cx))
     }
 
     fn external_fields(cx: &mut Context<Self>) -> ExternalFields {
@@ -617,34 +918,21 @@ impl CredentialsView {
         };
         ExternalFields {
             op_ref: wide("op://vault/item/password", 512, cx),
-            bw_id: wide(
-                "item id (UUID) from `bw list items --search <name>`",
-                36,
-                cx,
-            ),
-            kp_db: wide(kdbx_placeholder(), 1024, cx),
-            kp_entry: wide(
-                "entry path in the database, e.g. Network/core-switch",
-                512,
-                cx,
-            ),
-            kp_password: Self::secret_field("only for Test: used once, never stored", cx),
+            bw_id: wide("", 36, cx),
+            kp_db: wide("", 1024, cx),
+            kp_entry: wide("", 512, cx),
+            kp_password: Self::secret_field(cx),
         }
     }
 
     fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = Form {
             mode: FormMode::Add,
-            label: Self::field("e.g. Lab admin, Core switches (RADIUS)", "", false, cx),
-            username: Self::field("login name (optional)", "", true, cx),
-            hosts: Self::field(
-                "e.g. *.lab.example, 192.0.2.*  (empty = any host)",
-                "",
-                true,
-                cx,
-            ),
-            secret: Self::secret_field("password or key passphrase", cx),
-            confirm: Self::secret_field("type it again", cx),
+            label: Self::field(false, cx),
+            username: Self::field(true, cx),
+            hosts: Self::field(true, cx),
+            secret: Self::secret_field(cx),
+            confirm: Self::secret_field(cx),
             kind: Kind::Password,
             presence: false,
             unencrypted: false,
@@ -662,6 +950,7 @@ impl CredentialsView {
         }
         window.focus(&form.label.focus_handle(cx), cx);
         self.form = Some(form);
+        self.form_locale_revision = None;
         self.notice = None;
         cx.notify();
     }
@@ -675,11 +964,11 @@ impl CredentialsView {
     ) {
         let form = Form {
             mode: FormMode::Rotate { id, label },
-            label: Self::field("", "", false, cx),
-            username: Self::field("", "", true, cx),
-            hosts: Self::field("", "", true, cx),
-            secret: Self::secret_field("new password or passphrase", cx),
-            confirm: Self::secret_field("type it again", cx),
+            label: Self::field(false, cx),
+            username: Self::field(true, cx),
+            hosts: Self::field(true, cx),
+            secret: Self::secret_field(cx),
+            confirm: Self::secret_field(cx),
             kind: Kind::Password,
             presence: false,
             unencrypted: false,
@@ -697,16 +986,17 @@ impl CredentialsView {
         }
         window.focus(&form.secret.focus_handle(cx), cx);
         self.form = Some(form);
+        self.form_locale_revision = None;
         self.notice = None;
         cx.notify();
     }
 
     /// The credential fields shared by both storage choices (name, type, login, hosts, presence).
-    fn credential_from(form: &Form, cx: &App) -> Result<Credential, String> {
+    fn credential_from(form: &Form, cx: &App) -> Result<Credential, Message> {
         let text = |e: &Entity<TextInput>| e.read(cx).text().trim().to_string();
         let label = text(&form.label);
         if label.is_empty() {
-            return Err("Give the credential a name.".into());
+            return Err(message!("name-required", "Give the credential a name."));
         }
         Ok(Credential {
             id: String::new(),
@@ -745,7 +1035,7 @@ impl CredentialsView {
         let provider = cred.source.as_ref().map(ExternalRef::kind);
         let label = cred.label.clone();
         self.store_job(
-            format!("Saving \u{201c}{label}\u{201d}\u{2026}"),
+            message!("saving-reference", "Saving “%label%”…", "%label%" => label.as_str()),
             move |store| {
                 let id = store.add_external(cred).map_err(|e| e.to_string())?;
                 if let Ok(c) = store.details(&id) {
@@ -758,14 +1048,12 @@ impl CredentialsView {
                     if let Some(f) = v.form.take() {
                         f.discard(cx);
                     }
-                    v.notice = Some(format!(
-                        "Saved \u{201c}{label}\u{201d}. The secret stays in {} and is fetched only when a session connects.",
-                        provider.map_or("the password manager", ProviderKind::name)
-                    ));
+                    v.notice = Some(message!("saved-reference", "Saved “%label%”. The secret stays in %provider% and is fetched only when a session connects.", "%label%" => label, "%provider%" =>
+                        provider.map_or_else(|| message!("provider-generic", "the password manager"), |p| p.name().into())));
                     cx.emit(CredentialsEvent::Changed);
                     window.focus(&v.focus, cx);
                 }
-                Err(e) => v.fail_form(format!("Not saved: {e}."), cx),
+                Err(e) => v.fail_form(message!("save-failed", "Not saved: %error%.", "%error%" => operation_error(e)), cx),
             },
             window,
             cx,
@@ -773,7 +1061,7 @@ impl CredentialsView {
     }
 
     /// A failed save: shown on the form if it is still open, else as the page's failure line.
-    fn fail_form(&mut self, msg: String, _cx: &mut Context<Self>) {
+    fn fail_form(&mut self, msg: Message, _cx: &mut Context<Self>) {
         match self.form.as_mut() {
             Some(f) => f.error = Some(msg),
             None => self.failure = Some(msg),
@@ -795,9 +1083,7 @@ impl CredentialsView {
         }
         form.show_cli = false;
         if !external::SUPPORTED {
-            form.test = TestState::Done(Err(TestError::plain(
-                "Password managers are not available on Windows yet.",
-            )));
+            form.test = TestState::Done(Err(TestError::plain(providers_unsupported())));
             cx.notify();
             return;
         }
@@ -811,9 +1097,10 @@ impl CredentialsView {
             }
         };
         if r.kind() == ProviderKind::KeePassXc && form.ext.kp_password.read(cx).is_empty() {
-            form.test = TestState::Done(Err(TestError::plain(
-                "Enter the database password to test.",
-            )));
+            form.test = TestState::Done(Err(TestError::plain(message!(
+                "test-password-required",
+                "Enter the database password to test."
+            ))));
             cx.notify();
             return;
         }
@@ -838,7 +1125,7 @@ impl CredentialsView {
                     Ok(status) => v.after_provider_status(r, status, cx),
                     Err(e) => {
                         if let Some(f) = v.form.as_mut() {
-                            f.test = TestState::Done(Err(TestError::plain(e)));
+                            f.test = TestState::Done(Err(TestError::plain(operation_error(e))));
                         }
                     }
                 }
@@ -922,7 +1209,7 @@ impl CredentialsView {
                         }
                         Err(e) => {
                             f.test = TestState::Done(Err(TestError {
-                                message: e,
+                                message: operation_error(e),
                                 program: Some(found.executed.display().to_string()),
                                 cli_text: None,
                             }))
@@ -986,13 +1273,11 @@ impl CredentialsView {
                 .result()
                 .await
                 .map(|rep| {
-                    format!(
-                        "OK, a secret was received. {} {} at {} (owner {}).",
-                        rep.version.identity.provider.cli_name(),
-                        rep.version.version,
-                        rep.version.identity.executed.display(),
-                        rep.version.identity.owner_label()
-                    )
+                    message!("test-ok", "OK, a secret was received. %cli% %version% at %path% (owner %owner%).",
+                        "%cli%" => rep.version.identity.provider.cli_name(),
+                        "%version%" => rep.version.version,
+                        "%path%" => rep.version.identity.executed.display().to_string(),
+                        "%owner%" => executable_owner(&rep.version.identity))
                 })
                 .map_err(|e| TestError::from_vault(&e, program.as_ref()));
             let _ = this.update(cx, |this, cx| {
@@ -1012,9 +1297,10 @@ impl CredentialsView {
                 c.cancel();
             }
             f._test = None;
-            f.test = TestState::Done(Err(TestError::plain(
-                "Test cancelled. If the password manager still shows a prompt, dismiss it: the request was abandoned.",
-            )));
+            f.test = TestState::Done(Err(TestError::plain(message!(
+                "test-cancelled",
+                "Test cancelled. If the password manager still shows a prompt, dismiss it: the request was abandoned."
+            ))));
         }
         cx.notify();
     }
@@ -1026,7 +1312,9 @@ impl CredentialsView {
         if matches!(form.mode, FormMode::Add)
             && let Err(why) = index_writable()
         {
-            form.error = Some(why);
+            form.error = Some(
+                message!("index-read-only", "The credential list cannot be written: %error%", "%error%" => why),
+            );
             cx.notify();
             return;
         }
@@ -1045,13 +1333,12 @@ impl CredentialsView {
         form.confirm.update(cx, |t, cx| t.clear(cx));
         if let Err(why) = verdict {
             // Nothing is written; the keyboard stays in the form, on the first secret field.
-            form.error = Some(again_text(why).into());
+            form.error = Some(again_text(why));
             window.focus(&form.secret.focus_handle(cx), cx);
             cx.notify();
             return;
         }
         form.error = None;
-        let store = store_name();
         match form.mode {
             FormMode::Add => {
                 let cred = match Self::credential_from(form, cx) {
@@ -1064,7 +1351,7 @@ impl CredentialsView {
                 };
                 let label = cred.label.clone();
                 self.store_job(
-                    format!("Saving \u{201c}{label}\u{201d} in the {store}\u{2026}"),
+                    message!("saving-local", "Saving “%label%” in %store%…", "%label%" => label.as_str(), "%store%" => localized_store()),
                     move |s| {
                         let id = s.add(cred, &secret).map_err(|e| e.to_string())?;
                         if let Ok(c) = s.details(&id) {
@@ -1075,7 +1362,7 @@ impl CredentialsView {
                     move |v, r, window, cx| {
                         v.saved(
                             r,
-                            format!("Saved \u{201c}{label}\u{201d} in the {store}."),
+                            message!("saved-local", "Saved “%label%” in %store%.", "%label%" => label, "%store%" => localized_store()),
                             None,
                             window,
                             cx,
@@ -1089,14 +1376,12 @@ impl CredentialsView {
                 let (id, label) = (id.clone(), label.clone());
                 let id2 = id.clone();
                 self.store_job(
-                    format!(
-                        "Saving the new secret of \u{201c}{label}\u{201d} in the {store}\u{2026}"
-                    ),
+                    message!("saving-rotation", "Saving the new secret of “%label%” in %store%…", "%label%" => label.as_str(), "%store%" => localized_store()),
                     move |s| s.rotate(&id2, &secret).map_err(|e| e.to_string()),
                     move |v, r, window, cx| {
                         v.saved(
                             r,
-                            format!("Updated the secret of \u{201c}{label}\u{201d}."),
+                            message!("saved-rotation", "Updated the secret of “%label%”.", "%label%" => label),
                             Some(id),
                             window,
                             cx,
@@ -1116,7 +1401,7 @@ impl CredentialsView {
     fn saved(
         &mut self,
         r: Result<(), String>,
-        msg: String,
+        msg: Message,
         rotated: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1134,9 +1419,7 @@ impl CredentialsView {
                 window.focus(&self.focus, cx);
             }
             Err(e) => self.fail_form(
-                format!(
-                    "Not saved: {e}. Nothing was written anywhere else; type the secret again to retry."
-                ),
+                message!("save-retry", "Not saved: %error%. Nothing was written anywhere else; type the secret again to retry.", "%error%" => operation_error(e)),
                 cx,
             ),
         }
@@ -1160,10 +1443,7 @@ impl CredentialsView {
             .map_or_else(|| id.to_string(), |r| r.label.clone());
         let id = id.to_string();
         self.store_job(
-            format!(
-                "Removing \u{201c}{label}\u{201d} from the {}\u{2026}",
-                store_name()
-            ),
+            message!("deleting", "Removing “%label%” from %store%…", "%label%" => label.as_str(), "%store%" => localized_store()),
             move |s| {
                 let gone = s.delete(&id).map_err(|e| e.to_string())?;
                 crate::vault_io::forget_details(&id);
@@ -1172,14 +1452,11 @@ impl CredentialsView {
             move |v, r, _, cx| {
                 match r {
                     Ok(true) => {
-                        v.notice = Some(format!(
-                            "Forgot \u{201c}{label}\u{201d}: the secret was removed from the {}. Sessions that used it ask for the password again.",
-                            store_name()
-                        ))
+                        v.notice = Some(message!("deleted", "Forgot “%label%”: the secret was removed from %store%. Sessions that used it ask for the password again.", "%label%" => label, "%store%" => localized_store()))
                     }
-                    Ok(false) => v.notice = Some("Already gone.".into()),
+                    Ok(false) => v.notice = Some(message!("already-deleted", "Already gone.")),
                     Err(e) => {
-                        v.failure = Some(format!("Couldn't forget \u{201c}{label}\u{201d}: {e}"))
+                        v.failure = Some(message!("delete-failed", "Couldn't forget “%label%”: %error%", "%label%" => label, "%error%" => operation_error(e)))
                     }
                 }
                 cx.emit(CredentialsEvent::Changed);
@@ -1246,17 +1523,27 @@ impl CredentialsView {
         let mut line = div().flex().items_center().gap_3();
         line = if running {
             line.child(
-                Workspace::button("cred-test-cancel", "close", "Cancel test", false)
-                    .track_focus(&form.stop_handle(CredStop::CancelTest, cx))
-                    .h(px(28.0))
-                    .on_click(cx.listener(|this, _, _, cx| this.cancel_test(cx))),
+                Workspace::button(
+                    "cred-test-cancel",
+                    "close",
+                    text(cx, "credentials-cancel-test", "Cancel test"),
+                    false,
+                )
+                .track_focus(&form.stop_handle(CredStop::CancelTest, cx))
+                .h(px(28.0))
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_test(cx))),
             )
         } else if !matches!(form.test, TestState::Confirm { .. }) {
             line.child(
-                Workspace::button("cred-test", "bolt", "Test", false)
-                    .track_focus(&form.stop_handle(CredStop::Test, cx))
-                    .h(px(28.0))
-                    .on_click(cx.listener(|this, _, _, cx| this.run_test(cx))),
+                Workspace::button(
+                    "cred-test",
+                    "bolt",
+                    text(cx, "credentials-test", "Test"),
+                    false,
+                )
+                .track_focus(&form.stop_handle(CredStop::Test, cx))
+                .h(px(28.0))
+                .on_click(cx.listener(|this, _, _, cx| this.run_test(cx))),
             )
         } else {
             line
@@ -1264,15 +1551,15 @@ impl CredentialsView {
         let (status_color, status): (u32, String) = match &form.test {
             TestState::Idle => (
                 color::TEXT_TERTIARY,
-                "Shows which program will run, then fetches the secret once. The value is never shown.".into(),
+                text(cx, "credentials-test-idle", "Shows which program will run, then fetches the secret once. The value is never shown."),
             ),
-            TestState::Confirm { .. } => (color::WARN, format!("Confirm the {} program first.", k.name())),
+            TestState::Confirm { .. } => (color::WARN, message!("test-confirm", "Confirm the %provider% program first.", "%provider%" => k.name()).render(cx)),
             TestState::Running => (
                 color::TEXT_SECONDARY,
-                format!("Testing\u{2026} {} may ask you to confirm.", k.name()),
+                message!("test-running", "Testing… %provider% may ask you to confirm.", "%provider%" => k.name()).render(cx),
             ),
-            TestState::Done(Ok(m)) => (color::OK, m.clone()),
-            TestState::Done(Err(e)) => (color::ERROR, e.message.clone()),
+            TestState::Done(Ok(m)) => (color::OK, m.render(cx)),
+            TestState::Done(Err(e)) => (color::ERROR, e.message.render(cx)),
         };
         line = line.child(
             div()
@@ -1283,7 +1570,7 @@ impl CredentialsView {
         col = col.child(line);
         match &form.test {
             TestState::Confirm { found, previous } => {
-                let kv = |key: &'static str, value: String| {
+                let kv = |key: String, value: String| {
                     div()
                         .flex()
                         .gap_2()
@@ -1304,12 +1591,9 @@ impl CredentialsView {
                         )
                 };
                 let headline = if previous.is_some() {
-                    format!(
-                        "This {} program changed since you confirmed it. Run it?",
-                        k.name()
-                    )
+                    message!("confirm-changed", "This %provider% program changed since you confirmed it. Run it?", "%provider%" => k.name()).render(cx)
                 } else {
-                    format!("Run this program for {}?", k.name())
+                    message!("confirm-run", "Run this program for %provider%?", "%provider%" => k.name()).render(cx)
                 };
                 let mut card = div()
                     .p_3()
@@ -1327,35 +1611,28 @@ impl CredentialsView {
                             .text_color(c(color::TEXT))
                             .child(headline),
                     )
-                    .child(kv("Program", found.canonical.display().to_string()))
+                    .child(kv(text(cx, "credentials-exec-program", "Program"), found.canonical.display().to_string()))
                     .when(found.found_at != found.canonical, |d| {
                         d.child(kv(
-                            "Found at",
-                            format!(
-                                "{} ({})",
-                                found.found_at.display(),
+                            text(cx, "credentials-exec-found-at", "Found at"),
+                            message!("exec-location", "%path% (%location%)", "%path%" => found.found_at.display().to_string(), "%location%" =>
                                 if found.standard_dir {
-                                    "standard install folder"
+                                    message!("exec-standard-dir", "standard install folder")
                                 } else {
-                                    "on PATH"
-                                }
-                            ),
+                                    message!("exec-path-dir", "on PATH")
+                                }).render(cx),
                         ))
                     })
-                    .child(kv("Owner", found.owner_label()));
+                    .child(kv(text(cx, "credentials-exec-owner", "Owner"), executable_owner(found).render(cx)));
                 if let Some(prev) = previous {
                     card = card.child(kv(
-                        "Was",
-                        format!("{} ({} bytes)", prev.canonical.display(), prev.size),
+                        text(cx, "credentials-exec-previous", "Was"),
+                        message!("exec-file-size", "%path% (%size% bytes)", "%path%" => prev.canonical.display().to_string(), "%size%" => prev.size.to_string()).render(cx),
                     ));
                 }
                 card = card
                     .child(caption(
-                        format!(
-                            "{} Only confirm a program you installed yourself. MyXterm remembers this choice in the {} and asks again if the file changes.",
-                            receives(k),
-                            store_name()
-                        ),
+                        message!("confirm-security", "%receives% Only confirm a program you installed yourself. MyXterm remembers this choice in %store% and asks again if the file changes.", "%receives%" => receives(k), "%store%" => localized_store()).render(cx),
                         color::TEXT_SECONDARY,
                     ))
                     .child(
@@ -1364,13 +1641,13 @@ impl CredentialsView {
                             .gap_2()
                             .pt_1()
                             .child(
-                                Workspace::button("cred-trust", "check", "Trust and test", true)
+                                Workspace::button("cred-trust", "check", text(cx, "credentials-trust", "Trust and test"), true)
                                     .track_focus(&form.stop_handle(CredStop::Trust, cx))
                                     .h(px(28.0))
                                     .on_click(cx.listener(|this, _, _, cx| this.confirm_and_test(cx))),
                             )
                             .child(
-                                Workspace::button("cred-trust-cancel", "close", "Don't run it", false)
+                                Workspace::button("cred-trust-cancel", "close", text(cx, "credentials-do-not-run", "Don't run it"), false)
                                     .track_focus(&form.stop_handle(CredStop::DontRun, cx))
                                     .h(px(28.0))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1385,7 +1662,11 @@ impl CredentialsView {
             }
             TestState::Done(Err(e)) => {
                 if let Some(p) = &e.program {
-                    col = col.child(caption(format!("Program: {p}"), color::TEXT_TERTIARY));
+                    col = col.child(caption(
+                        message!("test-program", "Program: %path%", "%path%" => p.as_str())
+                            .render(cx),
+                        color::TEXT_TERTIARY,
+                    ));
                 }
                 if let Some(t) = &e.cli_text {
                     let open = form.show_cli;
@@ -1401,9 +1682,13 @@ impl CredentialsView {
                             }))
                             .child(caption(
                                 if open {
-                                    "\u{25be} What the CLI printed (untrusted text, not from MyXterm)".into()
+                                    text(
+                                        cx,
+                                        "credentials-cli-open",
+                                        "▾ What the CLI printed (untrusted text, not from MyXterm)",
+                                    )
                                 } else {
-                                    "\u{25b8} What the CLI printed".into()
+                                    text(cx, "credentials-cli-closed", "▸ What the CLI printed")
                                 },
                                 color::TEXT_TERTIARY,
                             )),
@@ -1428,7 +1713,7 @@ impl CredentialsView {
     }
 
     fn form_view(&self, form: &Form, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let row = |label: &'static str, control: gpui::AnyElement| {
+        let row = |label: String, control: gpui::AnyElement| {
             div()
                 .flex()
                 .items_center()
@@ -1444,16 +1729,16 @@ impl CredentialsView {
                 .child(div().flex_1().min_w_0().child(control))
         };
         let (title, adding) = match &form.mode {
-            FormMode::Add => ("New credential".to_string(), true),
+            FormMode::Add => (text(cx, "credentials-new", "New credential"), true),
             FormMode::Rotate { label, .. } => (
-                format!("Change the secret of \u{201c}{label}\u{201d}"),
+                message!("rotate-title", "Change the secret of “%label%”", "%label%" => label.as_str()).render(cx),
                 false,
             ),
         };
         // Every chip, checkbox and button has the form's own stop handle, so Tab follows `cred_tab_order` (BUG-077).
-        let kind_chip = |k: Kind, text: &'static str, cx: &mut Context<Self>| {
+        let kind_chip = |k: Kind, id: &'static str, cx: &mut Context<Self>| {
             let on = form.kind == k;
-            crate::workspace::focusable(div().id(text))
+            crate::workspace::focusable(div().id(id))
                 .track_focus(&form.stop_handle(CredStop::Kind(k), cx))
                 .h(px(26.0))
                 .px_2()
@@ -1475,54 +1760,59 @@ impl CredentialsView {
                     }
                     cx.notify();
                 }))
-                .child(text)
+                .child(match k {
+                    Kind::Password => text(cx, "credentials-login-password", "Login password"),
+                    Kind::KeyPassphrase => text(cx, "credentials-key-passphrase", "Key passphrase"),
+                })
         };
-        let source_chip =
-            |src: Option<ProviderKind>, text: &'static str, cx: &mut Context<Self>| {
-                let on = form.source == src;
-                crate::workspace::focusable(div().id(text))
-                    .track_focus(&form.stop_handle(CredStop::Source(src), cx))
-                    .h(px(26.0))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .rounded(px(size::R_MD))
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(c(if on {
+        let source_chip = |src: Option<ProviderKind>, id: &'static str, cx: &mut Context<Self>| {
+            let on = form.source == src;
+            crate::workspace::focusable(div().id(id))
+                .track_focus(&form.stop_handle(CredStop::Source(src), cx))
+                .h(px(26.0))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_1()
+                .rounded(px(size::R_MD))
+                .cursor_pointer()
+                .border_1()
+                .border_color(c(if on {
+                    color::ACCENT
+                } else {
+                    color::SEPARATOR_STRONG
+                }))
+                .when(on, |d| d.bg(c(color::SELECTED)))
+                .hover(|s| s.bg(c(color::HOVER)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(f) = this.form.as_mut()
+                        && f.source != src
+                    {
+                        if let Some(c) = f.test_cancel.take() {
+                            c.cancel();
+                        }
+                        f.ext.kp_password.update(cx, |t, cx| t.clear(cx));
+                        f.source = src;
+                        f.test = TestState::Idle;
+                        f._test = None;
+                        f.error = None;
+                    }
+                    cx.notify();
+                }))
+                .child(icon(
+                    if src.is_none() { "lock" } else { "link" },
+                    12.0,
+                    if on {
                         color::ACCENT
                     } else {
-                        color::SEPARATOR_STRONG
-                    }))
-                    .when(on, |d| d.bg(c(color::SELECTED)))
-                    .hover(|s| s.bg(c(color::HOVER)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(f) = this.form.as_mut()
-                            && f.source != src
-                        {
-                            if let Some(c) = f.test_cancel.take() {
-                                c.cancel();
-                            }
-                            f.ext.kp_password.update(cx, |t, cx| t.clear(cx));
-                            f.source = src;
-                            f.test = TestState::Idle;
-                            f._test = None;
-                            f.error = None;
-                        }
-                        cx.notify();
-                    }))
-                    .child(icon(
-                        if src.is_none() { "lock" } else { "link" },
-                        12.0,
-                        if on {
-                            color::ACCENT
-                        } else {
-                            color::TEXT_TERTIARY
-                        },
-                    ))
-                    .child(text)
-            };
+                        color::TEXT_TERTIARY
+                    },
+                ))
+                .child(src.map_or_else(
+                    || text(cx, "credentials-system-source", "Stored in system keychain"),
+                    |kind| kind.name().to_owned(),
+                ))
+        };
         let mut d = div()
             .on_key_down(cx.listener(Self::on_key))
             // Tab / Shift+Tab on a chip, checkbox or button arrive as the workspace's FocusNextControl /
@@ -1554,9 +1844,12 @@ impl CredentialsView {
             );
         if adding {
             d = d
-                .child(row("Name", form.label.clone().into_any_element()))
                 .child(row(
-                    "Type",
+                    text(cx, "credentials-name", "Name"),
+                    form.label.clone().into_any_element(),
+                ))
+                .child(row(
+                    text(cx, "credentials-type", "Type"),
                     div()
                         .flex()
                         .gap_2()
@@ -1565,7 +1858,7 @@ impl CredentialsView {
                         .into_any_element(),
                 ))
                 .child(row(
-                    "Secret comes from",
+                    text(cx, "credentials-source", "Secret comes from"),
                     div()
                         .flex()
                         .flex_wrap()
@@ -1582,47 +1875,66 @@ impl CredentialsView {
                 ))
                 .when_some(form.source, |d, k| {
                     d.child(row(
-                        "",
+                        String::new(),
                         div()
                             .text_size(px(size::CAPTION))
                             .text_color(c(color::TEXT_TERTIARY))
-                            .child(provider_note(k))
+                            .child(provider_note(k, cx))
                             .into_any_element(),
                     ))
                 })
-                .child(row("Login name", form.username.clone().into_any_element()))
-                .child(row("Allowed hosts", form.hosts.clone().into_any_element()));
+                .child(row(
+                    text(cx, "credentials-login-name", "Login name"),
+                    form.username.clone().into_any_element(),
+                ))
+                .child(row(
+                    text(cx, "credentials-allowed-hosts", "Allowed hosts"),
+                    form.hosts.clone().into_any_element(),
+                ));
         }
         match form.source.filter(|_| adding) {
             None => {
                 d = d
-                    .child(row("Secret", form.secret.clone().into_any_element()))
-                    .child(row("Again", form.confirm.clone().into_any_element()));
+                    .child(row(
+                        text(cx, "credentials-secret", "Secret"),
+                        form.secret.clone().into_any_element(),
+                    ))
+                    .child(row(
+                        text(cx, "credentials-again", "Again"),
+                        form.confirm.clone().into_any_element(),
+                    ));
             }
             Some(k) => {
                 d = match k {
                     ProviderKind::OnePassword => d.child(row(
-                        "Secret reference",
+                        text(cx, "credentials-reference", "Secret reference"),
                         form.ext.op_ref.clone().into_any_element(),
                     )),
-                    ProviderKind::Bitwarden => {
-                        d.child(row("Item id", form.ext.bw_id.clone().into_any_element()))
-                    }
+                    ProviderKind::Bitwarden => d.child(row(
+                        text(cx, "credentials-item-id", "Item id"),
+                        form.ext.bw_id.clone().into_any_element(),
+                    )),
                     ProviderKind::KeePassXc => d
-                        .child(row("Database", form.ext.kp_db.clone().into_any_element()))
-                        .child(row("Entry", form.ext.kp_entry.clone().into_any_element()))
                         .child(row(
-                            "Database password",
+                            text(cx, "credentials-database", "Database"),
+                            form.ext.kp_db.clone().into_any_element(),
+                        ))
+                        .child(row(
+                            text(cx, "credentials-entry", "Entry"),
+                            form.ext.kp_entry.clone().into_any_element(),
+                        ))
+                        .child(row(
+                            text(cx, "credentials-database-password", "Database password"),
                             form.ext.kp_password.clone().into_any_element(),
                         )),
                 };
-                d = d.child(row("", self.test_view(form, k, cx)));
+                d = d.child(row(String::new(), self.test_view(form, k, cx)));
             }
         }
         if adding {
             let on = form.presence;
             d = d.child(row(
-                "",
+                String::new(),
                 crate::workspace::focusable(div().id("presence"))
                     .track_focus(&form.stop_handle(CredStop::Presence, cx))
                     .flex()
@@ -1648,13 +1960,13 @@ impl CredentialsView {
                             .when(on, |d| d.bg(c(color::ACCENT)).child(icon("check", 12.0, color::ON_FILL))),
                     )
                     .child(div().flex_1().min_w_0().child(
-                        "Ask me to confirm before each use (Touch ID / system prompt, coming with the sign-in broker)",
+                        text(cx, "credentials-presence", "Ask me to confirm before each use (Touch ID / system prompt, coming with the sign-in broker)"),
                     ))
                     .into_any_element(),
             ));
             if form.source.is_none() && form.kind == Kind::Password {
                 d = d.child(row(
-                    "",
+                    String::new(),
                     Self::unencrypted_checkbox(
                         form.unencrypted,
                         &form.stop_handle(CredStop::Unencrypted, cx),
@@ -1663,8 +1975,8 @@ impl CredentialsView {
                 ));
             }
         }
-        d.when_some(form.error.clone(), |d, e| {
-            d.child(div().text_color(c(color::ERROR)).child(e))
+        d.when_some(form.error.as_ref(), |d, e| {
+            d.child(div().text_color(c(color::ERROR)).child(e.render(cx)))
         })
         .child(
             div()
@@ -1681,35 +1993,52 @@ impl CredentialsView {
                         .text_size(px(size::CAPTION))
                         .text_color(c(color::TEXT_TERTIARY))
                         .child(keycap("↩"))
-                        .child(" save   ")
+                        .child(
+                            div()
+                                .mr_2()
+                                .child(text(cx, "credentials-hint-save", "save")),
+                        )
                         .child(keycap("esc"))
                         .child(if adding && form.source.is_some() {
-                            " cancel   · only the reference is saved, never the secret"
+                            text(
+                                cx,
+                                "credentials-hint-cancel-reference",
+                                "cancel · only the reference is saved, never the secret",
+                            )
                         } else {
-                            " cancel   · the secret is never shown again"
+                            text(
+                                cx,
+                                "credentials-hint-cancel-local",
+                                "cancel · the secret is never shown again",
+                            )
                         }),
                 )
                 .child(
-                    Workspace::button("cred-cancel", "close", "Cancel", false)
-                        .track_focus(&form.stop_handle(CredStop::Cancel, cx))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(f) = this.form.take() {
-                                f.discard(cx);
-                            }
-                            window.focus(&this.focus, cx);
-                            cx.notify();
-                        })),
+                    Workspace::button(
+                        "cred-cancel",
+                        "close",
+                        text(cx, "credentials-cancel", "Cancel"),
+                        false,
+                    )
+                    .track_focus(&form.stop_handle(CredStop::Cancel, cx))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(f) = this.form.take() {
+                            f.discard(cx);
+                        }
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    })),
                 )
                 .child(
                     Workspace::button(
                         "cred-save",
                         "lock",
                         if self.is_busy() {
-                            "Saving\u{2026}"
+                            text(cx, "credentials-saving-button", "Saving…")
                         } else if adding && form.source.is_some() {
-                            "Save reference"
+                            text(cx, "credentials-save-reference-button", "Save reference")
                         } else {
-                            "Save to system store"
+                            text(cx, "credentials-save-system", "Save to system store")
                         },
                         true,
                     )
@@ -1728,10 +2057,15 @@ impl CredentialsView {
         stop: &FocusHandle,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let label = text(
+            cx,
+            "credentials-allow-plain",
+            "May be sent unencrypted (plain FTP, Telnet, serial consoles)",
+        );
         crate::workspace::focusable(div().id("unencrypted"))
             .track_focus(stop)
             .role(gpui::Role::CheckBox)
-            .aria_label("May be sent unencrypted (plain FTP, Telnet, serial consoles)")
+            .aria_label(label.clone())
             .aria_toggled(if on {
                 gpui::Toggled::True
             } else {
@@ -1772,7 +2106,7 @@ impl CredentialsView {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child("May be sent unencrypted (plain FTP, Telnet, serial consoles)")
+                    .child(label)
                     .child(
                         div()
                             .text_size(px(size::CAPTION))
@@ -1782,9 +2116,9 @@ impl CredentialsView {
                                 color::TEXT_TERTIARY
                             }))
                             .child(if on {
-                                "Anyone on the network path can read it. Needs an explicit host list; never sent to PROD sessions; Telnet and serial send it only when you press Send saved password."
+                                text(cx, "credentials-allow-plain-risk", "Anyone on the network path can read it. Needs an explicit host list; never sent to PROD sessions; Telnet and serial send it only when you press Send saved password.")
                             } else {
-                                "Off: sent only over SSH, FTPS with a verified certificate or RDP with NLA."
+                                text(cx, "credentials-allow-plain-off", "Off: sent only over SSH, FTPS with a verified certificate or RDP with NLA.")
                             }),
                     ),
             )
@@ -1793,12 +2127,21 @@ impl CredentialsView {
 }
 
 /// What the credential form says when Save is refused ([`crate::secure_input::check_again`]).
-fn again_text(why: crate::secure_input::Again) -> &'static str {
+fn again_text(why: crate::secure_input::Again) -> Message {
     match why {
-        crate::secure_input::Again::Empty => "Enter the password or passphrase.",
-        crate::secure_input::Again::Mismatch => "The two entries don't match. Type them again.",
-        crate::secure_input::Again::Composing => crate::secure_input::COMPOSING_TEXT,
-        crate::secure_input::Again::Dropped => crate::secure_input::DROPPED_TEXT,
+        crate::secure_input::Again::Empty => {
+            message!("secret-required", "Enter the password or passphrase.")
+        }
+        crate::secure_input::Again::Mismatch => message!(
+            "secret-mismatch",
+            "The two entries don't match. Type them again."
+        ),
+        crate::secure_input::Again::Composing => {
+            message!("secret-composing", crate::secure_input::COMPOSING_TEXT)
+        }
+        crate::secure_input::Again::Dropped => {
+            message!("secret-dropped", crate::secure_input::DROPPED_TEXT)
+        }
     }
 }
 
@@ -1831,8 +2174,87 @@ pub(crate) fn store_name() -> &'static str {
     }
 }
 
+fn localized_store() -> Message {
+    if std::env::var_os("MYXTERM_DEMO").is_some() {
+        message!("store-demo", "the demo memory store (discarded on quit)")
+    } else if cfg!(target_os = "macos") {
+        message!("store-macos", "the macOS Keychain")
+    } else if cfg!(windows) {
+        message!("store-windows", "the Windows Credential Manager")
+    } else {
+        message!("store-linux", "the system keyring (Secret Service)")
+    }
+}
+
+fn slow_store_message() -> Message {
+    let store = localized_store();
+    let seconds = crate::vault_io::STORE_TIMEOUT.as_secs().to_string();
+    let waiting = message!("store-waiting", "%store% hasn't answered after %seconds% seconds.", "%store%" => store, "%seconds%" => seconds);
+    let following = message!(
+        "store-keeps-waiting",
+        "MyXterm keeps waiting and shows the result here; nothing is saved anywhere else."
+    );
+    let hint = if cfg!(target_os = "macos") {
+        Some(message!(
+            "store-wait-macos",
+            "If macOS is showing a keychain dialog (it can open behind other windows), answer it."
+        ))
+    } else if cfg!(target_os = "linux") {
+        Some(message!(
+            "store-wait-linux",
+            "If your keyring is asking to be unlocked, answer it."
+        ))
+    } else {
+        None
+    };
+    match hint {
+        Some(hint) => {
+            message!("store-slow-hint", "%waiting% %hint% %following%", "%waiting%" => waiting, "%hint%" => hint, "%following%" => following)
+        }
+        None => {
+            message!("store-slow", "%waiting% %following%", "%waiting%" => waiting, "%following%" => following)
+        }
+    }
+}
+
+fn credential_summary(
+    kind: Kind,
+    provider: Option<ProviderKind>,
+    used: usize,
+    rejected: bool,
+) -> Message {
+    let kind = match kind {
+        Kind::Password => message!("summary-password", "login password"),
+        Kind::KeyPassphrase => message!("summary-passphrase", "key passphrase"),
+    };
+    let kind = match provider {
+        Some(provider) => {
+            message!("summary-provider", "%kind% from %provider%", "%kind%" => kind, "%provider%" => provider.name())
+        }
+        None => kind,
+    };
+    let usage = if used == 1 {
+        message!("summary-one", "used by %count% session", "%count%" => used.to_string())
+    } else {
+        message!("summary-many", "used by %count% sessions", "%count%" => used.to_string())
+    };
+    let summary = message!("summary", "%kind% · %usage%", "%kind%" => kind, "%usage%" => usage);
+    if rejected {
+        message!("summary-rejected", "%summary% · a server rejected it: not sent again until you change it", "%summary%" => summary)
+    } else {
+        summary
+    }
+}
+
 impl Render for CredentialsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale_revision = revision(cx);
+        if self.form_locale_revision != Some(locale_revision)
+            && let Some(form) = &self.form
+        {
+            form.refresh_placeholders(cx);
+            self.form_locale_revision = Some(locale_revision);
+        }
         let header = div()
             .flex()
             .items_center()
@@ -1848,16 +2270,13 @@ impl Render for CredentialsView {
                             .text_size(px(20.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(color::TEXT))
-                            .child("Credentials"),
+                            .child(text(cx, "menus-command-a-creds", "Credentials")),
                     )
                     .child(
                         div()
                             .text_size(px(size::UI_SECONDARY))
                             .text_color(c(color::TEXT_TERTIARY))
-                            .child(format!(
-                                "Named logins shared by many sessions. Secrets are kept only in the {} or in your password manager (1Password, Bitwarden, KeePassXC); MyXterm never shows them.",
-                                store_name()
-                            )),
+                            .child(message!("intro", "Named logins shared by many sessions. Secrets are kept only in %store% or in your password manager (1Password, Bitwarden, KeePassXC); MyXterm never shows them.", "%store%" => localized_store()).render(cx)),
                     )
                     // APP-101: the list travels with a portable folder, the keychain secrets don't.
                     .when(myxterm_paths::is_portable(), |d| {
@@ -1873,10 +2292,10 @@ impl Render for CredentialsView {
                                 .child(
                                     div()
                                         .flex_none()
-                                        .child(crate::workspace::plate("PORTABLE".into(), color::LOCAL, false)),
+                                        .child(crate::workspace::plate(text(cx, "credentials-portable-badge", "PORTABLE"), color::LOCAL, false)),
                                 )
                                 // Wraps in a narrow window instead of being cut off (Linux lab finding 2026-11-29).
-                                .child(div().flex_1().min_w_0().child(crate::about::PORTABLE_PASSWORDS)),
+                                .child(div().flex_1().min_w_0().child(text(cx, "credentials-portable-note", crate::about::PORTABLE_PASSWORDS))),
                         )
                     }),
             )
@@ -1884,7 +2303,7 @@ impl Render for CredentialsView {
                 self.form.is_none() && self.store.as_ref().is_ok_and(|st| !st.list().is_empty()),
                 |d| {
                 d.child(
-                    Workspace::button("cred-add", "plus", "New credential", true)
+                    Workspace::button("cred-add", "plus", text(cx, "credentials-new", "New credential"), true)
                         .on_click(cx.listener(|this, _, window, cx| this.open_add(window, cx))),
                 )
             });
@@ -1900,12 +2319,11 @@ impl Render for CredentialsView {
                     .border_1()
                     .border_color(c(color::WARN))
                     .text_color(c(color::WARN))
-                    .child(format!(
-                        "Passwords can't be stored on this computer right now: {p}."
-                    )),
+                    .child(message!("keyring-problem", "Passwords can't be stored on this computer right now: %error%.", "%error%" => p.as_str()).render(cx)),
             );
         }
         if let Some(b) = &self.busy {
+            let b = b.render(cx);
             // The secret-store operation in progress (BUG-019): the window stays usable meanwhile.
             body = body.child(
                 div()
@@ -1917,10 +2335,11 @@ impl Render for CredentialsView {
                     .rounded(px(6.0))
                     .bg(c(color::SURFACE))
                     .text_color(c(color::TEXT_SECONDARY))
-                    .child(b.clone()),
+                    .child(b),
             );
         }
         if let Some(f) = &self.failure {
+            let f = f.render(cx);
             body = body.child(
                 div()
                     .id("cred-failure")
@@ -1933,7 +2352,7 @@ impl Render for CredentialsView {
                     .border_1()
                     .border_color(c(color::WARN))
                     .text_color(c(color::WARN))
-                    .child(f.clone()),
+                    .child(f),
             );
         }
         if let Some(n) = &self.notice {
@@ -1944,7 +2363,7 @@ impl Render for CredentialsView {
                     .rounded(px(6.0))
                     .bg(c(color::SURFACE))
                     .text_color(c(color::OK))
-                    .child(n.clone()),
+                    .child(n.render(cx)),
             );
         }
         if let Some(form) = &self.form {
@@ -1958,18 +2377,16 @@ impl Render for CredentialsView {
                         .rounded(px(8.0))
                         .bg(c(color::SURFACE))
                         .text_color(c(color::WARN))
-                        .child(format!(
-                            "The credential store isn't available: {e}. Passwords are never written to a plain file instead."
-                        )),
+                        .child(message!("store-unavailable", "The credential store isn't available: %error%. Passwords are never written to a plain file instead.", "%error%" => e.as_str()).render(cx)),
                 )
             }
             Ok(store) if store.list().is_empty() && self.form.is_none() => {
                 // DES-007 §5.12: the empty state carries the action itself (the header button hides meanwhile).
                 body = body.child(Workspace::empty_state(
                     "lock",
-                    "No saved credentials yet",
-                    "Create one, then pick it in a session's Basic settings. One change updates every session that uses it.",
-                    Workspace::button("cred-add-empty", "plus", "New credential", true)
+                    text(cx, "credentials-empty", "No saved credentials yet"),
+                    text(cx, "credentials-empty-hint", "Create one, then pick it in a session's Basic settings. One change updates every session that uses it."),
+                    Workspace::button("cred-add-empty", "plus", text(cx, "credentials-new", "New credential"), true)
                                     .on_click(cx.listener(|this, _, window, cx| this.open_add(window, cx))),
                 ))
             }
@@ -1983,6 +2400,7 @@ impl Render for CredentialsView {
                     .overflow_hidden();
                 for (i, e) in store.list().iter().enumerate() {
                     let used = self.usage.get(&e.id).copied().unwrap_or(0);
+                    let rejected = crate::ssh_tab::is_rejected(&e.id);
                     let (id1, id2, label) = (e.id.clone(), e.id.clone(), e.label.clone());
                     let confirming = self.confirm_delete.as_deref() == Some(e.id.as_str());
                     list = list.child(
@@ -2017,27 +2435,17 @@ impl Render for CredentialsView {
                                         div()
                                             .text_size(px(size::CAPTION))
                                             .text_color(c(color::TEXT_TERTIARY))
-                                            .child(format!(
-                                                "{}{} · used by {used} session{}{}",
-                                                if e.kind == Kind::Password { "login password" } else { "key passphrase" },
-                                                e.provider.map(|p| format!(" from {}", p.name())).unwrap_or_default(),
-                                                if used == 1 { "" } else { "s" },
-                                                if crate::ssh_tab::is_rejected(&e.id) {
-                                                    " · a server rejected it: not sent again until you change it"
-                                                } else {
-                                                    ""
-                                                }
-                                            )),
+                                            .child(credential_summary(e.kind, e.provider, used, rejected).render(cx)),
                                     ),
                             )
                             .when_some(e.provider, |d, p| {
                                 d.child(plate(p.name().to_uppercase(), color::TEXT_SECONDARY, false))
                             })
-                            .when(e.require_presence, |d| d.child(plate("CONFIRM".into(), color::ACCENT, false)))
-                            .when(e.unencrypted, |d| d.child(plate("UNENCRYPTED OK".into(), color::WARN, false)))
+                            .when(e.require_presence, |d| d.child(plate(text(cx, "credentials-badge-confirm", "CONFIRM"), color::ACCENT, false)))
+                            .when(e.unencrypted, |d| d.child(plate(text(cx, "credentials-badge-plain", "UNENCRYPTED OK"), color::WARN, false)))
                             // A server refused it in this run: it isn't sent again until "Change password" (VAULT-101).
-                            .when(crate::ssh_tab::is_rejected(&e.id), |d| {
-                                d.child(plate("REJECTED".into(), color::ERROR, false))
+                            .when(rejected, |d| {
+                                d.child(plate(text(cx, "credentials-badge-rejected", "REJECTED"), color::ERROR, false))
                             })
                             .when(e.provider.is_none() && e.kind == Kind::Password, |d| {
                                 let id3 = e.id.clone();
@@ -2047,11 +2455,11 @@ impl Render for CredentialsView {
                                         "cred-unenc",
                                         "lock",
                                         if e.unencrypted {
-                                            "Encrypted only"
+                                            text(cx, "credentials-encrypted-only", "Encrypted only")
                                         } else if asking {
-                                            "Allow unencrypted?"
+                                            text(cx, "credentials-allow-plain-confirm", "Allow unencrypted?")
                                         } else {
-                                            "Allow unencrypted"
+                                            text(cx, "credentials-allow-plain-button", "Allow unencrypted")
                                         },
                                         false,
                                     )
@@ -2067,7 +2475,7 @@ impl Render for CredentialsView {
                                     Workspace::button(
                                         "cred-rotate",
                                         "refresh",
-                                        if e.kind == Kind::Password { "Change password" } else { "Change passphrase" },
+                                        if e.kind == Kind::Password { text(cx, "credentials-change-password", "Change password") } else { text(cx, "credentials-change-passphrase", "Change passphrase") },
                                         false,
                                     )
                                         .id(("rotate", i))
@@ -2082,9 +2490,9 @@ impl Render for CredentialsView {
                                     "cred-del",
                                     "close",
                                     if confirming {
-                                        if used > 0 { "Forget, used by sessions?" } else { "Click to forget" }
+                                        if used > 0 { text(cx, "credentials-forget-in-use", "Forget, used by sessions?") } else { text(cx, "credentials-forget-confirm", "Click to forget") }
                                     } else {
-                                        "Forget"
+                                        text(cx, "credentials-forget", "Forget")
                                     },
                                     false,
                                 )
@@ -2130,6 +2538,69 @@ impl Render for CredentialsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn open_form_updates_placeholders_and_keeps_input_and_status(cx: &mut gpui::TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+
+        cx.update(|app| install_initial_language(Language::English, app));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let mut view = CredentialsView {
+                scroll: crate::page_scroll::PageScroll::new(),
+                store: Err("test store".into()),
+                usage: HashMap::new(),
+                form: None,
+                form_locale_revision: None,
+                confirm_delete: None,
+                confirm_unencrypted: None,
+                notice: None,
+                busy: None,
+                failure: None,
+                _job: None,
+                keyring_problem: None,
+                focus: cx.focus_handle(),
+                _probe: None,
+            };
+            view.open_add(window, cx);
+            view.notice = Some(message!(
+                "change-failed",
+                "Couldn't change “%label%”: %error%",
+                "%label%" => "Lab %error%",
+                "%error%" => "raw %label%"
+            ));
+            view
+        });
+        cx.run_until_parked();
+        let label = view.read_with(cx, |view, _| view.form.as_ref().unwrap().label.clone());
+        label.update(cx, |input, cx| input.set_text("Lab %error%", cx));
+
+        for (language, placeholder, secret_placeholder, status) in [
+            (
+                Language::English,
+                "e.g. Lab admin, Core switches (RADIUS)",
+                "password or key passphrase",
+                "Couldn't change “Lab %error%”: raw %label%",
+            ),
+            (
+                Language::SimplifiedChinese,
+                "例如：实验室管理员、核心交换机（RADIUS）",
+                "密码或密钥口令",
+                "无法更改“Lab %error%”：raw %label%",
+            ),
+        ] {
+            cx.update(|_, app| change_language_in_memory(language, app));
+            cx.refresh().expect("refresh the credentials view");
+            cx.run_until_parked();
+            view.read_with(cx, |view, app| {
+                let input = label.read(app);
+                assert_eq!(input.placeholder(), placeholder);
+                assert_eq!(input.text(), "Lab %error%");
+                let secret = view.form.as_ref().unwrap().secret.read(app);
+                assert_eq!(secret.placeholder(), secret_placeholder);
+                assert_eq!(view.notice.as_ref().unwrap().render(app), status);
+            });
+        }
+    }
 
     fn adding(source: Option<ProviderKind>) -> CredShape {
         CredShape {
@@ -2227,14 +2698,20 @@ mod tests {
     #[test]
     fn save_refuses_a_mismatch_before_any_store_job() {
         use crate::secure_input::Again;
-        assert_eq!(
+        assert!(matches!(
             again_text(Again::Mismatch),
-            "The two entries don't match. Type them again."
-        );
-        assert_eq!(
+            Message::Localized {
+                key: "credentials-secret-mismatch",
+                ..
+            }
+        ));
+        assert!(matches!(
             again_text(Again::Empty),
-            "Enter the password or passphrase."
-        );
+            Message::Localized {
+                key: "credentials-secret-required",
+                ..
+            }
+        ));
         let src = include_str!("credentials_view.rs");
         let code = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(src);
         let submit = &code[code.find("fn submit(&mut self").unwrap()..];
@@ -2262,9 +2739,7 @@ mod tests {
         let row = &row[..row.find(".px_3()").unwrap()];
         assert!(row.contains(".min_h(px(44.0))") && !row.contains(".h(px(44.0))"));
         let unenc = &code[code.find("fn unencrypted_checkbox(").unwrap()..];
-        let text = &unenc[..unenc
-            .find(".child(\"May be sent unencrypted (plain FTP")
-            .unwrap()];
+        let text = &unenc[..unenc.find(".child(label)").unwrap()];
         let text = &text[text.rfind("div()").unwrap()..];
         assert!(text.contains(".flex_1()") && text.contains(".min_w_0()"));
         let editor = include_str!("session_editor.rs");

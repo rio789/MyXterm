@@ -15,7 +15,7 @@ model for production. It also has to be visibly faster at everything. Breadth co
 
 ## 2. Layout: one skeleton, a chrome dial (R1 §1.3)
 Regions (**one command bar row**, amended by DES-006 / MENUBAR_R1: 36 px (DES-007), menu titles on Windows/Linux, four labelled buttons in two groups, command search, pin; pinned by default on every OS; unpinned it takes no space and shows as an overlay only on an explicit act (☰ in the tab bar, palette, View menu), never on hover; narrow windows drop the search text, then labels group by group, then fold the menus into ☰, then move buttons into »: never wrap or clip. Contextual actions still live at the right end of each identity strip, in tool-tab headers and in sidebar headers; DES-003 C2): **title row** (workspace switcher · the box · indicators: alerts / transfers / tunnels / broadcast / offline / policy) ·
-**rail** 76 px (New session, Connect, Local terminal, Tunnels, Network, Credentials) · **sidebar** (one view, 220–420 px, default 260) ·
+**rail** 76 px (New session, Connect, Local terminal, Tunnels, Network, Credentials, Settings, About, and a sidebar toggle at the bottom) · **sidebar** (one view, 220–420 px, default 260) ·
 **work area** (tab bar → split tree of panes; each pane has an identity strip) · **docks** (right: Files; bottom: Transfers/Diagnostics/Search; closed by default) ·
 **status bar** 22 px.
 
