@@ -106,6 +106,9 @@ pub struct Settings {
     /// Words beside the command bar's icons.
     #[serde(default = "yes")]
     pub command_bar_labels: bool,
+    /// Words below the icons in the left navigation rail.
+    #[serde(default = "yes")]
+    pub navigation_labels: bool,
     /// Ids of the sessions opened most recently, newest first (at most [`RECENT_MAX`]). Ids only, no secrets.
     #[serde(default)]
     pub recent: Vec<String>,
@@ -356,6 +359,7 @@ impl Default for Settings {
             language: crate::i18n::Language::default(),
             command_bar_pinned: true,
             command_bar_labels: true,
+            navigation_labels: true,
             files_auto_open: true,
             files_seen: Vec::new(),
             highlight_output: true,
@@ -848,6 +852,19 @@ mod tests {
         };
         let back: Settings = toml::from_str(&toml::to_string(&off).expect("ser")).expect("de");
         assert_eq!(back, off);
+    }
+
+    #[test]
+    fn navigation_labels_default_on_and_round_trip() {
+        let old: Settings = toml::from_str("theme = \"dark\"").expect("old settings");
+        assert!(old.navigation_labels);
+        let hidden = Settings {
+            navigation_labels: false,
+            ..Settings::default()
+        };
+        let back: Settings =
+            toml::from_str(&toml::to_string(&hidden).expect("serialize")).expect("deserialize");
+        assert_eq!(back, hidden);
     }
 
     #[test]

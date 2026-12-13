@@ -69,6 +69,18 @@ menus-command-a-keys = SSH 密钥和已知主机
 menus-command-a-tunnels = 隧道
 menus-command-a-nettools = 网络工具
 menus-command-a-run-on = 在主机上运行命令…
+
+navigation-new-session = 新建会话
+navigation-connect = 连接
+navigation-local-terminal = 本地终端
+navigation-tunnels = 隧道
+navigation-network = 网络
+navigation-credentials = 凭据
+navigation-settings = 设置
+navigation-about = 关于
+navigation-show-labels = 显示文字
+navigation-hide-labels = 隐藏文字
+
 menus-command-a-multi = 多窗格输入
 menus-command-a-xquartz = 启动 XQuartz（X11）
 menus-command-a-settings = 设置…

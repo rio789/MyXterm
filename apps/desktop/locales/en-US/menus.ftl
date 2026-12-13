@@ -69,6 +69,18 @@ menus-command-a-keys = SSH keys and known hosts
 menus-command-a-tunnels = Tunnels
 menus-command-a-nettools = Network tools
 menus-command-a-run-on = Run command on hosts…
+
+navigation-new-session = New session
+navigation-connect = Connect
+navigation-local-terminal = Local terminal
+navigation-tunnels = Tunnels
+navigation-network = Network
+navigation-credentials = Credentials
+navigation-settings = Settings
+navigation-about = About
+navigation-show-labels = Show labels
+navigation-hide-labels = Hide labels
+
 menus-command-a-multi = Multi-input
 menus-command-a-xquartz = Start XQuartz (X11)
 menus-command-a-settings = Settings…

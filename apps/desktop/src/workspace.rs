@@ -19,8 +19,8 @@ use crate::theme::{self, c, color, size};
 use crate::tunnels_view::TunnelsView;
 use crate::*;
 use gpui::{
-    AnyView, App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton,
-    MouseDownEvent, Subscription, Window, div, prelude::*, px,
+    AnyView, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    MouseButton, MouseDownEvent, Subscription, Window, div, prelude::*, px,
 };
 use myxterm_sessions::{Entry, Kind, Store};
 use myxterm_terminal::{Command, StreamSpec};
@@ -28,11 +28,22 @@ use myxterm_terminal::{Command, StreamSpec};
 /// How long quitting waits for session logs to reach the disk (F-SEC-3).
 const LOG_FLUSH_AT_QUIT: std::time::Duration = std::time::Duration::from_secs(2);
 const SIDEBAR_W: f32 = 260.0;
+const SIDEBAR_MIN_W: f32 = 200.0;
+const SIDEBAR_MAX_W: f32 = 420.0;
+const NAV_RAIL_W: f32 = 60.0;
 
 /// Sidebar width: 260 px, narrower in small windows (never below 200) so the content keeps room.
 fn sidebar_w(window: &Window) -> f32 {
-    (f32::from(window.viewport_size().width) * 0.3).clamp(200.0, SIDEBAR_W)
+    (f32::from(window.viewport_size().width) * 0.3).clamp(SIDEBAR_MIN_W, SIDEBAR_W)
 }
+
+fn clamp_session_sidebar_width(width: f32, viewport: f32) -> f32 {
+    let max = (viewport - NAV_RAIL_W - 320.0).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
+    width.clamp(SIDEBAR_MIN_W, max)
+}
+
+#[derive(Clone, Copy)]
+struct SidebarResize;
 const ROW_H: f32 = 28.0;
 /// APP_REVIEW_R1 #9: room under the Hosts page's last card row or list row, so the fixed 24 px status bar never
 /// cuts it (16-24 px asked; one spacer element, so it counts in the scroll extent whatever the padding rules).
@@ -348,6 +359,7 @@ impl Tab {
 /// What a right-click menu acts on.
 #[derive(Clone)]
 enum MenuTarget {
+    Navigation,
     Session(String),
     Folder(Vec<String>),
     Hosts(Vec<String>),
@@ -476,6 +488,7 @@ pub struct Workspace {
     /// overlay only on an explicit request (`bar_peek`), so it never resizes a terminal.
     bar_pinned: bool,
     bar_labels: bool,
+    navigation_labels: bool,
     bar_peek: bool,
     /// Mouse went down on the bar's empty space: the next move starts a window drag.
     drag_armed: bool,
@@ -556,6 +569,7 @@ pub struct Workspace {
     demo: bool,
     focus: FocusHandle,
     sidebar_open: bool,
+    sidebar_width: Option<f32>,
     files_open: bool,
     /// "Open Files automatically" (files_auto).
     files_auto: bool,
@@ -846,6 +860,7 @@ impl Workspace {
             theme_choice: settings.theme,
             bar_pinned: settings.command_bar_pinned,
             bar_labels: settings.command_bar_labels,
+            navigation_labels: settings.navigation_labels,
             bar_peek: false,
             drag_armed: false,
             bar_metrics: None,
@@ -887,6 +902,7 @@ impl Workspace {
             demo,
             focus: cx.focus_handle(),
             sidebar_open: true,
+            sidebar_width: None,
             files_open: false,
             files_auto: settings.files_auto_open,
             files_seen: settings.files_seen.clone(),
@@ -3704,13 +3720,28 @@ impl Workspace {
             .collect()
     }
 
+    fn session_sidebar_width(&self, window: &Window) -> f32 {
+        self.sidebar_width.unwrap_or_else(|| sidebar_w(window))
+    }
+
+    fn resize_session_sidebar(
+        &mut self,
+        ev: &DragMoveEvent<SidebarResize>,
+        cx: &mut Context<Self>,
+    ) {
+        let viewport = f32::from(ev.bounds.size.width);
+        let width = f32::from(ev.event.position.x - ev.bounds.origin.x) - NAV_RAIL_W;
+        self.sidebar_width = Some(clamp_session_sidebar_width(width, viewport));
+        cx.notify();
+    }
+
     fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filter_focused = self.filter_focus.is_focused(window);
         let total = self.store.as_ref().map_or(0, |s| s.entries().len());
         let list = self.tree_list(cx);
         let has_filter = !self.filter.is_empty();
         div()
-            .w(px(sidebar_w(window)))
+            .w(px(self.session_sidebar_width(window)))
             .h_full()
             .flex_none()
             .flex()
@@ -3908,11 +3939,11 @@ impl Workspace {
         let order: Vec<usize> = {
             use crate::tab_overflow as ov;
             let side = if self.sidebar_open {
-                sidebar_w(window)
+                self.session_sidebar_width(window)
             } else {
                 0.0
             };
-            let avail = f32::from(window.viewport_size().width) - side;
+            let avail = f32::from(window.viewport_size().width) - NAV_RAIL_W - side;
             let lead = if self.sidebar_open {
                 4.0
             } else {
@@ -4241,6 +4272,7 @@ impl Workspace {
         bar.child(
             div()
                 .id("new-tab")
+                .debug_selector(|| "new-tab-control".into())
                 .flex_none()
                 .size(px(28.0))
                 .flex()
@@ -4481,11 +4513,11 @@ impl Workspace {
     fn main_width(&self, window: &Window, cx: &App) -> f32 {
         let vw = f32::from(window.viewport_size().width);
         let side = if self.sidebar_open {
-            sidebar_w(window)
+            self.session_sidebar_width(window)
         } else {
             0.0
         };
-        vw - side - crate::files_auto::dock_width(vw, self.dock_visible(cx))
+        vw - NAV_RAIL_W - side - crate::files_auto::dock_width(vw, self.dock_visible(cx))
     }
 }
 
@@ -4559,6 +4591,7 @@ impl Render for Workspace {
             .then(|| self.command_bar(false, window, cx).into_any_element());
         let peek = (!self.bar_pinned && self.bar_peek)
             .then(|| self.command_bar(true, window, cx).into_any_element());
+        let rail = self.navigation_rail(cx).into_any_element();
         let edges = self.csd_resize_edges(window);
         div()
             .size_full()
@@ -4576,6 +4609,9 @@ impl Render for Workspace {
             .font_features(theme::no_ligatures())
             .track_focus(&self.focus)
             .key_context("Workspace")
+            .on_drag_move(cx.listener(|ws, ev: &DragMoveEvent<SidebarResize>, _, cx| {
+                ws.resize_session_sidebar(ev, cx)
+            }))
             // Escape cancels a tree drag wherever focus is; nothing changes (R1 §2.2).
             .capture_key_down(cx.listener(|ws, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" && ws.cancel_tree_drag(window, cx) {
@@ -4805,7 +4841,10 @@ impl Render for Workspace {
                 }
                 // Keyboard / menu-bar route to the same menu a right-click opens (shown beside the sidebar).
                 if let Some(id) = ws.selected.clone().filter(|id| id != "local") {
-                    let at = gpui::point(px(sidebar_w(window) - 24.0), px(ws.bar_height() + 120.0));
+                    let at = gpui::point(
+                        px(NAV_RAIL_W + ws.session_sidebar_width(window) - 24.0),
+                        px(ws.bar_height() + 120.0),
+                    );
                     ws.open_menu(MenuTarget::Session(id), at, cx)
                 }
             }))
@@ -4821,7 +4860,22 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .flex()
+                    .child(rail)
                     .when(self.sidebar_open, |d| d.child(self.sidebar(window, cx)))
+                    .when(self.sidebar_open, |d| {
+                        d.child(
+                            div()
+                                .id("session-sidebar-resize")
+                                .debug_selector(|| "session-sidebar-resize".into())
+                                .w(px(5.0))
+                                .h_full()
+                                .flex_none()
+                                .occlude()
+                                .cursor(gpui::CursorStyle::ResizeLeftRight)
+                                .hover(|style| style.bg(c(color::SEPARATOR_STRONG)))
+                                .on_drag(SidebarResize, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                        )
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -6788,6 +6842,7 @@ impl Workspace {
             theme: self.theme_choice,
             command_bar_pinned: self.bar_pinned,
             command_bar_labels: self.bar_labels,
+            navigation_labels: self.navigation_labels,
             files_auto_open: self.files_auto,
             files_seen: self.files_seen.clone(),
             highlight_output: self.highlight,
@@ -7069,6 +7124,37 @@ impl Workspace {
             }));
         let sep = || div().h(px(1.0)).my_1().bg(c(color::SEPARATOR));
         match &m.target {
+            MenuTarget::Navigation => {
+                items = items
+                    .child(
+                        Self::menu_item(
+                            "nav-labels-show",
+                            if self.navigation_labels { "check" } else { "" },
+                            text(cx, "navigation-show-labels", "Show labels"),
+                            false,
+                        )
+                        .on_click(cx.listener(|ws, _, _, cx| {
+                            ws.navigation_labels = true;
+                            ws.menu = None;
+                            ws.save_settings();
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        Self::menu_item(
+                            "nav-labels-hide",
+                            if !self.navigation_labels { "check" } else { "" },
+                            text(cx, "navigation-hide-labels", "Hide labels"),
+                            false,
+                        )
+                        .on_click(cx.listener(|ws, _, _, cx| {
+                            ws.navigation_labels = false;
+                            ws.menu = None;
+                            ws.save_settings();
+                            cx.notify();
+                        })),
+                    );
+            }
             MenuTarget::Hosts(folder) => {
                 let folder = folder.clone();
                 items = items
@@ -8768,7 +8854,11 @@ mod tests {
             &code[start..start + code[start..].find("\n    }\n").expect("end")]
         };
         assert!(code.contains("cx.observe_self(|ws, cx| ws.sync_safety(cx))"));
-        assert!(body("render").contains("self.sync_safety(cx);"));
+        let workspace_render = &code[code.find("impl Render for Workspace").unwrap()..];
+        let workspace_render = &workspace_render[..workspace_render
+            .find("\n    }\n")
+            .expect("Workspace::render end")];
+        assert!(workspace_render.contains("self.sync_safety(cx);"));
         assert!(
             include_str!("env_labels_page.rs").contains("self.sync_safety(cx);"),
             "a label change reaches open panes at once"
@@ -9571,6 +9661,194 @@ mod hosts_ui_tests {
         cx.simulate_resize(gpui::size(px(1024.0), px(700.0)));
         cx.run_until_parked();
         (ws, cx)
+    }
+
+    #[test]
+    fn navigation_rail_is_left_ordered_and_localized() {
+        in_profile("workspace::hosts_ui_tests::navigation_rail_layout");
+    }
+
+    #[test]
+    fn navigation_rail_context_menu_opens() {
+        in_profile("workspace::hosts_ui_tests::navigation_rail_labels_menu");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by navigation_rail_context_menu_opens"]
+    fn navigation_rail_labels_menu(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 0);
+        let nav = cx.debug_bounds("nav-new").expect("navigation button");
+        let at = nav.center();
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        ws.read_with(cx, |ws, _| {
+            assert!(matches!(
+                ws.menu.as_ref().map(|menu| &menu.target),
+                Some(MenuTarget::Navigation)
+            ));
+        });
+    }
+
+    #[test]
+    fn session_sidebar_width_obeys_drag_limits() {
+        assert_eq!(clamp_session_sidebar_width(100.0, 1600.0), SIDEBAR_MIN_W);
+        assert_eq!(clamp_session_sidebar_width(600.0, 1600.0), SIDEBAR_MAX_W);
+        assert_eq!(clamp_session_sidebar_width(600.0, 700.0), 304.0);
+    }
+
+    #[test]
+    fn session_sidebar_width_can_be_dragged() {
+        in_profile("workspace::hosts_ui_tests::session_sidebar_drag");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by session_sidebar_width_can_be_dragged"]
+    fn session_sidebar_drag(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 0);
+        let bounds = cx
+            .debug_bounds("session-sidebar-resize")
+            .expect("session sidebar resize handle");
+        let from = bounds.center();
+        let to = gpui::point(from.x + px(80.0), from.y);
+        cx.simulate_mouse_move(from, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_move(
+            gpui::point(from.x + px(20.0), from.y),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        let resized = ws.read_with(cx, |ws, _| {
+            ws.sidebar_width.expect("drag stores the selected width")
+        });
+        assert!(
+            resized > 307.0,
+            "sidebar width did not increase: {resized}px"
+        );
+        assert!(cx.update(|_, app| !app.has_active_drag()));
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by navigation_rail_is_left_ordered_and_localized"]
+    fn navigation_rail_layout(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory};
+
+        let (ws, cx) = open(cx, 0);
+        let ids = [
+            "nav-new",
+            "nav-connect",
+            "nav-local",
+            "nav-tunnels",
+            "nav-network",
+            "nav-credentials",
+            "nav-settings",
+            "nav-about",
+        ];
+        ws.update(cx, |ws, cx| {
+            ws.sidebar_open = true;
+            cx.notify();
+        });
+        cx.refresh()
+            .expect("refresh workspace with the session sidebar open");
+        cx.run_until_parked();
+        let content = cx
+            .debug_bounds("new-tab-control")
+            .expect("workspace tab bar");
+        let mut previous_y = None;
+        let mut rail_x = None;
+        for id in ids {
+            let bounds = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(bounds.size.width <= px(NAV_RAIL_W));
+            assert!(bounds.origin.x < content.origin.x);
+            assert_eq!(rail_x.get_or_insert(bounds.origin.x), &bounds.origin.x);
+            if let Some(y) = previous_y {
+                assert!(bounds.origin.y > y, "navigation order changed at {id}");
+            }
+            previous_y = Some(bounds.origin.y);
+        }
+        assert!(cx.debug_bounds("cb-new").is_none());
+        assert!(cx.debug_bounds("cb-connect").is_none());
+        assert!(cx.debug_bounds("cb-local").is_none());
+        assert!(cx.debug_bounds("cb-tunnels").is_none());
+        assert!(cx.debug_bounds("cb-network").is_none());
+        assert!(cx.debug_bounds("cb-creds").is_none());
+
+        let navigation_labels = |expected: [&str; 8], app: &App| {
+            for (key, fallback, expected) in [
+                ("navigation-new-session", "New session", expected[0]),
+                ("navigation-connect", "Connect", expected[1]),
+                ("navigation-local-terminal", "Local terminal", expected[2]),
+                ("navigation-tunnels", "Tunnels", expected[3]),
+                ("navigation-network", "Network", expected[4]),
+                ("navigation-credentials", "Credentials", expected[5]),
+                ("navigation-settings", "Settings", expected[6]),
+                ("navigation-about", "About", expected[7]),
+            ] {
+                assert_eq!(crate::i18n::text(app, key, fallback), expected);
+            }
+            assert_eq!(
+                crate::i18n::text(app, "navigation-show-labels", "Show labels"),
+                if expected[0] == "New session" {
+                    "Show labels"
+                } else {
+                    "显示文字"
+                }
+            );
+            assert_eq!(
+                crate::i18n::text(app, "navigation-hide-labels", "Hide labels"),
+                if expected[0] == "New session" {
+                    "Hide labels"
+                } else {
+                    "隐藏文字"
+                }
+            );
+        };
+        ws.read_with(cx, |_, app| {
+            navigation_labels(
+                [
+                    "New session",
+                    "Connect",
+                    "Local terminal",
+                    "Tunnels",
+                    "Network",
+                    "Credentials",
+                    "Settings",
+                    "About",
+                ],
+                app,
+            )
+        });
+        cx.update(|_, app| change_language_in_memory(Language::SimplifiedChinese, app));
+        cx.refresh()
+            .expect("refresh navigation rail after locale change");
+        cx.run_until_parked();
+        ws.read_with(cx, |_, app| {
+            navigation_labels(
+                [
+                    "新建会话",
+                    "连接",
+                    "本地终端",
+                    "隧道",
+                    "网络",
+                    "凭据",
+                    "设置",
+                    "关于",
+                ],
+                app,
+            )
+        });
     }
 
     #[test]

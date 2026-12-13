@@ -1,7 +1,7 @@
 //! The command bar (DES-006): one 34 px row across the top of the window, the same on every OS.
 //!
 //! Left to right: the macOS traffic lights (macOS) or the menu titles Session · Edit · View · Pane · Tools · Help
-//! (Windows/Linux; macOS has them in the native menu bar), ten labelled buttons in four groups, empty space that drags
+//! (Windows/Linux; macOS has them in the native menu bar), four labelled buttons in two groups, empty space that drags
 //! the window, the command search, the pin button, and — only when the compositor wants client-side decorations
 //! (GNOME Wayland) — minimize / maximize / close.
 //!
@@ -40,79 +40,99 @@ impl Btn {
     }
 }
 
-const BUTTONS: [Btn; 10] = [
-    Btn {
-        cmd: "a-new",
-        id: "cb-new",
-        label: "New session",
-        label_key: "menus-bar-new",
-        group: 0,
-    },
-    Btn {
-        cmd: "a-connect",
-        id: "cb-connect",
-        label: "Connect",
-        label_key: "menus-bar-connect",
-        group: 0,
-    },
-    Btn {
-        cmd: "a-local",
-        id: "cb-local",
-        label: "Local",
-        label_key: "menus-bar-local",
-        group: 0,
-    },
+const BUTTONS: [Btn; 4] = [
     Btn {
         cmd: "a-split-r",
         id: "cb-split",
         label: "Split",
         label_key: "menus-bar-split",
-        group: 1,
+        group: 0,
     },
     Btn {
         cmd: "a-multi",
         id: "cb-multi",
         label: "Multi-input",
         label_key: "menus-command-a-multi",
-        group: 1,
+        group: 0,
     },
     Btn {
         cmd: "a-files",
         id: "cb-files",
         label: "Files",
         label_key: "menus-bar-files",
-        group: 2,
+        group: 1,
     },
     Btn {
         cmd: "a-find",
         id: "cb-find",
         label: "Find",
         label_key: "menus-bar-find",
-        group: 2,
+        group: 1,
+    },
+];
+const GROUPS: usize = 2;
+
+const NAV_BUTTONS: [Btn; 6] = [
+    Btn {
+        cmd: "a-new",
+        id: "nav-new",
+        label: "New session",
+        label_key: "navigation-new-session",
+        group: 0,
+    },
+    Btn {
+        cmd: "a-connect",
+        id: "nav-connect",
+        label: "Connect",
+        label_key: "navigation-connect",
+        group: 0,
+    },
+    Btn {
+        cmd: "a-local",
+        id: "nav-local",
+        label: "Local terminal",
+        label_key: "navigation-local-terminal",
+        group: 0,
     },
     Btn {
         cmd: "a-tunnels",
-        id: "cb-tunnels",
+        id: "nav-tunnels",
         label: "Tunnels",
-        label_key: "menus-command-a-tunnels",
-        group: 3,
+        label_key: "navigation-tunnels",
+        group: 0,
     },
     Btn {
         cmd: "a-nettools",
-        id: "cb-network",
+        id: "nav-network",
         label: "Network",
-        label_key: "menus-bar-network",
-        group: 3,
+        label_key: "navigation-network",
+        group: 0,
     },
     Btn {
         cmd: "a-creds",
-        id: "cb-creds",
+        id: "nav-credentials",
         label: "Credentials",
-        label_key: "menus-command-a-creds",
-        group: 3,
+        label_key: "navigation-credentials",
+        group: 0,
     },
 ];
-const GROUPS: usize = 4;
+
+const NAV_BOTTOM_BUTTONS: [Btn; 2] = [
+    Btn {
+        cmd: "a-settings",
+        id: "nav-settings",
+        label: "Settings",
+        label_key: "navigation-settings",
+        group: 0,
+    },
+    Btn {
+        cmd: "a-about",
+        id: "nav-about",
+        label: "About",
+        label_key: "navigation-about",
+        group: 0,
+    },
+];
 
 /// APP_REVIEW_R1 #7: the field names its scope; the tooltip adds "or type user@host to connect".
 const SEARCH_LABEL: &str = "Search tabs, hosts or commands";
@@ -259,6 +279,100 @@ pub(crate) fn files_button(
 }
 
 impl Workspace {
+    /// The vertical rail keeps the six frequent session and tool commands within reach.
+    pub(super) fn navigation_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let cmds = crate::palette::commands();
+        let item_height = if self.navigation_labels { 54.0 } else { 40.0 };
+        let item_gap = if self.navigation_labels { 4.0 } else { 2.0 };
+        let mut rail = div()
+            .id("navigation-rail")
+            .debug_selector(|| "navigation-rail".into())
+            .w(px(super::NAV_RAIL_W))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(item_gap))
+            .py(px(10.0))
+            .bg(c(color::SURFACE))
+            .border_r_1()
+            .border_color(c(color::SEPARATOR))
+            .on_any_mouse_down(cx.listener(|ws, ev: &gpui::MouseDownEvent, _, cx| {
+                if ev.button == MouseButton::Right {
+                    ws.open_menu(MenuTarget::Navigation, ev.position, cx);
+                    cx.stop_propagation();
+                }
+            }));
+
+        for (index, button) in NAV_BUTTONS
+            .iter()
+            .chain(NAV_BOTTOM_BUTTONS.iter())
+            .enumerate()
+        {
+            if index == NAV_BUTTONS.len() {
+                rail = rail.child(div().flex_1().min_h_0());
+            }
+            let Some(cmd) = cmds.iter().find(|cmd| cmd.id == button.cmd) else {
+                continue;
+            };
+            let blocked = self.command_blocked(button.cmd, cx);
+            let enabled = blocked.is_none();
+            let label = button.label(cx);
+            let tip: SharedString = match blocked {
+                Some(reason) => format!("{label}: {}", reason.to_lowercase()).into(),
+                None if button.cmd == "a-connect" => format!(
+                    "{label}: user@host, an ssh command, or a saved name  {}",
+                    crate::platform::key("⌘K", "Ctrl+Shift+K")
+                )
+                .into(),
+                None if !cmd.shortcut.is_empty() => format!("{label}  {}", cmd.shortcut).into(),
+                None => label.clone().into(),
+            };
+            let action = cmd.action;
+            let selector = button.id;
+            let fg = if enabled {
+                color::TEXT_SECONDARY
+            } else {
+                color::TEXT_TERTIARY
+            };
+            let item = focusable(
+                div()
+                    .id(button.id)
+                    .debug_selector(move || selector.to_string()),
+            )
+            .w(px(super::NAV_RAIL_W - 8.0))
+            .h(px(item_height))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(4.0))
+            .rounded(px(size::R_MD))
+            .text_size(px(10.0))
+            .text_color(c(fg))
+            .when(!enabled, |d| d.opacity(0.45))
+            .when(enabled, |d| {
+                d.cursor_pointer()
+                    .hover(|s| s.bg(c(color::HOVER)).text_color(c(color::TEXT)))
+                    .on_click(cx.listener(move |ws, _, window, cx| {
+                        ws.refocus_active(window, cx);
+                        window.dispatch_action(action(), cx);
+                        cx.notify();
+                    }))
+            })
+            .tooltip(crate::files_panel::tip(tip, &[]))
+            .child(icon(cmd.icon, 18.0, fg))
+            .when(self.navigation_labels, |item| {
+                item.child(div().w_full().text_center().child(label))
+            });
+            rail = rail.child(item);
+        }
+
+        rail
+    }
+
     /// The focused pane's SSH target as shown to the user (`user@host[:port]`, plus `via jump`), and whether that
     /// pane is PROD; `None` when the active tab isn't a terminal or its focused pane isn't SSH.
     pub(super) fn focused_ssh_target(&self, cx: &App) -> Option<(String, bool)> {
@@ -493,6 +607,7 @@ impl Workspace {
             };
             let multi_on = b.cmd == "a-multi" && broadcast;
             let active = dock_open;
+            let selector = b.id;
             let short_label = b.label(cx);
             let label: SharedString = if multi_on {
                 format!("{short_label} · {receiving}").into()
@@ -538,7 +653,7 @@ impl Workspace {
                 (true, false, false) => color::TEXT_SECONDARY,
             };
             row = row.child(
-                focusable(div().id(b.id))
+                focusable(div().id(b.id).debug_selector(move || selector.to_string()))
                     .h(px(26.0))
                     .px(px(7.0))
                     .flex()
@@ -1076,6 +1191,8 @@ mod tests {
     fn every_button_is_a_known_command_and_ids_are_unique() {
         let cmds = crate::palette::commands();
         let mut ids: Vec<&str> = BUTTONS.iter().map(|b| b.id).collect();
+        ids.extend(NAV_BUTTONS.iter().map(|b| b.id));
+        ids.extend(NAV_BOTTOM_BUTTONS.iter().map(|b| b.id));
         ids.extend(MENU_IDS);
         let n = ids.len();
         ids.sort_unstable();
@@ -1088,5 +1205,24 @@ mod tests {
                 b.cmd
             );
         }
+        for b in NAV_BUTTONS.iter().chain(NAV_BOTTOM_BUTTONS.iter()) {
+            assert!(
+                cmds.iter().any(|c| c.id == b.cmd),
+                "{} is not in the command table",
+                b.cmd
+            );
+        }
+        assert_eq!(
+            NAV_BUTTONS.iter().map(|b| b.cmd).collect::<Vec<_>>(),
+            [
+                "a-new",
+                "a-connect",
+                "a-local",
+                "a-tunnels",
+                "a-nettools",
+                "a-creds"
+            ]
+        );
+        assert_eq!(BUTTONS.len(), 4);
     }
 }

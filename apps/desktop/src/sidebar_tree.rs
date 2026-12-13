@@ -444,7 +444,7 @@ impl Workspace {
         let off = state.base_handle.offset().y;
         let y = b.origin.y + off + px(ROW_H * (i as f32 + 1.0));
         let y = y.clamp(b.origin.y, b.origin.y + b.size.height);
-        gpui::point(px(sidebar_w(window) - 40.0), y)
+        gpui::point(px(NAV_RAIL_W + sidebar_w(window) - 40.0), y)
     }
 
     /// Opens the cursor row's context menu (Shift+F10, the Menu key, R1 §1.8).
@@ -2985,7 +2985,7 @@ impl Workspace {
         let at = self
             .cursor_row()
             .map(|i| self.row_anchor(i, window))
-            .unwrap_or_else(|| gpui::point(px(sidebar_w(window) - 40.0), px(120.0)));
+            .unwrap_or_else(|| gpui::point(px(NAV_RAIL_W + sidebar_w(window) - 40.0), px(120.0)));
         let input = cx.new(|cx| {
             TextInput::new(&move_placeholder(cx), "", cx)
                 .bare()
