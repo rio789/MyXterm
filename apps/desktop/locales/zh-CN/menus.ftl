@@ -94,7 +94,7 @@ menus-command-a-commander = 在双栏文件管理器中打开
 
 menus-command-a-updates = 更新…
 menus-command-a-check-updates = 检查更新
-menus-command-a-about = 关于 MyXterm
+menus-command-a-about = 关于 JettyTerm
 
 menus-bar-new = 新建会话
 menus-bar-connect = 连接

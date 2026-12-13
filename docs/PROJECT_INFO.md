@@ -6,7 +6,7 @@ They are generated into code at build time from this file (or a `project.toml` m
 
 | Field | Value | Notes |
 |---|---|---|
-| Product name | MyXterm | Name check done: `docs/research/NAME_CHECK.md` (low–moderate confusion risk with the MobaXterm trademark; mitigations adopted; legal check before public launch) |
+| Product name | JettyTerm | Desktop display name and macOS app bundle. The existing bundle ID, keychain service and data paths still use the MyXterm identifiers. |
 | Developer / author | **Pavel Stegnii** | Owner-requested credit in About |
 | Contact email | **p.s.adramelech@gmail.com** | Owner-provided for public display in About and docs. Becomes public when the repo is published. |
 | Website | **https://myxterm.org** | Registered by the owner 2026-11-27 (IONOS SE, expires 2027-11-27: keep auto-renew on). DNS on Cloudflare since 2026-11-28; the site (`website/`) is served by Cloudflare Pages (project `myxterm`, `www` too). |

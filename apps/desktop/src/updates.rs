@@ -923,9 +923,10 @@ pub fn stage(
                 .args(["-x", "-k"])
                 .arg(file)
                 .arg(&out))?;
-            let app = find_named(&out, "MyXterm.app", 2).ok_or("the archive has no MyXterm.app")?;
+            let app = find_named(&out, target::MAC_APP_BUNDLE, 2)
+                .ok_or_else(|| format!("the archive has no {} bundle", target::MAC_APP_BUNDLE))?;
             if !app.join("Contents/MacOS/MyXterm").is_file() {
-                return Err("the new MyXterm.app is incomplete".into());
+                return Err("the new macOS app bundle is incomplete".into());
             }
             Ok(vec![(bundle.clone(), app)])
         }
@@ -1152,7 +1153,7 @@ pub fn helper_main(job_path: &Path) -> i32 {
     };
     if !wait_exited(&job.wait_for) {
         return fail(
-            "MyXterm was still running a minute after it quit, so nothing was changed".into(),
+            "JettyTerm was still running a minute after it quit, so nothing was changed".into(),
             3,
         );
     }
@@ -1219,7 +1220,10 @@ pub fn msi_helper_main(args: &[std::ffi::OsString]) -> i32 {
         code
     };
     if !wait_exited(Path::new(exe)) {
-        return fail("MyXterm was still running a minute after it quit".into(), 3);
+        return fail(
+            "JettyTerm was still running a minute after it quit".into(),
+            3,
+        );
     }
     run_msi(msi, size, &sha).unwrap_or_else(|e| fail(e, 4))
 }
@@ -1274,6 +1278,43 @@ fn exited(_exe: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_update_requires_the_jettyterm_bundle_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path().join("installed").join(target::MAC_APP_BUNDLE);
+        let kind = InstallKind::MacApp {
+            bundle: install.clone(),
+        };
+        let staging = dir.path().join("stage");
+        let cases = [
+            (
+                "JettyTerm.app",
+                Ok(vec![(install, staging.join("x/package/JettyTerm.app"))]),
+            ),
+            (
+                "MyXterm.app",
+                Err("the archive has no JettyTerm.app bundle".to_string()),
+            ),
+        ];
+        for (name, expected) in cases {
+            let package = dir.path().join(name).join("package");
+            let bundle = package.join(name);
+            let macos = bundle.join("Contents/MacOS");
+            std::fs::create_dir_all(&macos).unwrap();
+            std::fs::write(macos.join("MyXterm"), "fixture executable").unwrap();
+            let zip = dir.path().join(format!("{name}.zip"));
+            let status = std::process::Command::new("/usr/bin/ditto")
+                .args(["-c", "-k", "--keepParent"])
+                .arg(&package)
+                .arg(&zip)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            assert_eq!(stage(&kind, &zip, &staging), expected);
+        }
+    }
 
     /// UPD-002 §3: with live sessions, pressing Enter any number of times, from any focus, never restarts.
     /// BUG-064: a running tunnel or transfer alone sends "Restart now" to the sheet, where Enter never restarts.

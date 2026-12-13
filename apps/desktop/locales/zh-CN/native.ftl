@@ -1,8 +1,8 @@
-app-about = 关于 MyXterm
+app-about = 关于 JettyTerm
 app-check-updates = 检查更新…
 app-settings = 设置…
 app-services = 服务
-app-quit = 退出 MyXterm
+app-quit = 退出 JettyTerm
 menu-window = 窗口
 window-minimize = 最小化
 window-move-left = 向左移动标签页

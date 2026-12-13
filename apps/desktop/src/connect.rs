@@ -113,7 +113,7 @@ impl SshTarget {
             return Ok(None);
         }
         let exe = std::env::current_exe()
-            .map_err(|e| format!("can't find MyXterm's own program for the proxy helper: {e}"))?;
+            .map_err(|e| format!("can't find JettyTerm's own program for the proxy helper: {e}"))?;
         let exe = quote_program(&exe)?;
         if let Some(p) = &o.proxy {
             if !myxterm_sessions::valid_proxy_host(&p.host) || p.port == 0 {
@@ -444,14 +444,14 @@ const FAIL_CLOSED: &str = if cfg!(windows) {
 /// double-quoted on Windows (`\` allowed there; `%` and `"` refused, since cmd.exe would expand `%NAME%`).
 pub(crate) fn quote_program(exe: &std::path::Path) -> Result<String, String> {
     let unusable = |why: &str| {
-        format!("MyXterm's program path {why}; use the built-in SSH engine for proxies")
+        format!("JettyTerm's program path {why}; use the built-in SSH engine for proxies")
     };
     if !exe.is_absolute() {
         return Err(unusable("isn't absolute"));
     }
     if !exe.is_file() {
         return Err(unusable(
-            "no longer exists (replaced by an update? restart MyXterm)",
+            "no longer exists (replaced by an update? restart JettyTerm)",
         ));
     }
     let s = exe.to_str().ok_or_else(|| unusable("isn't valid text"))?;

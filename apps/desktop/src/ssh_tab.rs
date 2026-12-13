@@ -334,12 +334,12 @@ pub fn system_sign_in(
     cmd: &mut myxterm_terminal::Command,
 ) -> Result<SystemPlan, String> {
     let dir =
-        connect::control_dir().ok_or("MyXterm has no private folder for ssh's control socket")?;
+        connect::control_dir().ok_or("JettyTerm has no private folder for ssh's control socket")?;
     let remote = target
         .files_remote()
-        .ok_or("this target's ssh options can't be shared with MyXterm's sign-in helper")?;
+        .ok_or("this target's ssh options can't be shared with JettyTerm's sign-in helper")?;
     let helper = askpass_helper()
-        .ok_or("MyXterm's own program file changed or is no longer where it started (an update or an unmounted AppImage); restart MyXterm")?;
+        .ok_or("JettyTerm's own program file changed or is no longer where it started (an update or an unmounted AppImage); restart JettyTerm")?;
     let sign_in = myxterm_sshterm::system::SystemSignIn::bind(&dir)
         .map_err(|e| format!("the sign-in helper couldn't start: {e}"))?;
     cmd.env.extend(sign_in.env(&helper));

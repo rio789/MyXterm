@@ -439,7 +439,7 @@ impl NettoolsView {
     fn results_text(&self) -> String {
         let st = self.state();
         let mut out = format!(
-            "MyXterm {} \u{2014} {}\n",
+            "JettyTerm {} \u{2014} {}\n",
             self.tool.name(),
             status_label(&st.status())
         );

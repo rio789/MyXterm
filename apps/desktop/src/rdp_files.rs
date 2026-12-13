@@ -785,7 +785,7 @@ pub fn refusal_text(why: ServeRefusal, name: Option<&str>) -> String {
             "The remote asked for a file that wasn't offered; nothing was sent.".to_string()
         }
         ServeRefusal::TooManyRequests => format!(
-            "{who} didn't reach the remote: it asked for more pieces at once than MyXterm serves. Paste again on the remote."
+            "{who} didn't reach the remote: it asked for more pieces at once than JettyTerm serves. Paste again on the remote."
         ),
         ServeRefusal::TimedOut => format!(
             "{who} didn't reach the remote: reading it on this computer took longer than 30 seconds."

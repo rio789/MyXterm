@@ -653,7 +653,7 @@ impl VncView {
                     let card = if matches!(self.phase, Phase::Connected) {
                         Card {
                             body: "This session is now marked PROD, and PROD never connects without encryption. \
-                                   This connection has no TLS, so MyXterm ended it."
+                                   This connection has no TLS, so JettyTerm ended it."
                                 .into(),
                             ..policy::prod_unencrypted_card()
                         }
@@ -789,9 +789,9 @@ impl VncView {
             })
             .map_err(|e| {
                 format!(
-                    "MyXterm can't read which VNC hosts used TLS before ({}): {e}. Without it MyXterm can't tell \
+                    "JettyTerm can't read which VNC hosts used TLS before ({}): {e}. Without it JettyTerm can't tell \
                      whether {} may connect without TLS, so nothing was sent. Repair the file, or remove it to \
-                     start over: MyXterm then forgets which hosts used TLS, so every VNC host may connect without \
+                     start over: JettyTerm then forgets which hosts used TLS, so every VNC host may connect without \
                      TLS again until it uses TLS once more.",
                     p.display(),
                     self.address()
@@ -805,7 +805,7 @@ impl VncView {
             ended_card(
                 "VNC engine missing",
                 format!(
-                    "MyXterm's VNC engine ({}) isn't installed next to the app.",
+                    "JettyTerm's VNC engine ({}) isn't installed next to the app.",
                     myxterm_vnc::ENGINE_NAME
                 ),
                 &[Button::SystemClient, Button::Close],
@@ -844,7 +844,7 @@ impl VncView {
             title: "Not connected: TLS required".into(),
             body: format!(
                 "Since this card came, {} was marked as using TLS (it connected with TLS, a certificate was trusted \
-                 for it, or Require TLS was turned on), and this attempt had no TLS. MyXterm stopped before \
+                 for it, or Require TLS was turned on), and this attempt had no TLS. JettyTerm stopped before \
                  sending a password or any input.",
                 self.address()
             ),
@@ -870,7 +870,7 @@ impl VncView {
             self.end(
                 ended_card(
                     "This session now uses an SSH tunnel",
-                    "The MyXterm tab can't use SSH tunnels yet, so it connects to nothing. The system VNC app can \
+                    "The JettyTerm tab can't use SSH tunnels yet, so it connects to nothing. The system VNC app can \
                      open it through the tunnel.",
                     &[Button::SystemClient, Button::Close],
                 ),
@@ -1231,7 +1231,7 @@ impl VncView {
                     Card {
                         kind: CardKind::Policy,
                         title: "Not connected".into(),
-                        body: "MyXterm's checks refused to go on with this connection. MyXterm stopped before \
+                        body: "JettyTerm's checks refused to go on with this connection. JettyTerm stopped before \
                                sending a password or any input."
                             .into(),
                         buttons: vec![Button::Reconnect, Button::Close],
@@ -1277,7 +1277,7 @@ impl VncView {
             if let Err(e) = saved {
                 self.notice = Some((
                     format!(
-                        "Connected, but MyXterm couldn't note that {} uses {}: {e}",
+                        "Connected, but JettyTerm couldn't note that {} uses {}: {e}",
                         self.address(),
                         if word == Word::Tls { "TLS" } else { "no TLS" }
                     ),
@@ -1462,7 +1462,7 @@ impl VncView {
                 ended_card(
                     "Not connected",
                     format!(
-                        "A certificate is already trusted for {}. MyXterm doesn't replace it from here.",
+                        "A certificate is already trusted for {}. JettyTerm doesn't replace it from here.",
                         self.address()
                     ),
                     &[Button::Close],
@@ -2127,7 +2127,7 @@ impl VncView {
         let (title, text) = if self.prod {
             (
                 format!("Connect to PROD {}?", self.address()),
-                "PROD: MyXterm connects only with TLS, and the desktop opens view-only.",
+                "PROD: JettyTerm connects only with TLS, and the desktop opens view-only.",
             )
         } else {
             (format!("Connect to {}?", self.address()), "")
@@ -2391,7 +2391,7 @@ impl VncView {
             .child(crate::rdp_view::RdpView::cert_lines(info))
             .child(chrome::note(
                 format!(
-                    "If you trust it, MyXterm connects again and only accepts this certificate: once, or from now on \
+                    "If you trust it, JettyTerm connects again and only accepts this certificate: once, or from now on \
                      for this host and port.{} Compare the fingerprint with the one its administrator sees.",
                     if plain_password {
                         " The server receives the password itself."

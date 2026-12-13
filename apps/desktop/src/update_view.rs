@@ -36,7 +36,7 @@ pub(crate) const SHEET_CANCEL: ButtonKind = ButtonKind::Secondary;
 const WHAT_IS_SENT: &str = "GET /adramelech/MyXterm/releases/latest/download/latest.json HTTP/1.1\nHost: github.com\nUser-Agent: MyXterm-Update\nAccept: */*\nAccept-Encoding: identity\nConnection: close\n\n(the same for latest.json.minisig; redirects only to github.com, objects.githubusercontent.com and release-assets.githubusercontent.com, then myxterm.org. No cookies, no query string, no language, no version, no identifiers. With preview builds on, the release list at api.github.com is read first.)";
 
 /// Under "Include preview builds" (BUG-051: a pre-release copy follows pre-releases until the user decides).
-const PREVIEWS_HELP: &str = "Release candidates and other pre-release builds, checked against the same MyXterm signature. On by default while this copy is itself a pre-release; a stable copy gets stable releases only unless you turn this on.";
+const PREVIEWS_HELP: &str = "Release candidates and other pre-release builds, checked against the same JettyTerm signature. On by default while this copy is itself a pre-release; a stable copy gets stable releases only unless you turn this on.";
 
 fn local_time(t: myxterm_update::Secs) -> String {
     jiff::Timestamp::from_second(t)
@@ -941,7 +941,7 @@ impl Workspace {
                         .text_size(px(size::UI_SECONDARY))
                         .text_color(c(color::OK))
                         .child(format!(
-                            "Signed by the MyXterm release key …{} · verified {} · source: {}",
+                            "Signed by the JettyTerm release key …{} · verified {} · source: {}",
                             f.verified.signer.short,
                             u.state
                                 .offer

@@ -248,7 +248,7 @@ impl PasswordSheet {
         // Checked again right before writing: the credential may have been deleted or changed meanwhile.
         if stored_password(&self.id).is_none() {
             self.error = Some(
-                "This credential no longer exists, or isn't a password MyXterm stores.".into(),
+                "This credential no longer exists, or isn't a password JettyTerm stores.".into(),
             );
             cx.notify();
             return;

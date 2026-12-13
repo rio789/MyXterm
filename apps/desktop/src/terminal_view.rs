@@ -3520,7 +3520,7 @@ impl TerminalView {
                     ),
                     LinkAction::CopyFirst => (
                         format!("Unknown kind of link ({scheme}:)"),
-                        "MyXterm doesn't know what opens this. Copy it, or open it with your system's handler:"
+                        "JettyTerm doesn't know what opens this. Copy it, or open it with your system's handler:"
                             .into(),
                         Some(card.uri.clone()),
                         format!("{copy}   ·   O: open with the system handler   ·   Esc: close"),

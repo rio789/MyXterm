@@ -12,6 +12,10 @@ New entries go under `## [Unreleased]`. Before a release is tagged, rename that 
 - **VNC engine in the packages (PROTO-004)**: the macOS app, the Windows zip, MSI and MSIX, and the Linux tar.gz, .deb, .rpm and AppImage carry MyXterm's VNC helper (`myxterm-vnc-engine`) next to the app, like the RDP helper, so Settings > Remote desktop > VNC client can offer the built-in tab. Checked by the release workflow's package-content checks; not yet run in a release.
 
 ### Changed
+- The desktop app is now named JettyTerm. Local macOS builds produce `JettyTerm.app`. The existing data paths, bundle
+  identifier and keychain service carry over so the renamed app uses the same local profile.
+- **macOS update archive (breaking change)**. The updater requires `JettyTerm.app` inside the ZIP. Users running a
+  MyXterm build that expects the old bundle name must install JettyTerm manually once.
 - **Local SQLite storage (SESS-122, breaking change)**. Sessions, groups, order, tunnels, app settings and window
   geometry use `profile.sqlite3`. The credential list and per-host RDP security history use the same database.
   Where their SQLite records are missing, users start with an empty credential list and re-confirm TLS-only RDP

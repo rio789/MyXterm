@@ -110,7 +110,7 @@ pub(crate) const SETTINGS: [SettingDef; 33] = [
         id: "log_folder",
         section: "Logging",
         label: "Log folder",
-        help: "A full path, or ~/ for your home folder. Empty: the MyXterm data folder.",
+        help: "A full path, or ~/ for your home folder. Empty: the JettyTerm data folder.",
         synonyms: &["log", "directory", "path", "location"],
         needs: Needs::Reconnect,
     },
@@ -304,7 +304,7 @@ pub(crate) const SETTINGS: [SettingDef; 33] = [
         id: "rdp_client",
         section: "Remote desktop",
         label: "RDP client",
-        help: "Built-in: RDP sessions open in a MyXterm tab, with the identity strip and in-pane sign-in; no other app is needed. System app: they open in the RDP app of this computer (Windows App, Remote Desktop Connection, Remmina, FreeRDP). If the chosen one isn't available, the other opens and a note says so. A session's own \u{201c}Open in\u{201d} choice wins. A session that uses an SSH tunnel always opens in the system app. The built-in client has no drives or sound yet.",
+        help: "Built-in: RDP sessions open in a JettyTerm tab, with the identity strip and in-pane sign-in; no other app is needed. System app: they open in the RDP app of this computer (Windows App, Remote Desktop Connection, Remmina, FreeRDP). If the chosen one isn't available, the other opens and a note says so. A session's own \u{201c}Open in\u{201d} choice wins. A session that uses an SSH tunnel always opens in the system app. The built-in client has no drives or sound yet.",
         synonyms: &[
             "rdp",
             "remote desktop",
@@ -321,7 +321,7 @@ pub(crate) const SETTINGS: [SettingDef; 33] = [
         id: "vnc_client",
         section: "Remote desktop",
         label: "VNC client",
-        help: "System app (default): VNC sessions open in the VNC app of this computer (Screen Sharing, TigerVNC, Remmina). Built-in: they open in a MyXterm tab with the identity strip; available where MyXterm's VNC engine is installed. The built-in tab is new: it has no clipboard, no file transfer and no SSH tunnel yet, and a session that uses an SSH tunnel always opens in the system app. With Built-in, a session's own Open in choice can still send it to the system app.",
+        help: "System app (default): VNC sessions open in the VNC app of this computer (Screen Sharing, TigerVNC, Remmina). Built-in: they open in a JettyTerm tab with the identity strip; available where JettyTerm's VNC engine is installed. The built-in tab is new: it has no clipboard, no file transfer and no SSH tunnel yet, and a session that uses an SSH tunnel always opens in the system app. With Built-in, a session's own Open in choice can still send it to the system app.",
         synonyms: &[
             "vnc",
             "remote desktop",
@@ -370,7 +370,7 @@ pub(crate) const SETTINGS: [SettingDef; 33] = [
     SettingDef {
         id: "data_location",
         section: "Security",
-        label: "Where MyXterm keeps its files",
+        label: "Where JettyTerm keeps its files",
         help: "Settings, saved sessions, tunnels, logs and known hosts. Never passwords.",
         synonyms: &[
             "portable",
@@ -387,7 +387,7 @@ pub(crate) const SETTINGS: [SettingDef; 33] = [
         id: "saved_passwords",
         section: "Security",
         label: "Saved passwords",
-        help: "Kept only in this computer's system keychain, never in a file of MyXterm's.",
+        help: "Kept only in this computer's system keychain, never in a file of JettyTerm's.",
         synonyms: &[
             "password",
             "keychain",

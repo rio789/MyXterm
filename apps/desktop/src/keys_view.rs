@@ -1477,7 +1477,7 @@ impl KeysView {
                 .gap_3()
                 .child(div().flex_1().min_w_0().child(Self::section_title(
                     "Known hosts",
-                    format!("Host keys MyXterm checks against, from {path}. A changed key is always refused when connecting; nothing here replaces a key."),
+                    format!("Host keys JettyTerm checks against, from {path}. A changed key is always refused when connecting; nothing here replaces a key."),
                 )))
                 .child(
                     Workspace::button("kh-reload", "refresh", "Reload", false)

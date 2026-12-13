@@ -294,7 +294,7 @@ impl Tab {
     fn tool_title(&self, cx: &App) -> String {
         match self {
             Tab::Terminal(t) => t.pane().view.read(cx).title().to_string(),
-            Tab::About(_) => "About MyXterm".into(),
+            Tab::About(_) => "About JettyTerm".into(),
             Tab::Credentials(_) => text(cx, "menus-command-a-creds", "Credentials"),
             Tab::Tunnels(_) => text(cx, "menus-command-a-tunnels", "Tunnels"),
             Tab::NetTools(_) => text(cx, "menus-command-a-nettools", "Network tools"),
@@ -788,7 +788,7 @@ impl Workspace {
             Some(Ok(mut s)) => {
                 // SESSION_TREE_R1 §1.1: a newer file is shown, never written.
                 let mut note = s.read_only().then(|| {
-                        "Saved by a newer MyXterm. Read-only here: changes to sessions and folders are off."
+                        "Saved by a newer JettyTerm. Read-only here: changes to sessions and folders are off."
                             .to_string()
                     });
                 // APP-101: a portable folder on read-only media is loaded, never written, never swapped for the profile.
@@ -1324,7 +1324,7 @@ impl Workspace {
             let plan = crate::ssh_tab::system_sign_in(&target, entry.as_ref(), prod, &mut cmd);
             #[cfg(not(unix))]
             let plan: Result<(), String> =
-                Err("Windows OpenSSH can't hand its password prompt to MyXterm".into());
+                Err("Windows OpenSSH can't hand its password prompt to JettyTerm".into());
             let view = TerminalView::open(cmd, Identity::Ssh(target), cx)?;
             match plan {
                 #[cfg(unix)]
@@ -1409,7 +1409,7 @@ impl Workspace {
                 VncOpen::TunnelNotYet => {
                     // Each time, so the user sees why the tab they chose isn't used (VNC-UI-R4 M7).
                     self.info = Some(
-                        "VNC sessions through an SSH tunnel open in the system VNC app: the MyXterm tab can't use \
+                        "VNC sessions through an SSH tunnel open in the system VNC app: the JettyTerm tab can't use \
                          tunnels yet."
                             .into(),
                     );
@@ -1422,7 +1422,7 @@ impl Workspace {
         if how != RdpOpen::SystemClient {
             if how == RdpOpen::TabNoSystemClient {
                 self.info = Some(
-                    "No RDP client is installed on this computer, so the session opens in a MyXterm tab.".into(),
+                    "No RDP client is installed on this computer, so the session opens in a JettyTerm tab.".into(),
                 );
             }
             // Tunnelled sessions can't be dialled from a tab yet (it would reach the host directly): the system
@@ -1648,7 +1648,7 @@ impl Workspace {
             Ok(()) => {
                 if let Some(e) = entry {
                     self.info = Some(
-                        "No RDP app is installed on this computer, so the session opens in a MyXterm tab."
+                        "No RDP app is installed on this computer, so the session opens in a JettyTerm tab."
                             .into(),
                     );
                     self.open_rdp_tab(&e, window, cx);
@@ -8774,7 +8774,7 @@ fn no_client_fallback(
     }
     if !helper {
         return Err(Some(format!(
-            "MyXterm's own RDP engine ({}) isn't installed next to the app either.",
+            "JettyTerm's own RDP engine ({}) isn't installed next to the app either.",
             myxterm_rdp::ENGINE_NAME
         )));
     }
@@ -9070,7 +9070,7 @@ mod tests {
         let p = std::path::Path::new("/data/logs/crash-reports/crash-20261202T101112Z-1-0.txt");
         let t = super::crash_text(p);
         assert!(
-            t.starts_with("MyXterm closed unexpectedly last time."),
+            t.starts_with("JettyTerm closed unexpectedly last time."),
             "{t}"
         );
         assert!(t.contains("crash-20261202T101112Z-1-0.txt"));

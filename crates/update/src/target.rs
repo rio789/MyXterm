@@ -23,6 +23,8 @@ pub const PACKAGE_MARKER: Option<&str> = option_env!("MYXTERM_PACKAGE");
 
 /// Name of the Windows portable-mode marker file next to the executable.
 pub const PORTABLE_MARKER: &str = "MyXterm.portable";
+/// The app bundle name for local builds, macOS update archives and disk images.
+pub const MAC_APP_BUNDLE: &str = "JettyTerm.app";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {

@@ -328,8 +328,8 @@ fn menus(cx: &mut App) {
     // palette (DES-006 F: one table, so they can never disagree).
     let cmds = palette::commands();
     let text = |key: &str, fallback: &str| i18n::text(cx, key, fallback);
-    let mut menus = vec![Menu::new("MyXterm").items([
-        MenuItem::action(text("app-about", "About MyXterm"), OpenAbout),
+    let mut menus = vec![Menu::new(about::NAME).items([
+        MenuItem::action(text("app-about", "About JettyTerm"), OpenAbout),
         MenuItem::action(
             text("app-check-updates", "Check for Updates…"),
             CheckForUpdates,
@@ -340,7 +340,7 @@ fn menus(cx: &mut App) {
         MenuItem::separator(),
         MenuItem::os_submenu(text("app-services", "Services"), SystemMenuType::Services),
         MenuItem::separator(),
-        MenuItem::action(text("app-quit", "Quit MyXterm"), Quit),
+        MenuItem::action(text("app-quit", "Quit JettyTerm"), Quit),
     ])];
     for name in palette::MENUS {
         if name == "Help" {
@@ -589,7 +589,7 @@ fn main() {
                 window_bounds: Some(bounds),
                 display_id,
                 titlebar: Some(TitlebarOptions {
-                    title: Some("MyXterm".into()),
+                    title: Some(about::NAME.into()),
                     // macOS: content under a transparent title bar, traffic lights in the command bar row. Windows
                     // and Linux keep the OS title bar (DES-006 B1: a hidden one has no caption buttons and no
                     // drag region unless the app draws them).

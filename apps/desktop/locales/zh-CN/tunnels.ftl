@@ -1,4 +1,4 @@
-tunnels-description = SSH 端口转发。关闭此标签页后，隧道会继续运行，退出 MyXterm 时才会停止。
+tunnels-description = SSH 端口转发。关闭此标签页后，隧道会继续运行，退出 JettyTerm 时才会停止。
 tunnels-empty-title = 暂无隧道
 tunnels-empty-description = 将远程端口转发到本机，例如访问堡垒机后的数据库或网页控制台，也可以运行 SOCKS 代理。
 tunnels-conflict = 端口冲突：两个隧道都监听 %address%
@@ -24,7 +24,7 @@ tunnels-change-carrier = 更换
 tunnels-use-saved-session = 使用已保存的会话
 tunnels-use-destination = 直接使用 %destination%
 tunnels-no-matching-session = 找不到匹配的 SSH 会话。输入 user@host 可直接使用指定服务器。
-tunnels-autostart = 启动 MyXterm 时自动启动（PROD 会话除外）
+tunnels-autostart = 启动 JettyTerm 时自动启动（PROD 会话除外）
 tunnels-shortcut-save = 保存
 tunnels-shortcut-cancel = 取消
 tunnels-form-hint = · 仅监听 127.0.0.1 · 使用密钥或 SSH 代理登录

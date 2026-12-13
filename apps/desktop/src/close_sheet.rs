@@ -203,7 +203,7 @@ pub(crate) fn sheet_with_runs(scope: &Scope, live: &[LivePane], runs: usize) -> 
             Scope::Pane => "this pane".to_string(),
             Scope::Tab(t) => format!("\u{201c}{t}\u{201d}"),
             Scope::Tabs(n) => format!("{n} tabs"),
-            Scope::Quit => "MyXterm".to_string(),
+            Scope::Quit => crate::about::NAME.to_string(),
         };
         return Sheet {
             title: format!("Close {what}?"),
@@ -229,7 +229,7 @@ pub(crate) fn quit_sheet(live: &[LivePane], runs: usize, work: &Sharing) -> Shee
     let stops = work.phrase();
     if live.is_empty() && runs == 0 {
         return Sheet {
-            title: "Quit MyXterm?".to_string(),
+            title: "Quit JettyTerm?".to_string(),
             body: format!("Quitting stops {stops}."),
             hosts: Vec::new(),
             more: 0,
@@ -265,7 +265,7 @@ pub(crate) fn sheet(scope: &Scope, live: &[LivePane]) -> Sheet {
             Scope::Pane => "this pane".to_string(),
             Scope::Tab(t) => format!("\u{201c}{t}\u{201d}"),
             Scope::Tabs(n) => format!("{n} tabs"),
-            Scope::Quit => "MyXterm".to_string(),
+            Scope::Quit => crate::about::NAME.to_string(),
         };
         return Sheet {
             title: format!("Close {what}?"),
@@ -314,7 +314,7 @@ pub(crate) fn sheet(scope: &Scope, live: &[LivePane]) -> Sheet {
     let title = match scope {
         Scope::Pane | Scope::Tab(_) => format!("Close {named}{env}?"),
         Scope::Tabs(n) => format!("Close {n} tabs{env}?"),
-        Scope::Quit => format!("Close MyXterm{env}?"),
+        Scope::Quit => format!("Close JettyTerm{env}?"),
     };
     let body = format!(
         "{} will be disconnected:",
@@ -472,7 +472,7 @@ mod tests {
             .is_empty()
         );
         let s = quit_sheet(&[], 0, &work);
-        assert_eq!(s.title, "Quit MyXterm?");
+        assert_eq!(s.title, "Quit JettyTerm?");
         assert_eq!(
             s.body,
             "Quitting stops 1 transfer in progress (cancelled, partial files removed) and 2 running tunnels \
@@ -482,7 +482,7 @@ mod tests {
         let live = [ssh("db", "pg@db", None, Some("prod"))];
         let s = quit_sheet(&live, 0, &work);
         assert!(s.prod);
-        assert!(s.title.starts_with("Close MyXterm"), "{}", s.title);
+        assert!(s.title.starts_with("Close JettyTerm"), "{}", s.title);
         assert!(
             s.tail.ends_with(
                 "Also stops: 1 transfer in progress (cancelled, partial files removed) and 2 running tunnels \
@@ -510,7 +510,7 @@ mod tests {
         let mut live = live;
         live.push(ssh("p", "u@p", None, Some("production")));
         let s = sheet(&Scope::Quit, &live);
-        assert_eq!(s.title, "Close MyXterm (PROD)?");
+        assert_eq!(s.title, "Close JettyTerm (PROD)?");
         assert!(s.prod);
         assert_eq!(s.body, "11 live remote sessions will be disconnected:");
     }
@@ -657,6 +657,6 @@ mod tests {
         assert_eq!(s.title, "Close \u{201c}zsh\u{201d}?");
         assert!(s.body.starts_with("2 live sessions will be disconnected."));
         assert_eq!(sheet(&Scope::Tabs(3), &[local()]).title, "Close 3 tabs?");
-        assert_eq!(sheet(&Scope::Quit, &[local()]).title, "Close MyXterm?");
+        assert_eq!(sheet(&Scope::Quit, &[local()]).title, "Close JettyTerm?");
     }
 }

@@ -44,7 +44,7 @@ session-type-telnet-description = Plain-text terminal for legacy devices. Unencr
 session-type-serial = Serial
 session-type-serial-description = A console port on this computer (USB or built-in).
 session-type-rdp = RDP
-session-type-rdp-description = Remote desktop (Windows, xrdp, GNOME): in a MyXterm tab or the system RDP client, as set in “Open in” below.
+session-type-rdp-description = Remote desktop (Windows, xrdp, GNOME): in a JettyTerm tab or the system RDP client, as set in “Open in” below.
 session-type-vnc = VNC
 session-type-vnc-description = Remote screen, opened in the system VNC viewer.
 session-type-local = Local
@@ -76,7 +76,7 @@ session-option-agent = Agent forwarding
 session-hint-agent = the remote host can use your keys while connected
 session-option-trusted-x11 = Trusted X11
 session-hint-trusted-x11 = remote X programs get full access to your display: other windows, keystrokes, screen
-session-option-engine = Use MyXterm's SSH engine (instead of system ssh)
+session-option-engine = Use JettyTerm's SSH engine (instead of system ssh)
 session-engine-hint-builtin = Sign-in in the tab, stored passwords, and Files over the same connection.
 session-engine-hint-windows = Off: the system ssh in the terminal. Windows OpenSSH can't share the connection, so Files signs in again.
 session-engine-hint-system = Off: your system ssh uses the settings of this session and asks for passwords in the terminal.
@@ -159,7 +159,7 @@ settings-row-log-sessions-label = Log sessions
 settings-row-log-sessions-help = Write what every new terminal pane receives to a file. Pane → Start or stop logging works any time.
 
 settings-row-log-folder-label = Log folder
-settings-row-log-folder-help = A full path, or ~/ for your home folder. Empty: the MyXterm data folder.
+settings-row-log-folder-help = A full path, or ~/ for your home folder. Empty: the JettyTerm data folder.
 
 settings-row-log-template-label = Log file name
 settings-row-log-template-help = {"{folder} {session} {host} {user} {port} {date} {time} {year} {month} {day} {pid}"}; / makes sub-folders. Characters the OS can't use become _; names always end in .log or .txt. Each saved session can override this in its Logging tab.
@@ -213,10 +213,10 @@ settings-row-lock-arrangement-label = Lock the session tree
 settings-row-lock-arrangement-help = No dragging, cut and paste, renaming or deleting in the Sessions sidebar. For shared consoles.
 
 settings-row-rdp-client-label = RDP client
-settings-row-rdp-client-help = Built-in: RDP sessions open in a MyXterm tab, with the identity strip and in-pane sign-in; no other app is needed. System app: they open in the RDP app of this computer (Windows App, Remote Desktop Connection, Remmina, FreeRDP). If the chosen one isn't available, the other opens and a note says so. A session's own “Open in” choice wins. A session that uses an SSH tunnel always opens in the system app. The built-in client has no drives or sound yet.
+settings-row-rdp-client-help = Built-in: RDP sessions open in a JettyTerm tab, with the identity strip and in-pane sign-in; no other app is needed. System app: they open in the RDP app of this computer (Windows App, Remote Desktop Connection, Remmina, FreeRDP). If the chosen one isn't available, the other opens and a note says so. A session's own “Open in” choice wins. A session that uses an SSH tunnel always opens in the system app. The built-in client has no drives or sound yet.
 
 settings-row-vnc-client-label = VNC client
-settings-row-vnc-client-help = System app (default): VNC sessions open in the VNC app of this computer (Screen Sharing, TigerVNC, Remmina). Built-in: they open in a MyXterm tab with the identity strip; available where MyXterm's VNC engine is installed. The built-in tab is new: it has no clipboard, no file transfer and no SSH tunnel yet, and a session that uses an SSH tunnel always opens in the system app. With Built-in, a session's own Open in choice can still send it to the system app.
+settings-row-vnc-client-help = System app (default): VNC sessions open in the VNC app of this computer (Screen Sharing, TigerVNC, Remmina). Built-in: they open in a JettyTerm tab with the identity strip; available where JettyTerm's VNC engine is installed. The built-in tab is new: it has no clipboard, no file transfer and no SSH tunnel yet, and a session that uses an SSH tunnel always opens in the system app. With Built-in, a session's own Open in choice can still send it to the system app.
 
 settings-row-rdp-clipboard-label = Clipboard in RDP tabs
 settings-row-rdp-clipboard-help = Copy and paste text between this computer and the remote session. Your text goes to the remote only when it asks while you are working in that tab; text the remote copies reaches your clipboard only right after you used the tab (otherwise “Copy remote text” appears). PROD hosts get your text only when you paste, and multi-line text needs a second paste press. On macOS, ⌘C, ⌘X and ⌘V are sent as Ctrl. Files (not for PROD hosts): files the remote copies appear as “Save N remote files…” and download only when you choose a folder, never replacing a file; your files go over with “Send files…”, by dropping them on the desktop, or by pasting files copied in Finder or Explorer, and are taken off the remote clipboard when you leave the tab. Folders: not yet.
@@ -230,11 +230,11 @@ settings-row-connect-restored-help = Restored and opened-in-bulk tabs connect by
 settings-row-open-many-cold-label = Open folders and selections without connecting
 settings-row-open-many-cold-help = “Open all” and “Open selected” add the tabs and wait for Connect in each. Off: they connect four at a time (PROD always waits).
 
-settings-row-data-location-label = Where MyXterm keeps its files
+settings-row-data-location-label = Where JettyTerm keeps its files
 settings-row-data-location-help = Settings, saved sessions, tunnels, logs and known hosts. Never passwords.
 
 settings-row-saved-passwords-label = Saved passwords
-settings-row-saved-passwords-help = Kept only in this computer's system keychain, never in a file of MyXterm's.
+settings-row-saved-passwords-help = Kept only in this computer's system keychain, never in a file of JettyTerm's.
 
 settings-row-updates-label = Check for updates
 settings-row-updates-help = Off until you choose. One small signed file from github.com, no identifiers. Settings, previews, skipped versions and revert are on the Updates page.

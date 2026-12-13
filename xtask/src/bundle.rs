@@ -1,12 +1,15 @@
-//! `cargo xtask bundle-macos [--fast]`: builds the binary and wraps it in `target/<profile>/MyXterm.app`.
+//! `cargo xtask bundle-macos [--fast]`: builds the binary and wraps it in `target/<profile>/JettyTerm.app`.
 //! `release` = shipping build (fat LTO, 1 CGU, ~75 s after any change); `fast` = everyday build (no LTO, 16 CGUs,
 //! incremental, ~2 s after a one-file change).
 //! Identity values mirror docs/PROJECT_INFO.md. Unsigned until a Developer ID exists (owner gate).
 
+use myxterm_update::target::MAC_APP_BUNDLE;
 use std::path::Path;
 use std::process::Command;
 
+// Keep the existing bundle identity and executable name for update compatibility.
 const BUNDLE_ID: &str = "org.myxterm.MyXterm";
+const EXECUTABLE: &str = "MyXterm";
 /// Where the app icon lives in the repo, and the files copied into `Contents/Resources`.
 const ICON_DIR: &str = "packaging/icon/macos";
 const ICON_FILES: [&str; 2] = ["AppIcon.icns", "Assets.car"];
@@ -39,7 +42,7 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
     }
     build_rdp_engine(root, profile)?;
     let out = root.join("target").join(profile);
-    let app = out.join("MyXterm.app");
+    let app = out.join(MAC_APP_BUNDLE);
     let macos = app.join("Contents/MacOS");
     let resources = app.join("Contents/Resources");
     if app.exists() {
@@ -47,7 +50,7 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
     }
     std::fs::create_dir_all(&macos).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&resources).map_err(|e| e.to_string())?;
-    std::fs::copy(out.join("myxterm"), macos.join("MyXterm"))
+    std::fs::copy(out.join("myxterm"), macos.join(EXECUTABLE))
         .map_err(|e| format!("copy binary: {e}"))?;
     // The RDP helper sits next to the app's executable, where the app looks for it (PROTO-003).
     std::fs::copy(
@@ -182,10 +185,10 @@ fn info_plist(version: &str, commit: &str) -> String {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>MyXterm</string>
-  <key>CFBundleDisplayName</key><string>MyXterm</string>
+  <key>CFBundleName</key><string>JettyTerm</string>
+  <key>CFBundleDisplayName</key><string>JettyTerm</string>
   <key>CFBundleIdentifier</key><string>{BUNDLE_ID}</string>
-  <key>CFBundleExecutable</key><string>MyXterm</string>
+  <key>CFBundleExecutable</key><string>{EXECUTABLE}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{short}</string>
   <key>CFBundleVersion</key><string>{build}</string>
@@ -195,7 +198,7 @@ fn info_plist(version: &str, commit: &str) -> String {
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-  <key>NSAppleEventsUsageDescription</key><string>A program you started in a MyXterm tab wants to control another app.</string>
+  <key>NSAppleEventsUsageDescription</key><string>A program you started in a JettyTerm tab wants to control another app.</string>
   <key>NSHumanReadableCopyright</key><string>© 2026 Pavel Stegnii and MyXterm contributors. Apache-2.0. Free and open source forever.</string>
 </dict>
 </plist>
@@ -213,6 +216,17 @@ mod tests {
         assert!(plist.contains("<key>CFBundleIconFile</key><string>AppIcon</string>"));
         assert!(plist.contains("<key>CFBundleIconName</key><string>AppIcon</string>"));
         assert!(plist.contains("<key>CFBundleShortVersionString</key><string>1.2.3</string>"));
+    }
+
+    #[test]
+    fn the_plist_uses_jettyterm_with_the_existing_macos_identity() {
+        let plist = info_plist("1.2.3", "abc1234");
+        assert!(plist.contains("<key>CFBundleName</key><string>JettyTerm</string>"));
+        assert!(plist.contains("<key>CFBundleDisplayName</key><string>JettyTerm</string>"));
+        assert!(
+            plist.contains("<key>CFBundleIdentifier</key><string>org.myxterm.MyXterm</string>")
+        );
+        assert!(plist.contains("<key>CFBundleExecutable</key><string>MyXterm</string>"));
     }
 
     #[test]

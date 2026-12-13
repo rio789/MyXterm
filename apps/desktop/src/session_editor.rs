@@ -528,7 +528,7 @@ fn kind_blurb(k: Kind) -> &'static str {
         Kind::Telnet => "Plain-text terminal for legacy devices. Unencrypted.",
         Kind::Serial => "A console port on this computer (USB or built-in).",
         Kind::Rdp => {
-            "Remote desktop (Windows, xrdp, GNOME): in a MyXterm tab or the system RDP client, as set in \u{201c}Open in\u{201d} below."
+            "Remote desktop (Windows, xrdp, GNOME): in a JettyTerm tab or the system RDP client, as set in \u{201c}Open in\u{201d} below."
         }
         Kind::Vnc => "Remote screen, opened in the system VNC viewer.",
         Kind::Local => "A shell on this computer.",
@@ -565,7 +565,7 @@ fn editor_label(cx: &App, label: &str) -> String {
         "remote X programs get full access to your display: other windows, keystrokes, screen" => {
             "session-hint-trusted-x11"
         }
-        "Use MyXterm's SSH engine (instead of system ssh)" => "session-option-engine",
+        "Use JettyTerm's SSH engine (instead of system ssh)" => "session-option-engine",
         "Close" => "session-close",
         "Cancel" => "session-cancel",
         "Choose…" => "session-choose",
@@ -1868,7 +1868,7 @@ impl SessionEditor {
         }
         let k = self.vnc_known(cx);
         if k.unreadable {
-            Some("on: MyXterm can't read its TLS record or trusted certificates (see below)")
+            Some("on: JettyTerm can't read its TLS record or trusted certificates (see below)")
         } else if k.tls {
             Some(
                 "on: this host and port used TLS before (Forget TLS record\u{2026} to change that)",
@@ -2515,7 +2515,7 @@ impl SessionEditor {
                         .child(self.checkbox(
                             Check::Engine,
                             self.engine == Engine::Builtin,
-                            "Use MyXterm's SSH engine (instead of system ssh)",
+                            "Use JettyTerm's SSH engine (instead of system ssh)",
                             None,
                             |t| {
                                 t.engine = match t.engine {
@@ -3214,7 +3214,7 @@ impl SessionEditor {
                         if self.engine == Engine::Builtin {
                             "Run directly, never through a shell: each word reaches the program as written. It is stopped when the session closes."
                         } else {
-                            "System ssh hands it to MyXterm's helper, which starts it directly: your shell never sees the words. Jump hosts need the built-in engine."
+                            "System ssh hands it to JettyTerm's helper, which starts it directly: your shell never sees the words. Jump hosts need the built-in engine."
                         },
                         false,
                     ));
@@ -3939,7 +3939,7 @@ impl SessionEditor {
             };
             let items = vec![
                 chip("embed-auto", "As in Settings", None, cx),
-                chip("embed-tab", "MyXterm tab (built-in)", Some(true), cx),
+                chip("embed-tab", "JettyTerm tab (built-in)", Some(true), cx),
                 chip("embed-system", "System app", Some(false), cx),
             ];
             let open = div()
@@ -3953,7 +3953,7 @@ impl SessionEditor {
                     Check::RequireNla,
                     self.require_nla,
                     myxterm_rdp::REQUIRE_NLA_SETTING,
-                    Some("servers without NLA (xrdp, for example) are refused; off, MyXterm asks once per host before TLS without NLA"),
+                    Some("servers without NLA (xrdp, for example) are refused; off, JettyTerm asks once per host before TLS without NLA"),
                     |t| t.require_nla = !t.require_nla,
                     cx,
                 ))
@@ -3971,22 +3971,22 @@ impl SessionEditor {
         };
         let client = match (crate::remote_desktop::Os::current(), rdp) {
             (crate::remote_desktop::Os::Mac, true) => {
-                "Opens in a MyXterm tab unless \u{201c}Open in\u{201d} or Settings > RDP client says the system app: Microsoft's Windows App (or FreeRDP from Homebrew), which asks for the password itself. With no such app installed, the tab opens."
+                "Opens in a JettyTerm tab unless \u{201c}Open in\u{201d} or Settings > RDP client says the system app: Microsoft's Windows App (or FreeRDP from Homebrew), which asks for the password itself. With no such app installed, the tab opens."
             }
             (crate::remote_desktop::Os::Mac, false) => {
-                "Opens in Screen Sharing unless \u{201c}Open in\u{201d} or Settings > VNC client says the MyXterm tab. Screen Sharing asks for the password; MyXterm never stores or passes one."
+                "Opens in Screen Sharing unless \u{201c}Open in\u{201d} or Settings > VNC client says the JettyTerm tab. Screen Sharing asks for the password; JettyTerm never stores or passes one."
             }
             (crate::remote_desktop::Os::Windows, true) => {
-                "Opens in a MyXterm tab unless \u{201c}Open in\u{201d} or Settings > RDP client says the system app: Remote Desktop Connection (mstsc), which asks for the password itself."
+                "Opens in a JettyTerm tab unless \u{201c}Open in\u{201d} or Settings > RDP client says the system app: Remote Desktop Connection (mstsc), which asks for the password itself."
             }
             (crate::remote_desktop::Os::Windows, false) => {
-                "Opens in TigerVNC, RealVNC, TightVNC or UltraVNC if installed, unless \u{201c}Open in\u{201d} or Settings > VNC client says the MyXterm tab. The viewer asks for the password."
+                "Opens in TigerVNC, RealVNC, TightVNC or UltraVNC if installed, unless \u{201c}Open in\u{201d} or Settings > VNC client says the JettyTerm tab. The viewer asks for the password."
             }
             (crate::remote_desktop::Os::Linux, true) => {
-                "Opens in a MyXterm tab unless \u{201c}Open in\u{201d} or Settings > RDP client says the system app: Remmina or FreeRDP, which asks for the password itself. With neither installed, the tab opens."
+                "Opens in a JettyTerm tab unless \u{201c}Open in\u{201d} or Settings > RDP client says the system app: Remmina or FreeRDP, which asks for the password itself. With neither installed, the tab opens."
             }
             (crate::remote_desktop::Os::Linux, false) => {
-                "Opens in vncviewer (TigerVNC) or Remmina if installed, unless \u{201c}Open in\u{201d} or Settings > VNC client says the MyXterm tab. The viewer asks for the password."
+                "Opens in vncviewer (TigerVNC) or Remmina if installed, unless \u{201c}Open in\u{201d} or Settings > VNC client says the JettyTerm tab. The viewer asks for the password."
             }
         };
         div()
@@ -4050,7 +4050,7 @@ impl SessionEditor {
                 div()
                     .text_size(px(size::UI_SECONDARY))
                     .text_color(c(color::TEXT_TERTIARY))
-                    .child("Require TLS applies in the MyXterm tab only; the system VNC app decides its own encryption."),
+                    .child("Require TLS applies in the JettyTerm tab only; the system VNC app decides its own encryption."),
             );
         }
         if self.vnc_security_shown() {
@@ -4059,7 +4059,7 @@ impl SessionEditor {
                 Check::RequireTls,
                 self.require_tls || lock.is_some(),
                 "Require TLS (VeNCrypt with a certificate)",
-                lock.or(Some("servers without TLS are refused; off, MyXterm asks once per host and port before a connection without encryption")),
+                lock.or(Some("servers without TLS are refused; off, JettyTerm asks once per host and port before a connection without encryption")),
                 move |t| {
                     if lock.is_none() {
                         t.require_tls = !t.require_tls;
@@ -4072,7 +4072,7 @@ impl SessionEditor {
                 div()
                     .text_size(px(size::UI_SECONDARY))
                     .text_color(c(color::TEXT_TERTIARY))
-                    .child("Through an SSH tunnel this session opens in the system VNC app: the MyXterm tab can't use tunnels yet."),
+                    .child("Through an SSH tunnel this session opens in the system VNC app: the JettyTerm tab can't use tunnels yet."),
             );
         }
         let k = self.vnc_known(cx);
@@ -4081,7 +4081,7 @@ impl SessionEditor {
                 div()
                     .text_size(px(size::UI_SECONDARY))
                     .text_color(c(color::WARN))
-                    .child("MyXterm can't read its VNC TLS record or trusted certificates, so the tab won't connect until the file is repaired or removed."),
+                    .child("JettyTerm can't read its VNC TLS record or trusted certificates, so the tab won't connect until the file is repaired or removed."),
             );
         }
         if self.tls_forget_shown(cx) {
@@ -4109,7 +4109,7 @@ impl SessionEditor {
                     div()
                         .text_size(px(size::UI_SECONDARY))
                         .text_color(c(color::WARN))
-                        .child("MyXterm will forget that this host and port used TLS and its trusted certificate: a server that now offers no TLS is no longer stopped as a downgrade. Only do this if the server was really reconfigured."),
+                        .child("JettyTerm will forget that this host and port used TLS and its trusted certificate: a server that now offers no TLS is no longer stopped as a downgrade. Only do this if the server was really reconfigured."),
                 );
             }
         }

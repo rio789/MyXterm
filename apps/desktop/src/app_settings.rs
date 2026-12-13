@@ -533,7 +533,7 @@ impl SettingsFile {
             }
             Err(e) => {
                 let notice = format!(
-                    "Preferences couldn't be read ({}: {e}). MyXterm started with defaults and won't save preferences in this run, so the stored data stays as it is. Session logging is off unless a session turns it on.",
+                    "Preferences couldn't be read ({}: {e}). JettyTerm started with defaults and won't save preferences in this run, so the stored data stays as it is. Session logging is off unless a session turns it on.",
                     path.display()
                 );
                 (

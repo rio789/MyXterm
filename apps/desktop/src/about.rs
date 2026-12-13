@@ -4,7 +4,7 @@
 use crate::theme::{c, color, size};
 use gpui::{ClipboardItem, Context, FontWeight, Role, Window, div, img, prelude::*, px};
 
-pub const NAME: &str = "MyXterm";
+pub const NAME: &str = "JettyTerm";
 pub const DEVELOPER: &str = "Pavel Stegnii";
 pub const EMAIL: &str = "p.s.adramelech@gmail.com";
 pub const WEBSITE: &str = "https://myxterm.org";

@@ -44,7 +44,7 @@ session-type-telnet-description = 用于旧式设备的明文终端连接，未�
 session-type-serial = 串口
 session-type-serial-description = 此电脑上的串口控制台（USB 或内置串口）。
 session-type-rdp = RDP
-session-type-rdp-description = 远程桌面（Windows、xrdp、GNOME），可在 MyXterm 标签页或系统 RDP 客户端中打开，由下方“打开方式”设置。
+session-type-rdp-description = 远程桌面（Windows、xrdp、GNOME），可在 JettyTerm 标签页或系统 RDP 客户端中打开，由下方“打开方式”设置。
 session-type-vnc = VNC
 session-type-vnc-description = 在系统 VNC 查看器中打开远程屏幕。
 session-type-local = 本地
@@ -76,7 +76,7 @@ session-option-agent = SSH 代理转发
 session-hint-agent = 连接期间，远程主机可以使用你的密钥
 session-option-trusted-x11 = 信任 X11
 session-hint-trusted-x11 = 远程 X 程序将可完全访问你的显示器，包括其他窗口、按键和屏幕内容
-session-option-engine = 使用 MyXterm 内置 SSH 引擎（替代系统 ssh）
+session-option-engine = 使用 JettyTerm 内置 SSH 引擎（替代系统 ssh）
 session-engine-hint-builtin = 在标签页中登录，密码凭据与文件传输共用此连接。
 session-engine-hint-windows = 关闭后将在终端中使用系统 ssh。Windows OpenSSH 无法共用连接，因此文件传输需要重新登录。
 session-engine-hint-system = 关闭后使用系统 ssh，并按此会话的设置连接，密码需在终端中输入。
@@ -131,7 +131,7 @@ settings-updates-daily = 每天
 settings-updates-weekly = 每周
 settings-updates-manual = 仅手动检查
 settings-updates-open = 打开更新页面
-updates-consent-message = 是否每天检查更新？MyXterm 将从 github.com 获取一个小型签名文件。不含标识信息、版本号或系统详细信息。与任何下载一样，GitHub 会看到你的 IP 地址。
+updates-consent-message = 是否每天检查更新？JettyTerm 将从 github.com 获取一个小型签名文件。不含标识信息、版本号或系统详细信息。与任何下载一样，GitHub 会看到你的 IP 地址。
 updates-consent-enable = 开启
 updates-consent-keep-off = 保持关闭
 updates-consent-details = 详情
@@ -159,7 +159,7 @@ settings-row-log-sessions-label = 记录会话日志
 settings-row-log-sessions-help = 将每个新终端窗格接收的内容写入文件。可随时通过“窗格”菜单启动或停止日志记录。
 
 settings-row-log-folder-label = 日志文件夹
-settings-row-log-folder-help = 输入完整路径，或使用 ~/ 表示主目录。留空时使用 MyXterm 数据文件夹。
+settings-row-log-folder-help = 输入完整路径，或使用 ~/ 表示主目录。留空时使用 JettyTerm 数据文件夹。
 
 settings-row-log-template-label = 日志文件名
 settings-row-log-template-help = 可用变量：{"{folder} {session} {host} {user} {port} {date} {time} {year} {month} {day} {pid}"}。用 / 表示子文件夹。系统不支持的字符会替换为 _，文件名以 .log 或 .txt 结尾。可在各个已保存会话的“日志”标签页中覆盖此设置。
@@ -213,10 +213,10 @@ settings-row-lock-arrangement-label = 锁定会话树
 settings-row-lock-arrangement-help = 禁止在“会话”侧栏拖动、剪切粘贴、重命名和删除。适用于共享控制台。
 
 settings-row-rdp-client-label = RDP 客户端
-settings-row-rdp-client-help = 内置客户端在 MyXterm 标签页中打开 RDP 会话，支持身份栏和窗格内登录，无需其他应用。系统应用使用此电脑上的 RDP 应用，例如 Windows App、远程桌面连接、Remmina 或 FreeRDP。所选客户端不可用时会切换并提示。会话自身的“打开方式”优先。使用 SSH 隧道的会话始终在系统应用中打开。内置客户端暂不支持驱动器重定向和音频。
+settings-row-rdp-client-help = 内置客户端在 JettyTerm 标签页中打开 RDP 会话，支持身份栏和窗格内登录，无需其他应用。系统应用使用此电脑上的 RDP 应用，例如 Windows App、远程桌面连接、Remmina 或 FreeRDP。所选客户端不可用时会切换并提示。会话自身的“打开方式”优先。使用 SSH 隧道的会话始终在系统应用中打开。内置客户端暂不支持驱动器重定向和音频。
 
 settings-row-vnc-client-label = VNC 客户端
-settings-row-vnc-client-help = 默认使用此电脑上的 VNC 应用，例如屏幕共享、TigerVNC 或 Remmina。安装 MyXterm VNC 引擎后，可在带身份栏的 MyXterm 标签页中打开。内置客户端暂不支持剪贴板、文件传输或 SSH 隧道。使用 SSH 隧道的会话始终在系统应用中打开，其他会话也可通过“打开方式”指定系统应用。
+settings-row-vnc-client-help = 默认使用此电脑上的 VNC 应用，例如屏幕共享、TigerVNC 或 Remmina。安装 JettyTerm VNC 引擎后，可在带身份栏的 JettyTerm 标签页中打开。内置客户端暂不支持剪贴板、文件传输或 SSH 隧道。使用 SSH 隧道的会话始终在系统应用中打开，其他会话也可通过“打开方式”指定系统应用。
 
 settings-row-rdp-clipboard-label = RDP 标签页剪贴板
 settings-row-rdp-clipboard-help = 可在此电脑与远程会话之间复制和粘贴文本。只有你正在操作该标签页且远程会话请求文本时，才会发送本地文本。只有刚操作过标签页时，远程复制的文本才会进入本地剪贴板，否则会显示“复制远程文本”。PROD 主机仅在你执行粘贴时接收文本，多行文本需要再次粘贴确认。在 macOS 上，⌘C、⌘X 和 ⌘V 会转为 Ctrl 组合键。非 PROD 主机支持文件传输：远程复制文件后会显示“保存 N 个远程文件…”，选择目录后才下载，且不会覆盖文件。可通过“发送文件…”，将文件拖到远程桌面，或粘贴在 Finder 或文件资源管理器中复制的文件。离开该标签页时，本地文件会从远程剪贴板移除。暂不支持文件夹。
@@ -230,11 +230,11 @@ settings-row-connect-restored-help = 自动连接恢复和批量打开的标签�
 settings-row-open-many-cold-label = 打开文件夹和选中项时暂不连接
 settings-row-open-many-cold-help = “全部打开”和“打开选中项”会添加标签页，各标签页等待手动连接。关闭后每次自动连接最多 4 个，PROD 会话始终等待手动连接。
 
-settings-row-data-location-label = MyXterm 数据存放位置
+settings-row-data-location-label = JettyTerm 数据存放位置
 settings-row-data-location-help = 存放设置、已保存的会话、隧道、日志和已知主机记录。密码单独保存在系统钥匙串中。
 
 settings-row-saved-passwords-label = 已保存的密码
-settings-row-saved-passwords-help = 密码仅保存在此电脑的系统钥匙串中，MyXterm 不会将密码写入自己的文件。
+settings-row-saved-passwords-help = 密码仅保存在此电脑的系统钥匙串中，JettyTerm 不会将密码写入自己的文件。
 
 settings-row-updates-label = 检查更新
 settings-row-updates-help = 默认关闭，由你决定是否启用。仅从 github.com 获取一个小型签名文件，不发送标识符。可在“更新”页面管理设置、预览版、跳过的版本及版本回退。

@@ -875,7 +875,7 @@ impl TunnelsView {
                 .child(text(
                     cx,
                     "tunnels-autostart",
-                    "Start when MyXterm opens (never for PROD sessions)",
+                    "Start when JettyTerm opens (never for PROD sessions)",
                 ))
                 .into_any_element(),
         ))
@@ -1217,7 +1217,7 @@ impl Render for TunnelsView {
                                             .child(text(
                                                 cx,
                                                 "tunnels-description",
-                                                "SSH port forwarding. Tunnels keep running when this tab is closed; they stop when MyXterm quits.",
+                                                "SSH port forwarding. Tunnels keep running when this tab is closed; they stop when JettyTerm quits.",
                                             )),
                                     ),
                             )

@@ -19,9 +19,9 @@ Usage: cargo xtask <command>
 Commands:
   status            Validate docs/features.toml + docs/bugs.toml and regenerate the numbers in docs/PROJECT_STATUS.md
   status --check    Validate and fail (exit 1) if PROJECT_STATUS.md is out of date (for CI)
-  bundle-macos      Build target/release/MyXterm.app (shipping build: fat LTO, slow, unsigned)
+  bundle-macos      Build target/release/JettyTerm.app (shipping build: fat LTO, slow)
   bundle-macos --fast
-                    Build target/fast/MyXterm.app (everyday build: seconds after a change)
+                    Build target/fast/JettyTerm.app (everyday build: seconds after a change)
   run               bundle-macos --fast, then open the app
   ssh-fixtures keys|up|down|status
                     Manage the test-only SSH servers in test-infrastructure/ssh (needs ssh-keygen + docker)
@@ -46,7 +46,9 @@ fn main() -> ExitCode {
         ["bundle-macos"] => report(bundle::macos(&repo_root(), "release")),
         ["bundle-macos", "--fast"] => report(bundle::macos(&repo_root(), "fast")),
         ["run"] => report(bundle::macos(&repo_root(), "fast").and_then(|msg| {
-            let app = repo_root().join("target/fast/MyXterm.app");
+            let app = repo_root()
+                .join("target/fast")
+                .join(myxterm_update::target::MAC_APP_BUNDLE);
             std::process::Command::new("open")
                 .arg(&app)
                 .status()

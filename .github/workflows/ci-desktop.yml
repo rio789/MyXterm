@@ -113,8 +113,8 @@ jobs:
         continue-on-error: true
         run: cargo run --profile fast -p vault-kdf --locked -- --quick
 
-      # macOS: MyXterm.app via the same xtask developers use (it builds and bundles the RDP and VNC engines too).
-      - name: Build MyXterm.app (fast profile)
+      # macOS: JettyTerm.app via the same xtask developers use (it builds and bundles the RDP and VNC engines too).
+      - name: Build JettyTerm.app (fast profile)
         if: runner.os == 'macOS'
         run: |
           cargo build --profile fast -p myxterm-desktop -p myxterm-vnc-engine --locked
@@ -122,19 +122,19 @@ jobs:
       - name: Launch smoke check (macOS)
         if: runner.os == 'macOS'
         run: |
-          target/fast/MyXterm.app/Contents/MacOS/MyXterm --version
-          ls -l target/fast/MyXterm.app/Contents/MacOS/MyXterm target/fast/MyXterm.app/Contents/MacOS/myxterm-rdp-engine target/fast/MyXterm.app/Contents/MacOS/myxterm-vnc-engine
+          target/fast/JettyTerm.app/Contents/MacOS/MyXterm --version
+          ls -l target/fast/JettyTerm.app/Contents/MacOS/MyXterm target/fast/JettyTerm.app/Contents/MacOS/myxterm-rdp-engine target/fast/JettyTerm.app/Contents/MacOS/myxterm-vnc-engine
       - name: Package (macOS, unsigned)
         if: runner.os == 'macOS' && env.PACKAGE == 'true'
         run: |
           dir="myxterm-macos-arm64-${MYXTERM_COMMIT}"
           mkdir "$dir"
-          ditto target/fast/MyXterm.app "$dir/MyXterm.app"
+          ditto target/fast/JettyTerm.app "$dir/JettyTerm.app"
           cat > "$dir/UNSIGNED.txt" <<EOF
-          MyXterm CI preview build ${MYXTERM_COMMIT} (macOS arm64; fast profile, not a release build).
+          JettyTerm CI preview build ${MYXTERM_COMMIT} (macOS arm64; fast profile, not a release build).
           Not signed or notarized (no Developer ID yet), untested beyond a launch smoke check, kept for 7 days.
-          Do not use against production hosts. Gatekeeper blocks it on first open: right-click MyXterm.app > Open,
-          or run: xattr -dr com.apple.quarantine MyXterm.app
+          Do not use against production hosts. Gatekeeper blocks it on first open: right-click JettyTerm.app > Open,
+          or run: xattr -dr com.apple.quarantine JettyTerm.app
           EOF
           ditto -c -k --keepParent "$dir" "$dir.zip"
           echo "PKG=$dir.zip" >> "$GITHUB_ENV"
@@ -163,7 +163,7 @@ jobs:
           mkdir "$dir"
           cp target/fast/myxterm.exe target/fast/myxterm-rdp-engine.exe target/fast/myxterm-vnc-engine.exe LICENSE NOTICE THIRD_PARTY_LICENSES.md "$dir/"
           cat > "$dir/UNSIGNED.txt" <<EOF
-          MyXterm CI preview build ${MYXTERM_COMMIT} (Windows x86_64; fast profile, not a release build).
+          JettyTerm CI preview build ${MYXTERM_COMMIT} (Windows x86_64; fast profile, not a release build).
           Not code-signed (no certificate yet), untested beyond a launch smoke check, kept for 7 days.
           Do not use against production hosts. SmartScreen may warn: More info > Run anyway.
           EOF

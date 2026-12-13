@@ -329,7 +329,10 @@ mod tests {
             |state: &Translations, key| resolve(state.overrides.as_ref(), state.language, key);
         assert!(state.apply_reload(load_packs(dir.path())));
         assert_eq!(lookup(&state, "app-about").as_deref(), Some("自定义关于"));
-        assert_eq!(lookup(&state, "app-quit").as_deref(), Some("退出 MyXterm"));
+        assert_eq!(
+            lookup(&state, "app-quit").as_deref(),
+            Some("退出 JettyTerm")
+        );
         assert_eq!(
             lookup(&state, "pack-only").as_deref(),
             Some("English fallback")
@@ -349,7 +352,10 @@ mod tests {
         assert_eq!(lookup(&state, "app-about").as_deref(), Some("修复后的关于"));
         fs::remove_file(zh).unwrap();
         assert!(state.apply_reload(load_packs(dir.path())));
-        assert_eq!(lookup(&state, "app-about").as_deref(), Some("关于 MyXterm"));
+        assert_eq!(
+            lookup(&state, "app-about").as_deref(),
+            Some("关于 JettyTerm")
+        );
     }
 
     #[test]
@@ -358,7 +364,7 @@ mod tests {
             (
                 "updates-consent-message",
                 "Check for updates daily? Fetches a small signed file from github.com. No identifiers, no version, no system details. GitHub sees your IP address, as with any download.",
-                "是否每天检查更新？MyXterm 将从 github.com 获取一个小型签名文件。不含标识信息、版本号或系统详细信息。与任何下载一样，GitHub 会看到你的 IP 地址。",
+                "是否每天检查更新？JettyTerm 将从 github.com 获取一个小型签名文件。不含标识信息、版本号或系统详细信息。与任何下载一样，GitHub 会看到你的 IP 地址。",
             ),
             ("updates-consent-enable", "Turn on", "开启"),
             ("updates-consent-keep-off", "Keep off", "保持关闭"),

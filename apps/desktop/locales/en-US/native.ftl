@@ -1,8 +1,8 @@
-app-about = About MyXterm
+app-about = About JettyTerm
 app-check-updates = Check for Updates…
 app-settings = Settings…
 app-services = Services
-app-quit = Quit MyXterm
+app-quit = Quit JettyTerm
 menu-window = Window
 window-minimize = Minimize
 window-move-left = Move Tab Left

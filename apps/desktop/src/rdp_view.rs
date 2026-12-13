@@ -329,7 +329,7 @@ pub(crate) fn pin_in_scope(
     let file = path.display();
     let store = PinStore::open(path).map_err(|e| {
         format!(
-            "MyXterm can't read its list of trusted certificates ({file}): {e}. Without it the certificate of \
+            "JettyTerm can't read its list of trusted certificates ({file}): {e}. Without it the certificate of \
              {host}:{port} can't be checked, so nothing was sent. Repair the file, or remove it to start over \
              (every server will ask to be trusted again), then press Connect."
         )
@@ -338,7 +338,7 @@ pub(crate) fn pin_in_scope(
         Lookup::Pinned(p) => Ok(Some(p.0)),
         Lookup::Unpinned => Ok(None),
         Lookup::Damaged { line } => Err(format!(
-            "Line {line} of MyXterm's list of trusted certificates ({file}) can't be read, so MyXterm can't tell \
+            "Line {line} of JettyTerm's list of trusted certificates ({file}) can't be read, so JettyTerm can't tell \
              which certificate you trusted for {host}:{port}. Nothing was sent. Correct or remove that line, then \
              press Connect."
         )),
@@ -1965,7 +1965,7 @@ impl RdpView {
         let Some(engine) = myxterm_rdp::engine_path() else {
             self.phase = Phase::Ended {
                 text: format!(
-                    "The RDP engine ({}) isn't installed next to MyXterm. Use Open in system client.",
+                    "The RDP engine ({}) isn't installed next to JettyTerm. Use Open in system client.",
                     myxterm_rdp::ENGINE_NAME
                 ),
                 error: true,
@@ -2252,13 +2252,13 @@ impl RdpView {
     fn supply_tls(&mut self, source: Source, nonce: u64, cx: &mut Context<Self>) {
         if self.remember && self.can_remember() {
             self.notice = Some((
-                "Not remembered: without NLA MyXterm can't tell whether the password was right."
+                "Not remembered: without NLA JettyTerm can't tell whether the password was right."
                     .into(),
                 false,
             ));
         } else if source == Source::Typed && self.updating().is_some() {
             self.notice = Some((
-                "The saved password wasn't updated: without NLA MyXterm can't tell whether the new one was right."
+                "The saved password wasn't updated: without NLA JettyTerm can't tell whether the new one was right."
                     .into(),
                 false,
             ));
@@ -2309,7 +2309,7 @@ impl RdpView {
                 if password.len() > myxterm_rdp::proto::MAX_PASSWORD {
                     return self.vault_failed(
                         format!(
-                            "The password is longer than {} bytes, which MyXterm doesn't send (it would be cut). \
+                            "The password is longer than {} bytes, which JettyTerm doesn't send (it would be cut). \
                              Nothing was sent.",
                             myxterm_rdp::proto::MAX_PASSWORD
                         ),
@@ -2551,7 +2551,7 @@ impl RdpView {
         match saved {
             Ok(false) => {
                 self.card_error = Some(format!(
-                    "A certificate is already trusted for {}. MyXterm doesn't replace it from here: connect \
+                    "A certificate is already trusted for {}. JettyTerm doesn't replace it from here: connect \
                      again, and if the certificate changed, follow the changed-certificate card.",
                     self.address()
                 ));
@@ -2726,7 +2726,7 @@ impl RdpView {
                 Update::Event(Event::RemoteFilesRefused { count }) => {
                     self.notice = Some((
                         format!(
-                            "The remote copied {count} files, more than MyXterm takes at once (4000): nothing was transferred."
+                            "The remote copied {count} files, more than JettyTerm takes at once (4000): nothing was transferred."
                         ),
                         true,
                     ));
@@ -3541,7 +3541,7 @@ impl RdpView {
                 ))
                 .child(Self::note(
                     "Without NLA the password is protected only by that certificate: whoever holds it receives \
-                     the password. MyXterm asks once for this host and port.",
+                     the password. JettyTerm asks once for this host and port.",
                     color::WARN,
                 ));
         }
@@ -3614,7 +3614,7 @@ impl RdpView {
             .gap_2()
             .child(Self::note(
                 format!(
-                    "The certificate of {} is not the one you trusted. MyXterm stopped before sending anything.",
+                    "The certificate of {} is not the one you trusted. JettyTerm stopped before sending anything.",
                     self.address()
                 ),
                 color::ERROR,

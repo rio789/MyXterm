@@ -928,7 +928,7 @@ impl Launcher {
                 Ok(client) => {
                     let how = match &tunnel {
                         Some((_, via)) => format!(
-                            " through an SSH tunnel via \"{via}\" (127.0.0.1:{port}; it closes with the client, or when MyXterm quits)"
+                            " through an SSH tunnel via \"{via}\" (127.0.0.1:{port}; it closes with the client, or when JettyTerm quits)"
                         ),
                         None => String::new(),
                     };

@@ -160,7 +160,7 @@ fn vault_test_message(error: &VaultError) -> Message {
             ),
             ProviderKind::Bitwarden => message!(
                 "locked-bw",
-                "Bitwarden is locked or not logged in. Run `bw unlock` in a terminal and start MyXterm from that shell; MyXterm never asks for your Bitwarden master password."
+                "Bitwarden is locked or not logged in. Run `bw unlock` in a terminal and start JettyTerm from that shell; JettyTerm never asks for your Bitwarden master password."
             ),
             ProviderKind::KeePassXc => message!(
                 "locked-kp",
@@ -229,14 +229,14 @@ fn vault_test_message(error: &VaultError) -> Message {
         }
         VaultError::Unsupported => message!(
             "test-no-store",
-            "There is no OS keychain backend on this platform yet. MyXterm never writes secrets to a file."
+            "There is no OS keychain backend on this platform yet. JettyTerm never writes secrets to a file."
         ),
         VaultError::Untrusted(reason) => match &reason.problem {
             TrustProblem::NotConfirmed | TrustProblem::Changed => {
                 message!("test-not-trusted", "The program was not run. Review and confirm it in Credentials. %error%", "%error%" => error.to_string())
             }
             TrustProblem::Missing => {
-                message!("test-trusted-missing", "The confirmed program is no longer available. MyXterm did not run it or search for a replacement. %error%", "%error%" => error.to_string())
+                message!("test-trusted-missing", "The confirmed program is no longer available. JettyTerm did not run it or search for a replacement. %error%", "%error%" => error.to_string())
             }
             TrustProblem::Unsafe(detail) => {
                 message!("test-unsafe", "%cli% was not run because it could not be trusted: %error%", "%cli%" => reason.provider.cli_name(), "%error%" => detail.as_str())
@@ -617,14 +617,14 @@ fn provider_note(kind: ProviderKind, cx: &App) -> String {
     let note = match kind {
         ProviderKind::OnePassword => message!(
             "provider-op",
-            "Read with the 1Password CLI (op) when a session connects. Turn on Settings > Developer > Integrate with 1Password CLI; the 1Password app asks for Touch ID / Windows Hello. MyXterm never sees your 1Password password."
+            "Read with the 1Password CLI (op) when a session connects. Turn on Settings > Developer > Integrate with 1Password CLI; the 1Password app asks for Touch ID / Windows Hello. JettyTerm never sees your 1Password password."
         ),
         ProviderKind::Bitwarden => {
-            message!("provider-bw", "Read with the Bitwarden CLI (bw). Run `bw unlock` in a terminal and start MyXterm from that shell; MyXterm never asks for your master password. %status%", "%status%" =>
+            message!("provider-bw", "Read with the Bitwarden CLI (bw). Run `bw unlock` in a terminal and start JettyTerm from that shell; JettyTerm never asks for your master password. %status%", "%status%" =>
             if external::launch_session_present() {
-                message!("provider-bw-unlocked", "An unlocked session (BW_SESSION) was present when MyXterm started; only bw receives it.")
+                message!("provider-bw-unlocked", "An unlocked session (BW_SESSION) was present when JettyTerm started; only bw receives it.")
             } else {
-                message!("provider-bw-locked", "No BW_SESSION when MyXterm started, so Bitwarden counts as locked.")
+                message!("provider-bw-locked", "No BW_SESSION when JettyTerm started, so Bitwarden counts as locked.")
             })
         }
         ProviderKind::KeePassXc => message!(
@@ -638,7 +638,7 @@ fn provider_note(kind: ProviderKind, cx: &App) -> String {
 fn providers_unsupported() -> Message {
     message!(
         "providers-unsupported",
-        "Password managers as credential sources are not available on Windows yet: MyXterm can't yet stop a CLI together with the helpers it starts there."
+        "Password managers as credential sources are not available on Windows yet: JettyTerm can't yet stop a CLI together with the helpers it starts there."
     )
 }
 
@@ -1632,7 +1632,7 @@ impl CredentialsView {
                 }
                 card = card
                     .child(caption(
-                        message!("confirm-security", "%receives% Only confirm a program you installed yourself. MyXterm remembers this choice in %store% and asks again if the file changes.", "%receives%" => receives(k), "%store%" => localized_store()).render(cx),
+                        message!("confirm-security", "%receives% Only confirm a program you installed yourself. JettyTerm remembers this choice in %store% and asks again if the file changes.", "%receives%" => receives(k), "%store%" => localized_store()).render(cx),
                         color::TEXT_SECONDARY,
                     ))
                     .child(
@@ -1685,7 +1685,7 @@ impl CredentialsView {
                                     text(
                                         cx,
                                         "credentials-cli-open",
-                                        "▾ What the CLI printed (untrusted text, not from MyXterm)",
+                                        "▾ What the CLI printed (untrusted text, not from JettyTerm)",
                                     )
                                 } else {
                                     text(cx, "credentials-cli-closed", "▸ What the CLI printed")
@@ -2192,7 +2192,7 @@ fn slow_store_message() -> Message {
     let waiting = message!("store-waiting", "%store% hasn't answered after %seconds% seconds.", "%store%" => store, "%seconds%" => seconds);
     let following = message!(
         "store-keeps-waiting",
-        "MyXterm keeps waiting and shows the result here; nothing is saved anywhere else."
+        "JettyTerm keeps waiting and shows the result here; nothing is saved anywhere else."
     );
     let hint = if cfg!(target_os = "macos") {
         Some(message!(
@@ -2276,7 +2276,7 @@ impl Render for CredentialsView {
                         div()
                             .text_size(px(size::UI_SECONDARY))
                             .text_color(c(color::TEXT_TERTIARY))
-                            .child(message!("intro", "Named logins shared by many sessions. Secrets are kept only in %store% or in your password manager (1Password, Bitwarden, KeePassXC); MyXterm never shows them.", "%store%" => localized_store()).render(cx)),
+                            .child(message!("intro", "Named logins shared by many sessions. Secrets are kept only in %store% or in your password manager (1Password, Bitwarden, KeePassXC); JettyTerm never shows them.", "%store%" => localized_store()).render(cx)),
                     )
                     // APP-101: the list travels with a portable folder, the keychain secrets don't.
                     .when(myxterm_paths::is_portable(), |d| {

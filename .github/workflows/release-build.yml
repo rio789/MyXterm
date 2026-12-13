@@ -347,7 +347,7 @@ jobs:
               echo "::error::$b needs glibc $need; the Linux packages promise 2.34 (RHEL 9, Debian 12, Ubuntu 22.04)"; exit 1
             fi
           done
-      - name: Build MyXterm.app (release profile)
+      - name: Build JettyTerm.app (release profile)
         if: runner.os == 'macOS'
         run: |
           cargo build --release -p myxterm-desktop -p myxterm-vnc-engine --locked
@@ -361,7 +361,7 @@ jobs:
         run: |
           echo "runner: $(uname -m)"
           [[ "$(uname -m)" == "$WANT_ARCH" ]] || { echo "::error::the $WANT_ARCH package is built on a $(uname -m) runner"; exit 1; }
-          for b in target/release/MyXterm.app/Contents/MacOS/MyXterm target/release/MyXterm.app/Contents/MacOS/myxterm-rdp-engine target/release/MyXterm.app/Contents/MacOS/myxterm-vnc-engine; do
+          for b in target/release/JettyTerm.app/Contents/MacOS/MyXterm target/release/JettyTerm.app/Contents/MacOS/myxterm-rdp-engine target/release/JettyTerm.app/Contents/MacOS/myxterm-vnc-engine; do
             lipo -info "$b"
             [[ "$(lipo -archs "$b")" == "$WANT_ARCH" ]] || { echo "::error::$b is '$(lipo -archs "$b")', expected only $WANT_ARCH"; exit 1; }
             echo "$(basename "$b") ($WANT_ARCH): $(stat -f %z "$b") bytes"
@@ -372,7 +372,7 @@ jobs:
       # Developer ID (this job never sees that certificate).
       - name: Hardened-runtime rehearsal (macOS, ad-hoc, on a copy)
         if: runner.os == 'macOS'
-        run: scripts/release/macos-sign.sh rehearse target/release/MyXterm.app
+        run: scripts/release/macos-sign.sh rehearse target/release/JettyTerm.app
       # Windows: Control Flow Guard and the signing hook's self-test (throw-away certificate, copies only). The real
       # Authenticode signature is job sign-windows's, after this job (it never sees the certificate).
       - name: Control Flow Guard is on (Windows)
@@ -404,9 +404,10 @@ jobs:
           echo "NOTE_FILE=$note_file" >> "$GITHUB_ENV"
           case "$RUNNER_OS" in
             macOS)
-              target/release/MyXterm.app/Contents/MacOS/MyXterm --version
-              scripts/release/check-notices.sh target/release/MyXterm.app/Contents/Resources/THIRD_PARTY_LICENSES.md "$NOTICES"
-              ditto target/release/MyXterm.app "$PKG_DIR/MyXterm.app"
+              target/release/JettyTerm.app/Contents/MacOS/MyXterm --version
+              scripts/release/check-notices.sh target/release/JettyTerm.app/Contents/Resources/THIRD_PARTY_LICENSES.md "$NOTICES"
+              ditto target/release/JettyTerm.app "$PKG_DIR/JettyTerm.app"
+              note="JettyTerm ${note#MyXterm }"
               if [[ "$note_file" == UNSIGNED.txt ]]; then note="$note Gatekeeper: System Settings > Privacy & Security > Open Anyway."; fi
               echo "$note" > "$PKG_DIR/$note_file"
               ditto -c -k --keepParent "$PKG_DIR" "$PKG_DIR.zip"
@@ -633,10 +634,10 @@ jobs:
           # The shipped .dmg is made by job sign-macos with the same script, around the app it signed. This one proves the
           # image layout with the app as built, and that the app starts from it.
           dmg="$RUNNER_TEMP/myxterm-${{ matrix.label }}-${PKG_TAG}.dmg"
-          scripts/release/macos-dmg.sh create target/release/MyXterm.app "$PKG_DIR/$NOTE_FILE" "$dmg"
+          scripts/release/macos-dmg.sh create target/release/JettyTerm.app "$PKG_DIR/$NOTE_FILE" "$dmg"
           scripts/release/macos-dmg.sh check "$dmg" "$NOTICES" --launch
           # The zip made earlier carries the same notices (and the same app).
-          unzip -p "$PKG" "$PKG_DIR/MyXterm.app/Contents/Resources/THIRD_PARTY_LICENSES.md" > "$RUNNER_TEMP/zip-notices.md"
+          unzip -p "$PKG" "$PKG_DIR/JettyTerm.app/Contents/Resources/THIRD_PARTY_LICENSES.md" > "$RUNNER_TEMP/zip-notices.md"
           scripts/release/check-notices.sh "$RUNNER_TEMP/zip-notices.md" "$NOTICES"
 
       # ---------- Windows: .msi ----------
@@ -888,11 +889,11 @@ jobs:
           work="$RUNNER_TEMP/work"
           rm -rf "$work" && mkdir -p "$work" "$RUNNER_TEMP/out"
           ditto -x -k "$zip" "$work"
-          app="$work/$dir/MyXterm.app"
+          app="$work/$dir/JettyTerm.app"
           test -d "$app"
           test -f "$work/$dir/UNSIGNED.txt"
           if [[ $(find "$work/$dir" -mindepth 1 -maxdepth 1 | wc -l) -ne 2 ]]; then
-            ls -la "$work/$dir"; echo "::error::the unsigned zip holds more than MyXterm.app and UNSIGNED.txt"; exit 1
+            ls -la "$work/$dir"; echo "::error::the unsigned zip holds more than JettyTerm.app and UNSIGNED.txt"; exit 1
           fi
           codesign --verify --deep --strict --verbose=2 "$app"
           for b in "$app/Contents/MacOS/MyXterm" "$app/Contents/MacOS/myxterm-rdp-engine" "$app/Contents/MacOS/myxterm-vnc-engine"; do
@@ -908,7 +909,7 @@ jobs:
             echo "NOTICES=$RUNNER_TEMP/notices/THIRD_PARTY_LICENSES.md"
           } >> "$GITHUB_ENV"
           echo "unpacked $pkg (tag $tag)"
-      - name: Sign and notarize MyXterm.app (Developer ID)
+      - name: Sign and notarize the macOS app (Developer ID)
         if: env.SIGN_MACOS == 'true'
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
@@ -935,7 +936,7 @@ jobs:
           if [[ "${MAC_SIGNING:-}" == notarized ]]; then
             # Same first sentence as the build's note (version, commit, platform), then what is true now.
             head=$(sed -E 's/ UNSIGNED: .*$//' "$d/UNSIGNED.txt")
-            re="^MyXterm [^ ]+ \\([0-9a-f]+, macos-$ARCH, release profile\\)\\.\$"
+            re="^JettyTerm [^ ]+ \\([0-9a-f]+, macos-$ARCH, release profile\\)\\.\$"
             [[ "$head" =~ $re ]] || { echo "::error::unexpected note: $head"; exit 1; }
             rm "$d/UNSIGNED.txt"
             note_file=SIGNED.txt
@@ -947,7 +948,7 @@ jobs:
           ditto -c -k --keepParent "$d" "$out"
           unzip -l "$out" | grep -c "$PKG_DIR/$note_file\$" > /dev/null || { echo "::error::$note_file is not in $PKG"; exit 1; }
           if unzip -l "$out" | grep -c 'MyXterm.portable' > /dev/null; then echo "::error::the macOS zip must not carry the portable marker"; exit 1; fi
-          unzip -p "$out" "$PKG_DIR/MyXterm.app/Contents/Resources/THIRD_PARTY_LICENSES.md" > "$RUNNER_TEMP/zip-notices.md"
+          unzip -p "$out" "$PKG_DIR/JettyTerm.app/Contents/Resources/THIRD_PARTY_LICENSES.md" > "$RUNNER_TEMP/zip-notices.md"
           scripts/release/check-notices.sh "$RUNNER_TEMP/zip-notices.md" "$NOTICES"
       - name: Final .dmg
         run: scripts/release/macos-dmg.sh create "$APP" "$WORK/$PKG_DIR/$NOTE_FILE" "$RUNNER_TEMP/out/$PKG_DMG"

@@ -45,8 +45,8 @@ the About page and `Info.plist` show the package's version (local builds show th
 | Linux | `myxterm_<ver>_amd64.deb` | `cargo deb --no-build` (cargo-deb 3.8.0), metadata in `apps/desktop/Cargo.toml` `[package.metadata.deb]` |
 | Linux | `myxterm-<ver>-1.x86_64.rpm` | `cargo generate-rpm` (0.21.1), `[package.metadata.generate-rpm]` |
 | Linux | `MyXterm-<ver>-x86_64.AppImage` | AppDir + `appimagetool` 1.9.1 with the type2 runtime 20251108, both downloaded from their GitHub releases and checked against the SHA-256s in the workflow |
-| macOS | `myxterm-macos-arm64-<tag>.zip` | `cargo xtask bundle-macos`, then `ditto` |
-| macOS | `myxterm-macos-arm64-<tag>.dmg` | `hdiutil create` (UDZO) with MyXterm.app and an `/Applications` link |
+| macOS | `myxterm-macos-arm64-<tag>.zip` | `cargo xtask bundle-macos` builds `target/release/JettyTerm.app`. The macOS updater requires a `JettyTerm.app` bundle in the ZIP. |
+| macOS | `myxterm-macos-arm64-<tag>.dmg` | `hdiutil create` (UDZO) with JettyTerm.app and an `/Applications` link |
 | macOS | `myxterm-macos-x86_64-<tag>.zip`, `.dmg` | the same, built natively on the Intel runner `macos-15-intel` (ADR-0013); each package holds one architecture only |
 | Windows | `myxterm-windows-x86_64-<tag>.zip` | `myxterm.exe` + licence files |
 | Windows | `myxterm-windows-x86_64-<tag>.msi` | WiX 3.14 (preinstalled on the runner) from `packaging/windows/myxterm.wxs`: per-machine install into Program Files, Start menu shortcut |

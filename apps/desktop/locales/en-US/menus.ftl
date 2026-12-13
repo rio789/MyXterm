@@ -94,7 +94,7 @@ menus-command-a-commander = Open in Commander
 
 menus-command-a-updates = Updates…
 menus-command-a-check-updates = Check for updates
-menus-command-a-about = About MyXterm
+menus-command-a-about = About JettyTerm
 
 menus-bar-new = New session
 menus-bar-connect = Connect

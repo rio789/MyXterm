@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Developer ID signing and notarization of MyXterm.app and its .dmg (docs/release/SIGNING.md). Run by the macOS job of
+# Developer ID signing and notarization of the macOS bundle and its .dmg (docs/release/SIGNING.md). Run by the macOS job of
 # .github/workflows/release-build.yml, and only when the owner's secrets exist; `rehearse` needs no secret.
 #
-#   macos-sign.sh rehearse <MyXterm.app>   ad-hoc sign a COPY with the hardened runtime + entitlements and start it
+#   macos-sign.sh rehearse <app>         ad-hoc sign a COPY with the hardened runtime + entitlements and start it
 #                                          (proves the options and the entitlements file; the app itself is untouched)
 #   macos-sign.sh import-cert              MACOS_CERT_P12_BASE64 + MACOS_CERT_PASSWORD -> a temporary keychain
-#   macos-sign.sh app <MyXterm.app>        sign (helper, then bundle), notarize, staple, assert Gatekeeper accepts it
+#   macos-sign.sh app <app>              sign (helper, then bundle), notarize, staple, assert Gatekeeper accepts it
 #   macos-sign.sh dmg <file.dmg>           sign, notarize, staple, assert
 #   macos-sign.sh cleanup                  delete the temporary keychain and key files
 #
@@ -92,7 +92,7 @@ cmd=${1:?usage: macos-sign.sh rehearse|import-cert|app|dmg|cleanup [path]}
 case "$cmd" in
   rehearse)
     app=${2:?}
-    copy="$tmp/hardened-rehearsal/MyXterm.app"
+    copy="$tmp/hardened-rehearsal/$(basename "$app")"
     rm -rf "$tmp/hardened-rehearsal" && mkdir -p "$tmp/hardened-rehearsal"
     ditto "$app" "$copy"
     sign_app - "$copy"
@@ -140,10 +140,10 @@ case "$cmd" in
       echo "$verdict"
       grep -q 'source=Notarized Developer ID' <<< "$verdict" || fail "Gatekeeper does not see a notarized Developer ID app"
       [[ -n "${GITHUB_ENV:-}" ]] && echo "MAC_SIGNING=notarized" >> "$GITHUB_ENV"
-      note "MyXterm.app: signed with the Developer ID, notarized and stapled"
+      note "$(basename "$app"): signed with the Developer ID, notarized and stapled"
     else
       [[ -n "${GITHUB_ENV:-}" ]] && echo "MAC_SIGNING=signed" >> "$GITHUB_ENV"
-      echo "::warning::MyXterm.app is signed with the Developer ID but NOT notarized (no ASC_* or APPLE_ID/APPLE_APP_PASSWORD secrets): Gatekeeper still warns"
+      echo "::warning::$(basename "$app") is signed with the Developer ID but NOT notarized (no ASC_* or APPLE_ID/APPLE_APP_PASSWORD secrets): Gatekeeper still warns"
     fi
     ;;
   dmg)

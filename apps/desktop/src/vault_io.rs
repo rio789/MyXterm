@@ -35,7 +35,7 @@ pub(crate) fn slow_text(store: &str) -> String {
         ""
     };
     format!(
-        "The {store} hasn't answered after {} seconds.{hint} MyXterm keeps waiting and shows the result here; nothing is saved anywhere else.",
+        "The {store} hasn't answered after {} seconds.{hint} JettyTerm keeps waiting and shows the result here; nothing is saved anywhere else.",
         STORE_TIMEOUT.as_secs()
     )
 }

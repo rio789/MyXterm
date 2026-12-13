@@ -617,7 +617,7 @@ pub fn commands() -> Vec<Cmd> {
             "",
             CheckForUpdates
         ),
-        c!("a-about", "Help", "info", "About MyXterm", "", OpenAbout),
+        c!("a-about", "Help", "info", "About JettyTerm", "", OpenAbout),
     ]
 }
 

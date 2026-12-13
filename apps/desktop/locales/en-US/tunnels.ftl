@@ -1,4 +1,4 @@
-tunnels-description = SSH port forwarding. Tunnels keep running when this tab is closed; they stop when MyXterm quits.
+tunnels-description = SSH port forwarding. Tunnels keep running when this tab is closed; they stop when JettyTerm quits.
 tunnels-empty-title = No tunnels yet
 tunnels-empty-description = Forward a remote port to this computer (e.g. a database or a web console behind a bastion), or run a SOCKS proxy.
 tunnels-conflict = Conflict: both tunnels listen on %address%
@@ -24,7 +24,7 @@ tunnels-change-carrier = Change
 tunnels-use-saved-session = Use a saved session instead
 tunnels-use-destination = Use %destination% directly
 tunnels-no-matching-session = No saved SSH session matches. Type user@host to use a server directly.
-tunnels-autostart = Start when MyXterm opens (never for PROD sessions)
+tunnels-autostart = Start when JettyTerm opens (never for PROD sessions)
 tunnels-shortcut-save = save
 tunnels-shortcut-cancel = cancel
 tunnels-form-hint = · listens on 127.0.0.1 only · key / agent sign-in
