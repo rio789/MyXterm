@@ -351,33 +351,50 @@ impl Workspace {
                         .flex_1()
                         .min_w(px(240.0))
                         .text_color(c(color::TEXT))
-                        .child("Check for updates daily? Fetches a small signed file from github.com. No identifiers, no version, no system details. GitHub sees your IP address, as with any download."),
+                        .child(crate::i18n::text(
+                            cx,
+                            "updates-consent-message",
+                            "Check for updates daily? Fetches a small signed file from github.com. No identifiers, no version, no system details. GitHub sees your IP address, as with any download.",
+                        )),
                 )
                 .child(
-                    Self::button_kind("upd-turn-on", "", "Turn on", ButtonKind::Primary).on_click(
-                        cx.listener(|ws, _, _, cx| {
-                            ws.upd.answer(true);
-                            // The first check runs 10 s later, so a mis-click can be undone before any packet leaves.
-                            ws.upd_timer = Some(cx.spawn(async move |ws, cx| {
-                                cx.background_executor().timer(Duration::from_secs(10)).await;
-                                let _ = ws.update(cx, |ws, cx| ws.updates_run(Trigger::Launch, cx));
-                            }));
-                            cx.notify();
-                        }),
-                    ),
+                    Self::button_kind(
+                        "upd-turn-on",
+                        "",
+                        crate::i18n::text(cx, "updates-consent-enable", "Turn on"),
+                        ButtonKind::Primary,
+                    )
+                    .on_click(cx.listener(|ws, _, _, cx| {
+                        ws.upd.answer(true);
+                        // The first check runs 10 s later, so a mis-click can be undone before any packet leaves.
+                        ws.upd_timer = Some(cx.spawn(async move |ws, cx| {
+                            cx.background_executor().timer(Duration::from_secs(10)).await;
+                            let _ = ws.update(cx, |ws, cx| ws.updates_run(Trigger::Launch, cx));
+                        }));
+                        cx.notify();
+                    })),
                 )
                 .child(
-                    Self::button_kind("upd-keep-off", "", "Keep off", ButtonKind::Secondary).on_click(
-                        cx.listener(|ws, _, _, cx| {
-                            ws.upd.answer(false);
-                            ws.upd_timer = None;
-                            cx.notify();
-                        }),
-                    ),
+                    Self::button_kind(
+                        "upd-keep-off",
+                        "",
+                        crate::i18n::text(cx, "updates-consent-keep-off", "Keep off"),
+                        ButtonKind::Secondary,
+                    )
+                    .on_click(cx.listener(|ws, _, _, cx| {
+                        ws.upd.answer(false);
+                        ws.upd_timer = None;
+                        cx.notify();
+                    })),
                 )
                 .child(
-                    Self::button_kind("upd-details", "", "Details", ButtonKind::Ghost)
-                        .on_click(cx.listener(|ws, _, window, cx| ws.open_updates(window, cx))),
+                    Self::button_kind(
+                        "upd-details",
+                        "",
+                        crate::i18n::text(cx, "updates-consent-details", "Details"),
+                        ButtonKind::Ghost,
+                    )
+                    .on_click(cx.listener(|ws, _, window, cx| ws.open_updates(window, cx))),
                 )
                 .child(
                     focusable(div().id("upd-strip-close"))
@@ -390,7 +407,11 @@ impl Workspace {
                         .cursor_pointer()
                         .hover(|s| s.bg(c(color::HOVER)))
                         .tooltip(crate::files_panel::tip(
-                            "Not now (asked once more on a later launch)",
+                            crate::i18n::text(
+                                cx,
+                                "updates-consent-dismiss",
+                                "Not now (asked once more on a later launch)",
+                            ),
                             &[],
                         ))
                         .on_click(cx.listener(|ws, _, _, cx| {

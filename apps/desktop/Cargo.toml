@@ -58,6 +58,10 @@ zeroize = "1.7"
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
+# APP-111: bundled translations, editable Fluent overrides and native change notifications.
+fluent-templates = { version = "=0.15.1", default-features = false, features = ["macros", "walkdir"] }
+notify = "=8.2.0"
+tempfile = "3"
 unicode-width = "0.2"
 # The local host name, so `file://<this host>/…` links (ls --hyperlink) count as local (TERM-008). Already in the graph.
 gethostname = "1.1"

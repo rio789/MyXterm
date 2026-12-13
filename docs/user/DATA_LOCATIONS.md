@@ -14,6 +14,25 @@ MyXterm never writes a password to a file. Everything else lives in one folder p
 | Known SSH hosts | `~/.ssh/known_hosts` | `%USERPROFILE%\.ssh\known_hosts` | `~/.ssh/known_hosts` |
 | Saved passwords | macOS Keychain | Windows Credential Manager | Secret Service (GNOME Keyring, KWallet, KeePassXC) |
 
+## Interface language
+
+Settings › Appearance › Language switches the interface between English and Simplified Chinese immediately. The
+choice is stored as `language = "en-US"` or `language = "zh-CN"` in `settings.toml` in the configuration folder above.
+English is the default and fills in any missing translation.
+
+Optional user overrides live in `<configuration folder>/locales/en-US.ftl` and
+`<configuration folder>/locales/zh-CN.ftl`. For example, to replace one label in Simplified Chinese:
+
+```ftl
+app-about = 关于 MyXterm
+```
+
+Save the file while MyXterm is open. The application reloads it automatically. A malformed or unreadable pack leaves
+the last successfully loaded translations active and reports the error in Settings. Fix or remove the file to recover.
+Each flat language file is limited to 256 KiB. Bundled translations are never modified. The first release translates
+the application menus, command bar and palette labels, Hosts and Settings. Other screens, locale-specific dates and
+numbers, and right-to-left layouts are not covered yet.
+
 Files you copy in an RDP tab and paste on this computer are first downloaded into `rdp-clipboard` in the
 temporary folder. They stay there while MyXterm runs (so a paste in Finder or Explorer can still find them) and
 are deleted when MyXterm quits, or at its next start if it did not quit cleanly. Paste them somewhere else to keep them.

@@ -22,6 +22,7 @@ mod files_panel;
 mod host_index;
 #[cfg(test)]
 mod host_index_reference;
+mod i18n;
 mod keys;
 mod keys_view;
 mod nettools_view;
@@ -325,16 +326,20 @@ fn menus(cx: &mut App) {
     // The macOS menu bar is generated from the same command table as the command bar, the in-window menus and the
     // palette (DES-006 F: one table, so they can never disagree).
     let cmds = palette::commands();
+    let text = |key: &str, fallback: &str| i18n::text(cx, key, fallback);
     let mut menus = vec![Menu::new("MyXterm").items([
-        MenuItem::action("About MyXterm", OpenAbout),
-        MenuItem::action("Check for Updates…", CheckForUpdates),
+        MenuItem::action(text("app-about", "About MyXterm"), OpenAbout),
+        MenuItem::action(
+            text("app-check-updates", "Check for Updates…"),
+            CheckForUpdates,
+        ),
         MenuItem::separator(),
         // macOS convention: Settings… (⌘,) lives in the app menu, too (it stays in Tools for the other OSes' menus).
-        MenuItem::action("Settings…", OpenSettings),
+        MenuItem::action(text("app-settings", "Settings…"), OpenSettings),
         MenuItem::separator(),
-        MenuItem::os_submenu("Services", SystemMenuType::Services),
+        MenuItem::os_submenu(text("app-services", "Services"), SystemMenuType::Services),
         MenuItem::separator(),
-        MenuItem::action("Quit MyXterm", Quit),
+        MenuItem::action(text("app-quit", "Quit MyXterm"), Quit),
     ])];
     for name in palette::MENUS {
         if name == "Help" {
@@ -344,27 +349,27 @@ fn menus(cx: &mut App) {
             .iter()
             .filter(|c| c.section == name && c.menu)
             .map(|c| MenuItem::Action {
-                name: c.label.into(),
+                name: palette::command_label(c, cx).into(),
                 action: (c.action)(),
                 os_action: None,
                 checked: false,
                 disabled: false,
             })
             .collect();
-        menus.push(Menu::new(name).items(items));
+        menus.push(Menu::new(palette::menu_label(name, cx)).items(items));
     }
-    menus.push(Menu::new("Window").items(window_menu()));
+    menus.push(Menu::new(text("menu-window", "Window")).items(window_menu(text)));
     cx.set_menus(menus);
 }
 
 /// The macOS Window menu: Minimize, then the tab order (S5.02: Move tab left/right were in the palette, the tab menu
 /// and on ⌘⇧←/→ only, because Edit is at its 12-row cap; the Window menu is where macOS apps keep tab commands).
-fn window_menu() -> Vec<MenuItem> {
+fn window_menu(text: impl Fn(&str, &str) -> String) -> Vec<MenuItem> {
     vec![
-        MenuItem::action("Minimize", Minimize),
+        MenuItem::action(text("window-minimize", "Minimize"), Minimize),
         MenuItem::separator(),
-        MenuItem::action("Move Tab Left", MoveTabLeft),
-        MenuItem::action("Move Tab Right", MoveTabRight),
+        MenuItem::action(text("window-move-left", "Move Tab Left"), MoveTabLeft),
+        MenuItem::action(text("window-move-right", "Move Tab Right"), MoveTabRight),
     ]
 }
 
@@ -570,7 +575,6 @@ fn main() {
             }
             bindings(cx);
             text_input::bind_keys(cx);
-            menus(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             // One main window: closing it (after the live-session guard) quits, on every OS.
             cx.on_window_closed(|cx, _| {
@@ -607,6 +611,8 @@ fn main() {
                 cx.new(|cx| Workspace::new(window, cx))
             })
             .expect("open the main window");
+            menus(cx);
+            i18n::watch_language_packs(cx);
             cx.activate(true);
         });
 }
@@ -773,7 +779,7 @@ mod tests {
     /// S5.02: the menu bar offers Move tab left/right (fails while the Window menu holds only Minimize).
     #[test]
     fn the_window_menu_moves_tabs() {
-        let names: Vec<String> = super::window_menu()
+        let names: Vec<String> = super::window_menu(|_, fallback| fallback.to_owned())
             .iter()
             .filter_map(|m| match m {
                 gpui::MenuItem::Action { action, .. } => Some(action.name().to_string()),

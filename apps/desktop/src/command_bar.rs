@@ -11,6 +11,8 @@
 //! folds the menu titles into ☰, then moves buttons into "»".
 
 use super::*;
+use crate::i18n::{revision, text};
+use crate::palette::{command_label, menu_label};
 use gpui::{CursorStyle, Decorations, ResizeEdge, SharedString};
 
 /// Element ids of the menu titles (and of their rows in the folded ☰ list), in `palette::MENUS` order.
@@ -28,7 +30,14 @@ struct Btn {
     cmd: &'static str,
     id: &'static str,
     label: &'static str,
+    label_key: &'static str,
     group: usize,
+}
+
+impl Btn {
+    fn label(&self, cx: &App) -> String {
+        text(cx, self.label_key, self.label)
+    }
 }
 
 const BUTTONS: [Btn; 10] = [
@@ -36,60 +45,70 @@ const BUTTONS: [Btn; 10] = [
         cmd: "a-new",
         id: "cb-new",
         label: "New session",
+        label_key: "menus-bar-new",
         group: 0,
     },
     Btn {
         cmd: "a-connect",
         id: "cb-connect",
         label: "Connect",
+        label_key: "menus-bar-connect",
         group: 0,
     },
     Btn {
         cmd: "a-local",
         id: "cb-local",
         label: "Local",
+        label_key: "menus-bar-local",
         group: 0,
     },
     Btn {
         cmd: "a-split-r",
         id: "cb-split",
         label: "Split",
+        label_key: "menus-bar-split",
         group: 1,
     },
     Btn {
         cmd: "a-multi",
         id: "cb-multi",
         label: "Multi-input",
+        label_key: "menus-command-a-multi",
         group: 1,
     },
     Btn {
         cmd: "a-files",
         id: "cb-files",
         label: "Files",
+        label_key: "menus-bar-files",
         group: 2,
     },
     Btn {
         cmd: "a-find",
         id: "cb-find",
         label: "Find",
+        label_key: "menus-bar-find",
         group: 2,
     },
     Btn {
         cmd: "a-tunnels",
         id: "cb-tunnels",
         label: "Tunnels",
+        label_key: "menus-command-a-tunnels",
         group: 3,
     },
     Btn {
         cmd: "a-nettools",
         id: "cb-network",
         label: "Network",
+        label_key: "menus-bar-network",
         group: 3,
     },
     Btn {
         cmd: "a-creds",
         id: "cb-creds",
         label: "Credentials",
+        label_key: "menus-command-a-creds",
         group: 3,
     },
 ];
@@ -97,6 +116,7 @@ const GROUPS: usize = 4;
 
 /// APP_REVIEW_R1 #7: the field names its scope; the tooltip adds "or type user@host to connect".
 const SEARCH_LABEL: &str = "Search tabs, hosts or commands";
+const SEARCH_LABEL_KEY: &str = "menus-bar-search";
 /// Fixed sizes (logical px) used both to render and to decide what fits.
 const PAD: f32 = 8.0; // row padding at each end
 const ICON_BTN: f32 = 30.0; // icon-only button (16 px icon + padding)
@@ -117,8 +137,9 @@ fn search_field_w(text_w: f32) -> f32 {
     (2.0 * SEARCH_PAD + SEARCH_ICON + LABEL_GAP + text_w + LABEL_GAP + SEARCH_CAPS).max(SEARCH_W)
 }
 
-/// Measured text widths (UI font, 12 px), computed once.
+/// Measured text widths (UI font, 12 px), cached for the current language and language pack.
 pub(super) struct Metrics {
+    revision: u64,
     labels: [f32; BUTTONS.len()],
     menus: [f32; 6],
     search: f32,
@@ -276,12 +297,22 @@ impl Workspace {
         }
     }
 
-    fn metrics(&mut self, window: &Window) -> &Metrics {
+    fn metrics(&mut self, window: &Window, cx: &App) -> &Metrics {
+        let revision = revision(cx);
+        if self
+            .bar_metrics
+            .as_ref()
+            .is_some_and(|m| m.revision != revision)
+        {
+            self.bar_metrics = None;
+        }
         self.bar_metrics.get_or_insert_with(|| {
-            let measure = |t: &str| -> f32 {
+            let measure = |t: &str, weight: FontWeight| -> f32 {
+                let mut font = gpui::font(theme::UI_FONT);
+                font.weight = weight;
                 let run = gpui::TextRun {
                     len: t.len(),
-                    font: gpui::font(theme::UI_FONT),
+                    font,
                     color: c(color::TEXT),
                     background_color: None,
                     underline: None,
@@ -296,17 +327,27 @@ impl Workspace {
                 // Round up and add a pixel: never cut the last glyph.
                 f32::from(line.width).ceil() + 1.0
             };
-            let multi_widest = "Multi-input · 99";
             Metrics {
+                revision,
                 labels: std::array::from_fn(|i| {
+                    let label = BUTTONS[i].label(cx);
+                    let width = measure(&label, FontWeight::MEDIUM);
                     if BUTTONS[i].cmd == "a-multi" {
-                        measure(multi_widest)
+                        width.max(measure(&format!("{label} · 99"), FontWeight::SEMIBOLD))
                     } else {
-                        measure(BUTTONS[i].label)
+                        width
                     }
                 }),
-                menus: std::array::from_fn(|i| measure(crate::palette::MENUS[i])),
-                search: measure(SEARCH_LABEL),
+                menus: std::array::from_fn(|i| {
+                    measure(
+                        &menu_label(crate::palette::MENUS[i], cx),
+                        FontWeight::NORMAL,
+                    )
+                }),
+                search: measure(
+                    &text(cx, SEARCH_LABEL_KEY, SEARCH_LABEL),
+                    FontWeight::NORMAL,
+                ),
             }
         })
     }
@@ -326,7 +367,7 @@ impl Workspace {
         let csd = Self::csd(window);
         let avail = f32::from(window.viewport_size().width);
         let labels_on = self.bar_labels;
-        let m = self.metrics(window);
+        let m = self.metrics(window, cx);
         let label_w = m.labels;
         let menu_w: f32 = m.menus.iter().map(|w| w + MENU_PAD).sum();
         let search_w = m.search;
@@ -394,11 +435,10 @@ impl Workspace {
         if !mac {
             if f.menus_folded {
                 row = row.child(
-                    Self::bar_icon_button("mb-fold", "menu", "Menus", cx).on_click(cx.listener(
-                        |ws, ev: &gpui::ClickEvent, _, cx| {
+                    Self::bar_icon_button("mb-fold", "menu", text(cx, "menus-bar-menus", "Menus"))
+                        .on_click(cx.listener(|ws, ev: &gpui::ClickEvent, _, cx| {
                             ws.open_menu(MenuTarget::Menus, menu_anchor(ev), cx)
-                        },
-                    )),
+                        })),
                 );
             } else {
                 for (i, name) in crate::palette::MENUS.iter().enumerate() {
@@ -418,7 +458,7 @@ impl Workspace {
                             .text_color(c(color::TEXT_SECONDARY))
                             .when(open, |d| d.bg(c(color::HOVER)).text_color(c(color::TEXT)))
                             .hover(|s| s.bg(c(color::HOVER)).text_color(c(color::TEXT)))
-                            .child(*name)
+                            .child(menu_label(name, cx))
                             .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, _, cx| {
                                 ws.open_menu(MenuTarget::Menu(i), menu_anchor(ev), cx)
                             })),
@@ -453,15 +493,16 @@ impl Workspace {
             };
             let multi_on = b.cmd == "a-multi" && broadcast;
             let active = dock_open;
+            let short_label = b.label(cx);
             let label: SharedString = if multi_on {
-                format!("Multi-input · {receiving}").into()
+                format!("{short_label} · {receiving}").into()
             } else {
-                b.label.into()
+                short_label.clone().into()
             };
             // Tooltips name what the button acts on (DES-006 Q7).
             let tip_text: SharedString = match (b.cmd, blocked) {
                 ("a-files", _) => files.map(|(_, tip)| tip).unwrap_or_default(),
-                (_, Some(why)) => format!("{}: {}", b.label, why.to_lowercase()),
+                (_, Some(why)) => format!("{short_label}: {}", why.to_lowercase()),
                 ("a-connect", _) => format!(
                     "Connect: user@host, an ssh command, or a saved name  {}",
                     crate::platform::key("⌘K", "Ctrl+Shift+K")
@@ -483,7 +524,7 @@ impl Workspace {
                     "Multi-input: type in every pane of this tab (PROD panes left out)  {}",
                     cmd.shortcut
                 ),
-                _ => format!("{}  {}", cmd.label, cmd.shortcut),
+                _ => format!("{}  {}", command_label(cmd, cx), cmd.shortcut),
             }
             .into();
             let action = cmd.action;
@@ -544,11 +585,14 @@ impl Workspace {
         if f.visible < BUTTONS.len() {
             let hidden = f.visible;
             row = row.child(
-                Self::bar_icon_button("cb-more", "chevron-right", "More commands", cx).on_click(
-                    cx.listener(move |ws, ev: &gpui::ClickEvent, _, cx| {
-                        ws.open_menu(MenuTarget::Overflow(hidden), menu_anchor(ev), cx)
-                    }),
-                ),
+                Self::bar_icon_button(
+                    "cb-more",
+                    "chevron-right",
+                    text(cx, "menus-bar-more", "More commands"),
+                )
+                .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, _, cx| {
+                    ws.open_menu(MenuTarget::Overflow(hidden), menu_anchor(ev), cx)
+                })),
             );
         }
 
@@ -585,6 +629,11 @@ impl Workspace {
 
         // Command search (opens the one box, ⌘K: R3 P4).
         let palette = find("a-palette").map(|c| c.shortcut).unwrap_or("");
+        let search_tip = text(
+            cx,
+            "menus-bar-search-tip",
+            "Search tabs, hosts and commands, or type user@host to connect",
+        );
         row = row.child(
             focusable(div().id("cb-search"))
                 .h(px(26.0))
@@ -601,9 +650,7 @@ impl Workspace {
                 .text_color(c(color::TEXT_TERTIARY))
                 .hover(|s| s.bg(c(color::HOVER)))
                 .tooltip(crate::files_panel::tip(
-                    format!(
-                        "Search tabs, hosts and commands, or type user@host to connect  {palette}"
-                    ),
+                    format!("{search_tip}  {palette}"),
                     &[],
                 ))
                 .when(f.search_text, |d| d.w(px(search_field_w(search_w))))
@@ -613,7 +660,8 @@ impl Workspace {
                     for k in crate::platform::keys(&["⌘", "K"], &["Ctrl", "⇧", "K"]) {
                         caps = caps.child(keycap(k));
                     }
-                    d.child(SEARCH_LABEL).child(caps)
+                    d.child(text(cx, SEARCH_LABEL_KEY, SEARCH_LABEL))
+                        .child(caps)
                 })
                 .on_click(cx.listener(|ws, _, window, cx| {
                     ws.bar_peek = false;
@@ -627,8 +675,11 @@ impl Workspace {
             Self::bar_icon_button(
                 "cb-theme",
                 "theme",
-                "Theme: follow system, dark, light, high contrast",
-                cx,
+                text(
+                    cx,
+                    "menus-bar-theme-tip",
+                    "Theme: follow system, dark, light, high contrast",
+                ),
             )
             .on_click(cx.listener(|ws, ev: &gpui::ClickEvent, _, cx| {
                 let mut at = menu_anchor(ev);
@@ -638,22 +689,18 @@ impl Workspace {
         );
 
         // Pin / unpin.
-        let pinned = self.bar_pinned;
-        row = row.child(
-            Self::bar_icon_button(
-                "cb-pin",
-                "pin",
-                if pinned {
-                    "Unpin the command bar (☰ in the tab bar brings it back)"
-                } else {
-                    "Pin the command bar"
-                },
+        let pin_tip = if self.bar_pinned {
+            text(
                 cx,
+                "menus-bar-unpin",
+                "Unpin the command bar (☰ in the tab bar brings it back)",
             )
-            .on_click(cx.listener(|_, _, window, cx| {
-                window.dispatch_action(Box::new(ToggleCommandBar), cx)
-            })),
-        );
+        } else {
+            text(cx, "menus-bar-pin", "Pin the command bar")
+        };
+        row = row.child(Self::bar_icon_button("cb-pin", "pin", pin_tip).on_click(
+            cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(ToggleCommandBar), cx)),
+        ));
 
         if csd {
             row = row.child(self.caption_controls(window, cx));
@@ -705,11 +752,15 @@ impl Workspace {
             .pr_1()
             .when(unpinned, |d| {
                 d.child(
-                    Self::bar_icon_button("tb-show-bar", "menu", "Menus and commands", cx)
-                        .when(self.bar_peek, |d| d.bg(c(color::SELECTED)))
-                        .on_click(cx.listener(|_, _, window, cx| {
-                            window.dispatch_action(Box::new(ShowCommandBar), cx)
-                        })),
+                    Self::bar_icon_button(
+                        "tb-show-bar",
+                        "menu",
+                        text(cx, "menus-bar-show", "Menus and commands"),
+                    )
+                    .when(self.bar_peek, |d| d.bg(c(color::SELECTED)))
+                    .on_click(cx.listener(|_, _, window, cx| {
+                        window.dispatch_action(Box::new(ShowCommandBar), cx)
+                    })),
                 )
                 .when(Self::csd(window), |d| {
                     d.child(self.caption_controls(window, cx))
@@ -872,8 +923,7 @@ impl Workspace {
     fn bar_icon_button(
         id: &'static str,
         icon_name: &'static str,
-        tip: &'static str,
-        _cx: &mut Context<Self>,
+        tip: String,
     ) -> gpui::Stateful<gpui::Div> {
         focusable(div().id(id))
             .w(px(ICON_BTN))

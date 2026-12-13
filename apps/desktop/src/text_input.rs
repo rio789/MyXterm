@@ -796,6 +796,20 @@ impl TextInput {
         self.content.to_string()
     }
 
+    /// Changes the placeholder without editing the value or selection. Returns whether it changed.
+    pub fn set_placeholder(&mut self, placeholder: &str) -> bool {
+        if self.placeholder.as_ref() == placeholder {
+            return false;
+        }
+        self.placeholder = placeholder.to_owned().into();
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn placeholder(&self) -> &str {
+        self.placeholder.as_ref()
+    }
+
     /// Where the field's text line was drawn in the last frame (window coordinates), if it was drawn.
     pub fn painted_bounds(&self) -> Option<Bounds<Pixels>> {
         self.last_bounds

@@ -1,0 +1,9 @@
+app-about = About MyXterm
+app-check-updates = Check for Updates…
+app-settings = Settings…
+app-services = Services
+app-quit = Quit MyXterm
+menu-window = Window
+window-minimize = Minimize
+window-move-left = Move Tab Left
+window-move-right = Move Tab Right

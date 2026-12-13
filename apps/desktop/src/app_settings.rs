@@ -98,6 +98,8 @@ impl MousePaste {
 pub struct Settings {
     #[serde(default)]
     pub theme: ThemeChoice,
+    #[serde(default)]
+    pub language: crate::i18n::Language,
     /// The command bar is a layout row (pinned) or hidden until asked for (unpinned). Pinned on first run.
     #[serde(default = "yes")]
     pub command_bar_pinned: bool,
@@ -351,6 +353,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: ThemeChoice::default(),
+            language: crate::i18n::Language::default(),
             command_bar_pinned: true,
             command_bar_labels: true,
             files_auto_open: true,
@@ -605,17 +608,34 @@ impl SettingsFile {
 
     /// Writes `s`: the keys changed here since the last read or write, on top of the file as it is now.
     pub fn save(&mut self, s: &Settings) -> std::io::Result<()> {
+        let ours = toml::Table::try_from(s).map_err(std::io::Error::other)?;
+        self.save_table(ours, self.base.clone())
+    }
+
+    fn save_language(&mut self, language: crate::i18n::Language) -> std::io::Result<()> {
+        if self.blocked {
+            return Err(std::io::Error::other("The settings file is read-only"));
+        }
+        let mut base = self.base.clone();
+        let value = toml::Value::try_from(language).map_err(std::io::Error::other)?;
+        let mut ours = base.clone();
+        ours.insert("language".into(), value);
+        // An explicit user selection wins even if another process edited the value.
+        base.remove("language");
+        self.save_table(ours, base)
+    }
+
+    fn save_table(&mut self, ours: toml::Table, base: toml::Table) -> std::io::Result<()> {
         if self.blocked {
             return Ok(()); // the lasting banner says why
         }
-        let ours = toml::Table::try_from(s).map_err(std::io::Error::other)?;
         let path = self.path.clone();
         let mut written = None;
         let disk = myxterm_paths::store::save_checked(&self.path, self.disk, true, |on_disk| {
             use myxterm_paths::store::OnDisk;
             let table = match on_disk {
                 // Keys this window didn't change keep the disk's value, including keys this build doesn't know.
-                OnDisk::Unchanged => merge_tables(&self.base, &ours, &self.disk_table),
+                OnDisk::Unchanged => merge_tables(&base, &ours, &self.disk_table),
                 OnDisk::Changed(Some(b)) => {
                     let theirs = parse_table(&b).map_err(|e| {
                         std::io::Error::other(format!(
@@ -623,7 +643,7 @@ impl SettingsFile {
                             path.display()
                         ))
                     })?;
-                    merge_tables(&self.base, &ours, &theirs)
+                    merge_tables(&base, &ours, &theirs)
                 }
                 // The file went away meanwhile: all of this window's preferences (never only the changed keys, or
                 // logging would read as off next time), plus the keys this build doesn't know.
@@ -677,12 +697,69 @@ pub fn save(s: &Settings) -> std::io::Result<()> {
         let Some(p) = path() else { return Ok(()) };
         *g = Some(SettingsFile::open(p).0);
     }
-    g.as_mut().map_or(Ok(()), |f| f.save(s))
+    g.as_mut().map_or(Ok(()), |f| {
+        // The Workspace owns the other preferences. Locale changes have their own write path.
+        let mut settings = s.clone();
+        settings.language = f
+            .base
+            .get("language")
+            .and_then(|v| v.clone().try_into().ok())
+            .unwrap_or_default();
+        f.save(&settings)
+    })
+}
+
+/// Changes only the application-wide language, merging with other preferences on disk.
+pub(crate) fn save_language(language: crate::i18n::Language) -> Result<(), String> {
+    if std::env::var_os("MYXTERM_DEMO").is_some() {
+        return Ok(());
+    }
+    myxterm_paths::ensure_writable()?;
+    let mut g = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_none() {
+        let path = path().ok_or("No settings folder")?;
+        *g = Some(SettingsFile::open(path).0);
+    }
+    g.as_mut()
+        .expect("settings file initialized")
+        .save_language(language)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_preference_defaults_and_merges_with_external_settings() {
+        use crate::i18n::Language;
+
+        let dir = tempfile::tempdir().expect("temp settings directory");
+        let path = dir.path().join("settings.toml");
+        std::fs::write(&path, "theme = 'dark'\n").expect("old settings");
+        let (mut file, settings, notice) = SettingsFile::open(path.clone());
+        assert_eq!(settings.language, Language::English);
+        assert!(notice.is_none());
+
+        std::fs::write(&path, "theme = 'light'\nother_tool = 7\n").expect("external edit");
+        file.save_language(Language::SimplifiedChinese)
+            .expect("save Chinese");
+        let (_, settings, _) = SettingsFile::open(path.clone());
+        assert_eq!(settings.language, Language::SimplifiedChinese);
+        assert_eq!(settings.theme, ThemeChoice::Light);
+        assert_eq!(file.disk_table["other_tool"].as_integer(), Some(7));
+
+        file.save_language(Language::English)
+            .expect("reset to English");
+        let (_, settings, _) = SettingsFile::open(path.clone());
+        assert_eq!(settings.language, Language::English);
+
+        std::fs::write(&path, "language = 'unknown'\ntheme = 'light'\n").expect("unknown language");
+        let (_, settings, notice) = SettingsFile::open(path);
+        assert_eq!(settings.language, Language::English);
+        assert_eq!(settings.theme, ThemeChoice::Light);
+        assert!(notice.expect("invalid value notice").contains("language"));
+    }
 
     #[test]
     fn theme_choice_round_trips_and_defaults_to_system() {

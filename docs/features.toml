@@ -3007,14 +3007,21 @@ notes = "Only while the browser is open (idle 0 %); no responder/advertising; re
 
 [[feature]]
 id = "APP-111"
-name = "UI localisation: externalised strings, English default, community translations, locale-aware dates/numbers, RTL-safe chrome"
+name = "UI localisation: English and Simplified Chinese, runtime switching and external Fluent packs"
 area = "app"
 tier = "P2"
-status = "planned"
-test_status = "none"
+status = "partial"
+test_status = "partial"
+platforms = ["macos"]
 mobaxterm = "none"
 source = "Royal TSX multi-language support (royalapps.com/ts/mac/features-all); UI_REVIEW_R1 open item 'which languages ship'"
-notes = "Terminal content, hostnames and commands are never translated; externalising strings early avoids a retrofit; which languages ship is an open decision."
+acceptance = '''
+1. The user can choose English or Simplified Chinese in Settings; the selection takes effect immediately in the application menus, command bar and palette, Hosts, Settings, the update-consent strip, and the session editor's title, protocol tabs, field labels, hints, placeholders and actions. The selection is restored from settings.toml on the next launch. [macos, windows, linux]
+2. Missing keys use English. Valid external en-US.ftl and zh-CN.ftl overrides reload while the app runs. Invalid or unreadable edits retain the last working translations, expose an error, and recover after the file is fixed or removed. [macos, windows, linux]
+3. Changing locale preserves hostnames, search text, user-entered data and terminal output. [macos, windows, linux]
+4. Build and run the native application on Apple Silicon macOS; record other platforms as unverified until tested. [macos]
+'''
+notes = "2026-12-13 initial implementation: Fluent with fluent-templates 0.15.1 ArcLoader overrides and notify 8.2.0 (both crates.io; MIT/Apache-2.0 and CC0-1.0 respectively, tempfile 3.27.0 MIT/Apache-2.0 for validated snapshots). English default and zh-CN selectable in Settings, saved in settings.toml; bundled fallback, external <config>/locales/{en-US,zh-CN}.ftl hot reload, last-good pack retained after parse failure and automatic retry on edits. Coverage includes app/native menus, command bar and command palette labels, Hosts, Settings, the update-consent strip, and session editor labels, hints, placeholders and actions with live locale refresh. Hostnames, user content and terminal output remain verbatim. macOS arm64 build, update-consent and session-editor visual checks, and regression evidence recorded in docs/testing/APP-111_I18N_2026-12-13.md. Not verified on Windows, Linux or Intel macOS. Remaining: migrate other screens, locale-aware dates/numbers, RTL layout and visual verification of remaining surfaces and platforms."
 
 [[feature]]
 id = "APP-112"

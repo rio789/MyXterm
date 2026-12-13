@@ -20,6 +20,54 @@ const ADDRESS_MIN_SIDEBAR: f32 = 320.0;
 /// The chevron slot before every row's glyph (ENV_COLOUR_R1 §7.2): a chevron for folders, empty for sessions.
 const CHEVRON_SLOT: f32 = 14.0;
 
+pub(super) fn session_count(cx: &App, n: usize) -> String {
+    let label = if n == 1 {
+        text(cx, "sessions-count-one", "$count session")
+    } else {
+        text(cx, "sessions-count-many", "$count sessions")
+    };
+    label.replace("$count", &n.to_string())
+}
+
+fn folder_count(cx: &App, n: usize) -> String {
+    let label = if n == 1 {
+        text(cx, "sessions-folder-count-one", "$count folder")
+    } else {
+        text(cx, "sessions-folder-count-many", "$count folders")
+    };
+    label.replace("$count", &n.to_string())
+}
+
+fn selection_count(cx: &App, sessions: usize, folders: usize) -> String {
+    match (sessions, folders) {
+        (0, _) => folder_count(cx, folders),
+        (_, 0) => session_count(cx, sessions),
+        _ => {
+            // Replace the placeholders together so translator-controlled ordering is preserved.
+            let labels = [folder_count(cx, folders), session_count(cx, sessions)];
+            let pattern = text(cx, "sessions-selection-count", "$folders and $sessions");
+            pattern
+                .replace("$folders", &labels[0])
+                .replace("$sessions", &labels[1])
+        }
+    }
+}
+
+fn edit_placeholder(cx: &App, target: &EditTarget) -> String {
+    match target {
+        EditTarget::RenameSession(_) => text(cx, "sessions-session-name", "Session name"),
+        _ => text(cx, "sessions-folder-name", "Folder name"),
+    }
+}
+
+fn move_placeholder(cx: &App) -> String {
+    text(
+        cx,
+        "sessions-move-placeholder",
+        "Folder (type a new path to create it)",
+    )
+}
+
 /// The left edge of a row's chevron slot at `depth` (ENV_COLOUR_R1 §7.2: `x0(d) = 8 + 14·d`). Folders and sessions
 /// at one depth share the glyph column at `x0 + 14`; a child's glyph is exactly 14 px right of its parent's.
 fn row_x0(depth: u16) -> f32 {
@@ -228,6 +276,26 @@ impl Workspace {
             self.tree.rows_of = Some(rows_key);
         }
         self.sync_cursor();
+    }
+
+    pub(super) fn refresh_tree_placeholders(&self, cx: &mut Context<Self>) {
+        let edit = self
+            .tree
+            .edit
+            .as_ref()
+            .map(|e| (&e.input, edit_placeholder(cx, &e.target)));
+        let picker = self
+            .tree
+            .picker
+            .as_ref()
+            .map(|p| (&p.input, move_placeholder(cx)));
+        for (field, placeholder) in edit.into_iter().chain(picker) {
+            field.update(cx, |input, cx| {
+                if input.set_placeholder(&placeholder) {
+                    cx.notify();
+                }
+            });
+        }
     }
 
     /// The tree cursor follows `selected` when something else (Hosts page, palette, editor) changed it.
@@ -737,7 +805,9 @@ impl Workspace {
             .as_ref()
             .map(|s| s.in_folder(path))
             .unwrap_or_default();
-        self.request_open_many(ids, format!("Folder: {}.", path.join(" / ")), window, cx);
+        let source = text(cx, "sessions-open-source-folder", "Folder: $folder.")
+            .replace("$folder", &path.join(" / "));
+        self.request_open_many(ids, source, window, cx);
     }
 
     /// "Open N selected" / Enter on a multi-selection: the selected sessions, and every session inside selected
@@ -752,7 +822,8 @@ impl Workspace {
         }
         let mut seen = HashSet::new();
         ids.retain(|id| seen.insert(id.clone()));
-        self.request_open_many(ids, "From the selection.".into(), window, cx);
+        let source = text(cx, "sessions-open-source-selection", "From the selection.");
+        self.request_open_many(ids, source, window, cx);
     }
 
     pub(super) fn ask(&mut self, confirm: Confirm, window: &mut Window, cx: &mut Context<Self>) {
@@ -852,7 +923,11 @@ impl Workspace {
                             div()
                                 .text_size(px(size::CAPTION))
                                 .text_color(c(color::TEXT_TERTIARY))
-                                .child("tab to the other button, then ↩ · esc cancels"),
+                                .child(text(
+                                    cx,
+                                    "sessions-confirm-shortcuts",
+                                    "tab to the other button, then ↩ · esc cancels",
+                                )),
                         )
                         .child(
                             div()
@@ -862,11 +937,16 @@ impl Workspace {
                                 .items_center()
                                 .gap_3()
                                 .child(
-                                    Self::button("tree-confirm-cancel", "", "Cancel", false)
-                                        .when(!on, |d| d.shadow(theme::focus_ring()))
-                                        .on_click(cx.listener(|ws, _, window, cx| {
-                                            ws.close_confirm(false, window, cx)
-                                        })),
+                                    Self::button_kind(
+                                        "tree-confirm-cancel",
+                                        "",
+                                        text(cx, "sessions-cancel", "Cancel"),
+                                        ButtonKind::Secondary,
+                                    )
+                                    .when(!on, |d| d.shadow(theme::focus_ring()))
+                                    .on_click(cx.listener(
+                                        |ws, _, window, cx| ws.close_confirm(false, window, cx),
+                                    )),
                                 )
                                 .child(
                                     Self::button_kind(
@@ -954,21 +1034,30 @@ impl Workspace {
                 expanded,
                 count,
             } => self.folder_row(i, folder, depth, expanded, count, tree_focused, cx),
-            Row::Local => self.session_row(
-                i,
-                SessionRowData {
-                    id: "local".into(),
-                    name: shell_name(),
-                    detail: crate::platform::local_label().into(),
-                    env: None,
-                    depth: 0,
-                    kind: Kind::Local,
-                    draggable: false,
-                },
-                tree_focused,
-                wide,
-                cx,
-            ),
+            Row::Local => {
+                let detail = if crate::platform::IS_MAC {
+                    text(cx, "sessions-this-mac", "this Mac")
+                } else if crate::platform::IS_WINDOWS {
+                    text(cx, "sessions-this-pc", "this PC")
+                } else {
+                    text(cx, "sessions-this-computer", "this computer")
+                };
+                self.session_row(
+                    i,
+                    SessionRowData {
+                        id: "local".into(),
+                        name: shell_name(),
+                        detail,
+                        env: None,
+                        depth: 0,
+                        kind: Kind::Local,
+                        draggable: false,
+                    },
+                    tree_focused,
+                    wide,
+                    cx,
+                )
+            }
             Row::Session { entry, depth } => {
                 let Some(e) = self.saved_entries().get(entry as usize) else {
                     return div().h(px(ROW_H)).into_any_element();
@@ -996,11 +1085,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let label = match g {
-            Group::Local => "Local",
-            Group::Favorites => "Favorites",
-            Group::Saved => "Saved",
+            Group::Local => text(cx, "sessions-local", "Local"),
+            Group::Favorites => text(cx, "hosts-favorites", "Favorites"),
+            Group::Saved => text(cx, "sessions-saved", "Saved"),
         };
-        let _ = cx;
         // ENV_COLOUR_R1 §5.3: caps 11 px secondary with 12 px above, so the labels read as headings and not as two
         // more rows (kept rather than dropped: "Saved" is the top level's drop target).
         let label = gpui::SharedString::from(label.to_uppercase());
@@ -1068,10 +1156,9 @@ impl Workspace {
         let prod = st::collapsed_prod(node, expanded);
         let empty = node.total == 0;
         let tip = format!(
-            "{} · {} session{}",
+            "{} · {}",
             path.join(" / "),
-            node.total,
-            if node.total == 1 { "" } else { "s" }
+            session_count(cx, node.total as usize),
         );
         let selected = selected || self.row_in_selection(i);
         let cut = self.row_cut(i);
@@ -1227,7 +1314,10 @@ impl Workspace {
                         .text_size(px(size::UI_SECONDARY))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(c(color::PROD_TEXT))
-                        .child(format!("{n} prod")),
+                        .child(
+                            text(cx, "hosts-count-prod", "$count prod")
+                                .replace("$count", &n.to_string()),
+                        ),
                 )
             })
             .child(
@@ -1299,7 +1389,10 @@ impl Workspace {
         // appear on 3 of 19 rows). Below the width it is in the tooltip, on the card and in the editor.
         let show_detail = wide;
         let tip = match kind_note(kind) {
-            Some(note) => format!("{name}  {detail}  ·  {note}"),
+            Some(note) => {
+                let note = text(cx, "sessions-telnet-note", note);
+                format!("{name}  {detail}  ·  {note}")
+            }
             None => format!("{name}  {detail}"),
         };
         let selected = selected || self.row_in_selection(i);
@@ -1640,16 +1733,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
-        let placeholder = match target {
-            EditTarget::RenameSession(_) => "Session name",
-            _ => "Folder name",
-        };
+        let placeholder = edit_placeholder(cx, &target);
         let max = if matches!(target, EditTarget::RenameSession(_)) {
             128
         } else {
             64
         };
-        let input = cx.new(|cx| TextInput::new(placeholder, text, cx).bare().max_len(max));
+        let input = cx.new(|cx| TextInput::new(&placeholder, text, cx).bare().max_len(max));
         input.update(cx, |i, cx| i.select_whole(cx));
         let fh = input.focus_handle(cx);
         window.focus(&fh, cx);
@@ -1949,16 +2039,7 @@ impl Workspace {
                 "\u{201c}{}\u{201d}",
                 store.get(id).map(|e| e.name.as_str()).unwrap_or_default()
             ),
-            (f, s) => {
-                let mut parts = Vec::new();
-                if !f.is_empty() {
-                    parts.push(plural(f.len(), "folder", "folders"));
-                }
-                if !s.is_empty() {
-                    parts.push(plural(s.len(), "session", "sessions"));
-                }
-                parts.join(" and ")
-            }
+            (f, s) => selection_count(cx, s.len(), f.len()),
         };
         let action = ConfirmAction::Delete {
             sessions,
@@ -1970,55 +2051,65 @@ impl Workspace {
             return self.run_delete(action, cx);
         }
         let title = if one_folder {
-            format!(
-                "Delete {label} and its {}?",
-                plural(n, "session", "sessions")
+            text(
+                cx,
+                "sessions-confirm-delete-folder",
+                "Delete $label and its $sessions?",
             )
+            .replace("$sessions", &session_count(cx, n))
+            .replace("$label", &label)
         } else {
-            format!("Delete {label}?")
+            text(cx, "sessions-confirm-delete", "Delete $label?").replace("$label", &label)
         };
         let mut lines = Vec::new();
         if subfolders > 0 {
-            lines.push(format!(
-                "{}.",
-                plural(subfolders, "subfolder", "subfolders")
-            ));
+            let message = if subfolders == 1 {
+                text(cx, "sessions-confirm-subfolder-one", "$count subfolder.")
+            } else {
+                text(cx, "sessions-confirm-subfolder-many", "$count subfolders.")
+            };
+            lines.push(message.replace("$count", &subfolders.to_string()));
         }
         if prod > 0 {
-            lines.push(format!(
-                "{} PROD.",
-                plural(prod, "session is", "sessions are")
-            ));
+            let message = if prod == 1 {
+                text(cx, "sessions-confirm-prod-one", "$count session is PROD.")
+            } else {
+                text(
+                    cx,
+                    "sessions-confirm-prod-many",
+                    "$count sessions are PROD.",
+                )
+            };
+            lines.push(message.replace("$count", &prod.to_string()));
         }
         if open > 0 {
-            lines.push(format!(
-                "{} open now: {} stay open and become unsaved.",
-                if open == 1 {
-                    "1 is".to_string()
-                } else {
-                    format!("{open} are")
-                },
-                if open == 1 {
-                    "its tab stays"
-                } else {
-                    "their tabs"
-                }
-            ));
+            let message = if open == 1 {
+                text(
+                    cx,
+                    "sessions-confirm-open-one",
+                    "$count is open now: its tab stays open and becomes unsaved.",
+                )
+            } else {
+                text(
+                    cx,
+                    "sessions-confirm-open-many",
+                    "$count are open now: their tabs stay open and become unsaved.",
+                )
+            };
+            lines.push(message.replace("$count", &open.to_string()));
         }
-        lines.push(
-            "Saved credentials in the keychain are not deleted. Undo brings everything back."
-                .into(),
-        );
+        lines.push(text(
+            cx,
+            "sessions-confirm-credentials",
+            "Saved credentials in the keychain are not deleted. Undo brings everything back.",
+        ));
         self.ask(
             Confirm {
                 title,
                 lines,
                 prod,
-                button: if n == 1 {
-                    "Delete 1 session".into()
-                } else {
-                    format!("Delete {n} sessions")
-                },
+                button: text(cx, "sessions-confirm-delete-button", "Delete $sessions")
+                    .replace("$sessions", &session_count(cx, n)),
                 action,
                 on_confirm: false,
             },
@@ -2121,11 +2212,7 @@ impl Workspace {
                 .py_1()
                 .text_size(px(size::CAPTION))
                 .text_color(c(color::TEXT_TERTIARY))
-                .child(format!(
-                    "{} · {}",
-                    path.join(" / "),
-                    plural(n, "session", "sessions")
-                )),
+                .child(format!("{} · {}", path.join(" / "), session_count(cx, n))),
         );
         let entry = |id: &'static str,
                      icon_name: &'static str,
@@ -2151,7 +2238,7 @@ impl Workspace {
             .child(entry(
                 "f-new",
                 "plus",
-                "New session here…".into(),
+                text(cx, "sessions-new-here", "New session here…"),
                 "s",
                 false,
                 false,
@@ -2160,7 +2247,7 @@ impl Workspace {
             .child(entry(
                 "f-sub",
                 "folder-plus",
-                "New subfolder".into(),
+                text(cx, "sessions-new-subfolder", "New subfolder"),
                 "n",
                 false,
                 true,
@@ -2169,7 +2256,8 @@ impl Workspace {
             .child(entry(
                 "f-open",
                 "plug",
-                format!("Open all ({n})"),
+                text(cx, "sessions-open-folder", "Open all ($count)")
+                    .replace("$count", &n.to_string()),
                 "o",
                 false,
                 false,
@@ -2179,7 +2267,8 @@ impl Workspace {
             .child(entry(
                 "f-run",
                 "server",
-                format!("Run command on {n} hosts\u{2026}"),
+                text(cx, "sessions-run-on-hosts", "Run command on $count hosts…")
+                    .replace("$count", &n.to_string()),
                 "x",
                 false,
                 false,
@@ -2189,7 +2278,7 @@ impl Workspace {
             .child(entry(
                 "f-move",
                 "arrow-right",
-                "Move to…".into(),
+                text(cx, "sessions-move-to", "Move to…"),
                 "m",
                 false,
                 true,
@@ -2198,7 +2287,7 @@ impl Workspace {
             .child(entry(
                 "f-rename",
                 "gear",
-                "Rename".into(),
+                text(cx, "sessions-rename", "Rename"),
                 "r",
                 false,
                 true,
@@ -2207,7 +2296,7 @@ impl Workspace {
             .child(entry(
                 "f-ungroup",
                 "folder",
-                "Ungroup".into(),
+                text(cx, "sessions-ungroup", "Ungroup"),
                 "u",
                 false,
                 true,
@@ -2217,7 +2306,7 @@ impl Workspace {
             .child(entry(
                 "f-delete",
                 "trash",
-                "Delete folder…".into(),
+                text(cx, "sessions-delete-folder", "Delete folder…"),
                 "d",
                 true,
                 true,
@@ -2898,7 +2987,7 @@ impl Workspace {
             .map(|i| self.row_anchor(i, window))
             .unwrap_or_else(|| gpui::point(px(sidebar_w(window) - 40.0), px(120.0)));
         let input = cx.new(|cx| {
-            TextInput::new("Folder (type a new path to create it)", "", cx)
+            TextInput::new(&move_placeholder(cx), "", cx)
                 .bare()
                 .max_len(256)
         });
@@ -3056,17 +3145,8 @@ impl Workspace {
     ) -> Option<impl IntoElement + use<>> {
         let p = self.tree.picker.as_ref()?;
         let n = p.items.len();
-        let what = {
-            let (ids, folders) = self.payload_of(&p.keys);
-            let mut parts = Vec::new();
-            if !folders.is_empty() {
-                parts.push(plural(folders.len(), "folder", "folders"));
-            }
-            if !ids.is_empty() {
-                parts.push(plural(ids.len(), "session", "sessions"));
-            }
-            parts.join(" and ")
-        };
+        let (ids, folders) = self.payload_of(&p.keys);
+        let what = selection_count(cx, ids.len(), folders.len());
         let list_h = (n.clamp(1, 10) as f32) * ROW_H;
         Some(
             gpui::deferred(
@@ -3094,7 +3174,10 @@ impl Workspace {
                                 .pt_1()
                                 .text_size(px(size::CAPTION))
                                 .text_color(c(color::TEXT_TERTIARY))
-                                .child(format!("Move {what} to…")),
+                                .child(
+                                    text(cx, "sessions-move-selection", "Move $selection to…")
+                                        .replace("$selection", &what),
+                                ),
                         )
                         .child(
                             div()
@@ -3130,7 +3213,11 @@ impl Workspace {
                                 .pb_1()
                                 .text_size(px(size::CAPTION))
                                 .text_color(c(color::TEXT_TERTIARY))
-                                .child("↑↓ choose · ↩ move · esc cancel"),
+                                .child(text(
+                                    cx,
+                                    "sessions-move-shortcuts",
+                                    "↑↓ choose · ↩ move · esc cancel",
+                                )),
                         ),
                 ),
             )
@@ -3147,7 +3234,7 @@ impl Workspace {
         };
         let on = p.cursor == i;
         let (icon_name, label, count) = match item {
-            PickItem::Top => ("home", "Top level".to_string(), None),
+            PickItem::Top => ("home", text(cx, "sessions-top-level", "Top level"), None),
             PickItem::Folder(path) => (
                 "folder",
                 path.join(" / "),
@@ -3155,7 +3242,12 @@ impl Workspace {
             ),
             PickItem::Create(path) => (
                 "folder-plus",
-                format!("Create folder \u{201c}{}\u{201d} here", path.join(" / ")),
+                text(
+                    cx,
+                    "sessions-create-folder-here",
+                    "Create folder “$folder” here",
+                )
+                .replace("$folder", &path.join(" / ")),
                 None,
             ),
         };

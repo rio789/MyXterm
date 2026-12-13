@@ -5,6 +5,7 @@
 
 use crate::assets::icon;
 use crate::connect;
+use crate::i18n::text as i18n_text;
 use crate::secure_input::SecureInput;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, c, color, size};
@@ -538,15 +539,91 @@ fn kind_name(k: Kind) -> &'static str {
     k.name()
 }
 
+fn editor_label(cx: &App, label: &str) -> String {
+    let key = match label {
+        "Remote host" => "session-label-remote-host",
+        "Sign in with" => "session-label-sign-in-with",
+        "Username" => "session-label-username",
+        "Port" => "session-label-port",
+        "Session name" => "session-label-session-name",
+        "Environment" => "session-label-environment",
+        "Private key" => "session-label-private-key",
+        "Remote command" => "session-label-remote-command",
+        "Keepalive (s)" => "session-label-keepalive",
+        "sends a probe when idle" => "session-hint-keepalive",
+        "SSH keys / agent" => "session-signin-ssh-keys",
+        "Type the password" => "session-signin-type-password",
+        "None (type it)" => "session-signin-none-type-it",
+        "Add named logins in Shell > Credentials. Secrets stay in the system store." => {
+            "session-signin-add-credential-hint"
+        }
+        "Compression" => "session-option-compression",
+        "X11 forwarding" => "session-option-x11",
+        "Agent forwarding" => "session-option-agent",
+        "the remote host can use your keys while connected" => "session-hint-agent",
+        "Trusted X11" => "session-option-trusted-x11",
+        "remote X programs get full access to your display: other windows, keystrokes, screen" => {
+            "session-hint-trusted-x11"
+        }
+        "Use MyXterm's SSH engine (instead of system ssh)" => "session-option-engine",
+        "Close" => "session-close",
+        "Cancel" => "session-cancel",
+        "Choose…" => "session-choose",
+        "required" => "session-required",
+        _ => return label.to_owned(),
+    };
+    i18n_text(cx, key, label)
+}
+
+fn editor_placeholder(cx: &App, field: Field) -> String {
+    let (key, fallback) = match field {
+        Field::Host => ("session-placeholder-host", "server.example or 192.0.2.10"),
+        Field::User => ("session-placeholder-username", "login (optional)"),
+        Field::Port => ("session-placeholder-port", "22"),
+        Field::Name => ("session-placeholder-name", "defaults to user@host"),
+        Field::Key => (
+            "session-placeholder-key",
+            "agent keys by default, or ~/.ssh/id_ed25519",
+        ),
+        Field::RemoteCmd => (
+            "session-placeholder-remote-command",
+            "e.g. sudo -i   (runs instead of the login shell)",
+        ),
+        Field::Keepalive => ("session-placeholder-keepalive", "off"),
+        _ => return String::new(),
+    };
+    i18n_text(cx, key, fallback)
+}
+
+fn engine_hint_text(cx: &App, engine: Engine) -> String {
+    let (key, fallback) = if engine == Engine::Builtin {
+        (
+            "session-engine-hint-builtin",
+            "Sign-in in the tab, stored passwords, and Files over the same connection.",
+        )
+    } else if cfg!(windows) {
+        (
+            "session-engine-hint-windows",
+            "Off: the system ssh in the terminal. Windows OpenSSH can't share the connection, so Files signs in again.",
+        )
+    } else {
+        (
+            "session-engine-hint-system",
+            "Off: your system ssh uses the settings of this session and asks for passwords in the terminal.",
+        )
+    };
+    i18n_text(cx, key, fallback)
+}
+
 /// The type tiles, in display order.
 const KINDS: [Kind; 7] = [
     Kind::Ssh,
-    Kind::Mosh,
-    Kind::Telnet,
-    Kind::Serial,
     Kind::Rdp,
     Kind::Vnc,
     Kind::Local,
+    Kind::Mosh,
+    Kind::Telnet,
+    Kind::Serial,
 ];
 
 const ENVIRONMENTS: [Option<&str>; 4] = [None, Some("prod"), Some("staging"), Some("lab")];
@@ -730,20 +807,6 @@ impl Focusable for SessionEditor {
 /// One line under the engine checkbox: what the choice means.
 /// Under the X11 options (SSH-018).
 const X11_HINT: &str = "Untrusted (the default) limits what remote X programs can see and needs the xauth program; some programs only work trusted. Needs a local X server: XQuartz on macOS, VcXsrv or X410 on Windows.";
-
-fn engine_hint(e: Engine) -> &'static str {
-    match e {
-        Engine::Builtin => {
-            "Sign-in in the tab, stored passwords, and Files over the same connection."
-        }
-        Engine::System if cfg!(windows) => {
-            "Off: the system ssh in the terminal. Windows OpenSSH can't share the connection, so Files signs in again."
-        }
-        Engine::System => {
-            "Off: your system ssh uses the settings of this session and asks for passwords in the terminal."
-        }
-    }
-}
 
 fn opt(s: &Option<String>) -> &str {
     s.as_deref().unwrap_or("")
@@ -1961,6 +2024,27 @@ impl SessionEditor {
         e
     }
 
+    fn refresh_placeholders(&self, cx: &mut Context<Self>) {
+        for field in [
+            Field::Host,
+            Field::User,
+            Field::Port,
+            Field::Name,
+            Field::Key,
+            Field::RemoteCmd,
+            Field::Keepalive,
+        ] {
+            if let Some(input) = self.entity(field) {
+                let placeholder = editor_placeholder(cx, field);
+                input.update(cx, |input, cx| {
+                    if input.set_placeholder(&placeholder) {
+                        cx.notify();
+                    }
+                });
+            }
+        }
+    }
+
     /// Tab / Shift+Tab (S14.01): the next stop of [`tab_order`] that the last frame drew, wrapping within the sheet,
     /// then scrolled into view.
     fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -2024,7 +2108,7 @@ impl SessionEditor {
     }
 
     /// Field label (DES-007 §5.6): 12/500 secondary; "required" spelled out instead of an asterisk.
-    fn label(text: &'static str) -> gpui::Div {
+    fn label(text: &'static str, cx: &App) -> gpui::Div {
         let (name, required) = match text.strip_suffix(" *") {
             Some(n) => (n, true),
             None => (text, false),
@@ -2036,24 +2120,24 @@ impl SessionEditor {
             .text_size(px(size::UI_SECONDARY))
             .font_weight(FontWeight::MEDIUM)
             .text_color(c(color::TEXT_SECONDARY))
-            .child(name)
+            .child(editor_label(cx, name))
             .when(required, |d| {
                 d.child(
                     div()
                         .font_weight(FontWeight::NORMAL)
                         .text_color(c(color::TEXT_TERTIARY))
-                        .child("required"),
+                        .child(editor_label(cx, "required")),
                 )
             })
     }
 
-    fn field(&self, label: &'static str, f: Field) -> gpui::Div {
+    fn field(&self, label: &'static str, f: Field, cx: &mut Context<Self>) -> gpui::Div {
         div()
             .flex()
             .flex_col()
             .gap(px(4.0))
             .min_w_0()
-            .child(Self::label(label))
+            .child(Self::label(label, cx))
             .child(self.input(f))
     }
 
@@ -2062,6 +2146,7 @@ impl SessionEditor {
         label: &'static str,
         control: impl IntoElement,
         hint: Option<&'static str>,
+        cx: &App,
     ) -> gpui::Div {
         div()
             .flex()
@@ -2074,7 +2159,7 @@ impl SessionEditor {
                     .flex_none()
                     .text_size(px(size::UI_TEXT))
                     .text_color(c(color::TEXT_SECONDARY))
-                    .child(label),
+                    .child(editor_label(cx, label)),
             )
             // DES-007 §5.9: the hint sits under its control, not in a far-right third column.
             .child(
@@ -2091,7 +2176,7 @@ impl SessionEditor {
                             div()
                                 .text_size(px(size::UI_SECONDARY))
                                 .text_color(c(color::TEXT_TERTIARY))
-                                .child(h),
+                                .child(editor_label(cx, h)),
                         )
                     }),
             )
@@ -2142,7 +2227,7 @@ impl SessionEditor {
                 div()
                     .text_size(px(size::UI_TEXT))
                     .text_color(c(color::TEXT))
-                    .child(text),
+                    .child(editor_label(cx, text)),
             )
             .when_some(warn.filter(|_| on), |d, w| {
                 d.child(
@@ -2161,27 +2246,37 @@ impl SessionEditor {
         &self,
         kind: Kind,
         compact: bool,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> (gpui::Stateful<gpui::Div>, bool, Pick) {
-        let (id, text, sub) = match kind {
-            Kind::Ssh => ("kind-ssh", "SSH", "terminal + files"),
-            Kind::Local => ("kind-local", "Local", crate::platform::local_label()),
-            Kind::Serial => ("kind-serial", "Serial", "console port"),
-            Kind::Telnet => ("kind-telnet", "Telnet", "unencrypted"),
-            Kind::Mosh => ("kind-mosh", "Mosh", "roaming SSH"),
-            Kind::Rdp => ("kind-rdp", "RDP", "system client"),
-            Kind::Vnc => ("kind-vnc", "VNC", "system viewer"),
+        let (id, label) = match kind {
+            Kind::Ssh => ("kind-ssh", "SSH"),
+            Kind::Local => ("kind-local", crate::platform::local_label()),
+            Kind::Serial => ("kind-serial", "Serial"),
+            Kind::Telnet => ("kind-telnet", "Telnet"),
+            Kind::Mosh => ("kind-mosh", "Mosh"),
+            Kind::Rdp => ("kind-rdp", "RDP"),
+            Kind::Vnc => ("kind-vnc", "VNC"),
         };
+        let key = match kind {
+            Kind::Ssh => "session-type-ssh",
+            Kind::Local => "session-type-local",
+            Kind::Serial => "session-type-serial",
+            Kind::Telnet => "session-type-telnet",
+            Kind::Mosh => "session-type-mosh",
+            Kind::Rdp => "session-type-rdp",
+            Kind::Vnc => "session-type-vnc",
+        };
+        let text = i18n_text(cx, key, label);
         let icon_name = crate::workspace::kind_icon(kind);
         let on = self.kind == kind;
-        let _ = sub; // shown once, under the control, for the selected type
         let named = on || !compact;
         // DES-007 §5.9: one segmented control (icon + name) instead of seven outlined two-line tiles.
         let tile = div()
             .id(id)
             .when(named, |d| d.flex_1().min_w_0())
             .when(!named, |d| {
-                d.flex_none().tooltip(crate::files_panel::tip(text, &[]))
+                d.flex_none()
+                    .tooltip(crate::files_panel::tip(text.clone(), &[]))
             })
             .h(px(28.0))
             .px(px(6.0))
@@ -2281,11 +2376,19 @@ impl SessionEditor {
         &self,
         page: Page,
         text: &'static str,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> (gpui::Stateful<gpui::Div>, bool, Pick) {
+        let key = match page {
+            Page::Advanced => "session-tab-advanced",
+            Page::Network => "session-tab-network",
+            Page::Serial => "session-tab-serial",
+            Page::Logging => "session-tab-logging",
+            Page::Bookmark => "session-tab-bookmark",
+        };
+        let text = i18n_text(cx, key, text);
         let on = self.page == page;
         let tab = div()
-            .id(text)
+            .id(text.clone())
             .h(px(32.0))
             .px_3()
             .flex()
@@ -2344,11 +2447,12 @@ impl SessionEditor {
                         .gap_2()
                         .child(div().flex_1().min_w_0().child(self.input(Field::Key)))
                         .child(
-                            self.stop(Button::PickKey.into(), Workspace::button("pick-key", "key", "Choose…", false), cx)
+                            self.stop(Button::PickKey.into(), Workspace::button_kind("pick-key", "key", i18n_text(cx, "session-choose", "Choose…"), crate::workspace::ButtonKind::Secondary), cx)
                                 .h(px(28.0))
                                 .on_click(cx.listener(|this, _, window, cx| this.pick_key(window, cx))),
                         ),
                     None,
+                    cx,
                 ))
                 .when(self.kind == Kind::Mosh, |d| {
                     d.child(
@@ -2357,12 +2461,12 @@ impl SessionEditor {
                             .pt_1()
                             .text_size(px(size::UI_SECONDARY))
                             .text_color(c(color::TEXT_TERTIARY))
-                            .child("Mosh signs in with ssh (keys, agent, or a password typed in the tab), then switches to UDP 60000–61000. The host needs mosh-server; jump hosts aren't supported."),
+                            .child(i18n_text(cx, "session-mosh-description", "Mosh signs in with ssh (keys, agent, or a password typed in the tab), then switches to UDP 60000–61000. The host needs mosh-server; jump hosts aren't supported.")),
                     )
                 })
                 .when(self.kind == Kind::Ssh, |d| d
-                .child(Self::row("Remote command", self.input(Field::RemoteCmd), None))
-                .child(Self::row("Keepalive (s)", div().w(px(96.0)).child(self.input(Field::Keepalive)), Some("sends a probe when idle")))
+                .child(Self::row("Remote command", self.input(Field::RemoteCmd), None, cx))
+                .child(Self::row("Keepalive (s)", div().w(px(96.0)).child(self.input(Field::Keepalive)), Some("sends a probe when idle"), cx))
                 .child(
                     div()
                         .flex()
@@ -2398,7 +2502,7 @@ impl SessionEditor {
                                 div()
                                     .text_size(px(size::UI_SECONDARY))
                                     .text_color(c(color::TEXT_TERTIARY))
-                                    .child(X11_HINT),
+                                    .child(i18n_text(cx, "session-x11-hint", X11_HINT)),
                             ),
                     )
                 })
@@ -2425,13 +2529,13 @@ impl SessionEditor {
                             div()
                                 .text_size(px(size::UI_SECONDARY))
                                 .text_color(c(color::TEXT_TERTIARY))
-                                .child(engine_hint(self.engine)),
+                                .child(engine_hint_text(cx, self.engine)),
                         ),
                 ))
                 .into_any_element(),
             Page::Network => body
-                .child(Self::row("Jump hosts", self.input(Field::Jump), Some("ProxyJump, in order")))
-                .child(Self::row("Connect timeout (s)", div().w(px(96.0)).child(self.input(Field::Timeout)), None))
+                .child(Self::row("Jump hosts", self.input(Field::Jump), Some("ProxyJump, in order"), cx))
+                .child(Self::row("Connect timeout (s)", div().w(px(96.0)).child(self.input(Field::Timeout)), None, cx))
                 .child(self.proxy_group(cx))
                 .into_any_element(),
             Page::Serial => {
@@ -2469,11 +2573,12 @@ impl SessionEditor {
                 }
                 let presets =
                     self.choices(Group::Presets, div().flex().flex_wrap().gap_2(), presets, cx);
-                body.child(Self::row("Presets", presets, None))
+                body.child(Self::row("Presets", presets, None, cx))
                     .child(Self::row(
                         "BREAK length (ms)",
                         div().w(px(96.0)).child(self.input(Field::BreakMs)),
                         Some("Send BREAK in the tab; 250 ms default"),
+                        cx,
                     ))
                     .child(
                         div()
@@ -2520,9 +2625,9 @@ impl SessionEditor {
                 let chips = (!chips.is_empty()).then(|| {
                     self.choices(Group::Folders, div().flex().flex_wrap().gap_1(), chips, cx)
                 });
-                body.child(Self::row("Folder", self.input(Field::Folder), None))
+                body.child(Self::row("Folder", self.input(Field::Folder), None, cx))
                     .children(chips.map(|g| div().pl(px(162.0)).pt_1().child(g)))
-                    .child(Self::row("Notes", self.input(Field::Notes), None))
+                    .child(Self::row("Notes", self.input(Field::Notes), None, cx))
                     .child(div().pl(px(162.0)).child(self.checkbox(
                         Check::Favorite,
                         self.favorite,
@@ -2578,9 +2683,10 @@ impl SessionEditor {
                 Some(cl) => cl,
                 None => color::TEXT,
             };
-            let label = env
-                .as_deref()
-                .map_or_else(|| "None".to_string(), crate::workspace::env_label);
+            let label = env.as_deref().map_or_else(
+                || i18n_text(cx, "session-environment-none", "None"),
+                crate::workspace::env_label,
+            );
             let chip = div()
                 .id(("env-chip", i))
                 .h(px(24.0))
@@ -2645,7 +2751,7 @@ impl SessionEditor {
                     .text_color(c(color::TEXT_SECONDARY))
                     .hover(|s| s.text_color(c(color::TEXT))),
             })
-            .child("Custom\u{2026}");
+            .child(i18n_text(cx, "session-environment-custom", "Custom…"));
         items.push((
             chip,
             on,
@@ -3013,11 +3119,11 @@ impl SessionEditor {
         let mut items = vec![chip(
             None,
             if ssh {
-                "SSH keys / agent".into()
+                editor_label(cx, "SSH keys / agent")
             } else if rdp {
-                "Type the password".into()
+                editor_label(cx, "Type the password")
             } else {
-                "None (type it)".into()
+                editor_label(cx, "None (type it)")
             },
             self.credential.is_none(),
         )];
@@ -3034,26 +3140,26 @@ impl SessionEditor {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .child(Self::label("Sign in with"))
+            .child(Self::label("Sign in with", cx))
             .child(row)
             .child(
                 div()
                     .text_size(px(size::UI_SECONDARY))
                     .text_color(c(if missing { color::WARN } else { color::TEXT_TERTIARY }))
                     .child(if missing {
-                        "This session's credential no longer exists. Pick another or use keys."
+                        "This session's credential no longer exists. Pick another or use keys.".to_owned()
                     } else if rdp {
-                        "RDP in a tab only: the credential's password is sent for you inside Network Level Authentication, after the server's certificate is verified. The system client always asks itself."
+                        "RDP in a tab only: the credential's password is sent for you inside Network Level Authentication, after the server's certificate is verified. The system client always asks itself.".to_owned()
                     } else if !ssh {
-                        TELNET_SAVED_HINT
+                        TELNET_SAVED_HINT.to_owned()
                     } else if self.credentials.is_empty() {
-                        "Add named logins in Shell > Credentials. Secrets stay in the system store."
+                        editor_label(cx, "Add named logins in Shell > Credentials. Secrets stay in the system store.")
                     } else if self.engine == Engine::Builtin {
-                        "Built-in SSH engine: the credential's login name is used when Username is empty, and its password is sent for you once, at this host's own password prompt (a jump host uses its own saved session's credential, never this one). Without a credential, the sign-in card offers \u{201c}Remember this password\u{201d}."
+                        "Built-in SSH engine: the credential's login name is used when Username is empty, and its password is sent for you once, at this host's own password prompt (a jump host uses its own saved session's credential, never this one). Without a credential, the sign-in card offers \u{201c}Remember this password\u{201d}.".to_owned()
                     } else if cfg!(unix) {
-                        "System OpenSSH: the credential's login name is used when Username is empty. With OpenSSH 8.4 or newer its password is sent for you once, at ssh's own password prompt for this host, when the host key was already in known_hosts, and that prompt's card offers \u{201c}Remember this password\u{201d}. Jump hosts and keyboard-interactive questions are asked in the terminal, never stored."
+                        "System OpenSSH: the credential's login name is used when Username is empty. With OpenSSH 8.4 or newer its password is sent for you once, at ssh's own password prompt for this host, when the host key was already in known_hosts, and that prompt's card offers \u{201c}Remember this password\u{201d}. Jump hosts and keyboard-interactive questions are asked in the terminal, never stored.".to_owned()
                     } else {
-                        "System OpenSSH on Windows: the credential's login name is used when Username is empty; ssh asks for the password in the terminal, and stored or remembered passwords aren't used. The built-in SSH engine (Advanced) uses them."
+                        "System OpenSSH on Windows: the credential's login name is used when Username is empty; ssh asks for the password in the terminal, and stored or remembered passwords aren't used. The built-in SSH engine (Advanced) uses them.".to_owned()
                     }),
             )
             .children(self.password_actions(cx))
@@ -3103,7 +3209,7 @@ impl SessionEditor {
             ProxyMode::None => {}
             ProxyMode::Command => {
                 g = g
-                    .child(Self::row("Proxy command", self.input(Field::ProxyCmd), Some("program and arguments; quote words with spaces; %h %p %r = host, port, user")))
+                    .child(Self::row("Proxy command", self.input(Field::ProxyCmd), Some("program and arguments; quote words with spaces; %h %p %r = host, port, user"), cx))
                     .child(hint(
                         if self.engine == Engine::Builtin {
                             "Run directly, never through a shell: each word reaches the program as written. It is stopped when the session closes."
@@ -3115,7 +3221,12 @@ impl SessionEditor {
             }
             ProxyMode::Socks5 | ProxyMode::Http => {
                 g = g
-                    .child(Self::row("Proxy host", self.input(Field::ProxyHost), None))
+                    .child(Self::row(
+                        "Proxy host",
+                        self.input(Field::ProxyHost),
+                        None,
+                        cx,
+                    ))
                     .child(Self::row(
                         "Proxy port",
                         div().w(px(96.0)).child(self.input(Field::ProxyPort)),
@@ -3124,8 +3235,14 @@ impl SessionEditor {
                         } else {
                             "empty = 3128"
                         }),
+                        cx,
                     ))
-                    .child(Self::row("Proxy user", self.input(Field::ProxyUser), None));
+                    .child(Self::row(
+                        "Proxy user",
+                        self.input(Field::ProxyUser),
+                        None,
+                        cx,
+                    ));
                 if self.engine == Engine::Builtin {
                     g = g.child(
                         div()
@@ -3191,7 +3308,7 @@ impl SessionEditor {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .child(Self::label("Proxy password"))
+            .child(Self::label("Proxy password", cx))
             .child(row)
             .child(
                 div()
@@ -3422,7 +3539,7 @@ impl SessionEditor {
             .flex_col()
             .gap_1()
             .pt_3()
-            .child(Self::row("Log automatically", mode, None))
+            .child(Self::row("Log automatically", mode, None, cx))
             .child(Self::hint_line(
                 "Never only stops the automatic start: Pane › Start or stop logging still works and uses the settings below.",
             ))
@@ -3441,6 +3558,7 @@ impl SessionEditor {
                             ),
                     ),
                 None,
+                cx,
             ))
             .child(Self::row(
                 "File name",
@@ -3461,6 +3579,7 @@ impl SessionEditor {
                         )
                     }),
                 None,
+                cx,
             ))
             .child(
                 div()
@@ -3482,13 +3601,13 @@ impl SessionEditor {
                     .collect::<Vec<_>>()
                     .join(", ")
             )))
-            .child(Self::row("If the file exists", if_exists, None))
+            .child(Self::row("If the file exists", if_exists, None, cx))
             .when(self.log_if_exists.unwrap_or(app.if_exists) == LogIfExists::Append, |d| {
                 d.child(Self::hint_line(
                     "Appended logs get a header line per connection and are never split by size. Only your own private files are appended to.",
                 ))
             })
-            .child(Self::row("Format", format, None))
+            .child(Self::row("Format", format, None, cx))
             .child(Self::row(
                 "Timestamps",
                 if raw {
@@ -3501,6 +3620,7 @@ impl SessionEditor {
                     stamps.into_any_element()
                 },
                 None,
+                cx,
             ))
             .child(Self::hint_line(
                 "Only received output is logged, never what you type, so passwords never reach a log. Writes are flushed continuously. Applies to the next connection.",
@@ -3523,7 +3643,7 @@ impl SessionEditor {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .child(Self::label(label))
+            .child(Self::label(label, cx))
             .child(self.choices(group, div().flex().gap_1(), items, cx))
     }
 
@@ -3602,12 +3722,11 @@ impl SessionEditor {
                     .flex()
                     .gap_3()
                     .items_end()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.field("Serial port *", Field::SerialPort)),
-                    )
+                    .child(div().flex_1().min_w_0().child(self.field(
+                        "Serial port *",
+                        Field::SerialPort,
+                        cx,
+                    )))
                     .child(
                         self.stop(
                             Button::PortsRefresh.into(),
@@ -3630,7 +3749,7 @@ impl SessionEditor {
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .child(Self::label("Speed (baud)"))
+                    .child(Self::label("Speed (baud)", cx))
                     .child(bauds),
             )
             .child(
@@ -3685,26 +3804,27 @@ impl SessionEditor {
     /// RDP / VNC basic settings: host, user (RDP), port, display options and the optional SSH tunnel (SESS-111).
     fn desktop_basic(&self, cx: &mut Context<Self>) -> gpui::Div {
         let rdp = self.kind == Kind::Rdp;
-        let mut fields = div().flex().gap_3().child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(self.field("Remote host *", Field::Host)),
-        );
-        if rdp {
-            fields = fields.child(
+        let mut fields = div()
+            .flex()
+            .gap_3()
+            .child(
                 div()
-                    .w(px(180.0))
-                    .flex_none()
-                    .child(self.field("Username", Field::User)),
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.field("Remote host *", Field::Host, cx)),
             );
+        if rdp {
+            fields = fields.child(div().w(px(180.0)).flex_none().child(self.field(
+                "Username",
+                Field::User,
+                cx,
+            )));
         }
-        fields = fields.child(
-            div()
-                .w(px(76.0))
-                .flex_none()
-                .child(self.field("Port", if rdp { Field::RdpPort } else { Field::VncPort })),
-        );
+        fields = fields.child(div().w(px(76.0)).flex_none().child(self.field(
+            "Port",
+            if rdp { Field::RdpPort } else { Field::VncPort },
+            cx,
+        )));
 
         let chip = |id: Option<String>, label: String, on: bool, cx: &mut Context<Self>| {
             (
@@ -3826,7 +3946,7 @@ impl SessionEditor {
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(Self::label("Open in"))
+                .child(Self::label("Open in", cx))
                 .child(self.choices(Group::OpenIn, div().flex().flex_wrap().gap_1(), items, cx));
             if rdp {
                 open.child(self.checkbox(
@@ -3879,7 +3999,7 @@ impl SessionEditor {
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .child(Self::label("Connect"))
+                    .child(Self::label("Connect", cx))
                     .child(vias)
                     .child(
                         div()
@@ -4080,7 +4200,7 @@ impl SessionEditor {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .child(Self::label("Shell"))
+            .child(Self::label("Shell", cx))
             .child(row)
             .child(
                 div()
@@ -4139,11 +4259,13 @@ fn reveal_offset(offset: f32, max: f32, view: (f32, f32), field: (f32, f32)) -> 
 impl Render for SessionEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.rendered.get_mut().clear();
+        self.refresh_placeholders(cx);
         let fit = editor_fit(f32::from(window.viewport_size().width));
         let title = if self.is_new {
-            "New session".to_string()
+            i18n_text(cx, "session-title-new", "New session")
         } else {
-            format!("Edit session · {}", self.base.name)
+            i18n_text(cx, "session-title-edit", "Edit session · $name")
+                .replace("$name", &self.base.name)
         };
         let preview = self.preview(cx);
         let basic = match self.kind {
@@ -4155,25 +4277,25 @@ impl Render for SessionEditor {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(self.field("Remote host *", Field::Host)),
+                        .child(self.field("Remote host *", Field::Host, cx)),
                 )
                 .child(
                     div()
                         .w(px(180.0))
                         .flex_none()
-                        .child(self.field("Username", Field::User)),
+                        .child(self.field("Username", Field::User, cx)),
                 )
                 .child(
                     div()
                         .w(px(76.0))
                         .flex_none()
-                        .child(self.field("Port", Field::Port)),
+                        .child(self.field("Port", Field::Port, cx)),
                 ),
             Kind::Local => div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(self.field("Start directory", Field::Workdir))
+                .child(self.field("Start directory", Field::Workdir, cx))
                 .child(self.shell_picker(cx)),
             Kind::Serial => self.serial_basic(cx),
             Kind::Telnet => div()
@@ -4188,13 +4310,13 @@ impl Render for SessionEditor {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(self.field("Remote host *", Field::Host)),
+                                .child(self.field("Remote host *", Field::Host, cx)),
                         )
                         .child(
                             div()
                                 .w(px(76.0))
                                 .flex_none()
-                                .child(self.field("Port", Field::TelnetPort)),
+                                .child(self.field("Port", Field::TelnetPort, cx)),
                         ),
                 )
                 .child(
@@ -4227,18 +4349,17 @@ impl Render for SessionEditor {
                     .flex()
                     .gap_3()
                     .items_end()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.field("Session name", Field::Name)),
-                    )
+                    .child(div().flex_1().min_w_0().child(self.field(
+                        "Session name",
+                        Field::Name,
+                        cx,
+                    )))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(4.0))
-                            .child(Self::label("Environment"))
+                            .child(Self::label("Environment", cx))
                             .child(
                                 div()
                                     .flex()
@@ -4431,7 +4552,10 @@ impl Render for SessionEditor {
                                     .rounded(px(size::R_MD))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(c(color::HOVER)))
-                                    .tooltip(crate::files_panel::tip("Close", &["esc"]))
+                                    .tooltip(crate::files_panel::tip(
+                                        editor_label(cx, "Close"),
+                                        &["esc"],
+                                    ))
                                     .on_click(
                                         cx.listener(|_, _, _, cx| cx.emit(EditorEvent::Cancel)),
                                     )
@@ -4462,7 +4586,14 @@ impl Render for SessionEditor {
                                     .mt(px(6.0))
                                     .text_size(px(size::UI_SECONDARY))
                                     .text_color(c(color::TEXT_TERTIARY))
-                                    .child(kind_blurb(self.kind)),
+                                    .child(i18n_text(
+                                        cx,
+                                        &format!(
+                                            "session-type-{}-description",
+                                            kind_name(self.kind).to_lowercase()
+                                        ),
+                                        kind_blurb(self.kind),
+                                    )),
                             )
                             // Basic settings: no inner panel (DES-007 §5.9), just the fields.
                             .child(
@@ -4529,7 +4660,14 @@ impl Render for SessionEditor {
                                                         .items_center()
                                                         .child(keycap(crate::platform::SECONDARY))
                                                         .child(keycap("↩"))
-                                                        .child(" save"),
+                                                        .child(format!(
+                                                            " {}",
+                                                            i18n_text(
+                                                                cx,
+                                                                "session-key-save",
+                                                                "save"
+                                                            )
+                                                        )),
                                                 )
                                                 .child(
                                                     div()
@@ -4540,7 +4678,14 @@ impl Render for SessionEditor {
                                                         .child(keycap("⇧"))
                                                         .child(keycap(crate::platform::SECONDARY))
                                                         .child(keycap("↩"))
-                                                        .child(" connect"),
+                                                        .child(format!(
+                                                            " {}",
+                                                            i18n_text(
+                                                                cx,
+                                                                "session-key-connect",
+                                                                "connect"
+                                                            )
+                                                        )),
                                                 )
                                                 .child(
                                                     div()
@@ -4549,7 +4694,14 @@ impl Render for SessionEditor {
                                                         .gap(px(2.0))
                                                         .items_center()
                                                         .child(keycap("tab"))
-                                                        .child(" next"),
+                                                        .child(format!(
+                                                            " {}",
+                                                            i18n_text(
+                                                                cx,
+                                                                "session-key-next",
+                                                                "next"
+                                                            )
+                                                        )),
                                                 )
                                             }),
                                     )
@@ -4559,7 +4711,7 @@ impl Render for SessionEditor {
                                             Workspace::button_kind(
                                                 "ed-cancel",
                                                 "",
-                                                "Cancel",
+                                                editor_label(cx, "Cancel"),
                                                 crate::workspace::ButtonKind::Ghost,
                                             ),
                                             cx,
@@ -4572,11 +4724,19 @@ impl Render for SessionEditor {
                                     .child(
                                         self.stop(
                                             Button::Save.into(),
-                                            Workspace::button(
+                                            Workspace::button_kind(
                                                 "ed-save",
                                                 "",
-                                                save_labels(self.confirm.is_some()).0,
-                                                false,
+                                                i18n_text(
+                                                    cx,
+                                                    if self.confirm.is_some() {
+                                                        "session-confirm-save"
+                                                    } else {
+                                                        "session-save"
+                                                    },
+                                                    save_labels(self.confirm.is_some()).0,
+                                                ),
+                                                crate::workspace::ButtonKind::Secondary,
                                             ),
                                             cx,
                                         )
@@ -4588,11 +4748,19 @@ impl Render for SessionEditor {
                                     .child(
                                         self.stop(
                                             Button::Connect.into(),
-                                            Workspace::button(
+                                            Workspace::button_kind(
                                                 "ed-connect",
                                                 "plug",
-                                                save_labels(self.confirm.is_some()).1,
-                                                true,
+                                                i18n_text(
+                                                    cx,
+                                                    if self.confirm.is_some() {
+                                                        "session-confirm-connect"
+                                                    } else {
+                                                        "session-save-connect"
+                                                    },
+                                                    save_labels(self.confirm.is_some()).1,
+                                                ),
+                                                crate::workspace::ButtonKind::Primary,
                                             ),
                                             cx,
                                         )
@@ -4778,8 +4946,9 @@ mod tests {
         assert!(render.contains(".when(fit.key_hints, |d| {"));
         for id in ["\"ed-cancel\"", "\"ed-save\"", "\"ed-connect\""] {
             let at = render.find(id).expect(id);
-            let next = &render[at..at + 400];
-            assert!(next.contains(".flex_none()"), "{id}");
+            let button = &render[at..];
+            let button = &button[..button.find(".on_click(").expect("button click handler")];
+            assert!(button.contains(".flex_none()"), "{id}");
         }
     }
 
@@ -4808,6 +4977,22 @@ mod tests {
             vnc_tls: kind == Kind::Vnc,
             tls_forget: false,
         }
+    }
+
+    #[test]
+    fn session_type_tabs_keep_mosh_telnet_and_serial_at_the_end() {
+        assert_eq!(
+            KINDS,
+            [
+                Kind::Ssh,
+                Kind::Rdp,
+                Kind::Vnc,
+                Kind::Local,
+                Kind::Mosh,
+                Kind::Telnet,
+                Kind::Serial,
+            ]
+        );
     }
 
     const FOOTER: [Stop; 3] = [
@@ -5539,6 +5724,37 @@ mod env_custom_ui_tests {
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         (ed, cx)
+    }
+
+    #[gpui::test]
+    fn the_open_editor_updates_labels_and_placeholders_when_language_changes(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|app| crate::i18n::install_initial_language(crate::i18n::Language::English, app));
+        let (ed, cx) = open(cx, None);
+        let host = ed.read_with(cx, |editor, _| editor.host.clone());
+        assert_eq!(
+            host.read_with(cx, |input, _| input.placeholder().to_owned()),
+            "server.example or 192.0.2.10"
+        );
+        assert_eq!(
+            cx.update(|_, app| editor_label(app, "Remote host")),
+            "Remote host"
+        );
+
+        cx.update(|_, app| {
+            crate::i18n::change_language_in_memory(crate::i18n::Language::SimplifiedChinese, app)
+        });
+        cx.run_until_parked();
+
+        assert_eq!(
+            host.read_with(cx, |input, _| input.placeholder().to_owned()),
+            "server.example 或 192.0.2.10"
+        );
+        assert_eq!(
+            cx.update(|_, app| editor_label(app, "Remote host")),
+            "远程主机"
+        );
     }
 
     fn focused(ed: &Entity<SessionEditor>, stop: Stop, cx: &mut VisualTestContext) -> bool {

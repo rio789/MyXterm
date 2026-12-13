@@ -7,6 +7,7 @@ use crate::connect::{self, SshTarget};
 use crate::credentials_view::CredentialsView;
 use crate::file_conn::FileConn;
 use crate::files_panel::{FilesEvent, FilesPanel};
+use crate::i18n::text;
 use crate::keys_view::KeysView;
 use crate::nettools_view::NettoolsView;
 use crate::run_on_view::RunOnView;
@@ -38,6 +39,14 @@ const ROW_H: f32 = 28.0;
 const HOME_SCROLL_END: f32 = 24.0;
 /// Room for the macOS traffic lights in the transparent title bar.
 const TRAFFIC_LIGHTS_W: f32 = 78.0;
+
+fn hosts_search_placeholder(cx: &App) -> String {
+    text(cx, "hosts-search-placeholder", "Search saved sessions")
+}
+
+fn sessions_filter_placeholder(cx: &App) -> String {
+    text(cx, "sessions-filter-placeholder", "Filter this tree")
+}
 
 #[path = "command_bar.rs"]
 mod command_bar;
@@ -287,7 +296,7 @@ impl Tab {
             Tab::Commander(v) => v.read(cx).title(),
             Tab::Rdp(v) => v.read(cx).title(),
             Tab::Vnc(v) => v.read(cx).title(),
-            Tab::Home => "Hosts".into(),
+            Tab::Home => text(cx, "hosts-title", "Hosts"),
         }
     }
 
@@ -549,6 +558,7 @@ pub struct Workspace {
     /// The two host search fields (sidebar, Hosts page) edit one filter, `filter` (R2 #12).
     side_filter: Entity<TextInput>,
     home_filter: Entity<TextInput>,
+    search_locale_revision: u64,
     selected: Option<String>,
     /// The Sessions tree: index, visible rows, cursor, collapse state (sidebar_tree.rs).
     tree: sidebar_tree::TreeState,
@@ -721,20 +731,21 @@ pub(crate) fn target_from_entry(e: &Entry) -> Result<SshTarget, String> {
 
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Workspace {
+        let (settings, settings_notice) = crate::app_settings::load();
+        crate::i18n::install_initial_language(settings.language, cx);
         let side_filter = cx.new(|cx| {
-            TextInput::new("Filter this tree", "", cx)
+            TextInput::new(&sessions_filter_placeholder(cx), "", cx)
                 .bare()
                 .first_line_paste()
                 .max_len(256)
         });
         let home_filter = cx.new(|cx| {
             // APP_REVIEW_R1 #7: each search names its scope (the tree, saved sessions, the one box).
-            TextInput::new("Search saved sessions", "", cx)
+            TextInput::new(&hosts_search_placeholder(cx), "", cx)
                 .bare()
                 .first_line_paste()
                 .max_len(256)
         });
-        let (settings, settings_notice) = crate::app_settings::load();
         let (store, banner) = match myxterm_sessions::data_dir()
             .map(|d| Store::load(d.join("sessions.toml")))
         {
@@ -881,6 +892,7 @@ impl Workspace {
             home_focus: home_filter.focus_handle(cx),
             side_filter: side_filter.clone(),
             home_filter: home_filter.clone(),
+            search_locale_revision: crate::i18n::revision(cx),
             selected: None,
             tree: sidebar_tree::TreeState::new(&settings, cx),
             upd: crate::updates::Updater::new(
@@ -3709,7 +3721,7 @@ impl Workspace {
                                     .text_size(px(size::UI_TEXT))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c(color::TEXT))
-                                    .child("Sessions"),
+                                    .child(text(cx, "sessions-title", "Sessions")),
                             )
                             .child(
                                 div()
@@ -3735,7 +3747,11 @@ impl Workspace {
                                         .cursor_pointer()
                                         .hover(|s| s.bg(c(color::HOVER)))
                                         .tooltip(crate::files_panel::tip(
-                                            "Session tree locked: click to unlock",
+                                            text(
+                                                cx,
+                                                "sessions-unlock-tooltip",
+                                                "Session tree locked: click to unlock",
+                                            ),
                                             &[],
                                         ))
                                         .on_click(
@@ -3755,7 +3771,7 @@ impl Workspace {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(c(color::HOVER)))
                                     .tooltip(crate::files_panel::tip(
-                                        "New folder",
+                                        text(cx, "sessions-new-folder", "New folder"),
                                         if crate::platform::IS_MAC {
                                             &["⌘", "⇧", "N"]
                                         } else {
@@ -3777,6 +3793,10 @@ impl Workspace {
                                     .rounded(px(size::R_SM))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(c(color::HOVER)))
+                                    .tooltip(crate::files_panel::tip(
+                                        text(cx, "hosts-new-session", "New session"),
+                                        &[],
+                                    ))
                                     .on_click(cx.listener(|ws, _, window, cx| {
                                         ws.open_editor(None, Vec::new(), window, cx)
                                     }))
@@ -3829,6 +3849,10 @@ impl Workspace {
                                     .rounded(px(size::R_SM))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(c(color::HOVER)))
+                                    .tooltip(crate::files_panel::tip(
+                                        text(cx, "sessions-clear-filter", "Clear filter"),
+                                        &[],
+                                    ))
                                     .on_click(cx.listener(|ws, _, _, cx| {
                                         ws.set_filter(String::new(), cx);
                                     }))
@@ -4340,10 +4364,7 @@ impl Workspace {
                     }
                     None => {
                         let total = self.store.as_ref().map_or(0, |s| s.entries().len());
-                        left = left.child(format!(
-                            "{total} session{}",
-                            if total == 1 { "" } else { "s" }
-                        ));
+                        left = left.child(sidebar_tree::session_count(cx, total));
                     }
                 }
             }
@@ -4394,15 +4415,19 @@ impl Workspace {
                                         div()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(c(color::PROD_TEXT))
-                                            .child("Connect to PROD"),
+                                            .child(text(
+                                                cx,
+                                                "hosts-connect-prod",
+                                                "Connect to PROD",
+                                            )),
                                     )
                             } else {
-                                hint(&["↩"], "Connect")
+                                hint(&["↩"], text(cx, "hosts-connect", "Connect"))
                             })
-                            .child(hint(&["⇧", "↩"], "New tab"))
+                            .child(hint(&["⇧", "↩"], text(cx, "hosts-new-tab", "New tab")))
                             .child(hint(
                                 crate::platform::keys(&["⌘", "E"], &["Ctrl", "⇧", "E"]),
-                                "Edit",
+                                text(cx, "hosts-edit", "Edit"),
                             )),
                     );
                 }
@@ -4414,7 +4439,7 @@ impl Workspace {
                         .gap_4()
                         .child(hint(
                             crate::platform::keys(&["⌘", "B"], &["Ctrl", "⇧", "B"]),
-                            "Sessions",
+                            text(cx, "sessions-title", "Sessions"),
                         ))
                         .child(hint(
                             crate::platform::keys(&["⌘", "⇧", "L"], &["Ctrl", "⇧", "L"]),
@@ -4444,6 +4469,22 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let revision = crate::i18n::revision(cx);
+        if self.search_locale_revision != revision {
+            self.search_locale_revision = revision;
+            let placeholders = [
+                (&self.side_filter, sessions_filter_placeholder(cx)),
+                (&self.home_filter, hosts_search_placeholder(cx)),
+            ];
+            for (field, placeholder) in placeholders {
+                field.update(cx, |input, cx| {
+                    if input.set_placeholder(&placeholder) {
+                        cx.notify();
+                    }
+                });
+            }
+            self.refresh_tree_placeholders(cx);
+        }
         static TRACED: std::sync::Once = std::sync::Once::new();
         TRACED.call_once(|| {
             if std::env::var_os("MYXTERM_TRACE_STARTUP").is_some()
@@ -5164,10 +5205,11 @@ pub(crate) fn env_summary<'a>(
             continue;
         }
         let (col, _) = env_style(Some(env)).unwrap_or((color::TEXT_TERTIARY, Pattern::Dotted));
-        let word = match env_label(env).as_str() {
-            "PROD" => "prod".to_string(),
-            "STG" => "staging".to_string(),
-            other => other.to_lowercase(),
+        let word = match env_label(env) {
+            label if myxterm_sessions::env_labels::installed().get(env).is_some() => label,
+            label if label == "PROD" => "prod".to_string(),
+            label if label == "STG" => "staging".to_string(),
+            label => label.to_lowercase(),
         };
         match mix.iter_mut().find(|(k, ..)| *k == word) {
             Some((_, _, n, _)) => *n += 1,
@@ -5249,7 +5291,8 @@ pub(crate) fn shortcut_caps(s: &'static str) -> gpui::Div {
 }
 
 /// Keycap plates plus a label, e.g. [⌘][K] Connect (DES-004 §3.4).
-pub(crate) fn hint(keys: &[&'static str], label: &'static str) -> gpui::Div {
+pub(crate) fn hint(keys: &[&'static str], label: impl Into<gpui::SharedString>) -> gpui::Div {
+    let label = label.into();
     let mut d = div().flex().items_center().gap(px(2.0));
     for k in keys {
         d = d.child(keycap(k));
@@ -5446,10 +5489,12 @@ impl Workspace {
                 })
             })
             .tooltip(crate::files_panel::tip(
-                format!(
-                    "{}  ·  double-click or Enter to connect, ⇧ for a new tab",
-                    e.label()
-                ),
+                text(
+                    cx,
+                    "hosts-card-tooltip",
+                    "$address  ·  double-click or Enter to connect, ⇧ for a new tab",
+                )
+                .replace("$address", &e.label()),
                 &[],
             ))
             .child(
@@ -5520,7 +5565,7 @@ impl Workspace {
     fn action_tile(
         id: &'static str,
         icon_name: &'static str,
-        title: &'static str,
+        title: String,
         sub: String,
     ) -> gpui::Stateful<gpui::Div> {
         // The text column wraps inside the tile and the tile grows (lab finding: text ran past the border).
@@ -5581,11 +5626,11 @@ impl Workspace {
                     .text_color(c(color::TEXT))
                     .child(about::NAME),
             )
-            .child(
-                div()
-                    .text_color(c(color::TEXT_SECONDARY))
-                    .child("Your hosts will live here. Nothing leaves this machine."),
-            )
+            .child(div().text_color(c(color::TEXT_SECONDARY)).child(text(
+                cx,
+                "hosts-first-run-description",
+                "Your hosts will live here. Nothing leaves this machine.",
+            )))
             .child(
                 div()
                     .mt_6()
@@ -5598,8 +5643,12 @@ impl Workspace {
                         Self::action_tile(
                             "first-import",
                             "import",
-                            "Import from MobaXterm",
-                            "Choose a .mxtsessions or MobaXterm.ini file…".into(),
+                            text(cx, "hosts-first-import", "Import from MobaXterm"),
+                            text(
+                                cx,
+                                "hosts-first-import-description",
+                                "Choose a .mxtsessions or MobaXterm.ini file…",
+                            ),
                         )
                         .on_click(cx.listener(|ws, _, window, cx| ws.import_mobaxterm(window, cx))),
                     )
@@ -5607,8 +5656,12 @@ impl Workspace {
                         Self::action_tile(
                             "first-new",
                             "plus",
-                            "New SSH host",
-                            "Host, user, key, jump host, folder".into(),
+                            text(cx, "hosts-first-new", "New SSH host"),
+                            text(
+                                cx,
+                                "hosts-first-new-description",
+                                "Host, user, key, jump host, folder",
+                            ),
                         )
                         .on_click(cx.listener(|ws, _, window, cx| {
                             ws.open_editor(None, Vec::new(), window, cx)
@@ -5618,7 +5671,7 @@ impl Workspace {
                         Self::action_tile(
                             "first-local",
                             "terminal",
-                            "Local terminal",
+                            text(cx, "hosts-local-terminal", "Local terminal"),
                             shell_name(),
                         )
                         .on_click(cx.listener(|ws, _, window, cx| ws.open_local(window, cx))),
@@ -5631,19 +5684,19 @@ impl Workspace {
                     .items_center()
                     .gap_2()
                     .text_color(c(color::TEXT_TERTIARY))
-                    .child("or press")
+                    .child(text(cx, "hosts-first-shortcut-before", "or press"))
                     .child(hint(
                         crate::platform::keys(&["⌘", "K"], &["Ctrl", "⇧", "K"]),
                         "",
                     ))
-                    .child("and type user@host"),
+                    .child(text(cx, "hosts-first-shortcut-after", "and type user@host")),
             )
             .into_any_element()
     }
 
     /// Group header (DES-007 §5.5): name, count, and a plain-text environment summary ("1 prod · 4 staging"),
     /// most severe first (ENV_COLOUR_R1 §3).
-    fn section_header(title: String, entries: &[&Entry]) -> gpui::Div {
+    fn section_header(title: String, entries: &[&Entry], cx: &App) -> gpui::Div {
         let mix = env_summary(entries.iter().copied());
         let mut d = div()
             .flex()
@@ -5671,13 +5724,22 @@ impl Workspace {
             .text_size(px(size::CAPTION))
             .text_color(c(color::TEXT_TERTIARY));
         for (word, col, n) in mix {
+            let count = n.to_string();
+            let label = match word.as_str() {
+                "prod" => text(cx, "hosts-count-prod", "$count prod").replace("$count", &count),
+                "staging" => {
+                    text(cx, "hosts-count-staging", "$count staging").replace("$count", &count)
+                }
+                "lab" => text(cx, "hosts-count-lab", "$count lab").replace("$count", &count),
+                _ => format!("{n} {word}"),
+            };
             summary = summary.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(5.0))
                     .child(div().size(px(6.0)).rounded(px(1.0)).bg(c(mark_of(col))))
-                    .child(format!("{n} {word}")),
+                    .child(label),
             );
         }
         d = d.child(summary);
@@ -5706,13 +5768,13 @@ impl Workspace {
                 .collect();
             if searching {
                 if !saved.is_empty() {
-                    groups.push(("Results".into(), saved));
+                    groups.push((text(cx, "hosts-results", "Results"), saved));
                 }
             } else {
                 // Favorites first (they also stay in their folder group, like a pinned shortcut).
                 let favs: Vec<&Entry> = saved.iter().copied().filter(|e| e.favorite).collect();
                 if !favs.is_empty() {
-                    groups.push(("Favorites".into(), favs));
+                    groups.push((text(cx, "hosts-favorites", "Favorites"), favs));
                 }
                 // Recent (DES-007 §7 #4): the page's own job next to the sidebar's tree.
                 let recent: Vec<&Entry> = self
@@ -5722,25 +5784,17 @@ impl Workspace {
                     .collect();
                 // With a handful of hosts every card is already on screen: "Recent" would only repeat them.
                 if !recent.is_empty() && saved.len() > RECENT_SHORTCUT_MIN {
-                    groups.push(("Recent".into(), recent));
+                    groups.push((text(cx, "hosts-recent", "Recent"), recent));
                 }
-                for e in saved {
-                    let title = e.folder.first().map_or("Other hosts", |f| f.as_str());
-                    // Sorted by folder, so a host almost always joins the group before it; the search through
-                    // all groups only runs where a new top-level folder starts.
-                    let at = match groups.last() {
-                        Some((t, _)) if t == title => Some(groups.len() - 1),
-                        _ => groups.iter().position(|(t, _)| t == title),
-                    };
-                    match at {
-                        Some(i) => groups[i].1.push(e),
-                        None => groups.push((title.to_string(), vec![e])),
-                    }
+                // The input is sorted by folder path, keeping each top-level folder contiguous.
+                let (unfiled, filed) =
+                    saved.split_at(saved.partition_point(|e| e.folder.is_empty()));
+                for folder in filed.chunk_by(|a, b| a.folder[0] == b.folder[0]) {
+                    groups.push((folder[0].folder[0].clone(), folder.to_vec()));
                 }
                 // Unfiled hosts after the folders.
-                if let Some(i) = groups.iter().position(|(t, _)| t == "Other hosts") {
-                    let g = groups.remove(i);
-                    groups.push(g);
+                if !unfiled.is_empty() {
+                    groups.push((text(cx, "hosts-other", "Other hosts"), unfiled.to_vec()));
                 }
             }
         }
@@ -5767,20 +5821,29 @@ impl Workspace {
                     .gap_3()
                     .child(icon("search", 32.0, color::TEXT_TERTIARY))
                     .child(
-                        div()
-                            .text_color(c(color::TEXT_SECONDARY))
-                            .child(format!("No hosts match \u{201c}{f}\u{201d}.")),
+                        div().text_color(c(color::TEXT_SECONDARY)).child(
+                            text(cx, "hosts-no-matches", "No hosts match “$query”.")
+                                .replace("$query", &f),
+                        ),
                     )
                     .child(
-                        Self::button(
+                        Self::button_kind(
                             "nomatch-connect",
                             "bolt",
-                            if crate::platform::IS_MAC {
-                                "Connect to it with ⌘K"
-                            } else {
-                                "Connect to it with Ctrl+Shift+K"
-                            },
-                            false,
+                            text(
+                                cx,
+                                "hosts-connect-with-shortcut",
+                                "Connect to it with $shortcut",
+                            )
+                            .replace(
+                                "{shortcut}",
+                                if crate::platform::IS_MAC {
+                                    "⌘K"
+                                } else {
+                                    "Ctrl+Shift+K"
+                                },
+                            ),
+                            ButtonKind::Secondary,
                         )
                         // The one box, starting from what was searched (it connects user@host).
                         .on_click(cx.listener(|ws, _, window, cx| {
@@ -5818,16 +5881,28 @@ impl Workspace {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(color::TEXT_TERTIARY))
                         .child(div().w(px(size::BAND)).flex_none())
-                        .child(div().w(px(244.0)).flex_none().child("Name"))
-                        .child(div().flex_1().min_w_0().child("Address"))
-                        .child(div().w(px(200.0)).flex_none().child("Folder"))
+                        .child(div().w(px(244.0)).flex_none().child(text(
+                            cx,
+                            "hosts-column-name",
+                            "Name",
+                        )))
+                        .child(div().flex_1().min_w_0().child(text(
+                            cx,
+                            "hosts-column-address",
+                            "Address",
+                        )))
+                        .child(div().w(px(200.0)).flex_none().child(text(
+                            cx,
+                            "hosts-column-folder",
+                            "Folder",
+                        )))
                         .child(
                             div()
                                 .w(px(84.0))
                                 .flex_none()
                                 .flex()
                                 .justify_end()
-                                .child("Environment"),
+                                .child(text(cx, "hosts-column-environment", "Environment")),
                         ),
                 )
                 .child(
@@ -5871,7 +5946,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(Self::section_header(title, &entries))
+                    .child(Self::section_header(title, &entries, cx))
                     .child(grid),
             );
         }
@@ -5885,11 +5960,11 @@ impl Workspace {
                     .items_center()
                     .gap_3()
                     .text_color(c(color::TEXT_SECONDARY))
-                    .child(format!(
-                        "Showing the first {key} of {cards} cards. Search to narrow them, or see every host in the list."
-                    ))
+                    .child(text(cx, "hosts-cards-limit", "Showing the first $shown of $total cards. Search to narrow them, or see every host in the list.")
+                        .replace("$shown", &key.to_string())
+                        .replace("$total", &cards.to_string()))
                     .child(
-                        Self::button("home-cards-more", "list", "Show as list", false).on_click(
+                        Self::button_kind("home-cards-more", "list", text(cx, "hosts-show-list", "Show as list"), ButtonKind::Secondary).on_click(
                             cx.listener(|ws, _, _, cx| {
                                 ws.home_list = Some(true);
                                 cx.notify();
@@ -5915,7 +5990,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let searching = !f.is_empty();
-        let _ = searching;
         div()
             .size_full()
             .flex()
@@ -5944,7 +6018,7 @@ impl Workspace {
                                     .text_size(px(20.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c(color::TEXT))
-                                    .child("Hosts"),
+                                    .child(text(cx, "hosts-title", "Hosts")),
                             )
                             .child(
                                 div()
@@ -5957,7 +6031,7 @@ impl Workspace {
                         div()
                             .id("home-search")
                             .tooltip(crate::files_panel::tip(
-                                "Search saved sessions by name, address, user, folder or environment",
+                                text(cx, "hosts-search-tooltip", "Search saved sessions by name, address, user, folder or environment"),
                                 &[],
                             ))
                             .on_key_down(cx.listener(Self::filter_key))
@@ -6009,7 +6083,7 @@ impl Workspace {
                                     .h_full()
                                     .child(self.home_filter.clone()),
                             )
-                            .when(searching, |d| d.child(hint(&["↩"], "Connect"))),
+                            .when(searching, |d| d.child(hint(&["↩"], text(cx, "hosts-connect", "Connect")))),
                     )
                     .child(div().flex_1().h(px(1.0)))
                     .child({
@@ -6029,7 +6103,7 @@ impl Workspace {
                                 .when(on, |d| d.bg(c(color::RAISED)).shadow(theme::elevation(1)))
                                 .when(!on, |d| d.hover(|s| s.bg(c(color::HOVER))))
                                 .tooltip(crate::files_panel::tip(
-                                    if value { "List view" } else { "Card view" },
+                                    if value { text(cx, "hosts-view-list", "List view") } else { text(cx, "hosts-view-cards", "Card view") },
                                     &[],
                                 ))
                                 .on_click(cx.listener(move |ws, _, _, cx| {
@@ -6057,7 +6131,7 @@ impl Workspace {
                             .child(seg("view-list", "list", list, true, cx))
                     })
                     .child(
-                        Self::button_kind("home-import", "import", "Import", ButtonKind::Ghost)
+                        Self::button_kind("home-import", "import", text(cx, "hosts-import", "Import"), ButtonKind::Ghost)
                             .on_click(cx.listener(|ws, ev: &gpui::ClickEvent, _, cx| {
                                 let at = ev.position() + gpui::point(px(-120.0), px(18.0));
                                 ws.open_menu(MenuTarget::Import, at, cx)
@@ -6065,7 +6139,7 @@ impl Workspace {
                     )
                     // R3 C1: one noun for the object, "session" (the page keeps "Hosts" as a place name).
                     .child(
-                        Self::button("home-new", "plus", "New session", true).on_click(
+                        Self::button_kind("home-new", "plus", text(cx, "hosts-new-session", "New session"), ButtonKind::Primary).on_click(
                             cx.listener(|ws, _, window, cx| {
                                 ws.open_editor(None, Vec::new(), window, cx)
                             }),
@@ -6580,6 +6654,7 @@ impl Workspace {
 
     fn save_settings(&mut self) {
         let s = crate::app_settings::Settings {
+            language: Default::default(),
             theme: self.theme_choice,
             command_bar_pinned: self.bar_pinned,
             command_bar_labels: self.bar_labels,
@@ -6875,7 +6950,8 @@ impl Workspace {
                                 Self::menu_item(
                                     "m-open-sel",
                                     "",
-                                    format!("Open {n} selected"),
+                                    text(cx, "sessions-open-selected", "Open $count selected")
+                                        .replace("$count", &n.to_string()),
                                     false,
                                 ),
                                 "o",
@@ -6892,7 +6968,12 @@ impl Workspace {
                 items = items
                     .child(
                         sidebar_tree::with_access_key(
-                            Self::menu_item("m-connect", "", "Connect".into(), false),
+                            Self::menu_item(
+                                "m-connect",
+                                "",
+                                text(cx, "hosts-connect", "Connect"),
+                                false,
+                            ),
                             "c",
                         )
                         .on_click(cx.listener(move |ws, _, window, cx| {
@@ -6902,7 +6983,12 @@ impl Workspace {
                     )
                     .child(
                         sidebar_tree::with_access_key(
-                            Self::menu_item("m-new-tab", "", "Connect in a new tab".into(), false),
+                            Self::menu_item(
+                                "m-new-tab",
+                                "",
+                                text(cx, "hosts-connect-new-tab", "Connect in a new tab"),
+                                false,
+                            ),
                             "t",
                         )
                         .on_click(cx.listener(move |ws, _, window, cx| {
@@ -6913,7 +6999,12 @@ impl Workspace {
                     .child(sep())
                     .child(
                         sidebar_tree::with_access_key(
-                            Self::menu_item("m-edit", "", "Edit…".into(), false),
+                            Self::menu_item(
+                                "m-edit",
+                                "",
+                                text(cx, "hosts-edit-session", "Edit…"),
+                                false,
+                            ),
                             "e",
                         )
                         .on_click({
@@ -6930,7 +7021,7 @@ impl Workspace {
                             Self::menu_item(
                                 "m-change-password",
                                 "",
-                                "Change saved password\u{2026}".into(),
+                                text(cx, "hosts-change-password", "Change saved password…"),
                                 false,
                             ),
                             "p",
@@ -6945,21 +7036,24 @@ impl Workspace {
                 }
                 if e.kind == Kind::Ssh {
                     items = items.child(
-                        Self::menu_item("m-copy", "", "Copy as ssh command".into(), false)
-                            .on_click(cx.listener(move |ws, _, _, cx| {
-                                match target_of(&e3) {
-                                    Ok(t) => {
-                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                            connect::display_command(&t),
-                                        ))
-                                    }
-                                    Err(m) => {
-                                        ws.banner = Some(format!("Can't copy the ssh command: {m}"))
-                                    }
+                        Self::menu_item(
+                            "m-copy",
+                            "",
+                            text(cx, "hosts-copy-ssh", "Copy as ssh command"),
+                            false,
+                        )
+                        .on_click(cx.listener(move |ws, _, _, cx| {
+                            match target_of(&e3) {
+                                Ok(t) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    connect::display_command(&t),
+                                )),
+                                Err(m) => {
+                                    ws.banner = Some(format!("Can't copy the ssh command: {m}"))
                                 }
-                                ws.menu = None;
-                                cx.notify();
-                            })),
+                            }
+                            ws.menu = None;
+                            cx.notify();
+                        })),
                     );
                 }
                 let (id1, id2, id3, id4, id5) =
@@ -6970,9 +7064,9 @@ impl Workspace {
                         "m-fav",
                         "",
                         if fav {
-                            "Remove from favorites".into()
+                            text(cx, "hosts-remove-favorite", "Remove from favorites")
                         } else {
-                            "Add to favorites".into()
+                            text(cx, "hosts-add-favorite", "Add to favorites")
                         },
                         false,
                     )
@@ -6983,29 +7077,39 @@ impl Workspace {
                 );
                 items = items
                     .child(
-                        Self::menu_item("m-dup", "", "Duplicate".into(), false).on_click(
-                            cx.listener(move |ws, _, _, cx| {
-                                ws.menu = None;
-                                if let Some(store) = ws.store.as_mut() {
-                                    match store.duplicate(&id1) {
-                                        Ok(Some(new)) => ws.selected = Some(new),
-                                        Ok(None) => {}
-                                        Err(e) => {
-                                            ws.banner = Some(format!("Couldn't duplicate: {e}"))
-                                        }
-                                    }
+                        Self::menu_item(
+                            "m-dup",
+                            "",
+                            text(cx, "hosts-duplicate", "Duplicate"),
+                            false,
+                        )
+                        .on_click(cx.listener(move |ws, _, _, cx| {
+                            ws.menu = None;
+                            if let Some(store) = ws.store.as_mut() {
+                                match store.duplicate(&id1) {
+                                    Ok(Some(new)) => ws.selected = Some(new),
+                                    Ok(None) => {}
+                                    Err(e) => ws.banner = Some(format!("Couldn't duplicate: {e}")),
                                 }
-                                cx.notify();
-                            }),
-                        ),
+                            }
+                            cx.notify();
+                        })),
                     )
                     .child(sep())
                     .child(match self.tree_lock_reason() {
-                        Some(why) => {
-                            sidebar_tree::menu_disabled("m-rename", "gear", "Rename".into(), why)
-                        }
+                        Some(why) => sidebar_tree::menu_disabled(
+                            "m-rename",
+                            "gear",
+                            text(cx, "sessions-rename", "Rename"),
+                            why,
+                        ),
                         None => sidebar_tree::with_access_key(
-                            Self::menu_item("m-rename", "", "Rename".into(), false),
+                            Self::menu_item(
+                                "m-rename",
+                                "",
+                                text(cx, "sessions-rename", "Rename"),
+                                false,
+                            ),
                             "r",
                         )
                         .on_click(cx.listener(move |ws, _, window, cx| {
@@ -7017,11 +7121,16 @@ impl Workspace {
                         Some(why) => sidebar_tree::menu_disabled(
                             "m-move",
                             "arrow-right",
-                            "Move to…".into(),
+                            text(cx, "sessions-move-to", "Move to…"),
                             why,
                         ),
                         None => sidebar_tree::with_access_key(
-                            Self::menu_item("m-move", "arrow-right", "Move to…".into(), false),
+                            Self::menu_item(
+                                "m-move",
+                                "arrow-right",
+                                text(cx, "sessions-move-to", "Move to…"),
+                                false,
+                            ),
                             "m",
                         )
                         .on_click(cx.listener(move |ws, _, window, cx| {
@@ -7030,11 +7139,19 @@ impl Workspace {
                         .into_any_element(),
                     })
                     .child(match self.tree_lock_reason() {
-                        Some(why) => {
-                            sidebar_tree::menu_disabled("m-delete", "trash", "Delete…".into(), why)
-                        }
+                        Some(why) => sidebar_tree::menu_disabled(
+                            "m-delete",
+                            "trash",
+                            text(cx, "sessions-delete", "Delete…"),
+                            why,
+                        ),
                         None => sidebar_tree::with_access_key(
-                            Self::menu_item("m-delete", "trash", "Delete…".into(), true),
+                            Self::menu_item(
+                                "m-delete",
+                                "trash",
+                                text(cx, "sessions-delete", "Delete…"),
+                                true,
+                            ),
                             "d",
                         )
                         .on_click(cx.listener(move |ws, _, window, cx| {
@@ -7189,22 +7306,37 @@ impl Workspace {
             MenuTarget::Import => {
                 items = items
                     .child(
-                        Self::menu_item("i-moba", "", "MobaXterm (.mxtsessions)…".into(), false)
-                            .on_click(cx.listener(|ws, _, window, cx| {
-                                ws.import_sessions(ImportSource::MobaXterm, window, cx)
-                            })),
+                        Self::menu_item(
+                            "i-moba",
+                            "",
+                            text(cx, "hosts-import-moba", "MobaXterm (.mxtsessions)…"),
+                            false,
+                        )
+                        .on_click(cx.listener(|ws, _, window, cx| {
+                            ws.import_sessions(ImportSource::MobaXterm, window, cx)
+                        })),
                     )
                     .child(
-                        Self::menu_item("i-putty", "", "PuTTY (.reg or folder)…".into(), false)
-                            .on_click(cx.listener(|ws, _, window, cx| {
-                                ws.import_sessions(ImportSource::Putty, window, cx)
-                            })),
+                        Self::menu_item(
+                            "i-putty",
+                            "",
+                            text(cx, "hosts-import-putty", "PuTTY (.reg or folder)…"),
+                            false,
+                        )
+                        .on_click(cx.listener(|ws, _, window, cx| {
+                            ws.import_sessions(ImportSource::Putty, window, cx)
+                        })),
                     )
                     .child(
-                        Self::menu_item("i-crt", "", "SecureCRT (XML or folder)…".into(), false)
-                            .on_click(cx.listener(|ws, _, window, cx| {
-                                ws.import_sessions(ImportSource::SecureCrt, window, cx)
-                            })),
+                        Self::menu_item(
+                            "i-crt",
+                            "",
+                            text(cx, "hosts-import-securecrt", "SecureCRT (XML or folder)…"),
+                            false,
+                        )
+                        .on_click(cx.listener(|ws, _, window, cx| {
+                            ws.import_sessions(ImportSource::SecureCrt, window, cx)
+                        })),
                     )
                     .child(
                         div()
@@ -7212,7 +7344,11 @@ impl Workspace {
                             .py_1()
                             .text_size(px(size::CAPTION))
                             .text_color(c(color::TEXT_TERTIARY))
-                            .child("Passwords are never imported."),
+                            .child(text(
+                                cx,
+                                "hosts-import-no-passwords",
+                                "Passwords are never imported.",
+                            )),
                     );
             }
             MenuTarget::Folder(path) => {
@@ -7510,6 +7646,7 @@ impl Workspace {
                 workspaces: &workspaces,
             },
             &hits,
+            Some(cx),
         )
     }
 
@@ -7690,7 +7827,12 @@ impl Workspace {
                     PaletteItem::Command(i) => {
                         let c = &cmds[*i];
                         keys = c.shortcut;
-                        (c.icon, c.label.to_string(), String::new(), None)
+                        (
+                            c.icon,
+                            crate::palette::command_label(c, cx),
+                            String::new(),
+                            None,
+                        )
                     }
                     PaletteItem::Host(id) => match self.entry_by_id(id) {
                         Some(e) => {
@@ -9268,6 +9410,41 @@ mod hosts_ui_tests {
         cx.simulate_resize(gpui::size(px(1024.0), px(700.0)));
         cx.run_until_parked();
         (ws, cx)
+    }
+
+    #[test]
+    fn localizing_hosts_preserves_the_shared_search_query() {
+        in_profile("workspace::hosts_ui_tests::search_language_switch");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by localizing_hosts_preserves_the_shared_search_query"]
+    fn search_language_switch(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory};
+
+        let (ws, cx) = open(cx, 1);
+        ws.read_with(cx, |ws, cx| {
+            assert_eq!(
+                ws.home_filter.read(cx).placeholder(),
+                "Search saved sessions"
+            );
+            assert_eq!(ws.side_filter.read(cx).placeholder(), "Filter this tree");
+        });
+        ws.update(cx, |ws, cx| ws.set_filter("imported-000".into(), cx));
+        cx.update(|_, cx| change_language_in_memory(Language::SimplifiedChinese, cx));
+        cx.refresh().expect("refresh workspace after locale change");
+        cx.run_until_parked();
+        ws.read_with(cx, |ws, cx| {
+            let home = ws.home_filter.read(cx);
+            let sidebar = ws.side_filter.read(cx);
+            assert_eq!(home.placeholder(), "搜索已保存的会话");
+            assert_eq!(sidebar.placeholder(), "筛选会话树");
+            assert_eq!(home.text(), "imported-000");
+            assert_eq!(sidebar.text(), "imported-000");
+            assert_eq!(ws.filter, "imported-000");
+            assert_eq!(ws.home_order().len(), 1);
+            assert_eq!(ws.tab_title(&ws.tabs[0], cx), "主机");
+        });
     }
 
     #[test]

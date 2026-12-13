@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::app_settings::{LOG_ROTATE_MB, LogFormat, LogStamps, ThemeChoice};
+use crate::i18n::{Language, change_language, language, reload_error, text};
 
 /// When a change takes effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +25,7 @@ pub(crate) struct SettingDef {
     pub needs: Needs,
 }
 
-pub(crate) const SETTINGS: [SettingDef; 32] = [
+pub(crate) const SETTINGS: [SettingDef; 33] = [
     SettingDef {
         id: "theme",
         section: "Appearance",
@@ -39,6 +40,21 @@ pub(crate) const SETTINGS: [SettingDef; 32] = [
             "appearance",
             "high contrast",
             "night",
+        ],
+        needs: Needs::Now,
+    },
+    SettingDef {
+        id: "language",
+        section: "Appearance",
+        label: "Language",
+        help: "Choose the display language. Changes apply immediately.",
+        synonyms: &[
+            "locale",
+            "translation",
+            "English",
+            "Chinese",
+            "简体中文",
+            "语言",
         ],
         needs: Needs::Now,
     },
@@ -402,26 +418,45 @@ pub(crate) const SETTINGS: [SettingDef; 32] = [
 ];
 
 /// Sections in page order.
-const SECTIONS: [&str; 9] = [
-    "Appearance",
-    "Terminal",
-    "Logging",
-    "Files",
-    "Hosts",
-    "Workspaces",
-    "Remote desktop",
-    "Security",
-    "Updates",
+const SECTIONS: [(&str, &str); 9] = [
+    ("Appearance", "settings-section-appearance"),
+    ("Terminal", "settings-section-terminal"),
+    ("Logging", "settings-section-logging"),
+    ("Files", "settings-section-files"),
+    ("Hosts", "settings-section-hosts"),
+    ("Workspaces", "settings-section-workspaces"),
+    ("Remote desktop", "settings-section-remote-desktop"),
+    ("Security", "settings-section-security"),
+    ("Updates", "settings-section-updates"),
 ];
 
-/// Whether `def` matches the search: every word must appear in its label, section, help or synonyms.
-pub(crate) fn matches(def: &SettingDef, query: &str) -> bool {
+impl SettingDef {
+    fn localized_copy(&self, cx: &App) -> (String, String) {
+        let key = format!("settings-row-{}", self.id.replace('_', "-"));
+        let platform = if self.id == "option_as_meta" && !crate::platform::IS_MAC {
+            "-alt"
+        } else {
+            ""
+        };
+        (
+            text(cx, &format!("{key}-label{platform}"), self.label),
+            text(cx, &format!("{key}-help{platform}"), self.help),
+        )
+    }
+}
+
+/// Every word must appear in the English or localized label, section, help or search synonyms.
+fn matches(def: &SettingDef, query: &str, localized: &[&str]) -> bool {
+    if query.is_empty() {
+        return true;
+    }
     let hay = format!(
-        "{} {} {} {}",
+        "{} {} {} {} {}",
         def.label,
         def.section,
         def.help,
-        def.synonyms.join(" ")
+        def.synonyms.join(" "),
+        localized.join(" "),
     )
     .to_lowercase();
     query
@@ -448,7 +483,8 @@ impl Workspace {
         self.menu = None;
         self.env_labels_init(cx);
         if self.settings_search.is_none() {
-            let input = cx.new(|cx| TextInput::new("Search settings", "", cx).max_len(80));
+            let placeholder = text(cx, "settings-search-placeholder", "Search settings");
+            let input = cx.new(|cx| TextInput::new(&placeholder, "", cx).max_len(80));
             self._subs.push(
                 cx.subscribe(&input, |_, _, _: &crate::text_input::InputEvent, cx| {
                     cx.notify()
@@ -459,7 +495,13 @@ impl Workspace {
         if self.log_inputs.is_none() {
             let placeholder = crate::app_settings::default_log_folder()
                 .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "Full path of the log folder".into());
+                .unwrap_or_else(|| {
+                    text(
+                        cx,
+                        "settings-log-folder-placeholder",
+                        "Full path of the log folder",
+                    )
+                });
             let folder = cx.new(|cx| {
                 TextInput::new(&placeholder, &self.log_settings.folder, cx)
                     .mono()
@@ -512,10 +554,11 @@ impl Workspace {
     }
 
     /// Whether a setting differs from its default (shows the Reset button).
-    fn setting_changed(&self, id: &str) -> bool {
+    fn setting_changed(&self, id: &str, cx: &App) -> bool {
         let d = crate::app_settings::Settings::default();
         match id {
             "theme" => self.theme_choice != d.theme,
+            "language" => language(cx) != d.language,
             "command_bar_pinned" => self.bar_pinned != d.command_bar_pinned,
             "command_bar_labels" => self.bar_labels != d.command_bar_labels,
             "files_auto_open" => self.files_auto != d.files_auto_open,
@@ -545,10 +588,23 @@ impl Workspace {
         }
     }
 
+    fn set_settings_language(&mut self, selected: Language, cx: &mut Context<Self>) {
+        if let Err(error) = change_language(selected, cx) {
+            let message = text(
+                cx,
+                "settings-language-change-error",
+                "Couldn't change the display language: %error%",
+            );
+            self.banner = Some(message.replace("%error%", &error));
+        }
+        cx.notify();
+    }
+
     fn reset_setting(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let d = crate::app_settings::Settings::default();
         match id {
             "theme" => return self.set_theme_choice(d.theme, window, cx),
+            "language" => return self.set_settings_language(d.language, cx),
             "command_bar_pinned" => self.bar_pinned = d.command_bar_pinned,
             "command_bar_labels" => self.bar_labels = d.command_bar_labels,
             "files_auto_open" => self.files_auto = d.files_auto_open,
@@ -621,11 +677,34 @@ impl Workspace {
     }
 
     pub(super) fn settings_page(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if let Some(search) = &self.settings_search {
+            let placeholder = text(cx, "settings-search-placeholder", "Search settings");
+            search.update(cx, |input, cx| {
+                if input.set_placeholder(&placeholder) {
+                    cx.notify();
+                }
+            });
+        }
+        if let Some((folder, _)) = &self.log_inputs
+            && crate::app_settings::default_log_folder().is_none()
+        {
+            let placeholder = text(
+                cx,
+                "settings-log-folder-placeholder",
+                "Full path of the log folder",
+            );
+            folder.update(cx, |input, cx| {
+                if input.set_placeholder(&placeholder) {
+                    cx.notify();
+                }
+            });
+        }
         let query = self
             .settings_search
             .as_ref()
             .map(|s| s.read(cx).text())
             .unwrap_or_default();
+        let query = query.trim();
         let policy = Policy::default();
         let mut page = div()
             .w(px(size::TOOL_PAGE))
@@ -646,11 +725,13 @@ impl Workspace {
                             .text_size(px(20.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(color::TEXT))
-                            .child("Settings"),
+                            .child(text(cx, "settings-title", "Settings")),
                     )
-                    .child(div().text_color(c(color::TEXT_SECONDARY)).child(
+                    .child(div().text_color(c(color::TEXT_SECONDARY)).child(text(
+                        cx,
+                        "settings-description",
                         "Saved on this computer in settings.toml. No account, nothing synced.",
-                    )),
+                    ))),
             )
             .children(
                 self.settings_search
@@ -658,10 +739,15 @@ impl Workspace {
                     .map(|s| div().max_w(px(420.0)).child(s)),
             );
         let mut any = false;
-        for section in SECTIONS {
-            let rows: Vec<&SettingDef> = SETTINGS
+        for (section, key) in SECTIONS {
+            let title = text(cx, key, section);
+            let rows: Vec<_> = SETTINGS
                 .iter()
-                .filter(|d| d.section == section && matches(d, &query))
+                .filter(|def| def.section == section)
+                .filter_map(|def| {
+                    let (label, help) = def.localized_copy(cx);
+                    matches(def, query, &[&title, &label, &help]).then_some((def, label, help))
+                })
                 .collect();
             if rows.is_empty() {
                 continue;
@@ -676,9 +762,12 @@ impl Workspace {
                 .shadow(theme::elevation(1))
                 .flex()
                 .flex_col();
-            let labels_row = rows.iter().any(|d| d.id == "environment_labels");
-            for (i, def) in rows.into_iter().enumerate() {
-                card = card.child(self.setting_row(def, i + 1 == n, &policy, cx));
+            let labels_row = rows
+                .iter()
+                .find(|(def, _, _)| def.id == "environment_labels")
+                .map(|(_, label, _)| label.clone());
+            for (i, (def, label, help)) in rows.into_iter().enumerate() {
+                card = card.child(self.setting_row(def, (label, help), i + 1 == n, &policy, cx));
             }
             page = page.child(
                 div()
@@ -690,17 +779,17 @@ impl Workspace {
                             .text_size(px(size::UI_TEXT))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(color::TEXT))
-                            .child(section),
+                            .child(title),
                     )
                     .child(card)
-                    .when(labels_row, |d| {
+                    .when_some(labels_row, |d, label| {
                         d.child(
                             div()
                                 .pt_2()
                                 .text_size(px(size::UI_TEXT))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c(color::TEXT))
-                                .child("Environment labels"),
+                                .child(label),
                         )
                         .child(self.env_labels_card(cx))
                     }),
@@ -713,7 +802,10 @@ impl Workspace {
                     .flex()
                     .justify_center()
                     .text_color(c(color::TEXT_SECONDARY))
-                    .child(format!("No setting matches “{}”.", query.trim())),
+                    .child(
+                        text(cx, "settings-search-empty", "No setting matches “%query%”.")
+                            .replace("%query%", query),
+                    ),
             );
         }
         // BUG-110: the scroll position lives in `settings_scroll`, which also draws the page's scrollbar.
@@ -735,15 +827,19 @@ impl Workspace {
     fn setting_row(
         &self,
         def: &SettingDef,
+        (label, help): (String, String),
         last: bool,
         policy: &Policy,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let id = def.id;
         let locked = policy.lock_of(id);
-        let changed = self.setting_changed(id);
+        let changed = self.setting_changed(id, cx);
         let control: gpui::AnyElement = match id {
             "theme" => self.theme_segments(locked.is_none(), cx).into_any_element(),
+            "language" => self
+                .language_picker(locked.is_none(), cx)
+                .into_any_element(),
             "command_bar_pinned" => self
                 .switch(
                     "set-pin",
@@ -815,7 +911,12 @@ impl Workspace {
             "mouse_paste" => self
                 .segments(
                     "set-mouse-paste",
-                    &["Off", "Right click", "Middle click", "Both"],
+                    &[
+                        text(cx, "settings-choice-off", "Off"),
+                        text(cx, "settings-choice-right-click", "Right click"),
+                        text(cx, "settings-choice-middle-click", "Middle click"),
+                        text(cx, "settings-choice-both", "Both"),
+                    ],
                     crate::app_settings::MousePaste::ALL
                         .iter()
                         .position(|c| *c == self.mouse_paste)
@@ -854,7 +955,12 @@ impl Workspace {
                         .unwrap_or(0);
                     self.segments(
                         "set-option-meta",
-                        &["Off", "Left", "Right", "Both"],
+                        &[
+                            text(cx, "settings-choice-off", "Off"),
+                            text(cx, "settings-choice-left", "Left"),
+                            text(cx, "settings-choice-right", "Right"),
+                            text(cx, "settings-choice-both", "Both"),
+                        ],
                         at,
                         locked.is_none(),
                         cx,
@@ -867,7 +973,10 @@ impl Workspace {
                 } else {
                     self.segments(
                         "set-option-meta",
-                        &["Off", "On"],
+                        &[
+                            text(cx, "settings-choice-off", "Off"),
+                            text(cx, "settings-choice-on", "On"),
+                        ],
                         usize::from(self.option_as_meta != O::Off),
                         locked.is_none(),
                         cx,
@@ -882,7 +991,10 @@ impl Workspace {
             "rdp_client" => self
                 .segments(
                     "set-rdp-client",
-                    &["Built-in", "System app"],
+                    &[
+                        text(cx, "settings-choice-built-in", "Built-in"),
+                        text(cx, "settings-choice-system-app", "System app"),
+                    ],
                     usize::from(self.rdp_client == crate::app_settings::RdpClient::System),
                     locked.is_none(),
                     cx,
@@ -901,11 +1013,22 @@ impl Workspace {
                 let engine = myxterm_vnc::engine_path().is_some();
                 self.segments(
                     "set-vnc-client",
-                    if engine {
-                        &["System app", "Built-in tab (experimental)"]
-                    } else {
-                        &["System app", "Built-in tab: not included in this build"]
-                    },
+                    &[
+                        text(cx, "settings-choice-system-app", "System app"),
+                        if engine {
+                            text(
+                                cx,
+                                "settings-choice-vnc-built-in",
+                                "Built-in tab (experimental)",
+                            )
+                        } else {
+                            text(
+                                cx,
+                                "settings-choice-vnc-unavailable",
+                                "Built-in tab: not included in this build",
+                            )
+                        },
+                    ],
                     usize::from(self.vnc_client == crate::app_settings::VncClient::Builtin),
                     locked.is_none() && engine,
                     cx,
@@ -984,7 +1107,10 @@ impl Workspace {
                 .into_any_element(),
             "recent" => div()
                 .text_color(c(color::TEXT_SECONDARY))
-                .child(format!("{} saved", self.recent.len()))
+                .child(
+                    text(cx, "settings-recent-count", "%count% saved")
+                        .replace("%count%", &self.recent.len().to_string()),
+                )
                 .into_any_element(),
             "log_sessions" => self
                 .switch(
@@ -1046,7 +1172,10 @@ impl Workspace {
             "log_format" => self
                 .segments(
                     "set-log-format",
-                    &["Plain", "Raw"],
+                    &[
+                        text(cx, "settings-choice-plain", "Plain"),
+                        text(cx, "settings-choice-raw", "Raw"),
+                    ],
                     usize::from(self.log_settings.format == LogFormat::Raw),
                     locked.is_none(),
                     cx,
@@ -1062,7 +1191,11 @@ impl Workspace {
             "log_timestamps" => self
                 .segments(
                     "set-log-time",
-                    &["Off", "Local", "UTC"],
+                    &[
+                        text(cx, "settings-choice-off", "Off"),
+                        text(cx, "settings-choice-local-time", "Local"),
+                        "UTC".into(),
+                    ],
                     match self.log_settings.timestamps {
                         LogStamps::Off => 0,
                         LogStamps::Local => 1,
@@ -1082,7 +1215,10 @@ impl Workspace {
             "log_if_exists" => self
                 .segments(
                     "set-log-exists",
-                    &["New file", "Append"],
+                    &[
+                        text(cx, "settings-choice-new-file", "New file"),
+                        text(cx, "settings-choice-append", "Append"),
+                    ],
                     usize::from(
                         self.log_settings.if_exists == myxterm_sessions::LogIfExists::Append,
                     ),
@@ -1113,7 +1249,12 @@ impl Workspace {
             "log_rotate" => self
                 .segments(
                     "set-log-rotate",
-                    &["Never", "10 MB", "100 MB", "1 GB"],
+                    &[
+                        text(cx, "settings-choice-never", "Never"),
+                        "10 MB".into(),
+                        "100 MB".into(),
+                        "1 GB".into(),
+                    ],
                     LOG_ROTATE_MB
                         .iter()
                         .position(|m| *m == self.log_settings.rotate_mb)
@@ -1136,7 +1277,14 @@ impl Workspace {
                         .gap_2()
                         .items_center()
                         .text_color(c(color::TEXT))
-                        .child(crate::about::install_kind()),
+                        .child(match crate::about::install_kind() {
+                            "Installed" => text(cx, "settings-install-installed", "Installed"),
+                            "Portable" => text(cx, "settings-install-portable", "Portable"),
+                            "Portable (read-only)" => {
+                                text(cx, "settings-install-read-only", "Portable (read-only)")
+                            }
+                            name => name.into(),
+                        }),
                 )
                 .child(
                     div()
@@ -1166,8 +1314,11 @@ impl Workspace {
                 .w(px(300.0))
                 .text_size(px(size::UI_SECONDARY))
                 .when(myxterm_paths::is_portable(), |d| {
-                    d.text_color(c(color::WARN))
-                        .child(crate::about::PORTABLE_PASSWORDS)
+                    d.text_color(c(color::WARN)).child(text(
+                        cx,
+                        "settings-portable-passwords",
+                        crate::about::PORTABLE_PASSWORDS,
+                    ))
                 })
                 .when(!myxterm_paths::is_portable(), |d| {
                     d.text_color(c(color::TEXT_SECONDARY))
@@ -1180,25 +1331,44 @@ impl Workspace {
                 .gap_3()
                 .child(div().text_color(c(color::TEXT_SECONDARY)).child(
                     match self.upd.state.consent {
-                        myxterm_update::schedule::Consent::Undecided => "Not chosen".to_string(),
-                        myxterm_update::schedule::Consent::Off => "Off".to_string(),
+                        myxterm_update::schedule::Consent::Undecided => {
+                            text(cx, "settings-updates-undecided", "Not chosen")
+                        }
+                        myxterm_update::schedule::Consent::Off => {
+                            text(cx, "settings-choice-off", "Off")
+                        }
                         myxterm_update::schedule::Consent::On => {
-                            self.upd.state.frequency.label().to_string()
+                            use myxterm_update::schedule::Frequency;
+                            let frequency = self.upd.state.frequency;
+                            let key = match frequency {
+                                Frequency::LaunchAndDaily => "settings-updates-launch-and-daily",
+                                Frequency::Daily => "settings-updates-daily",
+                                Frequency::Weekly => "settings-updates-weekly",
+                                Frequency::OnlyWhenAsked => "settings-updates-manual",
+                                Frequency::Off => "settings-choice-off",
+                            };
+                            text(cx, key, frequency.label())
                         }
                     },
                 ))
                 .child(
-                    Self::button_kind("set-updates", "", "Open Updates", ButtonKind::Secondary)
-                        .on_click(cx.listener(|ws, _, window, cx| ws.open_updates(window, cx))),
+                    Self::button_kind(
+                        "set-updates",
+                        "",
+                        text(cx, "settings-updates-open", "Open Updates"),
+                        ButtonKind::Secondary,
+                    )
+                    .on_click(cx.listener(|ws, _, window, cx| ws.open_updates(window, cx))),
                 )
                 .into_any_element(),
             "environment_labels" => div()
                 .text_color(c(color::TEXT_SECONDARY))
                 .child(
                     match myxterm_sessions::env_labels::installed().labels().len() {
-                        0 => "None of your own".to_string(),
-                        1 => "1 label".to_string(),
-                        n => format!("{n} labels"),
+                        0 => text(cx, "settings-environment-none", "None of your own"),
+                        1 => text(cx, "settings-environment-one", "1 label"),
+                        n => text(cx, "settings-environment-count", "%count% labels")
+                            .replace("%count%", &n.to_string()),
                     },
                 )
                 .into_any_element(),
@@ -1209,13 +1379,29 @@ impl Workspace {
                 .into_any_element(),
             _ => div()
                 .text_color(c(color::TEXT_SECONDARY))
-                .child("System")
+                .child(text(cx, "settings-choice-system", "System"))
                 .into_any_element(),
         };
         let marker = match def.needs {
             Needs::Now => None,
-            Needs::Reconnect => Some("applies to new sessions"),
-            Needs::Restart => Some("needs a restart"),
+            Needs::Reconnect => Some(text(
+                cx,
+                "settings-marker-reconnect",
+                "applies to new sessions",
+            )),
+            Needs::Restart => Some(text(cx, "settings-marker-restart", "needs a restart")),
+        };
+        let locale_error = if id == "language" {
+            reload_error(cx).map(|error| {
+                text(
+                    cx,
+                    "settings-language-reload-error",
+                    "Couldn't reload locale overrides: %error%",
+                )
+                .replace("%error%", error)
+            })
+        } else {
+            None
         };
         div()
             .min_h(px(56.0))
@@ -1239,7 +1425,7 @@ impl Workspace {
                             .gap_2()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(c(color::TEXT))
-                            .child(def.label)
+                            .child(label)
                             .when_some(marker, |d, m| {
                                 d.child(
                                     div()
@@ -1254,8 +1440,16 @@ impl Workspace {
                         div()
                             .text_size(px(size::UI_SECONDARY))
                             .text_color(c(color::TEXT_SECONDARY))
-                            .child(def.help),
+                            .child(help),
                     )
+                    .when_some(locale_error, |d, error| {
+                        d.child(
+                            div()
+                                .text_size(px(size::UI_SECONDARY))
+                                .text_color(c(color::ERROR))
+                                .child(error),
+                        )
+                    })
                     .when_some(locked, |d, why| {
                         d.child(
                             div()
@@ -1265,7 +1459,15 @@ impl Workspace {
                                 .text_size(px(size::UI_SECONDARY))
                                 .text_color(c(color::WARN))
                                 .child(icon("lock", 12.0, color::WARN))
-                                .child(format!("Locked by {}: {why}", policy.origin)),
+                                .child(
+                                    text(
+                                        cx,
+                                        "settings-policy-lock",
+                                        "Locked by %origin%: %reason%",
+                                    )
+                                    .replace("%reason%", why)
+                                    .replace("%origin%", policy.origin),
+                                ),
                         )
                     }),
             )
@@ -1274,7 +1476,11 @@ impl Workspace {
                     Self::button_kind(
                         SETTING_RESET_IDS[SETTINGS.iter().position(|s| s.id == id).unwrap_or(0)],
                         "refresh",
-                        if id == "recent" { "Clear" } else { "Reset" },
+                        if id == "recent" {
+                            text(cx, "settings-action-clear", "Clear")
+                        } else {
+                            text(cx, "settings-action-reset", "Reset")
+                        },
                         ButtonKind::Ghost,
                     )
                     .on_click(
@@ -1293,14 +1499,33 @@ impl Workspace {
             .rounded(px(size::R_LG))
             .bg(c(theme::segment_track()))
             .when(!enabled, |d| d.opacity(0.45));
-        for (sid, choice, ic, label) in [
-            ("set-theme-system", ThemeChoice::System, "monitor", "System"),
-            ("set-theme-dark", ThemeChoice::Dark, "moon", "Dark"),
-            ("set-theme-light", ThemeChoice::Light, "sun", "Light"),
+        for (sid, choice, ic, key, label) in [
+            (
+                "set-theme-system",
+                ThemeChoice::System,
+                "monitor",
+                "settings-choice-system",
+                "System",
+            ),
+            (
+                "set-theme-dark",
+                ThemeChoice::Dark,
+                "moon",
+                "settings-choice-dark",
+                "Dark",
+            ),
+            (
+                "set-theme-light",
+                ThemeChoice::Light,
+                "sun",
+                "settings-choice-light",
+                "Light",
+            ),
             (
                 "set-theme-hc",
                 ThemeChoice::HighContrast,
                 "contrast",
+                "settings-choice-high-contrast",
                 "High contrast",
             ),
         ] {
@@ -1341,22 +1566,53 @@ impl Workspace {
                             color::TEXT_TERTIARY
                         },
                     ))
-                    .child(label),
+                    .child(text(cx, key, label)),
             );
         }
         track
+    }
+
+    fn language_picker(&self, enabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = [Language::English, Language::SimplifiedChinese];
+        self.segmented_control(
+            "set-language",
+            &[
+                text(cx, "settings-language-english", "English"),
+                text(cx, "settings-language-simplified-chinese", "简体中文"),
+            ],
+            usize::from(language(cx) == Language::SimplifiedChinese),
+            enabled,
+            cx,
+            move |ws, i, cx| ws.set_settings_language(options[i], cx),
+        )
     }
 
     /// A segmented choice (like the theme picker); `pick` sets the setting, which is then saved.
     pub(super) fn segments(
         &self,
         group: &'static str,
-        labels: &[&'static str],
+        labels: &[impl AsRef<str>],
         selected: usize,
         enabled: bool,
         cx: &mut Context<Self>,
         pick: fn(&mut Workspace, usize),
     ) -> impl IntoElement {
+        self.segmented_control(group, labels, selected, enabled, cx, move |ws, i, cx| {
+            pick(ws, i);
+            ws.save_settings();
+            cx.notify();
+        })
+    }
+
+    fn segmented_control(
+        &self,
+        group: &'static str,
+        labels: &[impl AsRef<str>],
+        selected: usize,
+        enabled: bool,
+        cx: &mut Context<Self>,
+        pick: impl Fn(&mut Workspace, usize, &mut Context<Self>) + std::marker::Copy + 'static,
+    ) -> gpui::Div {
         // Wraps instead of running past its card in narrow windows (five update frequencies, owner report).
         let mut track = div()
             .flex()
@@ -1390,13 +1646,9 @@ impl Workspace {
                             .shadow(theme::elevation(1))
                     })
                     .when(enabled, |d| {
-                        d.on_click(cx.listener(move |ws, _, _, cx| {
-                            pick(ws, i);
-                            ws.save_settings();
-                            cx.notify();
-                        }))
+                        d.on_click(cx.listener(move |ws, _, _, cx| pick(ws, i, cx)))
                     })
-                    .child(*label),
+                    .child(label.as_ref().to_owned()),
             );
         }
         track
@@ -1443,8 +1695,9 @@ impl Workspace {
 }
 
 /// Element ids of the per-row Reset buttons, in [`SETTINGS`] order.
-const SETTING_RESET_IDS: [&str; 32] = [
+const SETTING_RESET_IDS: [&str; 33] = [
     "reset-theme",
+    "reset-language",
     "reset-pin",
     "reset-labels",
     "reset-ui-font",
@@ -1485,9 +1738,9 @@ mod tests {
     #[test]
     fn every_setting_is_findable_by_its_label_and_each_synonym() {
         for d in &SETTINGS {
-            assert!(matches(d, d.label), "{} by its label", d.id);
+            assert!(matches(d, d.label, &[]), "{} by its label", d.id);
             for s in d.synonyms {
-                assert!(matches(d, s), "{} by synonym {s}", d.id);
+                assert!(matches(d, s, &[]), "{} by synonym {s}", d.id);
             }
         }
     }
@@ -1496,7 +1749,7 @@ mod tests {
     fn font_finds_both_the_interface_and_the_terminal_font() {
         let hits: Vec<&str> = SETTINGS
             .iter()
-            .filter(|d| matches(d, "font"))
+            .filter(|d| matches(d, "font", &[]))
             .map(|d| d.id)
             .collect();
         assert!(
@@ -1511,9 +1764,21 @@ mod tests {
             .iter()
             .find(|d| d.id == "files_auto_open")
             .expect("row");
-        assert!(matches(d, "SFTP auto"));
-        assert!(!matches(d, "sftp zzz"));
-        assert!(matches(d, ""), "empty query shows everything");
+        assert!(matches(d, "SFTP auto", &[]));
+        assert!(!matches(d, "sftp zzz", &[]));
+        assert!(matches(d, "", &[]), "empty query shows everything");
+    }
+
+    #[test]
+    fn search_matches_localized_copy_and_english_synonyms_together() {
+        let def = SETTINGS
+            .iter()
+            .find(|d| d.id == "theme")
+            .expect("theme row");
+        let localized = ["外观", "主题", "跟随系统或使用深色模式。"];
+        assert!(matches(def, "外观 主题 深色", &localized));
+        assert!(matches(def, "主题 NIGHT", &localized));
+        assert!(!matches(def, "主题 无关", &localized));
     }
 
     #[test]
@@ -1524,7 +1789,7 @@ mod tests {
         assert_eq!(ids.len(), SETTINGS.len());
         for d in &SETTINGS {
             assert!(
-                SECTIONS.contains(&d.section),
+                SECTIONS.iter().any(|(section, _)| *section == d.section),
                 "{} in unknown section {}",
                 d.id,
                 d.section
@@ -1570,7 +1835,7 @@ mod tests {
         );
         for id in rows {
             let d = SETTINGS.iter().find(|d| d.id == id).expect("row");
-            assert!(matches(d, "log"), "{id}");
+            assert!(matches(d, "log", &[]), "{id}");
             assert_eq!(d.needs, Needs::Reconnect, "{id} applies to new logs");
         }
     }
@@ -1591,7 +1856,7 @@ mod tests {
         let hits = |q: &str| -> Vec<&str> {
             SETTINGS
                 .iter()
-                .filter(|d| matches(d, q))
+                .filter(|d| matches(d, q, &[]))
                 .map(|d| d.id)
                 .collect()
         };

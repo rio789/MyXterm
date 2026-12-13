@@ -10,6 +10,7 @@ pub struct Cmd {
     pub section: &'static str,
     pub icon: &'static str,
     pub label: &'static str,
+    label_key: &'static str,
     /// Shortcut text for this platform ("" when none).
     pub shortcut: &'static str,
     pub action: fn() -> Box<dyn gpui::Action>,
@@ -19,6 +20,25 @@ pub struct Cmd {
 
 /// The in-window menus (Windows/Linux) and the native macOS menus, in menu-bar order (DES-006).
 pub const MENUS: [&str; 6] = ["Session", "Edit", "View", "Pane", "Tools", "Help"];
+
+/// Display name for a menu grouped under one of the stable names in [`MENUS`].
+pub(crate) fn menu_label(name: &str, cx: &gpui::App) -> String {
+    let key = match name {
+        "Session" => "menus-session",
+        "Edit" => "menus-edit",
+        "View" => "menus-view",
+        "Pane" => "menus-pane",
+        "Tools" => "menus-tools",
+        "Help" => "menus-help",
+        _ => return name.to_string(),
+    };
+    crate::i18n::text(cx, key, name)
+}
+
+/// Display label for the current locale. `Cmd::label` also serves as the English search text.
+pub(crate) fn command_label(cmd: &Cmd, cx: &gpui::App) -> String {
+    crate::i18n::text(cx, cmd.label_key, cmd.label)
+}
 
 /// Every app command, grouped by `section` (one of [`MENUS`]) in menu order. The command bar, the menus, the macOS
 /// menu bar and the palette are all built from this one list.
@@ -30,6 +50,7 @@ pub fn commands() -> Vec<Cmd> {
                 section: $sec,
                 icon: $icon,
                 label: $label,
+                label_key: concat!("menus-command-", $id),
                 shortcut: $short,
                 action: || Box::new($action),
                 menu: true,
@@ -612,6 +633,26 @@ fn fuzzy_lowered(query: &str, text: &str) -> Option<i32> {
     crate::host_index::score_lowered(query.split_whitespace(), &hay, hay.chars().count())
 }
 
+fn command_score(query: &str, cmd: &Cmd, localized: Option<(&str, &str)>) -> Option<i32> {
+    let label = |text| fuzzy_lowered(query, text);
+    let section = |text| fuzzy_lowered(query, text).map(|score| score - 6);
+    let (local_label, local_section) = localized.unwrap_or((cmd.label, cmd.section));
+    // Keep English labels and section names searchable when a translation is active.
+    [
+        label(cmd.label),
+        section(cmd.section),
+        (local_label != cmd.label)
+            .then(|| label(local_label))
+            .flatten(),
+        (local_section != cmd.section)
+            .then(|| section(local_section))
+            .flatten(),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+}
+
 /// One palette row (UI_SPEC §3.2: one box, fixed groups).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
@@ -765,17 +806,23 @@ pub fn looks_like_connect(query: &str) -> bool {
 #[cfg(test)]
 pub fn items(query: &str, src: &Sources) -> (Vec<Item>, usize) {
     if query.trim().is_empty() {
-        return items_with(query, src, &HostHits::default());
+        return items_with(query, src, &HostHits::default(), None);
     }
     let mut index = crate::host_index::PaletteHosts::default();
     index.refresh(0, src.hosts.iter().copied());
-    items_with(query, src, index.hits(query, MAX_ROWS))
+    items_with(query, src, index.hits(query, MAX_ROWS), None)
 }
 
 /// [`items`] with the hosts already scored (`host_index::PaletteHosts::hits` for this `query` and [`MAX_ROWS`];
 /// host numbers index `src.hosts`). The workspace keeps those hits, so the hosts are scored once per query and
 /// not again for every frame and arrow key. `hosts` is not read for an empty query.
-pub fn items_with(query: &str, src: &Sources, hosts: &HostHits) -> (Vec<Item>, usize) {
+/// With an app context, commands also match their displayed labels and section names.
+pub fn items_with(
+    query: &str,
+    src: &Sources,
+    hosts: &HostHits,
+    cx: Option<&gpui::App>,
+) -> (Vec<Item>, usize) {
     let listed = |c: &Cmd| !SELF_COMMANDS.contains(&c.id) && !(src.hidden)(c.id);
     if query.trim().is_empty() {
         let mut out = Vec::new();
@@ -824,11 +871,11 @@ pub fn items_with(query: &str, src: &Sources, hosts: &HostHits) -> (Vec<Item>, u
         if !listed(c) {
             continue;
         }
-        if let Some(sc) = best([
-            fz(query, c.label),
-            fz(query, c.section).map(|s| s - 6),
-            None,
-        ]) {
+        let localized = cx.map(|cx| (command_label(c, cx), menu_label(c.section, cx)));
+        let localized = localized
+            .as_ref()
+            .map(|(label, section)| (label.as_str(), section.as_str()));
+        if let Some(sc) = command_score(&lowered, c, localized) {
             scored.push((sc, Item::Command(i)));
         }
     }
@@ -1292,6 +1339,22 @@ mod tests {
             ids(&got, &cmds).first().map(String::as_str),
             Some("a-imp-putty")
         );
+    }
+
+    #[test]
+    fn command_search_matches_translated_text_and_keeps_english_matches() {
+        let cmd = commands()
+            .into_iter()
+            .find(|c| c.id == "a-imp-putty")
+            .unwrap();
+        let localized = Some(("从 PuTTY 导入…", "会话"));
+        for query in ["import putty", "session"] {
+            let original = command_score(query, &cmd, None);
+            assert!(original.is_some(), "{query}");
+            assert_eq!(command_score(query, &cmd, localized), original, "{query}");
+        }
+        assert!(command_score("导入", &cmd, localized).is_some());
+        assert!(command_score("会话", &cmd, localized).is_some());
     }
 
     #[test]

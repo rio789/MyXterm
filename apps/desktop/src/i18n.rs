@@ -1,0 +1,415 @@
+//! Desktop translations (APP-111). Saved language and translation packs belong to the application,
+//! so switching languages updates the menu and every window in the same GPUI update.
+
+use std::{
+    fs::{self, File},
+    io::{self, Read},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use fluent_templates::{ArcLoader, LanguageIdentifier, langid};
+use gpui::{App, Global};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use serde::{Deserialize, Serialize};
+
+fluent_templates::static_loader! {
+    static BUNDLED = {
+        locales: "./locales",
+        fallback_language: "en-US",
+    };
+}
+
+static ENGLISH: LanguageIdentifier = langid!("en-US");
+static SIMPLIFIED_CHINESE: LanguageIdentifier = langid!("zh-CN");
+const PACK_FILES: [&str; 2] = ["en-US.ftl", "zh-CN.ftl"];
+const MAX_PACK_BYTES: u64 = 256 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) enum Language {
+    #[default]
+    #[serde(rename = "en-US")]
+    English,
+    #[serde(rename = "zh-CN")]
+    SimplifiedChinese,
+}
+
+impl Language {
+    fn id(self) -> &'static LanguageIdentifier {
+        match self {
+            Self::English => &ENGLISH,
+            Self::SimplifiedChinese => &SIMPLIFIED_CHINESE,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Translations {
+    language: Language,
+    overrides: Option<ArcLoader>,
+    reload_error: Option<String>,
+    revision: u64,
+}
+
+impl Global for Translations {}
+
+pub(crate) fn language(cx: &App) -> Language {
+    cx.try_global::<Translations>()
+        .map_or(Language::default(), |t| t.language)
+}
+
+pub(crate) fn revision(cx: &App) -> u64 {
+    cx.try_global::<Translations>().map_or(0, |t| t.revision)
+}
+
+pub(crate) fn reload_error(cx: &App) -> Option<&str> {
+    cx.try_global::<Translations>()?.reload_error.as_deref()
+}
+
+/// `fallback` also supplies the English label for surfaces being migrated to Fluent in stages.
+pub(crate) fn text(cx: &App, key: &str, fallback: &str) -> String {
+    let overrides = cx
+        .try_global::<Translations>()
+        .and_then(|t| t.overrides.as_ref());
+    resolve(overrides, language(cx), key).unwrap_or_else(|| fallback.to_owned())
+}
+
+fn resolve(overrides: Option<&ArcLoader>, language: Language, key: &str) -> Option<String> {
+    let lookup = |id| {
+        overrides
+            .and_then(|pack| pack.lookup_single_language::<&str>(id, key, None).ok())
+            .or_else(|| BUNDLED.lookup_single_language::<&str>(id, key, None).ok())
+    };
+    lookup(language.id()).or_else(|| lookup(&ENGLISH))
+}
+
+fn pack_dir() -> Option<PathBuf> {
+    myxterm_paths::config_dir().map(|root| root.join("locales"))
+}
+
+pub(crate) fn install_initial_language(language: Language, cx: &mut App) {
+    if cx.try_global::<Translations>().is_some() {
+        return;
+    }
+    let mut t = Translations {
+        language,
+        ..Translations::default()
+    };
+    if !cx.background_executor().is_test()
+        && let Some(dir) = pack_dir()
+    {
+        t.apply_reload(load_packs(&dir));
+    }
+    cx.set_global(t);
+}
+
+pub(crate) fn change_language(language: Language, cx: &mut App) -> Result<(), String> {
+    if language != self::language(cx) {
+        crate::app_settings::save_language(language)?;
+        change_language_in_memory(language, cx);
+    }
+    Ok(())
+}
+
+pub(crate) fn change_language_in_memory(language: Language, cx: &mut App) {
+    let state = cx.global_mut::<Translations>();
+    state.language = language;
+    state.revision += 1;
+    refresh(cx);
+}
+
+fn refresh(cx: &mut App) {
+    crate::menus(cx);
+    cx.refresh_windows();
+}
+
+impl Translations {
+    fn apply_reload(&mut self, result: Result<Option<ArcLoader>, String>) -> bool {
+        match result {
+            Ok(overrides) => {
+                self.overrides = overrides;
+                self.reload_error = None;
+                self.revision += 1;
+                true
+            }
+            Err(error) => {
+                self.reload_error = Some(error);
+                false
+            }
+        }
+    }
+}
+
+/// Read only the supported flat files, with a byte limit. A private snapshot keeps ArcLoader's
+/// directory traversal away from unrelated files and gives it a consistent, validated input.
+fn load_packs(dir: &Path) -> Result<Option<ArcLoader>, String> {
+    let mut snapshot = None;
+    for name in PACK_FILES {
+        let path = dir.join(name);
+        let bytes = read_pack(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let Some(bytes) = bytes else { continue };
+        if snapshot.is_none() {
+            snapshot = Some(tempfile::tempdir().map_err(|error| error.to_string())?);
+        }
+        let tmp = snapshot.as_ref().expect("pack snapshot initialized");
+        fs::write(tmp.path().join(name), bytes).map_err(|error| error.to_string())?;
+    }
+    snapshot
+        .map(|tmp| {
+            ArcLoader::builder(tmp.path(), ENGLISH.clone())
+                .build()
+                .map_err(|error| format!("{}: {error}", dir.display()))
+        })
+        .transpose()
+}
+
+fn read_pack(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !meta.is_file() || meta.len() > MAX_PACK_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a regular .ftl file of at most 256 KiB",
+        ));
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(MAX_PACK_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_PACK_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "language pack exceeds 256 KiB",
+        ));
+    }
+    Ok(Some(bytes))
+}
+
+/// Watch the app's config directory for creation or replacement of `locales`, and the language
+/// folder for file edits and atomic saves. There is no polling when the filesystem is quiet.
+pub(crate) fn watch_language_packs(cx: &mut App) {
+    let Some(dir) = pack_dir() else { return };
+    let (mut watcher, mut rx) = match start_watcher(&dir) {
+        Ok(watcher) => watcher,
+        Err(error) => {
+            cx.global_mut::<Translations>().reload_error = Some(error);
+            return;
+        }
+    };
+    cx.spawn(async move |cx| {
+        let mut watched_dir = None;
+        // Read once with the watcher in place in case an edit landed during startup.
+        loop {
+            let path = dir.clone();
+            let (next, identity, result) = cx
+                .background_executor()
+                .spawn(async move {
+                    if dir_identity(&path) != watched_dir {
+                        let _ = watcher.unwatch(&path);
+                        watched_dir = None;
+                    }
+                    let watch_result = if watched_dir.is_none() {
+                        watch_dir(&mut watcher, &path).map(|identity| watched_dir = identity)
+                    } else {
+                        Ok(())
+                    };
+                    let result = watch_result.and_then(|()| load_packs(&path));
+                    (watcher, watched_dir, result)
+                })
+                .await;
+            watcher = next;
+            watched_dir = identity;
+            cx.update(|cx| {
+                if cx.global_mut::<Translations>().apply_reload(result) {
+                    refresh(cx);
+                } else {
+                    cx.refresh_windows();
+                }
+            });
+            if rx.recv().await.is_none() {
+                break;
+            }
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
+            while rx.try_recv().is_ok() {}
+        }
+    })
+    .detach();
+}
+
+fn start_watcher(
+    dir: &Path,
+) -> Result<(RecommendedWatcher, tokio::sync::mpsc::Receiver<()>), String> {
+    let root = dir
+        .parent()
+        .ok_or("Missing language pack config directory")?;
+    if myxterm_paths::ensure_writable().is_ok() {
+        fs::create_dir_all(root).map_err(|error| format!("{}: {error}", root.display()))?;
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let watched = dir.to_path_buf();
+    let watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+        if event.as_ref().is_err() || event.is_ok_and(|event| relevant(&event, &watched)) {
+            let _ = tx.try_send(());
+        }
+    });
+    let mut watcher = watcher.map_err(|error| error.to_string())?;
+    watcher
+        .watch(root, RecursiveMode::NonRecursive)
+        .map_err(|error| format!("{}: {error}", root.display()))?;
+    Ok((watcher, rx))
+}
+
+fn relevant(event: &Event, dir: &Path) -> bool {
+    !matches!(event.kind, EventKind::Access(_))
+        && (event.need_rescan()
+            || event.paths.iter().any(|path| {
+                path == dir
+                    || (path.parent() == Some(dir)
+                        && path
+                            .file_name()
+                            .is_some_and(|name| PACK_FILES.iter().any(|file| name == *file)))
+            }))
+}
+
+fn watch_dir(
+    watcher: &mut RecommendedWatcher,
+    dir: &Path,
+) -> Result<Option<DirectoryIdentity>, String> {
+    let identity = dir_identity(dir);
+    if identity.is_some() {
+        watcher
+            .watch(dir, RecursiveMode::NonRecursive)
+            .map_err(|error| format!("{}: {error}", dir.display()))?;
+    }
+    Ok(identity)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DirectoryIdentity {
+    created: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    inode: (u64, u64),
+}
+
+fn dir_identity(dir: &Path) -> Option<DirectoryIdentity> {
+    let meta = fs::symlink_metadata(dir).ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    Some(DirectoryIdentity {
+        created: meta.created().ok(),
+        #[cfg(unix)]
+        inode: (meta.dev(), meta.ino()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_pack_falls_back_and_recovers_from_invalid_edits() {
+        let dir = tempfile::tempdir().expect("pack directory");
+        let en = dir.path().join("en-US.ftl");
+        let zh = dir.path().join("zh-CN.ftl");
+        fs::write(en, "pack-only = English fallback\n").unwrap();
+        fs::write(&zh, "app-about = 自定义关于\n").unwrap();
+        let mut state = Translations {
+            language: Language::SimplifiedChinese,
+            ..Translations::default()
+        };
+        let lookup =
+            |state: &Translations, key| resolve(state.overrides.as_ref(), state.language, key);
+        assert!(state.apply_reload(load_packs(dir.path())));
+        assert_eq!(lookup(&state, "app-about").as_deref(), Some("自定义关于"));
+        assert_eq!(lookup(&state, "app-quit").as_deref(), Some("退出 MyXterm"));
+        assert_eq!(
+            lookup(&state, "pack-only").as_deref(),
+            Some("English fallback")
+        );
+        assert_eq!(lookup(&state, "missing"), None);
+
+        let revision = state.revision;
+        fs::write(&zh, "app-about = {\n").unwrap();
+        assert!(!state.apply_reload(load_packs(dir.path())));
+        assert!(state.reload_error.is_some());
+        assert_eq!(state.revision, revision);
+        assert_eq!(lookup(&state, "app-about").as_deref(), Some("自定义关于"));
+
+        fs::write(&zh, "app-about = 修复后的关于\n").unwrap();
+        assert!(state.apply_reload(load_packs(dir.path())));
+        assert!(state.reload_error.is_none());
+        assert_eq!(lookup(&state, "app-about").as_deref(), Some("修复后的关于"));
+        fs::remove_file(zh).unwrap();
+        assert!(state.apply_reload(load_packs(dir.path())));
+        assert_eq!(lookup(&state, "app-about").as_deref(), Some("关于 MyXterm"));
+    }
+
+    #[test]
+    fn update_consent_strip_copy_has_english_and_simplified_chinese() {
+        for (key, english, chinese) in [
+            (
+                "updates-consent-message",
+                "Check for updates daily? Fetches a small signed file from github.com. No identifiers, no version, no system details. GitHub sees your IP address, as with any download.",
+                "是否每天检查更新？MyXterm 将从 github.com 获取一个小型签名文件。不含标识信息、版本号或系统详细信息。与任何下载一样，GitHub 会看到你的 IP 地址。",
+            ),
+            ("updates-consent-enable", "Turn on", "开启"),
+            ("updates-consent-keep-off", "Keep off", "保持关闭"),
+            ("updates-consent-details", "Details", "详情"),
+            (
+                "updates-consent-dismiss",
+                "Not now (asked once more on a later launch)",
+                "暂不处理（以后会再询问一次）",
+            ),
+        ] {
+            assert_eq!(
+                resolve(None, Language::English, key).as_deref(),
+                Some(english)
+            );
+            assert_eq!(
+                resolve(None, Language::SimplifiedChinese, key).as_deref(),
+                Some(chinese)
+            );
+        }
+    }
+
+    #[test]
+    fn language_pack_watcher_detects_new_directory_and_atomic_save() {
+        fn wait_for_change(rx: &mut tokio::sync::mpsc::Receiver<()>) {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while rx.try_recv().is_err() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "missing filesystem notification"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let temp = tempfile::tempdir().expect("temp profile");
+        let dir = fs::canonicalize(temp.path()).unwrap().join("locales");
+        let (mut watcher, mut rx) = start_watcher(&dir).expect("watch config folder");
+        fs::create_dir(&dir).unwrap();
+        wait_for_change(&mut rx);
+        assert!(watch_dir(&mut watcher, &dir).unwrap().is_some());
+
+        let file = dir.join("zh-CN.ftl");
+        fs::write(&file, "app-about = 关于测试\n").unwrap();
+        wait_for_change(&mut rx);
+        let mut edit = tempfile::NamedTempFile::new_in(&dir).unwrap();
+        std::io::Write::write_all(&mut edit, "app-about = 保存成功\n".as_bytes()).unwrap();
+        edit.persist(file).unwrap();
+        wait_for_change(&mut rx);
+        let packs = load_packs(&dir).unwrap().unwrap();
+        assert_eq!(
+            resolve(Some(&packs), Language::SimplifiedChinese, "app-about").as_deref(),
+            Some("保存成功")
+        );
+    }
+}
