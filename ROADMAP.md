@@ -166,6 +166,12 @@ turns it on. Public version: [myxterm.org/roadmap](https://myxterm.org/roadmap#l
 
 **Won't do:** accounts, a cloud sync service of ours, paid editions, telemetry.
 
+### Additional planned requirements
+
+- **SESS-122, local SQLite storage.** Store sessions, groups, manual order, tunnels and app settings in one SQLite database per profile. Keep TOML for recoverable legacy migration and manual import and export. The app continues to work offline.
+- **SYNC-002, remote account sign-in and data sync.** Depends on SESS-122 and is opt-in. A separate switch enables sync for explicitly allowed preferences, with changes merged by setting. The service operator, identity provider and encryption design are open decisions. A project-operated account service would require a change to the policy above.
+- **SYNC-003, end-to-end encrypted session password sync.** Depends on SESS-122 and SYNC-002. Users opt in separately. Clients store and sync password ciphertext, and new devices need separate authorization to decrypt it.
+
 ## Milestones
 | Milestone | Content | Tier |
 |---|---|---|

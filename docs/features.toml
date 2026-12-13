@@ -3354,6 +3354,55 @@ source = "ROADMAP.md (2026-12-07)"
 notes = "Planned, no date. Key derived from a user passphrase and never stored beside the data (ADR-0008 rules apply). Off by default."
 
 [[feature]]
+id = "SESS-122"
+name = "Migrate sessions, groups, tunnels and app settings to local SQLite"
+area = "sessions"
+tier = "P2"
+status = "planned"
+test_status = "none"
+source = "Maintainer request (2026-12-13)"
+acceptance = '''
+1. Each local profile uses one SQLite database for sessions, groups (including empty groups), manual order, tunnel definitions and app settings. Preserve existing session and tunnel IDs and references, and give groups durable IDs that survive renames and moves. [all]
+2. Migration from existing TOML is transactional and safe to retry. An interrupted or failed import leaves the original TOML available for recovery. Restarting after a successful import creates no duplicates. Support manual TOML import and export for the migrated data. After migration, routine reads and writes of the migrated data use SQLite. [all]
+3. Session creation, deletion, drag reorder, cross-group moves and tunnel edits persist across restarts. Group and order changes commit together. Normal and portable profiles both work offline. [all]
+4. Import app settings from settings.toml into the profile database. Settings eligible for sync include interface language, theme, terminal color scheme and terminal font size. Device-only settings include window state, shell and log paths, and private key paths. Preserve existing values and use app defaults for unset settings. Apply the recovery and retry rules in item 2. Retrying after success preserves edits made since migration. Settings persist across restarts and work offline. [all]
+5. Keep host trust records on the device and use the existing credential store for connection passwords, private key passphrases and account sign-in tokens. The SQLite migration and its exports and backups exclude credentials. SYNC-003 tracks separately enabled storage and sync of encrypted connection passwords. [all]
+'''
+notes = "Independent local storage change. Use the existing storage boundaries so the sync queue and cursor can be added in SYNC-002 without changing how the UI saves data. TOML serves legacy migration and manual import and export. If a future feature needs user-editable configuration before the database opens, such as a custom database path, it may use a separate small startup TOML file."
+
+[[feature]]
+id = "SYNC-002"
+name = "Optional remote registration, sign-in and multi-device data sync"
+area = "sync"
+tier = "P2"
+status = "planned"
+test_status = "none"
+source = "Maintainer request (2026-12-13)"
+acceptance = '''
+1. Users can register, sign in and enable sync explicitly. Signed-out and offline operation retain local access and editing. Accounts are isolated, sign-in tokens are kept in the system credential store, and users can revoke a device. [all]
+2. The first release syncs session definitions, groups, manual order, tunnel definitions and eligible app settings. Preference sync has a separate opt-in switch. While enabled, the device uploads and applies settings from an explicit allowlist, initially interface language, theme, terminal color scheme and terminal font size. While disabled, the device neither uploads settings nor applies remote settings. Device-only settings are excluded even when stored in the same database. Leave connection secrets, device-local paths, logs, window state and host trust records on the device. A received tunnel definition does not start a tunnel. [all]
+3. Save a local edit and its pending sync operation in one SQLite transaction. After reconnect or restart, retries do not duplicate operations. Apply remote changes incrementally using a persisted cursor, stable IDs and record versions. [all]
+4. Deletion records prevent an offline device from silently restoring deleted data. Independent edits to session, group and tunnel data converge, and conflicting edits to the same record remain recoverable for user resolution. Test concurrent offline moves of the same session to different groups. [all]
+5. Version and merge preferences by key. If one device changes language while another changes theme, both changes survive sync. If both devices change the same preference offline, both converge to the value from the last update accepted by the service, using service revision order. [all]
+'''
+notes = "Depends on SESS-122. The service operator and identity provider are open decisions. Assess end-to-end encryption for connection metadata, device authorization and key recovery before fixing the sync protocol. A project-operated account service would require an explicit change to the existing roadmap policy. SYNC-001 tracks the user-chosen-storage approach. SYNC-003 tracks end-to-end encrypted session password sync as a separate follow-up."
+
+[[feature]]
+id = "SYNC-003"
+name = "Optional end-to-end encrypted sync of saved session passwords"
+area = "sync"
+tier = "P2"
+status = "planned"
+test_status = "none"
+source = "Maintainer request (2026-12-13)"
+acceptance = '''
+1. Password sync is off by default and requires separate consent after enabling SYNC-002. Existing saved passwords stay in the active credential store until the user opts in. The first release covers saved session passwords and excludes private keys, key passphrases and account tokens. [all]
+2. Encrypt passwords on the client before writing to SQLite or queuing an upload. SQLite, the sync queue and the service store only ciphertext for these passwords. Protect device-held decryption keys with the OS credential store. Verify that plaintext passwords and usable decryption keys stay out of the SQLite database and its sidecar files, exports, backups, sync payloads and logs. [all]
+3. A new device can download session definitions after sign-in. It can decrypt passwords only after separate authorization, such as approval from an authorized device or user-held recovery material. An authorized device can use cached passwords offline. Verify that account sign-in alone cannot decrypt synced passwords. [all]
+'''
+notes = "Depends on SESS-122 and SYNC-002. Device authorization, revocation, key recovery and adoption of existing passwords are design decisions. Before implementation, review the threat model and document how encrypted SQLite storage fits the credential storage rules in ADR-0003, ADR-0008 and REG-032."
+
+[[feature]]
 id = "XFER-104"
 name = "Direct device-to-device transfer between two MyXterm installs, end-to-end encrypted, no relay we run"
 area = "transfers"
