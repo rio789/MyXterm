@@ -23,7 +23,7 @@
 
 pub use crate::mobaxterm::Skipped;
 use crate::mobaxterm::decode_bytes;
-use crate::{Entry, Kind, Origin, SshOptions};
+use crate::{Entry, Kind, SshOptions};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -563,7 +563,6 @@ fn putty_session(b: &mut Builder, escaped_name: &str, f: &Fields, from_registry:
         identity_file,
         kind: Kind::Ssh,
         ssh,
-        origin: Origin::Saved,
         ..Entry::default()
     });
 }

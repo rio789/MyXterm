@@ -41,7 +41,7 @@
   <link rel="stylesheet" href="/assets/site.css">
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://myxterm.org/"}, {"@type": "ListItem", "position": 2, "name": "Free forever", "item": "https://myxterm.org/free"}, {"@type": "ListItem", "position": 3, "name": "Remote Desktop Manager license", "item": "https://myxterm.org/remote-desktop-manager-license-key"}]}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a license key for MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no license keys, no activation and no account. Every feature is in the one free edition, for personal and commercial use, under the Apache-2.0 license."}}, {"@type": "Question", "name": "Is Remote Desktop Manager free?", "acceptedAnswer": {"@type": "Answer", "text": "Devolutions offers a Free edition of RDM, also for commercial use, for people who don't share connections or credentials with a team. The Team edition is $400 per user per year, as checked on 6 December 2026."}}, {"@type": "Question", "name": "Can MyXterm share connections with a team?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no shared vault, permissions or server. Read-only shared session lists are planned; for team sharing today, RDM's Team edition does that."}}, {"@type": "Question", "name": "Can MyXterm import Remote Desktop Manager entries?", "acceptedAnswer": {"@type": "Answer", "text": "Not yet. An RDM importer is planned. Today MyXterm imports OpenSSH config and MobaXterm, PuTTY and SecureCRT sessions."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a license key for MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no license keys, no activation and no account. Every feature is in the one free edition, for personal and commercial use, under the Apache-2.0 license."}}, {"@type": "Question", "name": "Is Remote Desktop Manager free?", "acceptedAnswer": {"@type": "Answer", "text": "Devolutions offers a Free edition of RDM, also for commercial use, for people who don't share connections or credentials with a team. The Team edition is $400 per user per year, as checked on 6 December 2026."}}, {"@type": "Question", "name": "Can MyXterm share connections with a team?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no shared vault, permissions or server. Read-only shared session lists are planned; for team sharing today, RDM's Team edition does that."}}, {"@type": "Question", "name": "Can MyXterm import Remote Desktop Manager entries?", "acceptedAnswer": {"@type": "Answer", "text": "Not yet. An RDM importer is planned. Today MyXterm imports MobaXterm, PuTTY and SecureCRT sessions."}}]}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -128,7 +128,7 @@
       <h2 id="move">How do I move my entries from Remote Desktop Manager?</h2>
       <p data-i18n="fact">An importer for Remote Desktop Manager (together with mRemoteNG, SuperPuTTY and PuTTY Connection Manager) is <span class="st st-planned">planned</span> <span class="id">SESS-107</span>, not built. Until then:</p>
       <ul data-i18n="fact">
-        <li>SSH hosts in <code>~/.ssh/config</code> import today <span class="st st-partial">partial</span> <span class="id">SSH-011</span>; so do MobaXterm, PuTTY and SecureCRT sessions.</li>
+        <li>MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.</li>
         <li>RDP and VNC entries can be recreated as MyXterm sessions: RDP opens in a built-in tab, VNC in the system client.</li>
         <li>CSV and JSON import is <span class="st st-planned">planned</span> <span class="id">SESS-007</span>. Passwords are never imported by any MyXterm importer; you add them again and they go to the OS keychain.</li>
       </ul>
@@ -152,7 +152,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-rdmkey-4">
         <h3 id="faq-rdmkey-4">Can MyXterm import Remote Desktop Manager entries?</h3>
-        <p>Not yet. An RDM importer is planned. Today MyXterm imports OpenSSH config and MobaXterm, PuTTY and SecureCRT sessions.</p>
+        <p>Not yet. An RDM importer is planned. Today MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.</p>
       </section>
 
       <h2 id="sources">Sources</h2>

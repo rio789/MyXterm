@@ -56,7 +56,7 @@ Secondary rows (new tab ≤ 30 ms, SSH connect overhead ≤ 30 ms CPU, resize wi
 5. **Flow control tied to consumption**: SSH window adjust only after parse; shell channels 256 KiB–1 MiB windows; byte-bounded queues everywhere.
 6. **SFTP**: adaptive pipelining (64→256 requests / 32 MiB in flight), server max chunk via `limits@openssh.com`, parallel channels for uploads, cross-file pipelining for small files, concurrent READDIR streaming, AES-GCM/ChaCha via `aws-lc-rs`, compression off.
 7. **Threads**: UI thread never blocks (lint-banned fs/net/block_on in UI crates; watchdog at 16 ms); separate Tokio runtimes for terminals (2 workers) and network; blocking pools capped (SSH runtime: 32 threads, because it also carries unbounded waits such as DNS and keychain dialogs; CPU-heavy work such as the key-passphrase KDF has its own limit of 4, FLOW_CONTROL_R2 M1); single DB writer.
-8. **Startup**: at `main`, in parallel spawn the shell PTY, open SQLite, create the window/GPU device. Defer keychain, agent, known_hosts/ssh_config, font discovery, network runtime, indexes, update check.
+8. **Startup**: at `main`, in parallel spawn the shell PTY, open SQLite, create the window/GPU device. Defer keychain, agent, known_hosts, font discovery, network runtime, indexes, update check.
 9. **Session filter = in-memory fuzzy index**; SQLite FTS5 only for notes/history/logs.
 10. **Build**: `lto=fat`, `codegen-units=1`, `opt-level=3`, line-table debuginfo split, **`panic=unwind`** (one bad task costs one tab, not 100), x86-64-v2 baseline + runtime SIMD dispatch, mimalloc (measured), PGO before releases, BOLT on Linux if it pays.
 

@@ -458,15 +458,16 @@ fn clear_control_socket(ssh: &Path, cp: &Path, destination: &str) {
     }
     if std::os::unix::net::UnixStream::connect(cp).is_ok() {
         let mut cmd = Command::new(ssh);
-        cmd.args([
-            "-o".to_string(),
-            format!("ControlPath={}", cp.to_string_lossy().replace('%', "%%")),
-        ])
-        .args(["-O", "exit", "--", destination])
-        .env_remove("BW_SESSION")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        cmd.args(["-F", "none", "-o"])
+            .arg(format!(
+                "ControlPath={}",
+                cp.to_string_lossy().replace('%', "%%")
+            ))
+            .args(["-O", "exit", "--", destination])
+            .env_remove("BW_SESSION")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         if let Ok(child) = cmd.spawn() {
             let mut g = ChildGuard(Some(child));
             g.wait_for_exit(Duration::from_secs(3));

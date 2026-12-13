@@ -2,7 +2,7 @@
 name = "myxterm-sessions"
 version = "0.1.0"
 publish = false
-description = "MyXterm saved sessions (TOML store) and read-only OpenSSH config import"
+description = "MyXterm saved sessions (TOML store) and third-party session import"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

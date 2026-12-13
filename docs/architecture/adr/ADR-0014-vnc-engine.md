@@ -171,9 +171,9 @@ marked otherwise; every test that depends on one cites it.
       server", not the helper's "closed before connected"; the status after our own kill is never read. A 30 s
       first-byte timer is mandatory (TERM, then KILL). ssh's stderr is classified by whole fixed lines and shown only
       under Details; status 255 with empty stderr is "SSH server unreachable".
-    - *Jump chains*: refused in the tab on Windows and in the portable layout (the `-J` child would use the user's
-      known_hosts, not MyXterm's); elsewhere allowed with the stated limit that hops follow the user's ssh config.
-      A generated `-F` file that the `-J` child also reads is the follow-up for both tunnel runners.
+    - *Jump chains*: refused in the tab on Windows and in the portable layout under the design above (the `-J` child
+      would use the user's known_hosts). SSH-011 also requires any supported jump chain to use explicit settings and
+      skip OpenSSH config files at every hop. The probe above describes the behavior of the original invocation.
     - *Kill*: ssh runs in its own process group (Unix) or a job object with kill-on-close (Windows); a test per OS
       proves no grandchild survives.
 14. **Identity strip and cards** (VNC-ARCH-R2 §5): the security plate shows the negotiated route and security from

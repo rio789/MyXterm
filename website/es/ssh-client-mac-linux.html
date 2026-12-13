@@ -79,14 +79,14 @@
 
       <h2 id="ssh">Cliente SSH</h2>
       <ul data-i18n="fact">
-        <li>Con el OpenSSH del sistema (<code>~/.ssh/config</code>, el agente y las claves funcionan igual que en un terminal) o con el motor SSH integrado, con inicio de sesión dentro del panel: contraseña, keyboard-interactive y MFA, claves, agente.</li>
+        <li>Usa OpenSSH del sistema o el motor SSH integrado, con el inicio de sesión dentro del panel: contraseña, keyboard-interactive y MFA, claves y agente. Las sesiones guardadas usan ajustes explícitos, y el OpenSSH gestionado por la aplicación omite los archivos de configuración.</li>
         <li>Tarjeta de clave de host con la huella digital en la primera conexión; una clave de host cambiada detiene la conexión sin excepciones.</li>
         <li>Hosts de salto (cadenas ProxyJump), mostrados como cadena de saltos en las tarjetas de host y en la barra de estado.</li>
         <li>Proxies SOCKS5, HTTP CONNECT y proxy-command delante del primer salto.</li>
         <li>Reenvío X11, no confiable por defecto; MyXterm encuentra XQuartz en el Mac y Xorg o XWayland en Linux.</li>
         <li>Una pestaña de claves SSH: generar claves Ed25519, ECDSA o RSA, ver las claves del agente, limpiar los hosts conocidos e instalar una clave pública en un host.</li>
         <li>Reconexión en el mismo panel tras un corte, con el historial de desplazamiento conservado.</li>
-        <li>Un almacén de sesiones guardadas diseñado para más de 10&nbsp;000 hosts, con carpetas, entornos (PROD, staging, lab), favoritos, búsqueda e importación desde <code>~/.ssh/config</code>, PuTTY, SecureCRT y MobaXterm (Royal&nbsp;TS previsto).</li>
+        <li>Un almacén de sesiones guardadas diseñado para más de 10&nbsp;000 hosts, con carpetas, entornos (PROD, staging, laboratorio), favoritos, búsqueda e importación desde PuTTY, SecureCRT y MobaXterm (importador de Royal&nbsp;TS previsto).</li>
       </ul>
 
       <h2 id="sftp">Cliente SFTP</h2>

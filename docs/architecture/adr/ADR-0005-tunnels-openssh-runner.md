@@ -2,6 +2,9 @@
 
 Status: **Accepted for P0 (engine)** · 2026-11-27 · design review: pending (tunnel UI and the russh transport go through the SSH gate)
 
+**SSH-011 amendment.** The tunnel runner uses explicit tunnel and session settings. Its OpenSSH processes, including
+any jump-hop processes, must skip OpenSSH config files. The original decision below predates this change.
+
 ## Context
 TUN-001 needs local, remote and dynamic tunnels now. The terminal already uses the system OpenSSH client (`apps/desktop/src/connect.rs`);
 the built-in russh transport arrives in M06. Engineering rules that apply: loopback by default, structured process args, no orphan
@@ -39,4 +42,4 @@ processes, bounded everything, idle means 0 %, never store secrets.
 - Each tunnel is a separate SSH login (a separate MFA prompt once password tunnels exist).
 - Windows: compiles; runs `ssh.exe -N` without a control socket, terminates only `ssh.exe` (a ProxyJump child should exit when its
   pipes close) and cannot reap orphans after a crash. Not verified on a Windows machine.
-- The user's `~/.ssh/config` still applies (e.g. `LocalForward` entries add forwards and, with `ExitOnForwardFailure`, can make a start fail).
+- Historical behavior, superseded by the SSH-011 amendment above: the user's `~/.ssh/config` applied to tunnel processes.

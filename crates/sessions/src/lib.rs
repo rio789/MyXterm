@@ -1,4 +1,4 @@
-//! Saved sessions and OpenSSH config import.
+//! Saved sessions and session importers.
 //!
 //! v0.2 storage is a single TOML file in the platform's app-data directory (written atomically). It holds no secrets:
 //! passwords and keys stay in the OS keychain / ssh-agent / key files (ENGINEERING_RULES §5). The SQLite store and linked TOML
@@ -11,20 +11,10 @@ pub mod env_labels;
 pub mod mobaxterm;
 pub mod putty;
 pub mod securecrt;
-pub mod ssh_config;
 pub mod workspaces;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-
-/// Where a session comes from; imported entries are read-only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum Origin {
-    #[default]
-    Saved,
-    SshConfig,
-}
 
 /// Session type (the icon row of the session editor). Only types that really work are listed; new ones are
 /// added together with their transport.
@@ -335,7 +325,7 @@ pub fn validate_proxy_command(argv: &[String]) -> Result<(), String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Engine {
-    /// The system OpenSSH client in a PTY (reads `~/.ssh/config`; ControlMaster shares the connection with Files).
+    /// The system OpenSSH client in a PTY (ControlMaster shares the connection with Files).
     System,
     /// MyXterm's built-in engine (russh): in-pane sign-in cards and stored passwords.
     Builtin,
@@ -649,8 +639,6 @@ pub struct Entry {
     /// Terminal sessions: this session's logging (TERM-014). Default = follow Settings → Logging.
     #[serde(default, skip_serializing_if = "LogOptions::is_default")]
     pub log: LogOptions,
-    #[serde(skip)]
-    pub origin: Origin,
 }
 
 /// The words that mean production on their own, whatever the labels say: `prod`, `production`, `prd` and `live`.
@@ -1040,7 +1028,6 @@ impl Store {
     pub fn add(&mut self, mut entry: Entry) -> Result<String, Error> {
         self.writable()?;
         entry.id = new_id();
-        entry.origin = Origin::Saved;
         let id = entry.id.clone();
         self.entries.push(entry);
         self.revision = next_revision();
@@ -1077,7 +1064,6 @@ impl Store {
                 dup += 1;
                 continue;
             }
-            e.origin = Origin::Saved;
             self.entries.push(e);
             added += 1;
         }
@@ -1130,13 +1116,7 @@ impl Store {
         let Some(slot) = self.entries.iter_mut().find(|e| e.id == entry.id) else {
             return Ok(false);
         };
-        let old = std::mem::replace(
-            slot,
-            Entry {
-                origin: Origin::Saved,
-                ..entry
-            },
-        );
+        let old = std::mem::replace(slot, entry);
         self.revision = next_revision();
         if let Err(e) = self.save() {
             if let Some(slot) = self.entries.iter_mut().find(|e| e.id == old.id) {

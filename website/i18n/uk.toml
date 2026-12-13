@@ -714,11 +714,11 @@ fact = true
 src = "Thousands of hosts, one tree"
 tgt = "Тисячі хостів в одному дереві"
 
-[segments.0f0d9e8d9217]
+[segments.50a6ae49450e]
 pages = ["index"]
 fact = true
-src = "Folders, favourites, search and environment tags, designed for 10,000+ sessions. Import from MobaXterm, PuTTY, SecureCRT and <code>~/.ssh/config</code>."
-tgt = "Папки, обране, пошук і мітки середовищ; розраховано на 10&nbsp;000+ сесій. Імпорт із MobaXterm, PuTTY, SecureCRT і <code>~/.ssh/config</code>."
+src = "Folders, favourites, search and environment tags, designed for 10,000+ sessions. Import from MobaXterm, PuTTY and SecureCRT."
+tgt = "Папки, обране, пошук і мітки середовищ для понад 10&nbsp;000 сесій. Імпорт із MobaXterm, PuTTY і SecureCRT."
 
 [segments.24ea97d848f9]
 pages = ["index"]
@@ -2163,11 +2163,11 @@ pages = ["download-macos"]
 src = "<svg/><span>MyXterm for macOS: free SSH and SFTP client for Mac</span>"
 tgt = "<svg/><span>Безкоштовний SSH-клієнт для Mac: MyXterm для macOS із SFTP</span>"
 
-[segments.90b3f38a6b4e]
+[segments.24db4f132a96]
 pages = ["download-macos"]
 fact = true
-src = "MyXterm is a free, open-source (Apache-2.0) SSH client and connection manager for the Mac, with tabbed terminals and SFTP. It is a native app, not a Windows tool under Wine: saved hosts, jump hosts, tunnels, serial consoles and file transfers in one keyboard-first window, with secrets in the macOS Keychain. It imports MobaXterm, PuTTY and <code>~/.ssh/config</code> sessions."
-tgt = "MyXterm — безкоштовний SSH-клієнт для Mac і менеджер підключень з відкритим кодом (Apache-2.0), з терміналами у вкладках і SFTP. Це нативний застосунок, а не інструмент для Windows під Wine: збережені хости, jump-хости, тунелі, serial-консолі й передавання файлів в одному вікні, яким зручно керувати з клавіатури, а секрети — у В’язці ключів macOS. Він імпортує сесії MobaXterm, PuTTY і <code>~/.ssh/config</code>."
+src = "MyXterm is a free, open-source (Apache-2.0) SSH client and connection manager for the Mac, with tabbed terminals and SFTP. It is a native app, not a Windows tool under Wine: saved hosts, jump hosts, tunnels, serial consoles and file transfers in one keyboard-first window, with secrets in the macOS Keychain. It imports MobaXterm, PuTTY and SecureCRT sessions."
+tgt = "MyXterm — безкоштовний SSH-клієнт і менеджер підключень для Mac з відкритим кодом (Apache-2.0), терміналами у вкладках і SFTP. Це нативний застосунок, а не програма для Windows під Wine. Збережені хости, jump-хости, тунелі, serial-консолі й передавання файлів доступні в одному вікні, яким зручно керувати з клавіатури. Секрети зберігаються у В’язці ключів macOS. Застосунок імпортує сесії MobaXterm, PuTTY і SecureCRT."
 
 [segments.d7e0162fcc3a]
 pages = ["download-macos"]
@@ -2444,11 +2444,11 @@ fact = true
 src = "<strong>Shortcuts:</strong> <kbd>⌘</kbd> like other Mac apps: <kbd>⌘T</kbd> new tab, <kbd>⌘W</kbd> close tab, <kbd>⌘K</kbd> command palette, <kbd>⌘C</kbd> / <kbd>⌘V</kbd> copy and paste, <kbd>⌘D</kbd> split, <kbd>⌘1</kbd>…<kbd>⌘9</kbd> switch tabs. <kbd>Ctrl</kbd> keys go to the shell. There is a native menu bar."
 tgt = "<strong>Сполучення клавіш:</strong> <kbd>⌘</kbd>, як в інших застосунках для Mac: <kbd>⌘T</kbd> нова вкладка, <kbd>⌘W</kbd> закрити вкладку, <kbd>⌘K</kbd> палітра команд, <kbd>⌘C</kbd> / <kbd>⌘V</kbd> копіювати й вставити, <kbd>⌘D</kbd> розділити, <kbd>⌘1</kbd>…<kbd>⌘9</kbd> перемкнути вкладку. Клавіші з <kbd>Ctrl</kbd> передаються оболонці. Є нативний рядок меню."
 
-[segments.45cb2c3f864b]
-pages = ["download-macos"]
+[segments.0ad875470a18]
+pages = ["download-macos", "download-linux"]
 fact = true
-src = "<strong>SSH:</strong> new SSH sessions use your system OpenSSH by default, so your <code>~/.ssh/config</code>, agent and keys work as they do in Terminal. The built-in SSH engine is available per session."
-tgt = "<strong>SSH:</strong> нові SSH-сесії типово використовують ваш системний OpenSSH, тож ваш <code>~/.ssh/config</code>, агент і ключі працюють так само, як у «Терміналі». Вбудований SSH-рушій можна вибрати для окремої сесії."
+src = "<strong>SSH:</strong> new SSH sessions use system OpenSSH by default. The built-in SSH engine is available per session."
+tgt = "<strong>SSH:</strong> нові SSH-сесії за замовчуванням використовують системний OpenSSH. MyXterm запускає керований ним OpenSSH без файлів конфігурації OpenSSH. Параметри збережених сесій задаються явно в редакторі сесії. Вбудований SSH-рушій можна вибрати для окремої сесії."
 
 [segments.8f53926246e1]
 pages = ["download-macos"]
@@ -2640,11 +2640,11 @@ pages = ["download-linux"]
 src = "<svg/><span>MyXterm for Linux: free SSH and SFTP client</span>"
 tgt = "<svg/><span>MyXterm: безкоштовний SSH-клієнт для Linux із SFTP</span>"
 
-[segments.6bf31cca58d9]
+[segments.a6bf9931e252]
 pages = ["download-linux"]
 fact = true
-src = "MyXterm is a free, open-source (Apache-2.0) SSH client and connection manager for Linux desktops on Wayland or X11, with tabbed terminals and SFTP. Saved hosts, jump hosts, tunnels, serial consoles and file transfers sit in one keyboard-first app, with secrets in the Secret Service. It imports MobaXterm, PuTTY and <code>~/.ssh/config</code> sessions. Packages: .deb, .rpm, AppImage and .tar.gz."
-tgt = "MyXterm&nbsp;— безкоштовний SSH-клієнт для Linux з відкритим кодом (Apache-2.0) і менеджер підключень для робочих середовищ на Wayland або X11, з терміналами у вкладках і SFTP. Збережені хости, jump-хости, тунелі, serial-консолі й передавання файлів зібрано в одному застосунку, орієнтованому на клавіатуру, а секрети зберігаються в Secret Service. Він імпортує сесії MobaXterm, PuTTY і <code>~/.ssh/config</code>. Пакети: .deb, .rpm, AppImage і .tar.gz."
+src = "MyXterm is a free, open-source (Apache-2.0) SSH client and connection manager for Linux desktops on Wayland or X11, with tabbed terminals and SFTP. Saved hosts, jump hosts, tunnels, serial consoles and file transfers sit in one keyboard-first app, with secrets in the Secret Service. It imports MobaXterm, PuTTY and SecureCRT sessions. Packages: .deb, .rpm, AppImage and .tar.gz."
+tgt = "MyXterm — безкоштовний SSH-клієнт і менеджер підключень для робочих столів Linux на Wayland або X11 з відкритим кодом (Apache-2.0), терміналами у вкладках і SFTP. Збережені хости, jump-хости, тунелі, serial-консолі й передавання файлів зібрано в одному застосунку, яким зручно керувати з клавіатури. Секрети зберігаються в Secret Service. Застосунок імпортує сесії MobaXterm, PuTTY і SecureCRT. Пакети: .deb, .rpm, AppImage і .tar.gz."
 
 [segments.da949b5feb2e]
 pages = ["download-linux"]
@@ -2932,12 +2932,6 @@ pages = ["download-linux"]
 fact = true
 src = "<strong>Shortcuts:</strong> plain <kbd>Ctrl</kbd>+letter belongs to the shell, so app shortcuts use <kbd>Ctrl+Shift</kbd>, as in GNOME Terminal: <kbd>Ctrl+Shift+T</kbd> new tab, <kbd>Ctrl+Shift+W</kbd> close tab, <kbd>Ctrl+Shift+K</kbd> command palette, <kbd>Ctrl+Shift+C</kbd> / <kbd>Ctrl+Shift+V</kbd> copy and paste (also <kbd>Ctrl+Insert</kbd> / <kbd>Shift+Insert</kbd>), <kbd>Alt+1</kbd>…<kbd>Alt+9</kbd> switch tabs."
 tgt = "<strong>Сполучення клавіш:</strong> звичайні <kbd>Ctrl</kbd>+літера належать оболонці, тому сполучення застосунку використовують <kbd>Ctrl+Shift</kbd>, як у GNOME Terminal: <kbd>Ctrl+Shift+T</kbd>&nbsp;— нова вкладка, <kbd>Ctrl+Shift+W</kbd>&nbsp;— закрити вкладку, <kbd>Ctrl+Shift+K</kbd>&nbsp;— палітра команд, <kbd>Ctrl+Shift+C</kbd> / <kbd>Ctrl+Shift+V</kbd>&nbsp;— копіювати й вставити (також <kbd>Ctrl+Insert</kbd> / <kbd>Shift+Insert</kbd>), <kbd>Alt+1</kbd>…<kbd>Alt+9</kbd>&nbsp;— перемикання вкладок."
-
-[segments.9f2ae7afdfd4]
-pages = ["download-linux"]
-fact = true
-src = "<strong>SSH:</strong> new SSH sessions use your system OpenSSH by default, so <code>~/.ssh/config</code>, your agent and keys work as they do in a terminal. The built-in SSH engine is available per session."
-tgt = "<strong>SSH:</strong> нові SSH-сесії типово використовують системний OpenSSH, тож <code>~/.ssh/config</code>, ваш агент і ключі працюють так само, як у терміналі. Вбудований SSH-рушій можна вибрати для кожної сесії окремо."
 
 [segments.a55a7e401f5e]
 pages = ["download-linux"]
@@ -3291,11 +3285,11 @@ fact = true
 src = "Not applicable"
 tgt = "Не застосовується"
 
-[segments.11eb13ab9a84]
+[segments.2aaa960f6586]
 pages = ["mobaxterm-alternative"]
 fact = true
-src = '''Imports MobaXterm SSH, RDP and VNC sessions and folders, never reads passwords <span class="st st-partial">partial</span> <span class="id">SESS-005</span>; also PuTTY <span class="id">SESS-006</span>, SecureCRT <span class="id">SESS-008</span> (Royal&nbsp;TS planned), OpenSSH config <span class="id">SSH-011</span>'''
-tgt = '''Імпортує сесії MobaXterm (SSH, RDP і VNC) та їхні папки, ніколи не читає паролі <span class="st st-partial">частково</span> <span class="id">SESS-005</span>; також PuTTY <span class="id">SESS-006</span>, SecureCRT <span class="id">SESS-008</span> (Royal&nbsp;TS&nbsp;— заплановано), конфігурацію OpenSSH <span class="id">SSH-011</span>'''
+src = '''Imports MobaXterm SSH, RDP and VNC sessions and folders, never reads passwords <span class="st st-partial">partial</span> <span class="id">SESS-005</span>; also PuTTY <span class="id">SESS-006</span>, SecureCRT <span class="id">SESS-008</span> (Royal&nbsp;TS planned)'''
+tgt = '''Імпортує SSH-, RDP- і VNC-сесії MobaXterm разом із папками й ніколи не читає паролі <span class="st st-partial">частково</span> <span class="id">SESS-005</span>; також імпортує PuTTY <span class="id">SESS-006</span> і SecureCRT <span class="id">SESS-008</span> (імпорт Royal&nbsp;TS заплановано)'''
 
 [segments.67303207dcad]
 pages = ["mobaxterm-alternative"]
@@ -4013,12 +4007,6 @@ fact = true
 src = '''<strong>From MobaXterm:</strong> a <code>.mxtsessions</code> export or <code>MobaXterm.ini</code>; see the <a href="/mobaxterm-alternative">MobaXterm alternative page</a>.'''
 tgt = '''<strong>Із MobaXterm:</strong> експорт <code>.mxtsessions</code> або <code>MobaXterm.ini</code>; див. <a href="/mobaxterm-alternative">сторінку про альтернативу MobaXterm</a>.'''
 
-[segments.e32972fe255a]
-pages = ["termius-securecrt-alternative"]
-fact = true
-src = "<strong>From any tool that writes <code>~/.ssh/config</code>:</strong> MyXterm imports Host, HostName, User, Port, ProxyJump, IdentityFile and Include."
-tgt = "<strong>З будь-якого інструмента, що записує <code>~/.ssh/config</code>:</strong> MyXterm імпортує Host, HostName, User, Port, ProxyJump, IdentityFile та Include."
-
 [segments.bb00aa30562d]
 pages = ["termius-securecrt-alternative"]
 fact = true
@@ -4195,11 +4183,11 @@ fact = true
 src = "SSH client"
 tgt = "SSH-клієнт"
 
-[segments.152adb7e7c35]
+[segments.e707c3d36529]
 pages = ["ssh-client-mac-linux"]
 fact = true
-src = "Use your system OpenSSH (your <code>~/.ssh/config</code>, agent and keys work as they do in a terminal), or the built-in SSH engine with sign-in inside the pane: password, keyboard-interactive and MFA, keys, agent."
-tgt = "Використовуйте системний OpenSSH (ваші <code>~/.ssh/config</code>, агент і ключі працюють так само, як у терміналі) або вбудований SSH-рушій із входом прямо в панелі: пароль, keyboard-interactive і MFA, ключі, агент."
+src = "Use your system OpenSSH, or the built-in SSH engine with sign-in inside the pane: password, keyboard-interactive and MFA, keys, agent."
+tgt = "Використовуйте системний OpenSSH або вбудований SSH-рушій із входом у самій панелі: пароль, keyboard-interactive і MFA, ключі, агент. MyXterm запускає керований ним OpenSSH без файлів конфігурації. Параметри збережених сесій задаються явно."
 
 [segments.df838ca1aea0]
 pages = ["ssh-client-mac-linux"]
@@ -4237,11 +4225,11 @@ fact = true
 src = "Reconnect in the same pane after a drop, with the scrollback kept."
 tgt = "Повторне підключення в тій самій панелі після обриву, зі збереженим буфером прокручування."
 
-[segments.4d095ed7ff7a]
+[segments.733533008f27]
 pages = ["ssh-client-mac-linux"]
 fact = true
-src = "A saved-session store designed for 10,000+ hosts, with folders, environments (PROD, staging, lab), favourites, search and import from <code>~/.ssh/config</code>, PuTTY, SecureCRT and MobaXterm (Royal&nbsp;TS planned)."
-tgt = "Сховище збережених сесій, розраховане на 10&nbsp;000+ хостів, з теками, середовищами (PROD, staging, лабораторія), обраним, пошуком та імпортом із <code>~/.ssh/config</code>, PuTTY, SecureCRT і MobaXterm (Royal&nbsp;TS заплановано)."
+src = "A saved-session store designed for 10,000+ hosts, with folders, environments (PROD, staging, lab), favourites, search and import from PuTTY, SecureCRT and MobaXterm (Royal&nbsp;TS planned)."
+tgt = "Сховище збережених сесій, розраховане на понад 10&nbsp;000 хостів, із папками, середовищами (PROD, staging, лабораторія), обраним, пошуком та імпортом із PuTTY, SecureCRT і MobaXterm (імпорт Royal&nbsp;TS заплановано)."
 
 [segments.4e0c7f65efe6]
 pages = ["ssh-client-mac-linux"]
@@ -4554,11 +4542,11 @@ fact = true
 src = "Can it import my MobaXterm sessions?"
 tgt = "Чи може він імпортувати мої сесії MobaXterm?"
 
-[segments.5aea874c8012]
+[segments.986e360fc3a2]
 pages = ["faq"]
 fact = true
-src = "Yes. File, Import MobaXterm Sessions reads a .mxtsessions export or MobaXterm.ini and imports SSH, RDP and VNC sessions with their folders. Other session types are skipped and counted. It never reads saved passwords. PuTTY, SecureCRT and OpenSSH config imports exist too; Royal TS is planned. MyXterm is not affiliated with Mobatek or MobaXterm."
-tgt = "Так. Команда File, Import MobaXterm Sessions читає експорт .mxtsessions або MobaXterm.ini та імпортує сесії SSH, RDP і VNC разом із теками. Інші типи сесій пропускаються й підраховуються. Збережені паролі вона ніколи не читає. Є також імпорт із PuTTY, SecureCRT і конфігурації OpenSSH; імпорт Royal TS заплановано. MyXterm не пов’язаний із Mobatek чи MobaXterm."
+src = "Yes. File, Import MobaXterm Sessions reads a .mxtsessions export or MobaXterm.ini and imports SSH, RDP and VNC sessions with their folders. Other session types are skipped and counted. It never reads saved passwords. PuTTY and SecureCRT imports exist too; Royal TS is planned. MyXterm is not affiliated with Mobatek or MobaXterm."
+tgt = "Так. Команда File, Import MobaXterm Sessions читає файл експорту .mxtsessions або MobaXterm.ini та імпортує SSH-, RDP- і VNC-сесії разом із папками. Інші типи сесій пропускаються й підраховуються. Збережені паролі не читаються. Також доступний імпорт із PuTTY і SecureCRT; імпорт Royal TS заплановано. MyXterm не пов’язаний із Mobatek чи MobaXterm."
 
 [segments.e6e06a86e494]
 pages = ["faq"]
@@ -4787,11 +4775,11 @@ fact = true
 src = "Host-key card with fingerprint; a changed key is a hard stop"
 tgt = "Картка ключа хоста з відбитком; змінений ключ&nbsp;— жорстка зупинка"
 
-[segments.ef67237c687f]
+[segments.11ec4bb21fbe]
 pages = ["roadmap"]
 fact = true
-src = "ProxyJump chains, SOCKS5, HTTP and proxy-command proxies, <code>~/.ssh/config</code> import"
-tgt = "Ланцюжки ProxyJump, проксі SOCKS5, HTTP і proxy-command, імпорт <code>~/.ssh/config</code>"
+src = "ProxyJump chains, SOCKS5, HTTP and proxy-command proxies"
+tgt = "Ланцюжки ProxyJump, проксі SOCKS5, HTTP і proxy-command"
 
 [segments.bdea14b8a3aa]
 pages = ["roadmap"]
@@ -4859,11 +4847,11 @@ fact = true
 src = '''Session store designed for 10,000+ hosts: folders, environments, favourites, recent (<a href="https://github.com/adramelech/MyXterm/blob/main/benchmarks/results/2026-11-28-session-tree-index/README.md">sidebar index measured at 10,000 sessions</a>; the in-app frame is not measured yet)'''
 tgt = '''Сховище сесій, розраховане на 10&nbsp;000+ хостів: теки, середовища, обране, нещодавні (<a href="https://github.com/adramelech/MyXterm/blob/main/benchmarks/results/2026-11-28-session-tree-index/README.md">індекс бічної панелі виміряно на 10&nbsp;000 сесій</a>; кадр у застосунку ще не виміряно)'''
 
-[segments.f246d379b455]
+[segments.3105b0a8002b]
 pages = ["roadmap"]
 fact = true
-src = "Import from MobaXterm, PuTTY, SecureCRT and OpenSSH config (Royal&nbsp;TS planned)"
-tgt = "Імпорт з MobaXterm, PuTTY, SecureCRT і конфігурації OpenSSH (Royal&nbsp;TS заплановано)"
+src = "Import from MobaXterm, PuTTY and SecureCRT (Royal&nbsp;TS planned)"
+tgt = "Імпорт із MobaXterm, PuTTY і SecureCRT (імпорт Royal&nbsp;TS заплановано)"
 
 [segments.70315eae4f1e]
 pages = ["roadmap"]
@@ -6375,11 +6363,11 @@ fact = true
 src = "SSH client and connection manager with SFTP, serial, Telnet, mosh, a built-in RDP tab and a VNC launcher. Runs on macOS, Windows, Linux (desktop only)"
 tgt = "SSH-клієнт і менеджер підключень із SFTP, serial, Telnet, mosh, вбудованою вкладкою RDP і запуском VNC. Платформи: macOS, Windows, Linux (лише десктоп)"
 
-[segments.205725c66977]
+[segments.d2962ae7cdd3]
 pages = ["alternatives"]
 fact = true
-src = '''Also <code>~/.ssh/config</code> <span class="st st-partial">partial</span> <span class="id">SSH-011</span>'''
-tgt = '''Також <code>~/.ssh/config</code> <span class="st st-partial">частково</span> <span class="id">SSH-011</span>'''
+src = "MobaXterm, PuTTY and SecureCRT"
+tgt = "MobaXterm, PuTTY і SecureCRT"
 
 [segments.9e083833113e]
 pages = ["alternatives", "mremoteng-alternative", "remmina-alternative", "electerm-alternative", "articles/what-is-a-connection-manager"]
@@ -6492,12 +6480,6 @@ fact = true
 src = "<strong>MobaXterm</strong> (<code>.mxtsessions</code> or <code>MobaXterm.ini</code>), <strong>PuTTY</strong> (<code>.reg</code> export or <code>~/.putty/sessions</code>) and <strong>SecureCRT</strong> (XML export or the <code>Config</code> folder): SSH sessions with their folders, and from MobaXterm also RDP and VNC sessions. Other session types are skipped and counted in the summary."
 tgt = "<strong>MobaXterm</strong> (<code>.mxtsessions</code> або <code>MobaXterm.ini</code>), <strong>PuTTY</strong> (експорт <code>.reg</code> або <code>~/.putty/sessions</code>) і <strong>SecureCRT</strong> (XML-експорт або папка <code>Config</code>): SSH-сесії з їхніми папками, а з MobaXterm також сесії RDP і VNC. Сесії інших типів пропускаються й підраховуються в підсумку."
 
-[segments.4144d682c9d9]
-pages = ["alternatives"]
-fact = true
-src = "<strong><code>~/.ssh/config</code></strong>: Host, Match, HostName, User, Port, ProxyJump, ProxyCommand, IdentityFile and Include, resolved per host as <code>ssh</code> does; a host whose route can't be read with certainty is left out and named."
-tgt = "<strong><code>~/.ssh/config</code></strong>: Host, Match, HostName, User, Port, ProxyJump, ProxyCommand, IdentityFile та Include; кожен хост розв’язується так, як це робить <code>ssh</code>, а хост, маршрут якого не вдається прочитати з певністю, пропускається й називається поіменно."
-
 [segments.a5d8be340cc6]
 pages = ["alternatives"]
 fact = true
@@ -6516,11 +6498,11 @@ fact = true
 src = "Which tools can MyXterm import sessions from?"
 tgt = "З яких інструментів MyXterm може імпортувати сесії?"
 
-[segments.4396955cd8af]
+[segments.0384911b9a01]
 pages = ["alternatives"]
 fact = true
-src = "Today: MobaXterm, PuTTY and SecureCRT (SSH sessions with their folders, plus RDP and VNC from MobaXterm) and ~/.ssh/config. Royal TS, Remote Desktop Manager, mRemoteNG, RDCMan and CSV/JSON importers are planned. Passwords are never imported."
-tgt = "Сьогодні: MobaXterm, PuTTY і SecureCRT (SSH-сесії з їхніми папками, а з MobaXterm ще й RDP та VNC) та ~/.ssh/config. Імпорт із Royal TS, Remote Desktop Manager, mRemoteNG, RDCMan і CSV/JSON заплановано. Паролі ніколи не імпортуються."
+src = "Today: MobaXterm, PuTTY and SecureCRT (SSH sessions with their folders, plus RDP and VNC from MobaXterm). Royal TS, Remote Desktop Manager, mRemoteNG, RDCMan and CSV/JSON importers are planned. Passwords are never imported."
+tgt = "Наразі доступний імпорт із MobaXterm, PuTTY і SecureCRT (SSH-сесії з папками, а з MobaXterm також RDP і VNC). Імпорт із Royal TS, Remote Desktop Manager, mRemoteNG, RDCMan і CSV/JSON заплановано. Паролі ніколи не імпортуються."
 
 [segments.b7c4db51f309]
 pages = ["alternatives", "mremoteng-alternative"]
@@ -7389,12 +7371,6 @@ fact = true
 src = "MyXterm has no Termius importer, and none is on the feature list. What works today:"
 tgt = "Імпорту з Termius у MyXterm немає, і його немає в списку функцій. Що працює вже сьогодні:"
 
-[segments.256631aa27d3]
-pages = ["termius-alternative", "termius-pro-free"]
-fact = true
-src = '''<strong>If your hosts are in <code>~/.ssh/config</code></strong>, MyXterm reads them (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) <span class="st st-partial">partial</span> <span class="id">SSH-011</span>.'''
-tgt = '''<strong>Якщо ваші хости є в <code>~/.ssh/config</code></strong>, MyXterm їх читає (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) <span class="st st-partial">частково</span> <span class="id">SSH-011</span>.'''
-
 [segments.383d84898173]
 pages = ["termius-alternative", "termius-pro-free"]
 fact = true
@@ -7461,11 +7437,11 @@ fact = true
 src = "Can I import my Termius hosts into MyXterm?"
 tgt = "Чи можна імпортувати мої хости з Termius у MyXterm?"
 
-[segments.d8fdbf28d553]
+[segments.f72f4cbf1833]
 pages = ["termius-alternative"]
 fact = true
-src = "Not directly; there is no Termius importer. If your hosts are also in ~/.ssh/config, MyXterm imports that file. CSV and JSON import is planned."
-tgt = "Не напряму: імпорту з Termius немає. Якщо ваші хости є також у ~/.ssh/config, MyXterm імпортує цей файл. Імпорт CSV і JSON заплановано."
+src = "Not directly; there is no Termius importer. Use Quick connect to add hosts. CSV and JSON import is planned."
+tgt = "Не напряму: імпортера Termius немає. Додавайте хости через Quick connect. Імпорт CSV і JSON заплановано."
 
 [segments.21dc943052a5]
 pages = ["termius-alternative"]
@@ -8153,12 +8129,6 @@ fact = true
 src = "If you also have the hosts in PuTTY, MobaXterm or SecureCRT, import from there. Each importer brings SSH sessions with their folders and never reads passwords."
 tgt = "Якщо ці хости є також у PuTTY, MobaXterm чи SecureCRT, імпортуйте звідти. Кожен імпорт переносить SSH-сесії з папками й ніколи не читає паролів."
 
-[segments.7690334ffd7b]
-pages = ["xshell-alternative", "xshell-license-key"]
-fact = true
-src = '''If the hosts are in <code>~/.ssh/config</code>, MyXterm imports that file <span class="st st-partial">partial</span> <span class="id">SSH-011</span>.'''
-tgt = '''Якщо хости є в <code>~/.ssh/config</code>, MyXterm імпортує цей файл <span class="st st-partial">частково</span> <span class="id">SSH-011</span>.'''
-
 [segments.b3d1f35298c1]
 pages = ["xshell-alternative", "xshell-license-key"]
 fact = true
@@ -8195,11 +8165,11 @@ fact = true
 src = "Can MyXterm import Xshell sessions?"
 tgt = "Чи може MyXterm імпортувати сесії Xshell?"
 
-[segments.c3bdcd1c1c19]
+[segments.536879c8b911]
 pages = ["xshell-alternative"]
 fact = true
-src = "No, there is no Xshell importer. MyXterm imports PuTTY, MobaXterm and SecureCRT sessions and ~/.ssh/config; CSV and JSON import is planned."
-tgt = "Ні, імпорту з Xshell немає. MyXterm імпортує сесії PuTTY, MobaXterm і SecureCRT та ~/.ssh/config; імпорт CSV і JSON заплановано."
+src = "No, there is no Xshell importer. MyXterm imports PuTTY, MobaXterm and SecureCRT sessions; CSV and JSON import is planned."
+tgt = "Ні, імпортера Xshell немає. MyXterm імпортує сесії PuTTY, MobaXterm і SecureCRT. Імпорт CSV і JSON заплановано."
 
 [segments.a8aa3dd77668]
 pages = ["xshell-alternative"]
@@ -8499,11 +8469,11 @@ fact = true
 src = '''A Royal TS importer is <span class="st st-planned">planned</span> <span class="id">SESS-008</span>, not built. When it lands it will bring connections and credential names only, never passwords; you enter secrets again and they go to the OS keychain. Until then:'''
 tgt = '''Імпорт з Royal TS <span class="st st-planned">заплановано</span> <span class="id">SESS-008</span>, але не зроблено. Коли він з’явиться, він переноситиме лише підключення й назви облікових даних, ніколи паролі; секрети ви введете знову, і вони потраплять у сховище ключів ОС. А поки:'''
 
-[segments.43e66fcd1a10]
-pages = ["royal-ts-alternative", "royal-ts-license-key"]
+[segments.e7ff0dd7723b]
+pages = ["royal-ts-alternative", "remote-desktop-manager-alternative", "royal-ts-license-key", "remote-desktop-manager-license-key"]
 fact = true
-src = '''SSH hosts in <code>~/.ssh/config</code> import today <span class="st st-partial">partial</span> <span class="id">SSH-011</span>, and so do MobaXterm, PuTTY and SecureCRT sessions if you keep any there.'''
-tgt = '''SSH-хости з <code>~/.ssh/config</code> імпортуються вже сьогодні <span class="st st-partial">частково</span> <span class="id">SSH-011</span>, так само як сесії MobaXterm, PuTTY і SecureCRT, якщо вони у вас там є.'''
+src = "MyXterm imports MobaXterm, PuTTY and SecureCRT sessions."
+tgt = "MyXterm імпортує сесії MobaXterm, PuTTY і SecureCRT."
 
 [segments.01213df91dd4]
 pages = ["royal-ts-alternative", "royal-ts-license-key"]
@@ -8535,11 +8505,11 @@ fact = true
 src = "Can MyXterm import Royal TS documents?"
 tgt = "Чи може MyXterm імпортувати документи Royal TS?"
 
-[segments.4d55e9d8171c]
+[segments.74a217d39fa6]
 pages = ["royal-ts-alternative"]
 fact = true
-src = "Not yet. A Royal TS importer is planned; it will import connections and credential names, never passwords. SSH config, MobaXterm, PuTTY and SecureCRT imports work today."
-tgt = "Поки ні. Імпорт з Royal TS заплановано; він імпортуватиме підключення й назви облікових даних, ніколи паролі. Імпорт SSH config, MobaXterm, PuTTY і SecureCRT працює вже сьогодні."
+src = "Not yet. A Royal TS importer is planned; it will import connections and credential names, never passwords. MobaXterm, PuTTY and SecureCRT imports work today."
+tgt = "Поки що ні. Імпортера Royal TS заплановано. Він імпортуватиме підключення й назви облікових даних, але не паролі. Імпорт із MobaXterm, PuTTY і SecureCRT доступний уже зараз."
 
 [segments.dc74f9f3f378]
 pages = ["royal-ts-alternative"]
@@ -8845,12 +8815,6 @@ fact = true
 src = '''An importer for Remote Desktop Manager (together with mRemoteNG, SuperPuTTY and PuTTY Connection Manager) is <span class="st st-planned">planned</span> <span class="id">SESS-107</span>, not built. Until then:'''
 tgt = '''Імпорт з Remote Desktop Manager (разом із mRemoteNG, SuperPuTTY і PuTTY Connection Manager) <span class="st st-planned">заплановано</span> <span class="id">SESS-107</span>, але не зроблено. А поки:'''
 
-[segments.34742978663a]
-pages = ["remote-desktop-manager-alternative", "remote-desktop-manager-license-key"]
-fact = true
-src = '''SSH hosts in <code>~/.ssh/config</code> import today <span class="st st-partial">partial</span> <span class="id">SSH-011</span>; so do MobaXterm, PuTTY and SecureCRT sessions.'''
-tgt = '''SSH-хости з <code>~/.ssh/config</code> імпортуються вже сьогодні <span class="st st-partial">частково</span> <span class="id">SSH-011</span>; так само сесії MobaXterm, PuTTY і SecureCRT.'''
-
 [segments.f6738ef57f1a]
 pages = ["remote-desktop-manager-alternative", "remote-desktop-manager-license-key"]
 fact = true
@@ -8881,11 +8845,11 @@ fact = true
 src = "Can MyXterm import from Remote Desktop Manager?"
 tgt = "Чи може MyXterm імпортувати з Remote Desktop Manager?"
 
-[segments.b40b31b39872]
+[segments.8cbee7fea640]
 pages = ["remote-desktop-manager-alternative"]
 fact = true
-src = "Not yet. An RDM importer is planned, together with mRemoteNG and SuperPuTTY. SSH config, MobaXterm, PuTTY and SecureCRT imports work today."
-tgt = "Поки ні. Імпорт з RDM заплановано разом із mRemoteNG і SuperPuTTY. Імпорт SSH config, MobaXterm, PuTTY і SecureCRT працює вже сьогодні."
+src = "Not yet. An RDM importer is planned, together with mRemoteNG and SuperPuTTY. MobaXterm, PuTTY and SecureCRT imports work today."
+tgt = "Поки що ні. Імпорт із RDM заплановано разом з імпортом із mRemoteNG і SuperPuTTY. Імпорт із MobaXterm, PuTTY і SecureCRT доступний уже зараз."
 
 [segments.c89cda89289a]
 pages = ["remote-desktop-manager-alternative"]
@@ -9169,11 +9133,11 @@ fact = true
 src = "<strong>Secrets in the OS keychain</strong> instead of an app-managed container: macOS Keychain, Windows Credential Manager or the Linux Secret Service."
 tgt = "<strong>Секрети в сховищі ключів ОС</strong>, а не в контейнері, яким керує застосунок: В’язка ключів macOS, Диспетчер облікових даних Windows або Secret Service у Linux."
 
-[segments.2c08d11193e0]
+[segments.e78bb6217b9d]
 pages = ["tabby-alternative", "windterm-alternative", "electerm-alternative"]
 fact = true
-src = "<strong>A connection manager for large inventories.</strong> A session tree with folders, environment tags and favourites, designed for 10,000+ saved sessions, with imports from MobaXterm, PuTTY, SecureCRT and <code>~/.ssh/config</code>."
-tgt = "<strong>Менеджер підключень для великих парків.</strong> Дерево сесій із папками, мітками середовищ і обраним, розраховане на 10&nbsp;000+ збережених сесій, з імпортом із MobaXterm, PuTTY, SecureCRT і <code>~/.ssh/config</code>."
+src = "<strong>A connection manager for large inventories.</strong> A session tree with folders, environment tags and favourites, designed for 10,000+ saved sessions, with imports from MobaXterm, PuTTY and SecureCRT."
+tgt = "<strong>Менеджер підключень для великих переліків.</strong> Дерево сесій із папками, мітками середовищ і обраним, розраховане на понад 10&nbsp;000 збережених сесій, з імпортом із MobaXterm, PuTTY і SecureCRT."
 
 [segments.b7fdd1e2c1e1]
 pages = ["tabby-alternative", "windterm-alternative"]
@@ -9221,12 +9185,6 @@ pages = ["tabby-alternative"]
 fact = true
 src = "MyXterm has no Tabby importer, and none is on the feature list. What works today:"
 tgt = "Імпорту з Tabby у MyXterm немає, і його немає в списку функцій. Що працює вже сьогодні:"
-
-[segments.814fb47a7dc2]
-pages = ["tabby-alternative", "windterm-alternative", "electerm-alternative"]
-fact = true
-src = '''If your hosts are in <code>~/.ssh/config</code>, MyXterm imports them (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) <span class="st st-partial">partial</span> <span class="id">SSH-011</span>.'''
-tgt = '''Якщо ваші хости є в <code>~/.ssh/config</code>, MyXterm їх імпортує (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) <span class="st st-partial">частково</span> <span class="id">SSH-011</span>.'''
 
 [segments.aaaada7de8f4]
 pages = ["tabby-alternative", "remmina-alternative", "windterm-alternative", "electerm-alternative"]
@@ -9282,11 +9240,11 @@ fact = true
 src = "Can MyXterm import Tabby connections?"
 tgt = "Чи може MyXterm імпортувати підключення Tabby?"
 
-[segments.c6490008b5c5]
+[segments.e910cb4495a0]
 pages = ["tabby-alternative"]
 fact = true
-src = "Not directly. If the hosts are in ~/.ssh/config, MyXterm imports that file; MobaXterm, PuTTY and SecureCRT imports also work."
-tgt = "Не напряму. Якщо хости є в ~/.ssh/config, MyXterm імпортує цей файл; імпорт з MobaXterm, PuTTY і SecureCRT також працює."
+src = "Not directly. Use Quick connect to add hosts. MyXterm imports sessions from MobaXterm, PuTTY and SecureCRT."
+tgt = "Не напряму. Додавайте хости через Quick connect. MyXterm імпортує сесії з MobaXterm, PuTTY і SecureCRT."
 
 [segments.6dd22f07e458]
 pages = ["tabby-alternative"]
@@ -9427,11 +9385,11 @@ fact = true
 src = '''Through PuTTYNG, a customised PuTTY fork bundled with the app <a href="#s-mrem-issues" class="src">[3]</a>'''
 tgt = '''Через PuTTYNG&nbsp;— змінений форк PuTTY, що постачається разом із застосунком <a href="#s-mrem-issues" class="src">[3]</a>'''
 
-[segments.a42ec2ce6cb8]
+[segments.b923b5eb46cf]
 pages = ["mremoteng-alternative"]
 fact = true
-src = '''Your system OpenSSH or the built-in engine, per session; reads <code>~/.ssh/config</code> <span class="st st-partial">partial</span> <span class="id">SSH-011</span>; a changed host key is a hard stop <span class="st st-partial">partial</span> <span class="id">SSH-008</span>'''
-tgt = '''Системний OpenSSH або вбудований рушій, на вибір для кожної сесії; читає <code>~/.ssh/config</code> <span class="st st-partial">частково</span> <span class="id">SSH-011</span>; змінений ключ хоста&nbsp;— жорстка зупинка <span class="st st-partial">частково</span> <span class="id">SSH-008</span>'''
+src = '''Your system OpenSSH or the built-in engine, per session; a changed host key is a hard stop <span class="st st-partial">partial</span> <span class="id">SSH-008</span>'''
+tgt = '''Системний OpenSSH або вбудований рушій на вибір для кожної сесії; змінений ключ хоста — жорстка зупинка <span class="st st-partial">частково</span> <span class="id">SSH-008</span>'''
 
 [segments.259c88ec003b]
 pages = ["mremoteng-alternative"]
@@ -9457,11 +9415,11 @@ fact = true
 src = '''Import from mRemoteNG XML or CSV files, Active Directory, and a port scan that uses nmap; export to XML or CSV <a href="#s-mrem-import" class="src">[4]</a>'''
 tgt = '''Імпорт з XML- або CSV-файлів mRemoteNG, з Active Directory і зі сканування портів через nmap; експорт у XML або CSV <a href="#s-mrem-import" class="src">[4]</a>'''
 
-[segments.307780d7aee3]
+[segments.8a0b53a8739d]
 pages = ["mremoteng-alternative"]
 fact = true
-src = '''Imports from MobaXterm, PuTTY, SecureCRT and <code>~/.ssh/config</code> <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span> <span class="id">SSH-011</span>; mRemoteNG import <span class="st st-planned">planned</span> <span class="id">SESS-107</span>'''
-tgt = '''Імпорт із MobaXterm, PuTTY, SecureCRT і <code>~/.ssh/config</code> <span class="st st-partial">частково</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span> <span class="id">SSH-011</span>; імпорт з mRemoteNG <span class="st st-planned">заплановано</span> <span class="id">SESS-107</span>'''
+src = '''Imports from MobaXterm, PuTTY and SecureCRT <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>; mRemoteNG import <span class="st st-planned">planned</span> <span class="id">SESS-107</span>'''
+tgt = '''Імпорт із MobaXterm, PuTTY і SecureCRT <span class="st st-partial">частково</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>; імпорт із mRemoteNG <span class="st st-planned">заплановано</span> <span class="id">SESS-107</span>'''
 
 [segments.a7cad6a337e4]
 pages = ["mremoteng-alternative"]
@@ -9510,11 +9468,11 @@ fact = true
 src = '''<strong>It runs on macOS and Linux too.</strong> mRemoteNG lists only Windows <a href="#s-mrem" class="src">[1]</a>. MyXterm keeps the same session tree on all three systems.'''
 tgt = '''<strong>Він працює й на macOS та Linux.</strong> mRemoteNG вказує лише Windows <a href="#s-mrem" class="src">[1]</a>. MyXterm зберігає те саме дерево сесій на всіх трьох системах.'''
 
-[segments.ac386fe19e78]
+[segments.be5c72d4a854]
 pages = ["mremoteng-alternative"]
 fact = true
-src = "<strong>SSH without a bundled PuTTY.</strong> Use your system OpenSSH with your <code>~/.ssh/config</code>, keys and agent, or the built-in engine with known_hosts checks and jump-host chains."
-tgt = "<strong>SSH без вбудованого PuTTY.</strong> Користуйтеся системним OpenSSH зі своїм <code>~/.ssh/config</code>, ключами й агентом або вбудованим рушієм із перевіркою known_hosts і ланцюжками jump-хостів."
+src = "<strong>SSH without a bundled PuTTY.</strong> Use your system OpenSSH with your keys and agent, or the built-in engine with known_hosts checks and jump-host chains."
+tgt = "<strong>SSH без вбудованого PuTTY.</strong> Використовуйте системний OpenSSH зі своїми ключами й агентом або вбудований рушій із перевіркою known_hosts і ланцюжками jump-хостів. MyXterm запускає керований ним OpenSSH без файлів конфігурації. Параметри збережених сесій задаються явно."
 
 [segments.dbf8b0f4c7e3]
 pages = ["mremoteng-alternative"]
@@ -9581,12 +9539,6 @@ fact = true
 src = '''mRemoteNG import <span class="st st-planned">planned</span> <span class="id">SESS-107</span>, and CSV import <span class="st st-planned">planned</span> <span class="id">SESS-007</span> for its CSV export.'''
 tgt = '''Імпорт з mRemoteNG <span class="st st-planned">заплановано</span> <span class="id">SESS-107</span> та імпорт CSV <span class="st st-planned">заплановано</span> <span class="id">SESS-007</span> для його CSV-експорту.'''
 
-[segments.c6e945fae086]
-pages = ["mremoteng-alternative"]
-fact = true
-src = '''If your SSH hosts are also in <code>~/.ssh/config</code>, MyXterm imports that file today <span class="st st-partial">partial</span> <span class="id">SSH-011</span>.'''
-tgt = '''Якщо ваші SSH-хости є також у <code>~/.ssh/config</code>, MyXterm уже сьогодні імпортує цей файл <span class="st st-partial">частково</span> <span class="id">SSH-011</span>.'''
-
 [segments.1e5a6dcb40b5]
 pages = ["mremoteng-alternative"]
 fact = true
@@ -9611,11 +9563,11 @@ fact = true
 src = "Can MyXterm import mRemoteNG connections?"
 tgt = "Чи може MyXterm імпортувати підключення mRemoteNG?"
 
-[segments.2b4c890c7d8d]
+[segments.3e25545a33c9]
 pages = ["mremoteng-alternative"]
 fact = true
-src = "Not yet. An mRemoteNG importer is planned, and so is CSV import. Today MyXterm imports MobaXterm, PuTTY, SecureCRT and ~/.ssh/config."
-tgt = "Поки ні. Імпорт з mRemoteNG заплановано, як і імпорт CSV. Сьогодні MyXterm імпортує MobaXterm, PuTTY, SecureCRT і ~/.ssh/config."
+src = "Not yet. An mRemoteNG importer is planned, and so is CSV import. Today MyXterm imports MobaXterm, PuTTY and SecureCRT."
+tgt = "Поки що ні. Імпорт із mRemoteNG заплановано, як і імпорт CSV. Зараз MyXterm імпортує сесії MobaXterm, PuTTY і SecureCRT."
 
 [segments.9299033e5ccf]
 pages = ["mremoteng-alternative"]
@@ -9833,11 +9785,11 @@ fact = true
 src = "<strong>Built for terminal work.</strong> Tabs and split panes, a session tree with folders, favourites and environment tags, quick search across thousands of saved hosts."
 tgt = "<strong>Створений для роботи в терміналі.</strong> Вкладки й розділення на панелі, дерево сесій із папками, обраним і мітками середовищ, швидкий пошук серед тисяч збережених хостів."
 
-[segments.8cdbcc449df8]
+[segments.477487b3c1bf]
 pages = ["remmina-alternative"]
 fact = true
-src = "<strong>SSH the OpenSSH way.</strong> Use your system OpenSSH with <code>~/.ssh/config</code>, keys and agent, or the built-in engine with known_hosts checks, jump-host chains and a hard stop on a changed host key."
-tgt = "<strong>SSH так, як в OpenSSH.</strong> Користуйтеся системним OpenSSH з <code>~/.ssh/config</code>, ключами й агентом або вбудованим рушієм із перевіркою known_hosts, ланцюжками jump-хостів і жорсткою зупинкою при зміні ключа хоста."
+src = "<strong>SSH the OpenSSH way.</strong> Use your system OpenSSH with your keys and agent, or the built-in engine with known_hosts checks, jump-host chains and a hard stop on a changed host key."
+tgt = "<strong>SSH у стилі OpenSSH.</strong> Використовуйте системний OpenSSH зі своїми ключами й агентом або вбудований рушій із перевіркою known_hosts, ланцюжками jump-хостів і жорсткою зупинкою в разі зміни ключа хоста. MyXterm запускає керований ним OpenSSH без файлів конфігурації. Параметри збережених сесій задаються явно."
 
 [segments.dc033f11b563]
 pages = ["remmina-alternative"]
@@ -9898,12 +9850,6 @@ fact = true
 src = "MyXterm has no Remmina importer, and none is on the feature list. What works today:"
 tgt = "Імпорту з Remmina у MyXterm немає, і його немає в списку функцій. Що працює вже сьогодні:"
 
-[segments.97cb315b1641]
-pages = ["remmina-alternative"]
-fact = true
-src = '''If your SSH hosts are in <code>~/.ssh/config</code>, MyXterm imports them <span class="st st-partial">partial</span> <span class="id">SSH-011</span>.'''
-tgt = '''Якщо ваші SSH-хости є в <code>~/.ssh/config</code>, MyXterm їх імпортує <span class="st st-partial">частково</span> <span class="id">SSH-011</span>.'''
-
 [segments.275a2f23b4d0]
 pages = ["remmina-alternative"]
 fact = true
@@ -9940,11 +9886,11 @@ fact = true
 src = "Can MyXterm import Remmina profiles?"
 tgt = "Чи може MyXterm імпортувати профілі Remmina?"
 
-[segments.47d044b26eab]
+[segments.40f404358793]
 pages = ["remmina-alternative"]
 fact = true
-src = "No, and no Remmina importer is planned. MyXterm imports ~/.ssh/config, MobaXterm, PuTTY and SecureCRT."
-tgt = "Ні, і імпорт з Remmina не заплановано. MyXterm імпортує ~/.ssh/config, MobaXterm, PuTTY і SecureCRT."
+src = "No, and no Remmina importer is planned. MyXterm imports MobaXterm, PuTTY and SecureCRT."
+tgt = "Ні, імпортера Remmina немає і його не заплановано. MyXterm імпортує сесії MobaXterm, PuTTY і SecureCRT."
 
 [segments.79ec3bf4e950]
 pages = ["remmina-alternative"]
@@ -10115,11 +10061,11 @@ fact = true
 src = "No importer is listed in the README"
 tgt = "У README імпорт не згадано"
 
-[segments.e05905cc1f9d]
+[segments.b7d9e8d4302f]
 pages = ["windterm-alternative"]
 fact = true
-src = '''Imports from MobaXterm, PuTTY, SecureCRT and <code>~/.ssh/config</code> <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span> <span class="id">SSH-011</span>'''
-tgt = '''Імпорт із MobaXterm, PuTTY, SecureCRT і <code>~/.ssh/config</code> <span class="st st-partial">частково</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span> <span class="id">SSH-011</span>'''
+src = '''Imports from MobaXterm, PuTTY and SecureCRT <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>'''
+tgt = '''Імпорт із MobaXterm, PuTTY і SecureCRT <span class="st st-partial">частково</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>'''
 
 [segments.faecd4fb4cd4]
 pages = ["windterm-alternative"]
@@ -10233,11 +10179,11 @@ fact = true
 src = "Can MyXterm import WindTerm sessions?"
 tgt = "Чи може MyXterm імпортувати сесії WindTerm?"
 
-[segments.87f6ed1b16b2]
+[segments.86a5901fcaff]
 pages = ["windterm-alternative", "electerm-alternative"]
 fact = true
-src = "No. If the hosts are in ~/.ssh/config, MyXterm imports that file; MobaXterm, PuTTY and SecureCRT imports also work."
-tgt = "Ні. Якщо хости є в ~/.ssh/config, MyXterm імпортує цей файл; імпорт з MobaXterm, PuTTY і SecureCRT також працює."
+src = "No. Use Quick connect to add hosts. MyXterm imports sessions from MobaXterm, PuTTY and SecureCRT."
+tgt = "Ні. Додавайте хости через Quick connect. MyXterm імпортує сесії з MobaXterm, PuTTY і SecureCRT."
 
 [segments.8006a029cc93]
 pages = ["windterm-alternative"]
@@ -10741,11 +10687,11 @@ fact = true
 src = "<strong>Remote desktop and X11:</strong> RDP in a built-in tab (experimental), VNC through the system VNC client (a built-in VNC tab is on the roadmap) and X11 forwarding (partial)."
 tgt = "<strong>Віддалений робочий стіл і X11:</strong> RDP у вбудованій вкладці (експериментально), VNC через системний VNC-клієнт (вбудована вкладка VNC&nbsp;— у дорожній карті) і переадресація X11 (частково)."
 
-[segments.48a677ebbc4a]
+[segments.2d4edc16ffe3]
 pages = ["free"]
 fact = true
-src = "<strong>Imports:</strong> MobaXterm, PuTTY and SecureCRT sessions and OpenSSH config. Saved passwords are never read."
-tgt = "<strong>Імпорт:</strong> сесії MobaXterm, PuTTY і SecureCRT та конфігурація OpenSSH. Збережені паролі ніколи не зчитуються."
+src = "<strong>Imports:</strong> MobaXterm, PuTTY and SecureCRT sessions. Saved passwords are never read."
+tgt = "<strong>Імпорт:</strong> сесії MobaXterm, PuTTY і SecureCRT. Збережені паролі ніколи не читаються."
 
 [segments.f093ce0abb08]
 pages = ["free"]
@@ -11915,11 +11861,11 @@ fact = true
 src = "NetSarang lists Windows and Windows Server as Xshell's systems. MyXterm runs natively on macOS and Linux as well as Windows."
 tgt = "NetSarang указує для Xshell системи Windows і Windows Server. MyXterm працює нативно на macOS і Linux, а також на Windows."
 
-[segments.547b9d2890ec]
+[segments.99d0a779b2eb]
 pages = ["xshell-license-key"]
 fact = true
-src = "No, there is no Xshell importer. MyXterm imports OpenSSH config, PuTTY, MobaXterm and SecureCRT sessions, and you can add hosts with Quick connect."
-tgt = "Ні, імпорту з Xshell немає. MyXterm імпортує конфігурацію OpenSSH, сесії PuTTY, MobaXterm і SecureCRT, а хости можна додати через швидке підключення (Quick connect)."
+src = "No, there is no Xshell importer. MyXterm imports PuTTY, MobaXterm and SecureCRT sessions, and you can add hosts with Quick connect."
+tgt = "Ні, імпортера Xshell немає. MyXterm імпортує сесії PuTTY, MobaXterm і SecureCRT, а хости можна додати через Quick connect."
 
 [segments.8b419a4c21ca]
 pages = ["xshell-license-key"]
@@ -12389,11 +12335,11 @@ fact = true
 src = "No. MyXterm has no Lite mode and no caps; its session tree is designed for 10,000 saved sessions."
 tgt = "Ні. У MyXterm немає режиму Lite й жодних лімітів; його дерево сесій розраховане на 10&nbsp;000 збережених сесій."
 
-[segments.3b7e44e9a1ef]
+[segments.18294fff3f3b]
 pages = ["royal-ts-license-key"]
 fact = true
-src = "Not yet. A Royal TS importer is planned. Today MyXterm imports OpenSSH config and MobaXterm, PuTTY and SecureCRT sessions."
-tgt = "Поки ні. Імпорт з Royal TS заплановано. Сьогодні MyXterm імпортує конфігурацію OpenSSH і сесії MobaXterm, PuTTY та SecureCRT."
+src = "Not yet. A Royal TS importer is planned. Today MyXterm imports MobaXterm, PuTTY and SecureCRT sessions."
+tgt = "Поки що ні. Імпортера Royal TS заплановано. Зараз MyXterm імпортує сесії MobaXterm, PuTTY і SecureCRT."
 
 [segments.6f2e9b7bda2d]
 pages = ["royal-ts-license-key", "articles/mobaxterm-for-mac", "articles/free-rdp-client-mac"]
@@ -12604,11 +12550,11 @@ fact = true
 src = "Can MyXterm import Remote Desktop Manager entries?"
 tgt = "Чи може MyXterm імпортувати записи Remote Desktop Manager?"
 
-[segments.d2c975b0421a]
+[segments.75b5d80c4350]
 pages = ["remote-desktop-manager-license-key"]
 fact = true
-src = "Not yet. An RDM importer is planned. Today MyXterm imports OpenSSH config and MobaXterm, PuTTY and SecureCRT sessions."
-tgt = "Поки ні. Імпорт з RDM заплановано. Сьогодні MyXterm імпортує конфігурацію OpenSSH і сесії MobaXterm, PuTTY та SecureCRT."
+src = "Not yet. An RDM importer is planned. Today MyXterm imports MobaXterm, PuTTY and SecureCRT sessions."
+tgt = "Поки що ні. Імпортера RDM заплановано. Зараз MyXterm імпортує сесії MobaXterm, PuTTY і SecureCRT."
 
 [segments.20b67bb2be47]
 pages = ["remote-desktop-manager-license-key"]
@@ -13257,6 +13203,18 @@ fact = true
 src = "The release workflow also builds an MSIX package for the Microsoft Store, and the name MyXterm is reserved there. MyXterm is not in the Store yet. Store certification refused the first package because it turned Windows' file and registry virtualization off for the whole app. From 0.1.2 the package keeps it on and excludes only MyXterm's two data folders, so the Store version needs Windows 11; on Windows 10 use the .msi, zip or winget package. Inside the Store package the built-in updater is off and portable mode can't switch on."
 tgt = "Робочий процес релізу також збирає пакет MSIX для Microsoft Store, і назву MyXterm там зарезервовано. У Store MyXterm поки немає. Сертифікація Store відхилила перший пакет, бо він вимикав віртуалізацію файлів і реєстру Windows для всього застосунку. Починаючи з 0.1.2 пакет залишає її ввімкненою й виключає лише дві теки даних MyXterm, тому версії зі Store потрібна Windows 11; у Windows 10 використовуйте пакет .msi, zip або winget. Усередині пакета Store вбудований засіб оновлення вимкнено, а портативний режим увімкнути не можна."
 
+[segments.51af9de0c960]
+pages = ["docs/getting-started"]
+fact = true
+src = "SSH config and saved sessions"
+tgt = "Налаштування SSH і збережені сесії"
+
+[segments.6fc726297558]
+pages = ["docs/getting-started"]
+fact = true
+src = '''The <a href="/docs/changelog#v0.1.2">0.1.2 release notes</a> describe the earlier import. Builds from the current source skip <code>~/.ssh/config</code>, including when MyXterm runs system OpenSSH for SSH sessions, file transfers or tunnels. Existing saved SSH sessions still use their explicit settings. For hosts that appeared only through linking, create a saved session and enter its host, user and any jump hosts or proxy settings.'''
+tgt = '''У <a href="/docs/changelog#v0.1.2">примітках до випуску 0.1.2</a> описано, як раніше працював імпорт. Збірки з поточного вихідного коду пропускають <code>~/.ssh/config</code>, зокрема коли MyXterm запускає системний OpenSSH для SSH-сесій, передавання файлів або тунелів. Збережені SSH-сесії й далі використовують явно задані параметри. Для хоста, який раніше з’являвся лише через прив’язку до конфігурації, створіть збережену сесію та вкажіть хост, користувача й за потреби jump-хости чи параметри проксі.'''
+
 [segments.6f0f1329c2a0]
 pages = ["docs/getting-started"]
 fact = true
@@ -13304,54 +13262,6 @@ pages = ["docs/getting-started"]
 fact = true
 src = "In programs that don't use the mouse, such as less and man, the wheel still sends arrow keys, unless the program turns that off."
 tgt = "У програмах, які не використовують мишу, як-от less і man, колесо, як і раніше, надсилає клавіші зі стрілками, якщо програма цього не вимкне."
-
-[segments.a2c28fd5c966]
-pages = ["docs/getting-started"]
-fact = true
-src = "Hosts from ~/.ssh/config"
-tgt = "Хости з ~/.ssh/config"
-
-[segments.9b94771e316c]
-pages = ["docs/getting-started"]
-fact = true
-src = '''Hosts from <code>~/.ssh/config</code> are resolved the way <code>ssh</code> resolves them <span class="st st-partial">partial</span> <span class="id">SSH-011</span>: lines above the first <code>Host</code>, every matching <code>Host</code> block (wildcards and <code>!</code> included), <code>Match all</code>, <code>Match host</code> and <code>Match originalhost</code> blocks and <code>Include</code> files, in order, and the first value wins. <code>ProxyJump</code> becomes the session's jump host chain, and <code>ProxyCommand</code> its proxy command, started without a shell. If a host has several <code>IdentityFile</code> lines, only the first is used.'''
-tgt = '''Хости з <code>~/.ssh/config</code> розв’язуються так, як їх розв’язує <code>ssh</code> <span class="st st-partial">частково</span> <span class="id">SSH-011</span>: рядки над першим <code>Host</code>, кожен відповідний блок <code>Host</code> (разом із шаблонами та <code>!</code>), блоки <code>Match all</code>, <code>Match host</code> і <code>Match originalhost</code> та файли <code>Include</code> — по порядку, і перемагає перше значення. <code>ProxyJump</code> стає ланцюжком jump-хостів сесії, а <code>ProxyCommand</code> — її proxy-командою, що запускається без оболонки. Якщо для хоста є кілька рядків <code>IdentityFile</code>, використовується лише перший.'''
-
-[segments.db3c805a01cc]
-pages = ["docs/getting-started"]
-fact = true
-src = "When MyXterm can't be sure how <code>ssh</code> would reach a host, it leaves the host out and names it in a notice at start, rather than importing it without its jump host. That happens with:"
-tgt = "Коли MyXterm не може бути певним, як <code>ssh</code> дістався б хоста, він пропускає такий хост і називає його в сповіщенні під час запуску, замість того щоб імпортувати без jump-хоста. Так буває, коли в конфігурації є:"
-
-[segments.55509333e6ef]
-pages = ["docs/getting-started"]
-fact = true
-src = "a <code>ProxyCommand</code> that needs a shell, for example a pipe, <code>$</code>, <code>~</code> or a <code>%</code> token other than <code>%h</code>, <code>%p</code>, <code>%r</code> and <code>%%</code>;"
-tgt = "<code>ProxyCommand</code>, якому потрібна оболонка, наприклад конвеєр, <code>$</code>, <code>~</code> або токен <code>%</code>, відмінний від <code>%h</code>, <code>%p</code>, <code>%r</code> і <code>%%</code>;"
-
-[segments.aa00fa371b4e]
-pages = ["docs/getting-started"]
-fact = true
-src = "a <code>Match exec</code>, <code>Match final</code> or other <code>Match</code> that MyXterm can't evaluate, when it sets a jump host or the address;"
-tgt = "<code>Match exec</code>, <code>Match final</code> або інший <code>Match</code>, який MyXterm не може обчислити, якщо він задає jump-хост або адресу;"
-
-[segments.ba76c71ba71b]
-pages = ["docs/getting-started"]
-fact = true
-src = "<code>CanonicalizeHostname</code> together with jump hosts set in other blocks;"
-tgt = "<code>CanonicalizeHostname</code> разом із jump-хостами, заданими в інших блоках;"
-
-[segments.bba8bb858e4f]
-pages = ["docs/getting-started"]
-fact = true
-src = "a <code>Port</code> that isn't a number, or a <code>HostName</code> with a token MyXterm doesn't expand."
-tgt = "<code>Port</code>, що не є числом, або <code>HostName</code> із токеном, який MyXterm не розгортає."
-
-[segments.a6130dc6c71b]
-pages = ["docs/getting-started"]
-fact = true
-src = "For such a host, write the route as a plain <code>ProxyJump</code> line, or create the session by hand with its jump host. These rules are covered by automated tests; they have not been checked by hand against a real bastion yet."
-tgt = "Для такого хоста запишіть маршрут простим рядком <code>ProxyJump</code> або створіть сесію вручну з її jump-хостом. Ці правила покрито автоматичними тестами; уручну на справжньому bastion їх поки не перевірено."
 
 [segments.e1da0920ad21]
 pages = ["docs/getting-started"]
@@ -13610,11 +13520,11 @@ fact = true
 src = "Host-key card with fingerprint; a changed key is a hard stop."
 tgt = "Картка ключа хоста з відбитком; змінений ключ&nbsp;— жорстка зупинка."
 
-[segments.c1463b3af3e0]
+[segments.b55d85f40fb9]
 pages = ["docs/features"]
 fact = true
-src = "ProxyJump chains; <code>~/.ssh/config</code> import that resolves each host as <code>ssh</code> does, <code>ProxyCommand</code> included, and leaves out a host whose route it can't be sure of."
-tgt = "Ланцюжки ProxyJump; імпорт <code>~/.ssh/config</code>, що розв’язує кожен хост так, як це робить <code>ssh</code>, зокрема <code>ProxyCommand</code>, і пропускає хост, маршрут якого не вдається визначити з певністю."
+src = "ProxyJump chains."
+tgt = "Ланцюжки ProxyJump."
 
 [segments.fef3f5ae530b]
 pages = ["docs/features"]
@@ -13694,11 +13604,11 @@ fact = true
 src = "Grid and list views. Quick connect and paste-to-connect."
 tgt = "Подання сіткою і списком. Швидке підключення та підключення вставленням адреси."
 
-[segments.8992fb186a05]
+[segments.5fd89b9fbf3e]
 pages = ["docs/features"]
 fact = true
-src = "Import from MobaXterm (SSH, RDP and VNC sessions), PuTTY, SecureCRT and OpenSSH config (Royal TS planned)."
-tgt = "Імпорт із MobaXterm (сесії SSH, RDP і VNC), PuTTY, SecureCRT і конфігурації OpenSSH (Royal TS заплановано)."
+src = "Import from MobaXterm (SSH, RDP and VNC sessions), PuTTY and SecureCRT (Royal TS planned)."
+tgt = "Імпорт із MobaXterm (SSH-, RDP- і VNC-сесії), PuTTY і SecureCRT (імпорт Royal TS заплановано)."
 
 [segments.d909fa046974]
 pages = ["docs/features"]
@@ -15578,11 +15488,17 @@ fact = true
 src = "SSH-011"
 tgt = "SSH-011"
 
-[segments.7d85be29f702]
+[segments.5b0f149b25f7]
 pages = ["docs/features"]
 fact = true
-src = "OpenSSH config import (Include, wildcards, IdentityFile), read-only linking"
-tgt = "Імпорт конфігурації OpenSSH (Include, шаблони, IdentityFile), зв’язок лише для читання"
+src = "OpenSSH config import and automatic host discovery, removed"
+tgt = "Імпорт конфігурації OpenSSH та автоматичне виявлення хостів вилучено"
+
+[segments.7c32e912b197]
+pages = ["docs/features"]
+fact = true
+src = '''<span class="st st-deferred">deferred</span>'''
+tgt = '''<span class="st st-deferred">відкладено</span>'''
 
 [segments.b9305740802c]
 pages = ["docs/features"]
@@ -19324,11 +19240,10 @@ pages = ["docs/guides/manage-many-ssh-sessions"]
 src = "How to manage hundreds of SSH and RDP sessions | MyXterm"
 tgt = "Як керувати сотнями SSH- і RDP-сесій | MyXterm"
 
-[segments.6a5baca60d1b]
+[segments.5812a19f391d]
 pages = ["docs/guides/manage-many-ssh-sessions"]
-fact = true
-src = "Names, folders, environment tags, ssh_config Include, jump hosts, host keys and secrets: an SSH and RDP inventory layout that still works at 1,000 hosts."
-tgt = "Імена, папки, мітки середовища, Include у ssh_config, jump-хости, ключі хостів і секрети: список SSH- і RDP-хостів, який працює й на 1000 машин."
+src = "Names, folders, environment tags, jump hosts, host keys and secrets: an SSH and RDP inventory layout that still works at 1,000 hosts."
+tgt = "Назви, теки, мітки середовища, jump-хости, ключі хостів і секрети: структура інвентарю SSH та RDP, яка залишається зручною навіть за 1&nbsp;000 хостів."
 
 [segments.30107cbb1b25]
 pages = ["docs/guides/manage-many-ssh-sessions"]
@@ -19425,10 +19340,10 @@ pages = ["docs/guides/manage-many-ssh-sessions"]
 src = "Decide which inventory wins and make everything else a copy of it:"
 tgt = "Вирішіть, який список головний, а все інше зробіть його копією:"
 
-[segments.635af6101b96]
+[segments.a3012942d83e]
 pages = ["docs/guides/manage-many-ssh-sessions"]
-src = "<strong>Text first.</strong> <code>~/.ssh/config</code> (or a repository of config fragments) is the master; your GUI tool imports from it. Good for SSH-only teams who already review changes in git."
-tgt = "<strong>Спершу текст.</strong> Головний&nbsp;— <code>~/.ssh/config</code> (або репозиторій фрагментів конфігурації); графічний інструмент імпортує з нього. Підходить командам, які працюють лише з SSH і вже перевіряють зміни через git."
+src = "<strong>Text first.</strong> <code>~/.ssh/config</code> (or a repository of config fragments) is the master for command-line OpenSSH. Good for SSH-only teams who already review changes in git."
+tgt = "<strong>Спершу текст.</strong> Для командного OpenSSH основним джерелом налаштувань є <code>~/.ssh/config</code> або репозиторій фрагментів конфігурації. Це зручно для команд, що використовують лише SSH і вже переглядають зміни в git."
 
 [segments.0b48936ff91d]
 pages = ["docs/guides/manage-many-ssh-sessions"]
@@ -20095,11 +20010,11 @@ fact = true
 src = '''A session tree with folders, favourites and environment tags; bulk edit and folder defaults are not done yet <span class="st st-partial">partial</span> <span class="id">SESS-002</span>.'''
 tgt = '''Дерево сесій із папками, обраним і мітками середовища; масове редагування й типові налаштування папок ще не готові <span class="st st-partial">частково</span> <span class="id">SESS-002</span>.'''
 
-[segments.85f09d97c02e]
+[segments.256c16088a83]
 pages = ["docs/guides/manage-many-ssh-sessions"]
 fact = true
-src = '''Import of <code>~/.ssh/config</code> (Host, Match, HostName, User, Port, ProxyJump, ProxyCommand, IdentityFile, Include), resolved per host the way <code>ssh</code> does; a host whose route can't be read with certainty is left out and named, never imported without its jump host <span class="st st-partial">partial</span> <span class="id">SSH-011</span>, and of MobaXterm, PuTTY and SecureCRT sessions <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>.'''
-tgt = '''Імпорт <code>~/.ssh/config</code> (Host, Match, HostName, User, Port, ProxyJump, ProxyCommand, IdentityFile, Include), де кожен хост розв’язується так, як це робить <code>ssh</code>, а хост, маршрут якого не вдається прочитати з певністю, пропускається й називається, ніколи не імпортуючись без jump-хоста <span class="st st-partial">частково</span> <span class="id">SSH-011</span>, і сесій MobaXterm, PuTTY і SecureCRT <span class="st st-partial">частково</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>.'''
+src = '''Import of MobaXterm, PuTTY and SecureCRT sessions <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>.'''
+tgt = '''Імпорт сесій MobaXterm, PuTTY і SecureCRT <span class="st st-partial">частково</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>.'''
 
 [segments.1c42f4ed4ba5]
 pages = ["docs/guides/manage-many-ssh-sessions"]
@@ -20125,11 +20040,11 @@ fact = true
 src = '''Last-connected date and result in the tree, to find dead entries <span class="st st-planned">planned</span> <span class="id">SESS-112</span>.'''
 tgt = '''Дата й результат останнього підключення в дереві, щоб знаходити мертві записи <span class="st st-planned">заплановано</span> <span class="id">SESS-112</span>.'''
 
-[segments.712a5abf7786]
+[segments.474eb6acc07d]
 pages = ["docs/guides/manage-many-ssh-sessions"]
 fact = true
-src = '''Importers for Remote Desktop Manager and mRemoteNG <span class="st st-planned">planned</span> <span class="id">SESS-107</span>, and CSV and JSON <span class="st st-planned">planned</span> <span class="id">SESS-007</span>. There is no importer for Xshell, Termius, Tabby, WindTerm, electerm or Remmina; bring those hosts over through <code>~/.ssh/config</code> or Quick connect.'''
-tgt = '''Імпортери для Remote Desktop Manager і mRemoteNG <span class="st st-planned">заплановано</span> <span class="id">SESS-107</span>, а також CSV і JSON <span class="st st-planned">заплановано</span> <span class="id">SESS-007</span>. Імпортера для Xshell, Termius, Tabby, WindTerm, electerm чи Remmina немає; перенесіть ці хости через <code>~/.ssh/config</code> або Quick connect.'''
+src = '''OpenSSH configuration import and automatic host discovery have been removed. Create saved sessions with explicit connection settings. Importers for Remote Desktop Manager and mRemoteNG <span class="st st-planned">planned</span> <span class="id">SESS-107</span>, and CSV and JSON <span class="st st-planned">planned</span> <span class="id">SESS-007</span>.'''
+tgt = '''Імпорт конфігурації OpenSSH та автоматичне виявлення хостів вилучено. Створюйте збережені сесії з явно заданими параметрами підключення. Імпорт із Remote Desktop Manager і mRemoteNG <span class="st st-planned">заплановано</span> <span class="id">SESS-107</span>, так само як із CSV і JSON <span class="st st-planned">заплановано</span> <span class="id">SESS-007</span>.'''
 
 [segments.6ac360fa14a3]
 pages = ["docs/guides/manage-many-ssh-sessions"]
@@ -20154,11 +20069,11 @@ fact = true
 src = "Should I use ~/.ssh/config or a GUI connection manager?"
 tgt = "Що обрати: ~/.ssh/config чи графічний менеджер підключень?"
 
-[segments.1dcc762e9022]
+[segments.9bae68814d32]
 pages = ["docs/guides/manage-many-ssh-sessions"]
 fact = true
-src = "Use ~/.ssh/config if your hosts are all SSH and your team reviews changes as text. Use a connection manager when the list includes RDP, VNC, serial or Telnet, or when people need search, environment marking and imports. Many teams keep the config file as the master and import it."
-tgt = "Використовуйте ~/.ssh/config, якщо всі ваші хости працюють через SSH і команда перевіряє зміни як текст. Використовуйте менеджер підключень, коли в списку є RDP, VNC, serial або Telnet або коли людям потрібні пошук, позначення середовищ та імпорт. Багато команд тримають файл конфігурації головним та імпортують його."
+src = "Use ~/.ssh/config if your hosts are all SSH and your team reviews changes as text. Use a connection manager when the list includes RDP, VNC, serial or Telnet, or when people need search, environment marking and imports. Some teams keep the config file as their inventory for command-line OpenSSH."
+tgt = "Використовуйте ~/.ssh/config, якщо всі ваші хости працюють через SSH і команда переглядає зміни як текст. Менеджер підключень стане в пригоді, якщо перелік містить RDP, VNC, serial або Telnet, або якщо потрібні пошук, мітки середовищ та імпорт. Деякі команди ведуть перелік хостів у файлі конфігурації для командного OpenSSH."
 
 [segments.4fb93d2d04b3]
 pages = ["docs/guides/manage-many-ssh-sessions"]
@@ -20314,6 +20229,12 @@ pages = ["docs/guides/manage-many-ssh-sessions"]
 fact = true
 src = "Manage hundreds of SSH and RDP sessions"
 tgt = "Як керувати сотнями SSH- і RDP-сесій"
+
+[segments.6a5baca60d1b]
+pages = ["docs/guides/manage-many-ssh-sessions"]
+fact = true
+src = "Names, folders, environment tags, ssh_config Include, jump hosts, host keys and secrets: an SSH and RDP inventory layout that still works at 1,000 hosts."
+tgt = "Імена, папки, мітки середовища, Include у ssh_config, jump-хости, ключі хостів і секрети: список SSH- і RDP-хостів, який працює й на 1000 машин."
 
 [segments.5e3eaaff2c57]
 pages = ["docs/guides/network-engineer-ssh-serial-telnet"]
@@ -21405,11 +21326,11 @@ pages = ["articles/index"]
 src = '''<a href="/articles/myxterm-on-macos">MyXterm on macOS: a free MobaXterm alternative for Mac, with SFTP, Keychain and Homebrew</a>'''
 tgt = '''<a href="/articles/myxterm-on-macos">MyXterm у macOS: безкоштовний аналог MobaXterm для Mac із SFTP, В’язкою ключів і Homebrew</a>'''
 
-[segments.2e1a8f597934]
+[segments.73fc8add29b0]
 pages = ["articles/index", "articles/myxterm-on-macos"]
 fact = true
-src = "MobaXterm is Windows-only. MyXterm is a free SSH client for Mac with an SFTP browser: Homebrew, notarized .dmg, Keychain, ~/.ssh/config and known limits."
-tgt = "MobaXterm працює лише у Windows. MyXterm — безкоштовний SSH-клієнт для Mac з SFTP: Homebrew, нотаризований .dmg, В’язка ключів, ~/.ssh/config, обмеження."
+src = "MobaXterm is Windows-only. MyXterm is a free SSH client for Mac with an SFTP browser: Homebrew, notarized .dmg, Keychain, saved sessions and known limits."
+tgt = "MobaXterm лише у Windows. MyXterm — безплатний SSH-клієнт для Mac: оглядач SFTP, Homebrew, нотаризований .dmg, Keychain, збережені сесії, відомі обмеження."
 
 [segments.631d0e9f61db]
 pages = ["articles/index"]
@@ -23064,11 +22985,11 @@ fact = true
 src = '''A changed host key is a hard stop <span class="st st-partial">partial</span> <span class="id">SSH-008</span>; jump host chains <span class="st st-partial">partial</span> <span class="id">SSH-009</span>.'''
 tgt = '''Змінений ключ хоста&nbsp;— жорстка зупинка <span class="st st-partial">частково</span> <span class="id">SSH-008</span>; ланцюжки jump-хостів <span class="st st-partial">частково</span> <span class="id">SSH-009</span>.'''
 
-[segments.0a0a8953b6f8]
+[segments.7172be950394]
 pages = ["articles/what-is-a-connection-manager"]
 fact = true
-src = '''Imports from <code>~/.ssh/config</code>, MobaXterm, PuTTY and SecureCRT <span class="st st-partial">partial</span> <span class="id">SSH-011</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>; export and backup <span class="st st-planned">planned</span> <span class="id">SESS-007</span>.'''
-tgt = '''Імпорт з <code>~/.ssh/config</code>, MobaXterm, PuTTY і SecureCRT <span class="st st-partial">частково</span> <span class="id">SSH-011</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>; експорт і резервне копіювання <span class="st st-planned">заплановано</span> <span class="id">SESS-007</span>.'''
+src = '''Imports from MobaXterm, PuTTY and SecureCRT <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>; export and backup <span class="st st-planned">planned</span> <span class="id">SESS-007</span>.'''
+tgt = '''Імпорт із MobaXterm, PuTTY і SecureCRT <span class="st st-partial">частково</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>; експорт і резервне копіювання <span class="st st-planned">заплановано</span> <span class="id">SESS-007</span>.'''
 
 [segments.5bbb88b27fc8]
 pages = ["articles/what-is-a-connection-manager"]
@@ -24042,11 +23963,11 @@ pages = ["articles/terminals-and-ssh-clients-2026"]
 src = "It sits in the workstation corner, aimed at people with hundreds or thousands of hosts who also want a terminal that feels native. What works today, each item partial:"
 tgt = "Він стоїть у куті комбайнів і розрахований на тих, хто має сотні чи тисячі хостів і водночас хоче термінал, що відчувається нативним. Що працює сьогодні (кожен пункт&nbsp;— частково):"
 
-[segments.a1489f2efc56]
+[segments.dad70d9aaa88]
 pages = ["articles/terminals-and-ssh-clients-2026"]
 fact = true
-src = '''A session tree built for 10,000+ entries with fast search <span class="st st-partial">partial</span> <span class="id">SESS-001</span>; imports from <code>~/.ssh/config</code>, MobaXterm, PuTTY and SecureCRT <span class="st st-partial">partial</span> <span class="id">SSH-011</span>.'''
-tgt = '''Дерево сесій, розраховане на 10&nbsp;000+ записів, зі швидким пошуком <span class="st st-partial">частково</span> <span class="id">SESS-001</span>; імпорт із <code>~/.ssh/config</code>, MobaXterm, PuTTY і SecureCRT <span class="st st-partial">частково</span> <span class="id">SSH-011</span>.'''
+src = '''A session tree built for 10,000+ entries with fast search <span class="st st-partial">partial</span> <span class="id">SESS-001</span>; imports from MobaXterm, PuTTY and SecureCRT <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>.'''
+tgt = '''Дерево сесій, розраховане на понад 10&nbsp;000 записів, зі швидким пошуком <span class="st st-partial">частково</span> <span class="id">SESS-001</span>; імпорт із MobaXterm, PuTTY і SecureCRT <span class="st st-partial">частково</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>.'''
 
 [segments.a18da4792ee9]
 pages = ["articles/terminals-and-ssh-clients-2026"]
@@ -24346,11 +24267,11 @@ fact = true
 src = '''Check for a hard cap too. MobaXterm's free Home edition stops at 12 saved sessions <a href="#s-moba-dl" class="src">[2]</a>, and the free Lite tier of Royal TSX at 10 connections <a href="#s-royal" class="src">[6]</a>. PuTTY keeps its saved sessions in the Windows Registry <a href="#s-putty" class="src">[7]</a>, and KiTTY, a fork of it, adds a session filter on top <a href="#s-kitty" class="src">[8]</a>.'''
 tgt = '''Перевірте й жорсткі обмеження. Безкоштовна редакція Home у MobaXterm обмежена 12 збереженими сесіями <a href="#s-moba-dl" class="src">[2]</a>, а безкоштовний рівень Lite у Royal TSX&nbsp;— 10 підключеннями <a href="#s-royal" class="src">[6]</a>. PuTTY тримає збережені сесії в реєстрі Windows <a href="#s-putty" class="src">[7]</a>, а KiTTY, його форк, додає до них фільтр сесій <a href="#s-kitty" class="src">[8]</a>.'''
 
-[segments.59384f5dae76]
+[segments.f8abea2e726f]
 pages = ["articles/free-ssh-connection-manager"]
 fact = true
-src = '''<strong>MyXterm:</strong> a session tree with folders, favourites and environment tags (PROD, STG, LAB), in a store built for 10,000+ hosts with a filter that matches as you type <span class="st st-partial">partial</span> <span class="id">SESS-001</span> <span class="id">SESS-002</span>. It imports <code>~/.ssh/config</code> and SSH sessions with their folders from MobaXterm, PuTTY and SecureCRT <span class="st st-partial">partial</span> <span class="id">SSH-011</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span>. The guide <a href="/docs/guides/manage-many-ssh-sessions">Managing hundreds of SSH sessions</a> shows a folder layout that holds up.'''
-tgt = '''<strong>MyXterm:</strong> дерево сесій із теками, обраним і мітками середовищ (PROD, STG, LAB) у сховищі, розрахованому на 10&nbsp;000+ хостів, із фільтром, що шукає під час набору <span class="st st-partial">частково</span> <span class="id">SESS-001</span> <span class="id">SESS-002</span>. Він імпортує <code>~/.ssh/config</code> і SSH-сесії разом із теками з MobaXterm, PuTTY і SecureCRT <span class="st st-partial">частково</span> <span class="id">SSH-011</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span>. У посібнику <a href="/docs/guides/manage-many-ssh-sessions">Як упорядкувати сотні SSH-сесій</a> показано структуру тек, яка витримує ріст.'''
+src = '''<strong>MyXterm:</strong> a session tree with folders, favourites and environment tags (PROD, STG, LAB), in a store built for 10,000+ hosts with a filter that matches as you type <span class="st st-partial">partial</span> <span class="id">SESS-001</span> <span class="id">SESS-002</span>. It imports SSH sessions with their folders from MobaXterm, PuTTY and SecureCRT <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span>. The guide <a href="/docs/guides/manage-many-ssh-sessions">Managing hundreds of SSH sessions</a> shows a folder layout that holds up.'''
+tgt = '''<strong>MyXterm:</strong> дерево сесій із папками, обраним і мітками середовищ (PROD, STG, LAB) у сховищі, розрахованому на понад 10&nbsp;000 хостів, із фільтром, що знаходить збіги під час введення <span class="st st-partial">частково</span> <span class="id">SESS-001</span> <span class="id">SESS-002</span>. Застосунок частково імпортує SSH-сесії з папками з MobaXterm, PuTTY і SecureCRT <span class="st st-partial">частково</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span>. У посібнику <a href="/docs/guides/manage-many-ssh-sessions">Як упорядкувати сотні SSH-сесій</a> показано надійну структуру папок.'''
 
 [segments.d8ad5bbd1c1c]
 pages = ["articles/free-ssh-connection-manager", "articles/free-ssh-client-windows"]
@@ -28184,11 +28105,11 @@ fact = true
 src = '''<strong>Autocomplete and snippets.</strong> Termius lists both; in MyXterm snippets are <span class="st st-planned">planned</span> <span class="id">AUTO-001</span> and there is no autocomplete.'''
 tgt = '''<strong>Автодоповнення й сніпетів.</strong> Termius вказує обидві функції; у MyXterm сніпети <span class="st st-planned">заплановано</span> <span class="id">AUTO-001</span>, а автодоповнення немає.'''
 
-[segments.67696e4e703c]
+[segments.d2e291c0c468]
 pages = ["articles/termius-without-account-or-subscription"]
 fact = true
-src = '''<strong>A Termius importer.</strong> None. MyXterm reads the hosts in <code>~/.ssh/config</code> <span class="st st-partial">partial</span> <span class="id">SSH-011</span>.'''
-tgt = '''<strong>Імпорту з Termius.</strong> Його немає. MyXterm читає хости з <code>~/.ssh/config</code> <span class="st st-partial">частково</span> <span class="id">SSH-011</span>.'''
+src = "<strong>A Termius importer.</strong> For now, add hosts with Quick connect."
+tgt = "<strong>Імпорт із Termius.</strong> Поки що додавайте хости через Quick connect."
 
 [segments.fb5cd17e2443]
 pages = ["articles/termius-without-account-or-subscription"]
@@ -28241,11 +28162,11 @@ fact = true
 src = '''<strong>Termix.</strong> Open source (Apache-2.0) and self-hosted: you run the server yourself in Docker, and reach it from a browser, desktop apps or iOS and Android apps. Accounts live on your own server <a href="#s-termix" class="src">[5]</a>.'''
 tgt = '''<strong>Termix.</strong> Відкритий код (Apache-2.0) і самостійне розгортання: сервер ви запускаєте самі в Docker і підключаєтеся до нього з браузера, десктопних застосунків або застосунків для iOS та Android. Облікові записи зберігаються на вашому власному сервері <a href="#s-termix" class="src">[5]</a>.'''
 
-[segments.c54f894b3ce3]
+[segments.421a258b0bc1]
 pages = ["articles/termius-without-account-or-subscription"]
 fact = true
-src = '''<strong>Your own dotfiles.</strong> Hosts kept in <code>~/.ssh/config</code> and synced by a tool you already trust work with OpenSSH, with MyXterm and with most other clients. The README of Tabby, another free client, describes a web app that you can host yourself <a href="#s-tabby" class="src">[6]</a>.'''
-tgt = '''<strong>Власні dotfiles.</strong> Хости, записані в <code>~/.ssh/config</code> і синхронізовані інструментом, якому ви вже довіряєте, працюють з OpenSSH, з MyXterm і з більшістю інших клієнтів. У README Tabby, ще одного безкоштовного клієнта, описано вебзастосунок, який можна розгорнути самостійно <a href="#s-tabby" class="src">[6]</a>.'''
+src = '''<strong>Your own dotfiles.</strong> Hosts kept in <code>~/.ssh/config</code> and synced by a tool you already trust work with command-line OpenSSH. The README of Tabby, another free client, describes a web app that you can host yourself <a href="#s-tabby" class="src">[6]</a>.'''
+tgt = '''<strong>Власні dotfiles.</strong> Хости у <code>~/.ssh/config</code>, синхронізовані інструментом, якому ви вже довіряєте, працюють із командним OpenSSH. У README іншого безкоштовного клієнта, Tabby, описано вебзастосунок, який можна розмістити на власному сервері <a href="#s-tabby" class="src">[6]</a>.'''
 
 [segments.b52bf6e62be8]
 pages = ["articles/termius-without-account-or-subscription"]
@@ -28294,11 +28215,11 @@ fact = true
 src = "Does MyXterm sync hosts between my computers?"
 tgt = "Чи синхронізує MyXterm хости між моїми комп’ютерами?"
 
-[segments.5494a151ae7a]
+[segments.2fdc4a6c88dd]
 pages = ["articles/termius-without-account-or-subscription"]
 fact = true
-src = "No. MyXterm has no sync and no cloud. It reads ~/.ssh/config, so hosts you keep in that file and sync yourself appear on each computer."
-tgt = "Ні. У MyXterm немає ні синхронізації, ні хмари. Він читає ~/.ssh/config, тож хости, які ви тримаєте в цьому файлі й синхронізуєте самі, з’являються на кожному комп’ютері."
+src = "No. MyXterm stores sessions locally on each computer."
+tgt = "Ні. MyXterm зберігає сесії локально на кожному комп’ютері."
 
 [segments.114e54b6853c]
 pages = ["articles/termius-without-account-or-subscription"]
@@ -31007,11 +30928,11 @@ fact = true
 src = "We make MyXterm, a free, open-source SSH client and connection manager; its latest stable release is <data/>. Here is exactly what it does with such devices today. It has two SSH engines, chosen per session in Advanced SSH."
 tgt = "Ми розробляємо MyXterm, безкоштовний SSH-клієнт і менеджер підключень з відкритим кодом; його останній стабільний реліз&nbsp;— <data/>. Ось що саме він сьогодні робить із такими пристроями. У нього два SSH-рушії, які вибирають для кожної сесії в Advanced SSH."
 
-[segments.616411657371]
+[segments.d0db11768de4]
 pages = ["articles/ssh-no-matching-host-key-type-ssh-rsa"]
 fact = true
-src = '''<strong>System OpenSSH</strong> is the default on macOS and Linux. The tab runs your own <code>ssh</code>, which reads <code>~/.ssh/config</code>, so the <code>Host</code> block above works for MyXterm sessions as it is. MyXterm doesn't pass algorithm options of its own, so that your configuration stays in charge <a href="#s-features" class="src">[11]</a>. The DSA limit is the same as in a terminal.'''
-tgt = '''<strong>Системний OpenSSH</strong>&nbsp;— типовий варіант у macOS і Linux. Вкладка запускає ваш власний <code>ssh</code>, який читає <code>~/.ssh/config</code>, тож наведений вище блок <code>Host</code> працює для сесій MyXterm без змін. MyXterm не передає власних параметрів алгоритмів, щоб керувала ваша конфігурація <a href="#s-features" class="src">[11]</a>. Обмеження щодо DSA таке саме, як у терміналі.'''
+src = '''<strong>System OpenSSH</strong> is the default on macOS and Linux. The host block above applies to command-line OpenSSH. MyXterm builds from the current source skip OpenSSH config files, including in system OpenSSH tabs <a href="#s-features" class="src">[11]</a>.'''
+tgt = '''<strong>Системний OpenSSH</strong> є типовим у macOS і Linux. Наведений вище блок хоста стосується командного OpenSSH. Збірки MyXterm із поточного вихідного коду пропускають файли конфігурації OpenSSH, зокрема у вкладках із системним OpenSSH <a href="#s-features" class="src">[11]</a>.'''
 
 [segments.89da1461b243]
 pages = ["articles/ssh-no-matching-host-key-type-ssh-rsa"]
@@ -31360,11 +31281,11 @@ fact = true
 src = '''<strong>The built-in engine</strong> (the default on Windows) offers <code>mlkem768x25519-sha256</code> first, then <code>curve25519-sha256</code>, the NIST ECDH curves and the SHA-2 Diffie-Hellman groups; a unit test pins that order <a href="#s-client" class="src">[6]</a>. It negotiated the hybrid with github.com and gitlab.com in our interoperability run of 28 November 2026 <a href="#s-interop" class="src">[7]</a>. It does not offer <code>sntrup761x25519-sha512</code>. It prints no warning of its own when a server only does classic key exchange, and the app doesn't show the negotiated algorithm yet; a connection diagnostics view is <span class="st st-planned">planned</span> <span class="id">SSH-002</span>.'''
 tgt = '''<strong>Вбудований рушій</strong> (типовий у Windows) пропонує спершу <code>mlkem768x25519-sha256</code>, потім <code>curve25519-sha256</code>, криві NIST ECDH і групи Diffie-Hellman із SHA-2; цей порядок закріплено модульним тестом <a href="#s-client" class="src">[6]</a>. Під час нашої перевірки сумісності 28&nbsp;листопада 2026&nbsp;р. він узгодив гібрид із github.com і gitlab.com <a href="#s-interop" class="src">[7]</a>. <code>sntrup761x25519-sha512</code> він не пропонує. Він не виводить власного попередження, коли сервер підтримує лише класичний обмін ключами, а застосунок поки не показує узгоджений алгоритм; перегляд діагностики підключення <span class="st st-planned">заплановано</span> <span class="id">SSH-002</span>.'''
 
-[segments.3a3db14e4a05]
+[segments.36ff6887e9c3]
 pages = ["articles/openssh-post-quantum-key-exchange-warning"]
 fact = true
-src = '''<strong>System OpenSSH</strong> (the default on macOS and Linux) is your own <code>ssh</code> in a tab. You see exactly the warnings a terminal would show, your <code>WarnWeakCrypto</code> lines apply, and on a Mac the Apple order described above applies too. MyXterm doesn't override it <a href="#s-features" class="src">[8]</a>.'''
-tgt = '''<strong>Системний OpenSSH</strong> (типовий у macOS і Linux)&nbsp;— це ваш власний <code>ssh</code> у вкладці. Ви бачите саме ті попередження, які показав би термінал, ваші рядки <code>WarnWeakCrypto</code> діють, а на Mac діє й описаний вище порядок від Apple. MyXterm його не перевизначає <a href="#s-features" class="src">[8]</a>.'''
+src = '''<strong>System OpenSSH</strong> is the default on macOS and Linux. Current-source MyXterm builds skip user and system OpenSSH config files. Settings such as <code>WarnWeakCrypto</code> in those files apply to command-line OpenSSH <a href="#s-features" class="src">[8]</a>.'''
+tgt = '''<strong>Системний OpenSSH</strong> є типовим у macOS і Linux. Поточні збірки MyXterm пропускають користувацькі й системні файли конфігурації OpenSSH. Такі параметри, як <code>WarnWeakCrypto</code> у цих файлах, застосовуються до командного OpenSSH <a href="#s-features" class="src">[8]</a>.'''
 
 [segments.119cca5c2545]
 pages = ["articles/openssh-post-quantum-key-exchange-warning"]
@@ -32891,11 +32812,11 @@ pages = ["articles/myxterm-on-linux"]
 src = "MyXterm on Linux: a free MobaXterm alternative for Linux, with SFTP, keyring and serial ports"
 tgt = "MyXterm у Linux: безкоштовний аналог MobaXterm для Linux із SFTP, сховищем ключів і serial-портами"
 
-[segments.be5a2086b8dc]
+[segments.af449804f81d]
 pages = ["articles/myxterm-on-linux"]
 fact = true
-src = "<strong>Short answer.</strong> MobaXterm is a Windows program. MyXterm is a free, open-source MobaXterm alternative for Linux: an SSH client with tabs and an SFTP browser for x64 desktops under Wayland or X11 with a Vulkan driver. Install the <code>.deb</code> on Debian and Ubuntu, the <code>.rpm</code> on Fedora, RHEL and openSUSE, or the AppImage or portable <code>.tar.gz</code> anywhere else. The packages are not GPG-signed yet, so check the SHA-256. SSH uses your system OpenSSH and <code>~/.ssh/config</code> by default, passwords go to the Secret Service (GNOME Keyring, KWallet or KeePassXC), and serial ports need the <code>dialout</code> group. Checked on 6 December 2026 against v0.1.0."
-tgt = "<strong>Коротко.</strong> MobaXterm — програма для Windows. MyXterm — безкоштовний аналог MobaXterm для Linux з відкритим кодом: SSH-клієнт із вкладками та SFTP-оглядачем для x64-стільниць під Wayland або X11 із драйвером Vulkan. Встановіть <code>.deb</code> у Debian і Ubuntu, <code>.rpm</code> у Fedora, RHEL і openSUSE, а в решті випадків AppImage або переносний <code>.tar.gz</code>. Пакети поки не підписані GPG, тож звіряйте SHA-256. SSH за замовчуванням працює через системний OpenSSH і <code>~/.ssh/config</code>, паролі зберігаються в Secret Service (GNOME Keyring, KWallet або KeePassXC), а для послідовних портів потрібна група <code>dialout</code>. Перевірено 6 грудня 2026&nbsp;р. на v0.1.0."
+src = "<strong>Short answer.</strong> MobaXterm is a Windows program. MyXterm is a free, open-source MobaXterm alternative for Linux: an SSH client with tabs and an SFTP browser for x64 desktops under Wayland or X11 with a Vulkan driver. Install the <code>.deb</code> on Debian and Ubuntu, the <code>.rpm</code> on Fedora, RHEL and openSUSE, or the AppImage or portable <code>.tar.gz</code> anywhere else. The packages are not GPG-signed yet, so check the SHA-256. SSH uses your system OpenSSH by default, passwords go to the Secret Service (GNOME Keyring, KWallet or KeePassXC), and serial ports need the <code>dialout</code> group. Checked on 6 December 2026 against v0.1.0."
+tgt = "<strong>Коротко.</strong> MobaXterm — програма для Windows. MyXterm — безкоштовний аналог MobaXterm для Linux з відкритим кодом: SSH-клієнт із вкладками й оглядачем SFTP для x64-стільниць на Wayland або X11 із драйвером Vulkan. Установіть <code>.deb</code> у Debian чи Ubuntu, <code>.rpm</code> у Fedora, RHEL чи openSUSE або AppImage чи портативний <code>.tar.gz</code> в інших системах. Пакети ще не підписані GPG, тому перевірте SHA-256. SSH за замовчуванням використовує системний OpenSSH. Паролі зберігаються в Secret Service (GNOME Keyring, KWallet або KeePassXC), а для послідовних портів потрібна група <code>dialout</code>. Стан перевірено 6 грудня 2026 року для v0.1.0."
 
 [segments.6648249cf0de]
 pages = ["articles/myxterm-on-linux"]
@@ -33050,16 +32971,16 @@ pages = ["articles/myxterm-on-linux"]
 src = '''Two local panes in one tab. <span class="view-hint">View full window</span>'''
 tgt = '''Дві локальні панелі в одній вкладці. <span class="view-hint">Відкрити повне вікно</span>'''
 
-[segments.3950d0a1d585]
-pages = ["articles/myxterm-on-linux"]
-src = "SSH with OpenSSH and ~/.ssh/config, and an SFTP browser"
-tgt = "SSH через OpenSSH і ~/.ssh/config та SFTP-оглядач"
+[segments.760a973c130c]
+pages = ["articles/myxterm-on-linux", "articles/myxterm-on-macos"]
+src = "SSH sessions and the SFTP browser"
+tgt = "SSH-сесії та оглядач SFTP"
 
-[segments.ce6c527ab18b]
+[segments.0cf64472e176]
 pages = ["articles/myxterm-on-linux"]
 fact = true
-src = "On Linux new SSH sessions use your system OpenSSH, so <code>~/.ssh/config</code>, your agent and your keys work as in a terminal. The hosts in <code>~/.ssh/config</code> are listed, read-only, in the sidebar, and the command palette finds them. The built-in engine can be chosen per session. Both engines trust the same <code>~/.ssh/known_hosts</code>; the <code>.tar.gz</code> keeps its own in <code>data/ssh/known_hosts</code>."
-tgt = "У Linux нові сесії SSH використовують ваш системний OpenSSH, тож <code>~/.ssh/config</code>, ваш агент і ключі працюють так само, як у терміналі. Хости з <code>~/.ssh/config</code> показано в бічній панелі лише для читання, і палітра команд їх знаходить. Вбудований рушій можна вибрати для кожної сесії окремо. Обидва рушії довіряють тому самому <code>~/.ssh/known_hosts</code>; <code>.tar.gz</code> тримає власний у <code>data/ssh/known_hosts</code>."
+src = "New SSH sessions use system OpenSSH by default. You can select the built-in engine per session. The session editor stores the host, user and route explicitly. Both engines trust the same <code>~/.ssh/known_hosts</code>; the <code>.tar.gz</code> keeps its own in <code>data/ssh/known_hosts</code>."
+tgt = "Нові SSH-сесії за замовчуванням використовують системний OpenSSH. Для кожної сесії можна вибрати вбудований рушій. Редактор сесій зберігає явно задані хост, користувача й маршрут. Обидва рушії довіряють тим самим записам у <code>~/.ssh/known_hosts</code>. Версія <code>.tar.gz</code> зберігає власну копію в <code>data/ssh/known_hosts</code>."
 
 [segments.2dbc95e1a1fe]
 pages = ["articles/myxterm-on-linux"]
@@ -33265,16 +33186,16 @@ pages = ["articles/myxterm-on-macos"]
 src = "MyXterm on macOS: a free MobaXterm alternative for Mac, with SFTP, Keychain and Homebrew"
 tgt = "MyXterm у macOS: безкоштовний аналог MobaXterm для Mac із SFTP, В’язкою ключів і Homebrew"
 
-[segments.8a6ab5d2d7f8]
+[segments.527408894c28]
 pages = ["articles/myxterm-on-macos"]
 fact = true
-src = "<strong>Short answer.</strong> MobaXterm is a Windows program. MyXterm is a free, open-source MobaXterm alternative for Mac: an SSH client with tabs and an SFTP browser for Macs with Apple silicon or Intel, with a separate package for each. Install it from the <code>.dmg</code> or with <code>brew install --cask adramelech/tap/myxterm</code>. The app is signed with a Developer ID and notarized by Apple, so Gatekeeper only asks once whether to open it. SSH uses your system OpenSSH, <code>~/.ssh/config</code> and agent by default, passwords go to your login keychain, shortcuts use <kbd>⌘</kbd>, and Remote Desktop opens in a tab. Checked on 6 December 2026 against v0.1.0."
-tgt = "<strong>Коротко.</strong> MobaXterm — програма для Windows. MyXterm — безкоштовний аналог MobaXterm для Mac з відкритим кодом: SSH-клієнт із вкладками та SFTP-оглядачем для Mac з Apple silicon або Intel, з окремим пакетом для кожного. Встановіть його з <code>.dmg</code> або командою <code>brew install --cask adramelech/tap/myxterm</code>. Застосунок підписано Developer ID і нотаризовано Apple, тому Gatekeeper лише раз запитує, чи відкривати його. SSH за замовчуванням працює через системний OpenSSH, <code>~/.ssh/config</code> і агент, паролі зберігаються в в’язці «Вхід», сполучення використовують <kbd>⌘</kbd>, а віддалений робочий стіл відкривається у вкладці. Перевірено 6 грудня 2026&nbsp;р. на v0.1.0."
+src = "<strong>Short answer.</strong> MobaXterm is a Windows program. MyXterm is a free, open-source MobaXterm alternative for Mac: an SSH client with tabs and an SFTP browser for Macs with Apple silicon or Intel, with a separate package for each. Install it from the <code>.dmg</code> or with <code>brew install --cask adramelech/tap/myxterm</code>. The app is signed with a Developer ID and notarized by Apple, so Gatekeeper only asks once whether to open it. SSH uses your system OpenSSH and agent by default, passwords go to your login keychain, shortcuts use <kbd>⌘</kbd>, and Remote Desktop opens in a tab. Checked on 6 December 2026 against v0.1.0."
+tgt = "<strong>Коротко.</strong> MobaXterm — програма для Windows. MyXterm — безкоштовний аналог MobaXterm для Mac з відкритим кодом: SSH-клієнт із вкладками й оглядачем SFTP для Mac з Apple silicon або Intel, з окремим пакетом для кожного типу. Установіть застосунок із <code>.dmg</code> або командою <code>brew install --cask adramelech/tap/myxterm</code>. Застосунок підписано Developer ID і нотаризовано Apple, тому Gatekeeper лише один раз запитує, чи відкрити його. SSH за замовчуванням використовує системний OpenSSH й агент. Паролі зберігаються у в’язці «Вхід», сполучення клавіш використовують <kbd>⌘</kbd>, а Remote Desktop відкривається у вкладці. Стан перевірено 6 грудня 2026 року для v0.1.0."
 
-[segments.300336ddb630]
+[segments.5afc7868150f]
 pages = ["articles/myxterm-on-macos"]
-src = '''<a href="#ssh">SSH and ~/.ssh/config</a>'''
-tgt = '''<a href="#ssh">SSH і ~/.ssh/config</a>'''
+src = '''<a href="#ssh">SSH and SFTP</a>'''
+tgt = '''<a href="#ssh">SSH і SFTP</a>'''
 
 [segments.78af0f26eed1]
 pages = ["articles/myxterm-on-macos"]
@@ -33353,16 +33274,11 @@ pages = ["articles/myxterm-on-macos"]
 src = '''The Hosts page on a Mac. Demo hosts on documentation addresses. <span class="view-hint">View full window</span>'''
 tgt = '''Сторінка Hosts на Mac. Демонстраційні хости на адресах для документації. <span class="view-hint">Відкрити повне вікно</span>'''
 
-[segments.6c4f835fa185]
-pages = ["articles/myxterm-on-macos"]
-src = "SSH with ~/.ssh/config, and an SFTP browser"
-tgt = "SSH через ~/.ssh/config та SFTP-оглядач"
-
-[segments.c4f8aedd2fa7]
+[segments.c1022261c470]
 pages = ["articles/myxterm-on-macos"]
 fact = true
-src = "On a Mac new SSH sessions use your system OpenSSH, so your <code>~/.ssh/config</code>, agent and keys work as they do in Terminal. The hosts in <code>~/.ssh/config</code> are listed, read-only, in the sidebar, and the command palette finds them. The built-in SSH engine can be chosen per session. Both trust the same <code>~/.ssh/known_hosts</code>. A new local tab runs your login shell, zsh unless <code>$SHELL</code> says otherwise, and the shell picker lists the others in <code>/etc/shells</code> or on your <code>PATH</code>. mosh from Homebrew or MacPorts is found even when MyXterm starts from the Finder with its minimal <code>PATH</code>."
-tgt = "На Mac нові сесії SSH використовують ваш системний OpenSSH, тож <code>~/.ssh/config</code>, агент і ключі працюють так само, як у Terminal. Хости з <code>~/.ssh/config</code> показано в бічній панелі лише для читання, і палітра команд їх знаходить. Вбудований SSH-рушій можна вибрати для кожної сесії окремо. Обидва довіряють тому самому <code>~/.ssh/known_hosts</code>. Нова локальна вкладка запускає вашу login-оболонку, zsh, якщо <code>$SHELL</code> не вказує іншого, а в списку оболонок є інші з <code>/etc/shells</code> або з вашого <code>PATH</code>. mosh з Homebrew або MacPorts знаходиться навіть тоді, коли MyXterm запущено з Finder з його мінімальним <code>PATH</code>."
+src = "New SSH sessions use system OpenSSH by default. You can select the built-in engine per session. The session editor stores the host, user and route explicitly. Both trust the same <code>~/.ssh/known_hosts</code>. A new local tab runs your login shell, zsh unless <code>$SHELL</code> says otherwise, and the shell picker lists the others in <code>/etc/shells</code> or on your <code>PATH</code>. mosh from Homebrew or MacPorts is found even when MyXterm starts from the Finder with its minimal <code>PATH</code>."
+tgt = "Нові SSH-сесії за замовчуванням використовують системний OpenSSH. Для кожної сесії можна вибрати вбудований рушій. Редактор сесій зберігає явно задані хост, користувача й маршрут. Обидва рушії довіряють тим самим записам у <code>~/.ssh/known_hosts</code>. Нова локальна вкладка запускає оболонку входу: zsh, якщо <code>$SHELL</code> не вказує інше. У списку вибору є й інші оболонки з <code>/etc/shells</code> або з <code>PATH</code>. MyXterm знаходить mosh, установлений через Homebrew або MacPorts, навіть під час запуску з Finder із мінімальним <code>PATH</code>."
 
 [segments.f6f913f8c6a8]
 pages = ["articles/myxterm-on-macos"]
@@ -33515,11 +33431,11 @@ fact = true
 src = "Does MyXterm read my ~/.ssh/config?"
 tgt = "Чи читає MyXterm мій ~/.ssh/config?"
 
-[segments.c8944fe610d3]
+[segments.ae5de5aba0aa]
 pages = ["articles/myxterm-on-macos"]
 fact = true
-src = "Yes. With the default system OpenSSH engine your config, agent and keys work as in Terminal, and the hosts in it are listed in the sidebar."
-tgt = "Так. З типовим системним рушієм OpenSSH ваш конфіг, агент і ключі працюють так само, як у Terminal, а хости з нього показано в бічній панелі."
+src = "Builds from the current source skip ~/.ssh/config, including for system OpenSSH sessions. Use the session editor to save a host and its connection settings. Version 0.1.2 still had the importer."
+tgt = "Збірки з поточного вихідного коду пропускають ~/.ssh/config, зокрема для сесій через системний OpenSSH. Щоб зберегти хост і параметри підключення, скористайтеся редактором сесій. У версії 0.1.2 імпортер ще був."
 
 [segments.74885f0894b3]
 pages = ["articles/myxterm-on-macos"]
@@ -33816,11 +33732,11 @@ fact = true
 src = "<strong>You can see the route.</strong> The pane's identity strip shows the target followed by <q>via</q> and the jump hosts, and the close confirmation names them too."
 tgt = "<strong>Маршрут на виду.</strong> Смуга ідентифікації панелі показує ціль, далі <q>via</q> і jump-хости, і підтвердження закриття теж їх називає."
 
-[segments.3b6da7f26d8d]
+[segments.3fdb560e6c64]
 pages = ["articles/ssh-jump-host-proxyjump"]
 fact = true
-src = "<strong>Imports keep the chain.</strong> <code>ProxyJump</code> lines from <code>~/.ssh/config</code> and MobaXterm's SSH gateways become jump host chains, and a <code>ProxyCommand</code> such as <code>ssh bastion -W %h:%p</code> becomes the session's proxy command, run without a shell. Each host from <code>~/.ssh/config</code> is resolved as <code>ssh</code> resolves it, wildcard <code>Host</code> blocks and <code>Match</code> blocks included; a host whose route MyXterm can't be sure of is left out and named, never imported without its jump host. SecureCRT's firewall and jump settings are listed in the import report, not applied."
-tgt = "<strong>Імпорт зберігає ланцюжок.</strong> Рядки <code>ProxyJump</code> із <code>~/.ssh/config</code> і SSH-шлюзи MobaXterm стають ланцюжками jump-хостів, а <code>ProxyCommand</code>, як-от <code>ssh bastion -W %h:%p</code>, стає proxy-командою сесії, що запускається без оболонки. Кожен хост із <code>~/.ssh/config</code> розв’язується так, як це робить <code>ssh</code>, зокрема блоки <code>Host</code> із шаблонами та блоки <code>Match</code>; хост, маршрут якого MyXterm не може визначити з певністю, пропускається й називається, а без jump-хоста його ніколи не імпортують. Налаштування брандмауера й jump-хостів SecureCRT перелічуються у звіті імпорту, але не застосовуються."
+src = "<strong>Imported jump hosts.</strong> MobaXterm's SSH gateways become jump host chains. The SecureCRT importer lists firewall and jump settings in its report. Enter those settings in the saved session before connecting."
+tgt = "<strong>Імпортовані jump-хости.</strong> SSH-шлюзи MobaXterm перетворюються на ланцюжки jump-хостів. Імпортер SecureCRT зазначає параметри брандмауера й jump-хостів у звіті. Перш ніж підключатися, укажіть ці параметри в збереженій сесії."
 
 [segments.ed9352f16df7]
 pages = ["articles/ssh-jump-host-proxyjump"]
@@ -33905,11 +33821,11 @@ fact = true
 src = "How do I copy files through a jump host?"
 tgt = "Як копіювати файли через jump-хост?"
 
-[segments.1c020daf39eb]
+[segments.2ef442748563]
 pages = ["articles/ssh-jump-host-proxyjump"]
 fact = true
-src = "scp and sftp accept -J like ssh, and rsync can use ssh -J as its remote shell. With a ProxyJump line in ~/.ssh/config, every tool that runs ssh uses the jump host without extra options."
-tgt = "scp і sftp розуміють -J так само, як ssh, а rsync може використовувати ssh -J як віддалену оболонку. Якщо в ~/.ssh/config є рядок ProxyJump, будь-яка програма, що запускає ssh, піде через jump-хост без додаткових опцій."
+src = "scp and sftp accept -J like ssh, and rsync can use ssh -J as its remote shell. With a ProxyJump line in ~/.ssh/config, command-line OpenSSH uses the jump host for that destination."
+tgt = "scp і sftp приймають -J так само, як ssh, а rsync може використовувати ssh -J як віддалену оболонку. Рядок ProxyJump у ~/.ssh/config задає jump-хост для відповідного призначення в командному OpenSSH."
 
 [segments.fd6bb6801fa2]
 pages = ["articles/ssh-jump-host-proxyjump"]

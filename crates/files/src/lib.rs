@@ -1189,6 +1189,7 @@ impl Drop for Files {
 fn ssh(remote: &Remote, extra: &[&str]) -> tokio::process::Command {
     let mut c = tokio::process::Command::new("/usr/bin/ssh");
     c.args(&remote.options)
+        .args(["-F", "none"])
         // Never authenticate here: reuse the terminal's master or fail. No second prompt, ever.
         .args(["-o", "ControlMaster=no", "-o", "BatchMode=yes"])
         .args(extra)
@@ -3887,6 +3888,39 @@ async fn upload_in_place<F: RemoteFs>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_ssh_uses_the_explicit_master_route_and_skips_ssh_config() {
+        let remote = Remote {
+            options: [
+                "-o",
+                "ControlPath=/tmp/myxterm-test/%C",
+                "-J",
+                "ops@jump.invalid",
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            destination: "admin@server.invalid".into(),
+            label: "test".into(),
+        };
+        let cmd = ssh(&remote, &["-O", "check"]);
+        assert!(cmd.as_std().get_args().eq([
+            "-o",
+            "ControlPath=/tmp/myxterm-test/%C",
+            "-J",
+            "ops@jump.invalid",
+            "-F",
+            "none",
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "BatchMode=yes",
+            "-O",
+            "check",
+            "--",
+            "admin@server.invalid",
+        ]));
+    }
 
     #[test]
     fn remote_path_helpers_reject_traversal() {

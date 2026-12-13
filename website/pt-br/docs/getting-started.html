@@ -167,6 +167,9 @@ MYXTERM_DEMO=1 cargo run -p myxterm-desktop    # synthetic demo inventory; nothi
       <h3 id="store">Pacote para a Microsoft Store</h3>
       <p data-i18n="fact">O workflow de release também gera um pacote MSIX para a Microsoft Store, e o nome MyXterm está reservado lá. O MyXterm ainda não está na Store. A certificação da Store recusou o primeiro pacote porque ele desligava a virtualização de arquivos e do registro do Windows para o aplicativo inteiro. A partir da 0.1.2, o pacote a mantém ligada e exclui apenas as duas pastas de dados do MyXterm, então a versão da Store exige o Windows 11; no Windows 10, use o .msi, o zip ou o pacote do winget. Dentro do pacote da Store, o atualizador integrado fica desligado e o modo portátil não pode ser ativado.</p>
 
+      <h2 id="ssh-config">Configuração SSH e sessões salvas</h2>
+      <p data-i18n="fact">As <a href="/pt-br/docs/changelog#v0.1.2">notas da versão 0.1.2</a> descrevem a importação anterior. Builds do código-fonte atual ignoram <code>~/.ssh/config</code>, inclusive quando o MyXterm executa o OpenSSH do sistema para sessões SSH, transferências de arquivos ou túneis. As sessões SSH salvas existentes continuam usando suas configurações explícitas. Para hosts que apareciam somente por vinculação, crie uma sessão salva e informe o host, o usuário e quaisquer jump hosts ou configurações de proxy.</p>
+
       <h2 id="new-0-1-2">Novidades da 0.1.2</h2>
       <p data-i18n="fact">O que mudou na 0.1.2 e como usar. Uma parte é coberta apenas por testes automatizados; as <a href="/pt-br/docs/changelog#v0.1.2-limitations">notas de versão</a> dizem o que foi conferido à mão.</p>
 
@@ -178,17 +181,6 @@ MYXTERM_DEMO=1 cargo run -p myxterm-desktop    # synthetic demo inventory; nothi
         <li>Enquanto a entrada está bloqueada ou uma transferência de arquivos está em andamento, o mouse seleciona texto como de costume.</li>
         <li>Em programas que não usam o mouse, como less e man, a roda continua enviando as teclas de seta, a menos que o programa desligue isso.</li>
       </ul>
-
-      <h3 id="ssh-config">Hosts do ~/.ssh/config</h3>
-      <p data-i18n="fact">Os hosts do <code>~/.ssh/config</code> são resolvidos como o <code>ssh</code> os resolve <span class="st st-partial">parcial</span> <span class="id">SSH-011</span>: as linhas acima do primeiro <code>Host</code>, todos os blocos <code>Host</code> que correspondem (curingas e <code>!</code> inclusos), os blocos <code>Match all</code>, <code>Match host</code> e <code>Match originalhost</code> e os arquivos <code>Include</code>, em ordem, e vale o primeiro valor. O <code>ProxyJump</code> vira a cadeia de jump hosts da sessão, e o <code>ProxyCommand</code>, o comando de proxy dela, iniciado sem shell. Se um host tem várias linhas <code>IdentityFile</code>, só a primeira é usada.</p>
-      <p data-i18n="fact">Quando o MyXterm não consegue ter certeza de como o <code>ssh</code> chegaria a um host, ele deixa o host de fora e o nomeia em um aviso na inicialização, em vez de importá-lo sem o jump host. Isso acontece com:</p>
-      <ul data-i18n="fact">
-        <li>um <code>ProxyCommand</code> que precisa de um shell, por exemplo um pipe, <code>$</code>, <code>~</code> ou um token <code>%</code> diferente de <code>%h</code>, <code>%p</code>, <code>%r</code> e <code>%%</code>;</li>
-        <li>um <code>Match exec</code>, <code>Match final</code> ou outro <code>Match</code> que o MyXterm não consegue avaliar, quando ele define um jump host ou o endereço;</li>
-        <li><code>CanonicalizeHostname</code> junto com jump hosts definidos em outros blocos;</li>
-        <li>uma <code>Port</code> que não é um número, ou um <code>HostName</code> com um token que o MyXterm não expande.</li>
-      </ul>
-      <p data-i18n="fact">Para um host assim, escreva a rota como uma linha <code>ProxyJump</code> simples, ou crie a sessão à mão com o jump host dela. Essas regras são cobertas por testes automatizados; ainda não foram conferidas à mão contra um bastion real.</p>
 
       <h3 id="follow-folder">Painel Files: seguir a pasta do terminal</h3>
       <p data-i18n="fact">Ative <strong>Follow terminal folder</strong> no painel Files, ou use <strong>Go to terminal folder</strong> uma vez <span class="st st-partial">parcial</span> <span class="id">SFTP-003</span>. Quando o shell do servidor informa a pasta dele com OSC 7, o painel usa isso. Em servidores Linux cujo shell não informa (o bash padrão, por exemplo), o painel pergunta ao servidor cada vez que você pressiona Enter no terminal: um comando fixo, somente leitura, em um canal próprio da mesma conexão, então nada é digitado no seu terminal. Depois de <code>sudo -i</code>, dentro do tmux ou do screen, ou em servidores que não são Linux, a dica diz que não consegue saber; depois de um <code>ssh</code> para outra máquina, ela diz que o terminal está em outro host. Conferido à mão contra um servidor Linux, também a partir do Windows 11; ainda não no Check Point.</p>

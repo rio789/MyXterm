@@ -155,6 +155,7 @@ fn argv_reaches_ssh_unsplit_with_double_dash_before_the_destination() {
         .expect("start");
     fake.read_pid("pid");
     let args = fake.args();
+    assert_eq!(&args[..3], ["-F", "none", "-N"]);
     let n = args.len();
     assert_eq!(&args[n - 2..], ["--", "tester@lab.invalid"]);
     assert!(

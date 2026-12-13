@@ -29,7 +29,7 @@
     <link rel="alternate" type="text/html" href="https://myxterm.org/articles/myxterm-on-macos"/>
     <published>2026-12-06T00:00:00Z</published>
     <updated>2026-12-06T00:00:00Z</updated>
-    <summary>MobaXterm is Windows-only. MyXterm is a free SSH client for Mac with an SFTP browser: Homebrew, notarized .dmg, Keychain, ~/.ssh/config and known limits.</summary>
+    <summary>MobaXterm is Windows-only. MyXterm is a free SSH client for Mac with an SFTP browser: Homebrew, notarized .dmg, Keychain, saved sessions and known limits.</summary>
   </entry>
   <entry>
     <title>MyXterm on Linux: a free MobaXterm alternative for Linux, with SFTP, keyring and serial ports</title>

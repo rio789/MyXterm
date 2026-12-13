@@ -7,14 +7,14 @@ image: assets/crops/editor-detail.png
 image_alt: Session-Editor mit ausgewähltem PROD, SSH-Feldern und Befehlsvorschau.
 image_full: assets/shots1120/editor-dark.png
 image_caption: Der Session-Editor. Fiktive Demodaten.
-source: 68fc2108ac34
+source: 57316c7f501d
 ---
 
 MyXterm kennt zwei Wege, eine SSH-Verbindung aufzubauen, und Sie wählen einen pro Session. Beide kamen am 27. November 2026 hinzu.
 
 ## System-OpenSSH
 
-Unter macOS und Linux startet ein SSH-Tab standardmäßig Ihr eigenes `ssh`. Ihre `~/.ssh/config`, Ihr Agent und known_hosts funktionieren genau wie in jedem anderen Terminal. MyXterm startet es mit einem Control-Socket, sodass geteilte Bereiche, duplizierte Tabs und das Files-Panel dieselbe Verbindung nutzen und Sie sich nur einmal anmelden.
+Unter macOS und Linux startet ein SSH-Tab standardmäßig Ihr eigenes `ssh` mit den expliziten Verbindungseinstellungen der gespeicherten Sitzung. Ihr Agent und die Standard-Schlüsseldateien bleiben verfügbar. MyXterm startet es mit einem Control-Socket, sodass geteilte Bereiche, duplizierte Tabs und das Files-Panel dieselbe Verbindung nutzen und Sie sich nur einmal anmelden.
 
 ## Die eingebaute Engine
 

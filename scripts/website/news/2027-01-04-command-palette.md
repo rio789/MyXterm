@@ -1,8 +1,8 @@
 ---
-title: One box for hosts and commands
+title: One box for saved sessions and commands
 slug: command-palette
 publish: 2027-01-04
-summary: The command palette on Cmd+K / Ctrl+Shift+K: open tabs, recent hosts, every command, and user@host to connect, without ever preselecting production.
+summary: The command palette on Cmd+K / Ctrl+Shift+K: open tabs, recent saved sessions, every command, and user@host to connect, without ever preselecting production.
 image: assets/crops/palette-detail.png
 image_alt: Command palette with web-eu search results and the Connect to PROD hint.
 image_full: assets/shots1120/palette-dark.png
@@ -13,7 +13,7 @@ If you only learn one shortcut in MyXterm, make it ⌘K on macOS or Ctrl+Shift+K
 
 ## How it got here
 
-The palette landed on 27 November 2026 as a fuzzy list over every command and every saved or `~/.ssh/config` host ([3a08ab2](https://github.com/adramelech/MyXterm/commit/3a08ab2)). From the start, the main menu and the palette are built from one command list, and a unit test checks that command ids are unique and that no ⌘ shortcut leaks onto Windows or Linux.
+The palette landed on 27 November 2026 as a fuzzy list over every command and every saved session ([3a08ab2](https://github.com/adramelech/MyXterm/commit/3a08ab2)). From the start, the main menu and the palette are built from one command list, and a unit test checks that command ids are unique and that no ⌘ shortcut leaks onto Windows or Linux.
 
 On 28 November it became the single box for connecting as well ([e1a3236](https://github.com/adramelech/MyXterm/commit/e1a3236)). The separate quick-connect field was removed, and a test checks that the palette connects everything the old field did: `user@host`, `ssh -p 2222 user@host`, `ssh://` URLs and `ssh host`. ⌘Enter on a typed destination saves it as a session first. A destination that doesn't parse says why in the list. ⌘O and ⌘⇧P still open the same box.
 

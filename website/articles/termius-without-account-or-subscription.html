@@ -43,7 +43,7 @@
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://myxterm.org/"}, {"@type": "ListItem", "position": 2, "name": "Articles", "item": "https://myxterm.org/articles/"}, {"@type": "ListItem", "position": 3, "name": "Termius without an account or subscription", "item": "https://myxterm.org/articles/termius-without-account-or-subscription"}]}</script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Termius without an account or subscription: local-first SSH on Mac, Windows and Linux", "description": "What Termius says about accounts and what its free plan includes, plus free, open-source SSH clients for Mac, Windows and Linux that need no account.", "datePublished": "2026-12-04", "dateModified": "2026-12-05", "author": {"@type": "Person", "name": "Pavel Stegnii", "url": "https://github.com/adramelech"}, "publisher": {"@type": "Organization", "name": "MyXterm", "url": "https://myxterm.org/"}, "mainEntityOfPage": "https://myxterm.org/articles/termius-without-account-or-subscription", "image": "https://myxterm.org/assets/og-card.png"}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can I use Termius without an account?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, according to Termius's FAQ: you can log out and use Termius locally. A new installation first asks you to sign in or create an account."}}, {"@type": "Question", "name": "Is Termius free without a subscription?", "acceptedAnswer": {"@type": "Answer", "text": "The Starter plan is free, also for commercial use, and lists a local vault, SSH, SFTP and port forwarding. Sync across devices and the cloud vault are in Pro, at $10 per month."}}, {"@type": "Question", "name": "Is there a free, open-source Termius alternative?", "acceptedAnswer": {"@type": "Answer", "text": "Several. MyXterm (Apache-2.0) is a desktop SSH client with no account and no paid tier, still a young project. electerm and Tabby are MIT-licensed, and Termix (Apache-2.0) is self-hosted. Only electerm and Termix list phone apps."}}, {"@type": "Question", "name": "Does MyXterm sync hosts between my computers?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no sync and no cloud. It reads ~/.ssh/config, so hosts you keep in that file and sync yourself appear on each computer."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Can I use Termius without an account?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, according to Termius's FAQ: you can log out and use Termius locally. A new installation first asks you to sign in or create an account."}}, {"@type": "Question", "name": "Is Termius free without a subscription?", "acceptedAnswer": {"@type": "Answer", "text": "The Starter plan is free, also for commercial use, and lists a local vault, SSH, SFTP and port forwarding. Sync across devices and the cloud vault are in Pro, at $10 per month."}}, {"@type": "Question", "name": "Is there a free, open-source Termius alternative?", "acceptedAnswer": {"@type": "Answer", "text": "Several. MyXterm (Apache-2.0) is a desktop SSH client with no account and no paid tier, still a young project. electerm and Tabby are MIT-licensed, and Termix (Apache-2.0) is self-hosted. Only electerm and Termix list phone apps."}}, {"@type": "Question", "name": "Does MyXterm sync hosts between my computers?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm stores sessions locally on each computer."}}]}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -133,7 +133,7 @@
         <li><strong>Mobile apps.</strong> None, and none are planned.</li>
         <li><strong>A shared team vault.</strong> None.</li>
         <li><strong>Autocomplete and snippets.</strong> Termius lists both; in MyXterm snippets are <span class="st st-planned">planned</span> <span class="id">AUTO-001</span> and there is no autocomplete.</li>
-        <li><strong>A Termius importer.</strong> None. MyXterm reads the hosts in <code>~/.ssh/config</code> <span class="st st-partial">partial</span> <span class="id">SSH-011</span>.</li>
+        <li><strong>A Termius importer.</strong> For now, add hosts with Quick connect.</li>
         <li><strong>A long track record.</strong> MyXterm's latest stable release is <data class="rel" value="v0.1.2">v0.1.2</data>. The macOS builds are signed and notarized. The Windows and Linux downloads are not code-signed; a Microsoft Store package has been submitted and is still in certification <a class="src" href="#s-mx-store">[7]</a>.</li>
       </ul>
       <p data-i18n="fact">The side-by-side table with Termius, and how to move your hosts, is on the <a href="/termius-alternative">Termius alternative</a> page.</p>
@@ -146,7 +146,7 @@
         <li><strong>Termius Pro.</strong> Sync across mobile and desktop and a personal cloud vault, with iOS and Android apps <a class="src" href="#s-t-price">[2]</a> <a class="src" href="#s-t-home">[3]</a>.</li>
         <li><strong>electerm.</strong> Free and open source (MIT) for Linux, Mac, Windows, Android and iOS; its README lists bookmark sync to a secret GitHub or Gitee gist, WebDAV, a custom server or electerm cloud <a class="src" href="#s-electerm">[4]</a>.</li>
         <li><strong>Termix.</strong> Open source (Apache-2.0) and self-hosted: you run the server yourself in Docker, and reach it from a browser, desktop apps or iOS and Android apps. Accounts live on your own server <a class="src" href="#s-termix">[5]</a>.</li>
-        <li><strong>Your own dotfiles.</strong> Hosts kept in <code>~/.ssh/config</code> and synced by a tool you already trust work with OpenSSH, with MyXterm and with most other clients. The README of Tabby, another free client, describes a web app that you can host yourself <a class="src" href="#s-tabby">[6]</a>.</li>
+        <li><strong>Your own dotfiles.</strong> Hosts kept in <code>~/.ssh/config</code> and synced by a tool you already trust work with command-line OpenSSH. The README of Tabby, another free client, describes a web app that you can host yourself <a class="src" href="#s-tabby">[6]</a>.</li>
       </ul>
       <p>We have not tested electerm's or Termix's sync and can't compare how well they work.</p>
 
@@ -165,7 +165,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-tw-4">
         <h3 id="faq-tw-4">Does MyXterm sync hosts between my computers?</h3>
-        <p>No. MyXterm has no sync and no cloud. It reads ~/.ssh/config, so hosts you keep in that file and sync yourself appear on each computer.</p>
+        <p>No. MyXterm stores sessions locally on each computer.</p>
       </section>
 
       <h2 id="sources">Sources</h2>

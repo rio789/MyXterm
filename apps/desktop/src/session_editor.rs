@@ -734,13 +734,13 @@ const X11_HINT: &str = "Untrusted (the default) limits what remote X programs ca
 fn engine_hint(e: Engine) -> &'static str {
     match e {
         Engine::Builtin => {
-            "Sign-in in the tab, stored passwords, and Files over the same connection. Doesn't read ~/.ssh/config; no agent forwarding or remote command yet."
+            "Sign-in in the tab, stored passwords, and Files over the same connection."
         }
         Engine::System if cfg!(windows) => {
             "Off: the system ssh in the terminal. Windows OpenSSH can't share the connection, so Files signs in again."
         }
         Engine::System => {
-            "Off: your system ssh (reads ~/.ssh/config, asks for passwords in the terminal)."
+            "Off: your system ssh uses the settings of this session and asks for passwords in the terminal."
         }
     }
 }
@@ -1395,12 +1395,6 @@ impl SessionEditor {
     fn baud_value(&self, cx: &App) -> Result<u32, String> {
         Ok(parse_num::<u32>("baud rate", &self.text(&self.baud, cx))?
             .unwrap_or(self.base.serial.baud))
-    }
-
-    /// Treat the loaded entry as a template for a new session (e.g. copying a read-only `~/.ssh/config` host).
-    pub fn mark_new(&mut self) {
-        self.is_new = true;
-        self.base.id = String::new();
     }
 
     fn text(&self, f: &Entity<TextInput>, cx: &App) -> String {

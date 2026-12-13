@@ -179,12 +179,18 @@ pub fn master_pid(text: &str) -> Option<u32> {
     rest[..rest.find(')')?].parse().ok()
 }
 
+impl OpenSsh {
+    fn command(&self) -> std::process::Command {
+        let mut cmd = std::process::Command::new(&self.program);
+        cmd.args(&self.options).args(["-F", "none"]);
+        cmd
+    }
+}
+
 impl Probe for OpenSsh {
     fn resolve(&self) -> Result<Resolved, String> {
         let out = run_bounded(
-            std::process::Command::new(&self.program)
-                .args(&self.options)
-                .args(["-G", "--", &self.destination]),
+            self.command().args(["-G", "--", &self.destination]),
             Duration::from_secs(5),
         )
         .ok_or("ssh -G didn't finish")?;
@@ -205,16 +211,14 @@ impl Probe for OpenSsh {
 
     fn signed_in(&self, ssh_pid: u32) -> bool {
         let Some(out) = run_bounded(
-            std::process::Command::new(&self.program)
-                .args(&self.options)
-                .args([
-                    "-o",
-                    "BatchMode=yes",
-                    "-O",
-                    "check",
-                    "--",
-                    &self.destination,
-                ]),
+            self.command().args([
+                "-o",
+                "BatchMode=yes",
+                "-O",
+                "check",
+                "--",
+                &self.destination,
+            ]),
             Duration::from_secs(3),
         ) else {
             return false;
@@ -1511,6 +1515,25 @@ mod tests {
         drop(guard);
         assert_eq!(store.lock().unwrap().list().len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn probes_keep_connection_options_and_skip_ssh_config() {
+        let probe = OpenSsh {
+            program: "ssh".into(),
+            options: ["-p", "2222", "-J", "ops@jump.invalid"]
+                .map(str::to_string)
+                .to_vec(),
+            destination: "admin@server.invalid".into(),
+        };
+        assert!(probe.command().get_args().eq([
+            "-p",
+            "2222",
+            "-J",
+            "ops@jump.invalid",
+            "-F",
+            "none",
+        ]));
     }
 
     #[test]

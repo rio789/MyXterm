@@ -1,5 +1,4 @@
 //! Where a built-in-engine tab connects: an explicit, validated description built by the app from a saved session.
-//! Nothing here reads `~/.ssh/config` (ADR-0004: the system-ssh path keeps that).
 
 use myxterm_ssh::{AgentSource, ConnectConfig, HopConfig, Keepalive, Proxy, X11Mode};
 use std::path::PathBuf;

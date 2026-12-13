@@ -1,20 +1,20 @@
 ---
-title: Uma só caixa para hosts e comandos
+title: Uma só caixa para sessões salvas e comandos
 slug: command-palette
 publish: 2027-01-04
-summary: A paleta de comandos em Cmd+K / Ctrl+Shift+K: abas abertas, hosts recentes, todos os comandos e user@host para conectar, sem nunca pré-selecionar produção.
+summary: Paleta em Cmd+K / Ctrl+Shift+K: abas abertas, sessões recentes, comandos e conexão com user@host, sem pré-selecionar produção.
 image: assets/crops/palette-detail.png
 image_alt: Paleta de comandos com resultados da busca por “web-eu” e a dica Connect to PROD.
 image_full: assets/shots1120/palette-dark.png
 image_caption: A paleta de comandos com uma busca por "web-eu". Dados de demonstração sintéticos.
-source: dd9665aefb00
+source: 65bedbe681bf
 ---
 
 Se for aprender um único atalho no MyXterm, que seja ⌘K no macOS ou Ctrl+Shift+K no Windows e no Linux. Ele abre uma caixa que encontra hosts e comandos e consegue conectar a um destino que você digita.
 
 ## Como chegamos aqui
 
-A paleta chegou em 27 de novembro de 2026 como uma lista com busca aproximada sobre todos os comandos e todos os hosts salvos ou do `~/.ssh/config` ([3a08ab2](https://github.com/adramelech/MyXterm/commit/3a08ab2)). Desde o início, o menu principal e a paleta são construídos a partir de uma única lista de comandos, e um teste unitário verifica que os ids dos comandos são únicos e que nenhum atalho com ⌘ vaza para o Windows ou o Linux.
+A paleta chegou em 27 de novembro de 2026 como uma lista com busca aproximada sobre todos os comandos e todas as sessões salvas ([3a08ab2](https://github.com/adramelech/MyXterm/commit/3a08ab2)). Desde o início, o menu principal e a paleta são construídos a partir de uma única lista de comandos, e um teste unitário verifica que os ids dos comandos são únicos e que nenhum atalho com ⌘ vaza para o Windows ou o Linux.
 
 Em 28 de novembro ela virou também a caixa única para conectar ([e1a3236](https://github.com/adramelech/MyXterm/commit/e1a3236)). O campo separado de conexão rápida foi removido, e um teste verifica que a paleta conecta tudo o que o campo antigo conectava: `user@host`, `ssh -p 2222 user@host`, URLs `ssh://` e `ssh host`. ⌘Enter em um destino digitado salva primeiro como sessão. Um destino que não pode ser interpretado diz o motivo na lista. ⌘O e ⌘⇧P continuam abrindo a mesma caixa.
 

@@ -13,7 +13,7 @@ MyXterm has two ways to make an SSH connection, and you choose one per session. 
 
 ## System OpenSSH
 
-By default on macOS and Linux, an SSH tab runs your own `ssh`. Your `~/.ssh/config`, agent and known_hosts work exactly as they do in any other terminal. MyXterm starts it with a control socket, so split panes, duplicated tabs and the Files panel use the same connection and you sign in once.
+By default on macOS and Linux, an SSH tab runs your own `ssh` with the saved session's explicit connection settings. Your agent and default key files remain available. MyXterm starts it with a control socket, so split panes, duplicated tabs and the Files panel use the same connection and you sign in once.
 
 ## The built-in engine
 

@@ -41,7 +41,7 @@
   <link rel="stylesheet" href="/assets/site.css">
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://myxterm.org/"}, {"@type": "ListItem", "position": 2, "name": "Alternatives", "item": "https://myxterm.org/alternatives"}, {"@type": "ListItem", "position": 3, "name": "Remote Desktop Manager alternative", "item": "https://myxterm.org/remote-desktop-manager-alternative"}]}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is MyXterm a free alternative to Remote Desktop Manager?", "acceptedAnswer": {"@type": "Answer", "text": "For SSH, SFTP, Telnet and serial work by one person, it can be: MyXterm is free and open source with no editions. It has no team sharing and far fewer protocols, its built-in RDP tab is still partial, and it has had no human or third-party security audit."}}, {"@type": "Question", "name": "Can MyXterm import from Remote Desktop Manager?", "acceptedAnswer": {"@type": "Answer", "text": "Not yet. An RDM importer is planned, together with mRemoteNG and SuperPuTTY. SSH config, MobaXterm, PuTTY and SecureCRT imports work today."}}, {"@type": "Question", "name": "Does MyXterm share connections with a team?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no shared vault or server. Read-only linked session sources over HTTPS or SFTP are planned."}}, {"@type": "Question", "name": "Where does MyXterm keep passwords?", "acceptedAnswer": {"@type": "Answer", "text": "Only in the OS keychain: macOS Keychain, Windows Credential Manager or the Linux Secret Service. A credential can instead be fetched at connect time from 1Password, Bitwarden or KeePassXC through their command-line tools, except on Windows for now."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is MyXterm a free alternative to Remote Desktop Manager?", "acceptedAnswer": {"@type": "Answer", "text": "For SSH, SFTP, Telnet and serial work by one person, it can be: MyXterm is free and open source with no editions. It has no team sharing and far fewer protocols, its built-in RDP tab is still partial, and it has had no human or third-party security audit."}}, {"@type": "Question", "name": "Can MyXterm import from Remote Desktop Manager?", "acceptedAnswer": {"@type": "Answer", "text": "Not yet. An RDM importer is planned, together with mRemoteNG and SuperPuTTY. MobaXterm, PuTTY and SecureCRT imports work today."}}, {"@type": "Question", "name": "Does MyXterm share connections with a team?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no shared vault or server. Read-only linked session sources over HTTPS or SFTP are planned."}}, {"@type": "Question", "name": "Where does MyXterm keep passwords?", "acceptedAnswer": {"@type": "Answer", "text": "Only in the OS keychain: macOS Keychain, Windows Credential Manager or the Linux Secret Service. A credential can instead be fetched at connect time from 1Password, Bitwarden or KeePassXC through their command-line tools, except on Windows for now."}}]}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -120,7 +120,7 @@
       <h2 id="move">Moving your entries from RDM</h2>
       <p data-i18n="fact">An importer for Remote Desktop Manager (together with mRemoteNG, SuperPuTTY and PuTTY Connection Manager) is <span class="st st-planned">planned</span> <span class="id">SESS-107</span>, not built. Until then:</p>
       <ul data-i18n="fact">
-        <li>SSH hosts in <code>~/.ssh/config</code> import today <span class="st st-partial">partial</span> <span class="id">SSH-011</span>; so do MobaXterm, PuTTY and SecureCRT sessions.</li>
+        <li>MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.</li>
         <li>RDP and VNC entries can be recreated as MyXterm sessions: RDP opens in a built-in tab, VNC in the system client.</li>
         <li>CSV and JSON import is <span class="st st-planned">planned</span> <span class="id">SESS-007</span>. Passwords are never imported by any MyXterm importer; you add them again and they go to the OS keychain.</li>
       </ul>
@@ -132,7 +132,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-rdm-2">
         <h3 id="faq-rdm-2">Can MyXterm import from Remote Desktop Manager?</h3>
-        <p>Not yet. An RDM importer is planned, together with mRemoteNG and SuperPuTTY. SSH config, MobaXterm, PuTTY and SecureCRT imports work today.</p>
+        <p>Not yet. An RDM importer is planned, together with mRemoteNG and SuperPuTTY. MobaXterm, PuTTY and SecureCRT imports work today.</p>
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-rdm-3">
         <h3 id="faq-rdm-3">Does MyXterm share connections with a team?</h3>

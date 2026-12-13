@@ -1,6 +1,6 @@
 //! The Hosts page's and the palette's host code as it was before `host_index`: every matching entry cloned and
-//! sorted per frame, every host scored per call. Kept, unchanged, as the reference the `host_index` tests compare
-//! against and as the "before" side of `benchmarks/host-index`. Not compiled into the app.
+//! sorted per frame, every host scored per call. Kept for saved sessions as the reference the `host_index` tests
+//! compare against and as the "before" side of `benchmarks/host-index`. Not compiled into the app.
 
 use myxterm_sessions::Entry;
 
@@ -19,15 +19,14 @@ pub fn home_saved(filter: &str, saved: &[Entry]) -> Vec<Entry> {
     saved
 }
 
-/// The Hosts page's flat list for `filter`, as `Workspace::home_flat` built it on every call.
-pub fn home_flat<'a>(filter: &str, saved: &'a [Entry], imported: &'a [Entry]) -> Vec<&'a Entry> {
+/// The Hosts page's flat list of saved sessions for `filter`, rebuilt on every call.
+pub fn home_flat<'a>(filter: &str, saved: &'a [Entry]) -> Vec<&'a Entry> {
     let mut saved: Vec<&Entry> = saved.iter().filter(|e| e.matches(filter)).collect();
     saved.sort_by(|a, b| {
         a.folder
             .cmp(&b.folder)
             .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    saved.extend(imported.iter().filter(|e| e.matches(filter)));
     saved
 }
 

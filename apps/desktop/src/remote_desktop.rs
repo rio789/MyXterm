@@ -1116,6 +1116,29 @@ mod tests {
     }
 
     #[test]
+    fn desktop_tunnel_runner_uses_the_saved_route_without_ssh_config() {
+        let mut e = myxterm_sessions::entry("gw", "gw.invalid", Some("ops"), Some(2222));
+        e.jump = Some("first.invalid, admin@second.invalid:2201".into());
+        e.identity_file = Some("/tmp/myxterm-test-key".into());
+        let carrier = tunnel_carrier(&e).unwrap();
+        let mut tunnel = Tunnel::new("rdp", TunnelKind::Local, 13389, Via::Ssh(carrier.clone()));
+        tunnel.target_host = Some("win.invalid".into());
+        tunnel.target_port = Some(3389);
+        let args = myxterm_tunnels::ssh_args(&tunnel, &carrier, None).unwrap();
+        assert_eq!(&args[..2], ["-F", "none"]);
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-J", "first.invalid,admin@second.invalid:2201"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["-i", "/tmp/myxterm-test-key"])
+        );
+        assert!(args.windows(2).any(|w| w == ["-p", "2222"]));
+        assert!(args.ends_with(&["--".into(), "ops@gw.invalid".into()]));
+    }
+
+    #[test]
     fn a_proxied_session_is_never_a_direct_tunnel_carrier() {
         let mut e = myxterm_sessions::entry("gw", "gw.example", Some("ops"), None);
         assert!(tunnel_carrier(&e).is_ok());

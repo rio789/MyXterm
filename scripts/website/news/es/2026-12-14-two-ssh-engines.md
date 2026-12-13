@@ -7,14 +7,14 @@ image: assets/crops/editor-detail.png
 image_alt: Editor de sesiones con PROD seleccionado, campos SSH y vista previa del comando.
 image_full: assets/shots1120/editor-dark.png
 image_caption: El editor de sesiones. Datos de demostración ficticios.
-source: 68fc2108ac34
+source: 57316c7f501d
 ---
 
 MyXterm tiene dos formas de establecer una conexión SSH, y se elige una por sesión. Ambas llegaron el 27 de noviembre de 2026.
 
 ## El OpenSSH del sistema
 
-Por defecto en macOS y Linux, una pestaña SSH ejecuta el `ssh` propio del sistema. El `~/.ssh/config`, el agente y known_hosts funcionan exactamente igual que en cualquier otro terminal. MyXterm lo inicia con un socket de control, de modo que los paneles divididos, las pestañas duplicadas y el panel Files usan la misma conexión y basta con iniciar sesión una vez.
+Por defecto en macOS y Linux, una pestaña SSH ejecuta el `ssh` del sistema con los ajustes de conexión explícitos de la sesión guardada. El agente del sistema y los archivos de claves predeterminados siguen disponibles. MyXterm lo inicia con un socket de control, de modo que los paneles divididos, las pestañas duplicadas y el panel Files usan la misma conexión y basta con iniciar sesión una vez.
 
 ## El motor integrado
 

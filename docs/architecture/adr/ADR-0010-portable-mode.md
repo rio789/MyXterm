@@ -35,8 +35,9 @@ macOS cache path used on Linux for SSH control sockets).
    (handed out by a team) is a real use.
 5. **SSH known_hosts**: a portable copy uses only `data/ssh/known_hosts` for MyXterm's own engine. It does not read the
    host PC's `~/.ssh/known_hosts`: a key planted there must not be trusted without a prompt, and keys trusted on the
-   stick must travel with it. Sessions that use the system OpenSSH client keep OpenSSH's own files, as OpenSSH decides
-   them. Default identity files (`~/.ssh/id_*`) and the agent are still the current user's.
+   stick must travel with it. Sessions that use system OpenSSH can still use OpenSSH's known-hosts files. MyXterm's
+   OpenSSH launches skip OpenSSH config files (SSH-011). Default identity files (`~/.ssh/id_*`) and the agent are still
+   the current user's.
 6. **Runtime sockets** (OpenSSH ControlMaster for the system client and tunnels, Unix only): in portable mode they go
    to `$XDG_RUNTIME_DIR` or the temp directory, never into `data/` (a FAT/exFAT stick can't hold a socket) and never
    into the profile's cache. Installed Linux now uses `~/.cache/myxterm/cm` (it used a macOS path before).

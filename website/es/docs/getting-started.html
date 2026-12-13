@@ -167,6 +167,9 @@ MYXTERM_DEMO=1 cargo run -p myxterm-desktop    # synthetic demo inventory; nothi
       <h3 id="store">Paquete para Microsoft Store</h3>
       <p data-i18n="fact">El flujo de trabajo de publicación también genera un paquete MSIX para Microsoft Store, y el nombre MyXterm está reservado allí. MyXterm todavía no está en la Store. La certificación de la Store rechazó el primer paquete porque desactivaba la virtualización de archivos y del registro de Windows para toda la aplicación. Desde la 0.1.2 el paquete la mantiene activada y excluye solo las dos carpetas de datos de MyXterm, así que la versión de la Store necesita Windows 11; en Windows 10 hay que usar el paquete .msi, zip o winget. Dentro del paquete de la Store el actualizador integrado está desactivado y el modo portable no se puede activar.</p>
 
+      <h2 id="ssh-config">Configuración de SSH y sesiones guardadas</h2>
+      <p data-i18n="fact">Las <a href="/es/docs/changelog#v0.1.2">notas de la versión 0.1.2</a> describen la importación anterior. Las compilaciones del código actual omiten <code>~/.ssh/config</code>, incluso cuando MyXterm ejecuta OpenSSH del sistema para sesiones SSH, transferencias de archivos o túneles. Las sesiones SSH ya guardadas siguen usando los ajustes que se guardaron explícitamente. Para los hosts que solo aparecían al vincular la configuración, crea una sesión guardada e introduce el host, el usuario y los hosts de salto o los ajustes del proxy que necesites.</p>
+
       <h2 id="new-0-1-2">Novedades de la 0.1.2</h2>
       <p data-i18n="fact">Qué cambió en la 0.1.2 y cómo usarlo. Una parte está cubierta solo por pruebas automáticas; las <a href="/es/docs/changelog#v0.1.2-limitations">notas de la versión</a> indican qué se comprobó a mano.</p>
 
@@ -178,17 +181,6 @@ MYXTERM_DEMO=1 cargo run -p myxterm-desktop    # synthetic demo inventory; nothi
         <li>Mientras la entrada está bloqueada o se ejecuta una transferencia de archivos, el ratón selecciona texto como siempre.</li>
         <li>En los programas que no usan el ratón, como less y man, la rueda sigue enviando teclas de flecha, salvo que el programa lo desactive.</li>
       </ul>
-
-      <h3 id="ssh-config">Hosts de ~/.ssh/config</h3>
-      <p data-i18n="fact">Los hosts de <code>~/.ssh/config</code> se resuelven como los resuelve <code>ssh</code> <span class="st st-partial">parcial</span> <span class="id">SSH-011</span>: las líneas anteriores al primer <code>Host</code>, todos los bloques <code>Host</code> que coinciden (con comodines y <code>!</code> incluidos), los bloques <code>Match all</code>, <code>Match host</code> y <code>Match originalhost</code> y los archivos <code>Include</code>, en orden, y gana el primer valor. <code>ProxyJump</code> se convierte en la cadena de hosts de salto de la sesión, y <code>ProxyCommand</code> en su comando proxy, iniciado sin shell. Si un host tiene varias líneas <code>IdentityFile</code>, solo se usa la primera.</p>
-      <p data-i18n="fact">Cuando MyXterm no puede estar seguro de cómo llegaría <code>ssh</code> a un host, lo deja fuera y lo nombra en un aviso al iniciar, en lugar de importarlo sin su host de salto. Eso ocurre con:</p>
-      <ul data-i18n="fact">
-        <li>un <code>ProxyCommand</code> que necesita un shell, por ejemplo una tubería, <code>$</code>, <code>~</code> o un token <code>%</code> distinto de <code>%h</code>, <code>%p</code>, <code>%r</code> y <code>%%</code>;</li>
-        <li>un <code>Match exec</code>, <code>Match final</code> u otro <code>Match</code> que MyXterm no puede evaluar, cuando fija un host de salto o la dirección;</li>
-        <li><code>CanonicalizeHostname</code> junto con hosts de salto fijados en otros bloques;</li>
-        <li>un <code>Port</code> que no es un número, o un <code>HostName</code> con un token que MyXterm no expande.</li>
-      </ul>
-      <p data-i18n="fact">Para un host así, escriba la ruta como una simple línea <code>ProxyJump</code>, o cree la sesión a mano con su host de salto. Estas reglas están cubiertas por pruebas automáticas; todavía no se han comprobado a mano con un bastión real.</p>
 
       <h3 id="follow-folder">Panel Files: seguir la carpeta del terminal</h3>
       <p data-i18n="fact">Active <strong>Follow terminal folder</strong> en el panel Files, o use <strong>Go to terminal folder</strong> una vez <span class="st st-partial">parcial</span> <span class="id">SFTP-003</span>. Cuando el shell del servidor informa de su carpeta con OSC 7, el panel usa ese dato. En los servidores Linux cuyo shell no lo hace (bash de serie, por ejemplo), el panel pregunta al servidor cada vez que se pulsa Enter en el terminal: un comando fijo y de solo lectura en su propio canal de la misma conexión, así que no se escribe nada en su terminal. Tras <code>sudo -i</code>, dentro de tmux o screen, o en servidores que no son Linux, la información emergente dice que no puede saberlo; tras <code>ssh</code> a otra máquina, dice que el terminal está en un host distinto. Comprobado a mano con un servidor Linux, también desde Windows 11; todavía no en Check Point.</p>

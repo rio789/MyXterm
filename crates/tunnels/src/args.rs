@@ -124,7 +124,7 @@ pub(crate) fn build(
     probe.via = crate::Via::Ssh(via.clone());
     probe.validate()?;
     let (user, host, port) = via.parts()?;
-    let mut args: Vec<String> = vec!["-N".into()];
+    let mut args: Vec<String> = vec!["-F".into(), "none".into(), "-N".into()];
     let mut opt = |kv: String| args.extend(["-o".to_string(), kv]);
     opt("ExitOnForwardFailure=yes".into());
     opt(format!("ServerAliveInterval={}", o.keepalive_secs));
@@ -210,7 +210,7 @@ mod tests {
             identity_file: Some("/Users/me/My Keys/id_ed25519".into()),
         };
         let a = ssh_args(&t, &v, None).expect("valid");
-        assert_eq!(a[0], "-N");
+        assert_eq!(&a[..3], ["-F", "none", "-N"]);
         let n = a.len();
         assert_eq!(&a[n - 2..], ["--", "ops@bastion.example"]);
         for kv in [
@@ -299,7 +299,7 @@ mod tests {
         let mut v = via("ops@bastion.example");
         v.identity_file = Some("~/my key".into());
         let s = command_line(&local("a", 8080), &v).expect("valid");
-        assert!(s.starts_with("ssh -N "), "{s}");
+        assert!(s.starts_with("ssh -F none -N "), "{s}");
         assert!(s.contains("'~/my key'"), "{s}");
         assert!(
             s.ends_with("-L 127.0.0.1:8080:10.0.0.5:80 -- ops@bastion.example"),

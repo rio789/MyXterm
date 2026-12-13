@@ -43,7 +43,7 @@
   <link rel="stylesheet" href="/assets/site.css">
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Головна", "item": "https://myxterm.org/uk/"}, {"@type": "ListItem", "position": 2, "name": "Альтернативи", "item": "https://myxterm.org/uk/alternatives"}, {"@type": "ListItem", "position": 3, "name": "Аналог Tabby", "item": "https://myxterm.org/uk/tabby-alternative"}]}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Чим Tabby відрізняється від MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "Обидва — безкоштовні SSH-клієнти з відкритим кодом для macOS, Windows і Linux. Tabby — зрілий термінал на плагінах, побудований на Electron. MyXterm — нативний застосунок на Rust, на етапі першого стабільного релізу, зосереджений на великих парках сесій, SFTP із прив’язкою до підключення, позначенні продакшну й секретах у сховищі ключів ОС."}}, {"@type": "Question", "name": "MyXterm легший за Tabby?", "acceptedAnswer": {"@type": "Answer", "text": "Ми поки цього не стверджуємо. MyXterm — нативний застосунок на Rust із бюджетом продуктивності, але опублікованого бенчмарку порівняно з Tabby немає. Відтворюваний набір бенчмарків заплановано."}}, {"@type": "Question", "name": "Чи має MyXterm плагіни, як Tabby?", "acceptedAnswer": {"@type": "Answer", "text": "Поки ні. Систему плагінів на основі можливостей заплановано. Сьогодні в MyXterm плагінів немає."}}, {"@type": "Question", "name": "Чи може MyXterm імпортувати підключення Tabby?", "acceptedAnswer": {"@type": "Answer", "text": "Не напряму. Якщо хости є в ~/.ssh/config, MyXterm імпортує цей файл; імпорт з MobaXterm, PuTTY і SecureCRT також працює."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Чим Tabby відрізняється від MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "Обидва — безкоштовні SSH-клієнти з відкритим кодом для macOS, Windows і Linux. Tabby — зрілий термінал на плагінах, побудований на Electron. MyXterm — нативний застосунок на Rust, на етапі першого стабільного релізу, зосереджений на великих парках сесій, SFTP із прив’язкою до підключення, позначенні продакшну й секретах у сховищі ключів ОС."}}, {"@type": "Question", "name": "MyXterm легший за Tabby?", "acceptedAnswer": {"@type": "Answer", "text": "Ми поки цього не стверджуємо. MyXterm — нативний застосунок на Rust із бюджетом продуктивності, але опублікованого бенчмарку порівняно з Tabby немає. Відтворюваний набір бенчмарків заплановано."}}, {"@type": "Question", "name": "Чи має MyXterm плагіни, як Tabby?", "acceptedAnswer": {"@type": "Answer", "text": "Поки ні. Систему плагінів на основі можливостей заплановано. Сьогодні в MyXterm плагінів немає."}}, {"@type": "Question", "name": "Чи може MyXterm імпортувати підключення Tabby?", "acceptedAnswer": {"@type": "Answer", "text": "Не напряму. Додавайте хости через Quick connect. MyXterm імпортує сесії з MobaXterm, PuTTY і SecureCRT."}}]}</script>
   <script type="application/json" id="ui-strings">{"analytics_on": "Google Analytics увімкнено в цьому браузері.", "analytics_off": "Ви відмовилися: Google Analytics у цьому браузері вимкнено.", "analytics_gpc": "Ваш браузер надсилає сигнал Global Privacy Control, тому Google Analytics вимкнено.", "analytics_opt_out": "Відмовитися від аналітики", "analytics_opt_in": "Знову ввімкнути аналітику"}</script>
 </head>
 <body>
@@ -109,7 +109,7 @@
       <ul data-i18n="fact">
         <li><strong>Нативний застосунок, а не вебсередовище.</strong> Власний README Tabby каже, що він не легковаговий, і радить інші термінали, якщо важлива пам’ять <a class="src" href="#s-tabby">[1]</a>. MyXterm написано на Rust з інтерфейсом, що відмальовується на GPU, і з бюджетом продуктивності. Ми не публікуємо порівнянь швидкості чи пам’яті, доки не з’явиться відтворюваний набір бенчмарків <span class="st st-planned">заплановано</span> <span class="id">BENCH-001</span>.</li>
         <li><strong>Секрети в сховищі ключів ОС</strong>, а не в контейнері, яким керує застосунок: В’язка ключів macOS, Диспетчер облікових даних Windows або Secret Service у Linux.</li>
-        <li><strong>Менеджер підключень для великих парків.</strong> Дерево сесій із папками, мітками середовищ і обраним, розраховане на 10&nbsp;000+ збережених сесій, з імпортом із MobaXterm, PuTTY, SecureCRT і <code>~/.ssh/config</code>.</li>
+        <li><strong>Менеджер підключень для великих переліків.</strong> Дерево сесій із папками, мітками середовищ і обраним, розраховане на понад 10&nbsp;000 збережених сесій, з імпортом із MobaXterm, PuTTY і SecureCRT.</li>
         <li><strong>SFTP, прив’язаний до підключення.</strong> Панель Files використовує власне підключення вкладки SSH і не може перескочити на інший хост; передавання перевіряються SHA-256.</li>
         <li><strong>Позначення продакшну.</strong> Смуга ідентифікації, яку не можна сховати, PROD словами, захист вставлення, що для PROD питає перед будь-яким вставленням із розривом рядка, і жорстка зупинка при зміні ключа хоста.</li>
         <li><strong>Віддалений робочий стіл у тому самому дереві.</strong> RDP-сесії відкриваються у вбудованій вкладці <span class="st st-partial">частково</span> <span class="id">PROTO-003</span>; VNC-сесії запускають системний клієнт <span class="st st-partial">частково</span> <span class="id">SESS-111</span>.</li>
@@ -126,7 +126,6 @@
       <h2 id="move">Перенесення хостів із Tabby</h2>
       <p data-i18n="fact">Імпорту з Tabby у MyXterm немає, і його немає в списку функцій. Що працює вже сьогодні:</p>
       <ul data-i18n="fact">
-        <li>Якщо ваші хости є в <code>~/.ssh/config</code>, MyXterm їх імпортує (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) <span class="st st-partial">частково</span> <span class="id">SSH-011</span>.</li>
         <li>Швидке підключення приймає <code>user@host:port</code>, адреси <code>ssh://</code> і поширені прапорці <code>ssh</code>; збережіть результат як сесію.</li>
         <li>Ваші файли ключів OpenSSH і ssh-agent працюють як є. Паролі, які ви додаєте, потрапляють у сховище ключів ОС.</li>
       </ul>
@@ -146,7 +145,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-tabby-4">
         <h3 id="faq-tabby-4">Чи може MyXterm імпортувати підключення Tabby?</h3>
-        <p>Не напряму. Якщо хости є в ~/.ssh/config, MyXterm імпортує цей файл; імпорт з MobaXterm, PuTTY і SecureCRT також працює.</p>
+        <p>Не напряму. Додавайте хости через Quick connect. MyXterm імпортує сесії з MobaXterm, PuTTY і SecureCRT.</p>
       </section>
 
       <h2 id="sources">Джерела</h2>

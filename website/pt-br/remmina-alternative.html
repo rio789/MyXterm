@@ -44,7 +44,7 @@
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Início", "item": "https://myxterm.org/pt-br/"}, {"@type": "ListItem", "position": 2, "name": "Alternativas", "item": "https://myxterm.org/pt-br/alternatives"}, {"@type": "ListItem", "position": 3, "name": "Alternativa ao Remmina", "item": "https://myxterm.org/pt-br/remmina-alternative"}]}</script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "WebPage", "name": "A Remmina alternative for SSH work, on Linux, Mac and Windows", "description": "O Remmina é um cliente grátis de área de trabalho remota para Linux. O MyXterm, um cliente SSH e gerenciador de conexões grátis para Linux, Mac e Windows.", "url": "https://myxterm.org/pt-br/remmina-alternative", "datePublished": "2026-12-01", "dateModified": "2026-12-05", "isPartOf": {"@type": "WebSite", "name": "MyXterm", "url": "https://myxterm.org/pt-br/"}}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Existe Remmina para Windows ou Mac?", "acceptedAnswer": {"@type": "Answer", "text": "O guia de instalação do Remmina lista distribuições Linux, Flatpak e Snap, e uma compilação para FreeBSD, mas não Windows nem macOS. Para trabalho com SSH, SFTP e serial, o MyXterm roda nos três sistemas; as sessões RDP dele abrem no Windows App no macOS e na Conexão de Área de Trabalho Remota no Windows."}}, {"@type": "Question", "name": "O MyXterm pode substituir o Remmina?", "acceptedAnswer": {"@type": "Answer", "text": "Para SSH, SFTP, serial e Telnet, é para isso que o MyXterm foi feito. Para áreas de trabalho RDP, VNC e SPICE, o Remmina é a ferramenta mais indicada hoje, e no Linux o MyXterm abre as sessões RDP nele."}}, {"@type": "Question", "name": "O MyXterm importa perfis do Remmina?", "acceptedAnswer": {"@type": "Answer", "text": "Não, e nenhum importador do Remmina está planejado. O MyXterm importa ~/.ssh/config, MobaXterm, PuTTY e SecureCRT."}}, {"@type": "Question", "name": "O MyXterm é grátis?", "acceptedAnswer": {"@type": "Answer", "text": "Sim. O MyXterm é grátis e de código aberto sob Apache-2.0, com uma edição para todos e sem conta."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Existe Remmina para Windows ou Mac?", "acceptedAnswer": {"@type": "Answer", "text": "O guia de instalação do Remmina lista distribuições Linux, Flatpak e Snap, e uma compilação para FreeBSD, mas não Windows nem macOS. Para trabalho com SSH, SFTP e serial, o MyXterm roda nos três sistemas; as sessões RDP dele abrem no Windows App no macOS e na Conexão de Área de Trabalho Remota no Windows."}}, {"@type": "Question", "name": "O MyXterm pode substituir o Remmina?", "acceptedAnswer": {"@type": "Answer", "text": "Para SSH, SFTP, serial e Telnet, é para isso que o MyXterm foi feito. Para áreas de trabalho RDP, VNC e SPICE, o Remmina é a ferramenta mais indicada hoje, e no Linux o MyXterm abre as sessões RDP nele."}}, {"@type": "Question", "name": "O MyXterm importa perfis do Remmina?", "acceptedAnswer": {"@type": "Answer", "text": "Não, e não há importador do Remmina planejado. O MyXterm importa sessões do MobaXterm, PuTTY e SecureCRT."}}, {"@type": "Question", "name": "O MyXterm é grátis?", "acceptedAnswer": {"@type": "Answer", "text": "Sim. O MyXterm é grátis e de código aberto sob Apache-2.0, com uma edição para todos e sem conta."}}]}</script>
   <script type="application/json" id="ui-strings">{"analytics_on": "O Google Analytics está ativado neste navegador.", "analytics_off": "Você desativou: o Google Analytics está desligado neste navegador.", "analytics_gpc": "O seu navegador envia o Global Privacy Control, então o Google Analytics está desligado.", "analytics_opt_out": "Desativar a análise", "analytics_opt_in": "Reativar a análise"}</script>
 </head>
 <body>
@@ -107,7 +107,7 @@
       <h2 id="differs">Onde o MyXterm é diferente</h2>
       <ul data-i18n="fact">
         <li><strong>Feito para trabalho no terminal.</strong> Abas e painéis divididos, uma árvore de sessões com pastas, favoritos e tags de ambiente, busca rápida entre milhares de hosts salvos.</li>
-        <li><strong>SSH do jeito do OpenSSH.</strong> Use o OpenSSH do seu sistema com <code>~/.ssh/config</code>, chaves e agente, ou o motor integrado, com verificação de known_hosts, cadeias de jump hosts e bloqueio da conexão quando a chave de host muda.</li>
+        <li><strong>SSH à maneira do OpenSSH.</strong> Use o OpenSSH do sistema com suas chaves e o agente, ou o motor integrado com verificações de known_hosts, cadeias de jump hosts e bloqueio da conexão quando uma chave de host muda.</li>
         <li><strong>Arquivos ao lado do terminal.</strong> O painel Files navega pelo host da aba SSH usando essa mesma conexão, com transferências verificadas com SHA-256.</li>
         <li><strong>Serial, Telnet e mosh</strong> para equipamentos de rede e links instáveis, na mesma árvore que o SSH.</li>
         <li><strong>O mesmo app no Mac e no Windows.</strong> O guia de instalação do Remmina cobre só Linux e FreeBSD <a class="src" href="#s-remmina-install">[2]</a>; o MyXterm mantém uma única árvore de sessões nos três sistemas.</li>
@@ -125,7 +125,6 @@
       <h2 id="move">Migrando suas sessões do Remmina</h2>
       <p data-i18n="fact">O MyXterm não tem importador do Remmina, e nenhum está na lista de recursos. O que funciona hoje:</p>
       <ul data-i18n="fact">
-        <li>Se seus hosts SSH estão no <code>~/.ssh/config</code>, o MyXterm os importa <span class="st st-partial">parcial</span> <span class="id">SSH-011</span>.</li>
         <li>Mantenha o Remmina instalado para RDP: no Linux, as sessões RDP do MyXterm abrem nele.</li>
         <li>A conexão rápida aceita <code>user@host:port</code>, URLs <code>ssh://</code> e flags comuns do <code>ssh</code>; salve o resultado como uma sessão.</li>
         <li>Seus arquivos de chave OpenSSH e o ssh-agent funcionam como estão. As senhas que você adicionar vão para o chaveiro do sistema.</li>
@@ -142,7 +141,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-remmina-3">
         <h3 id="faq-remmina-3">O MyXterm importa perfis do Remmina?</h3>
-        <p>Não, e nenhum importador do Remmina está planejado. O MyXterm importa ~/.ssh/config, MobaXterm, PuTTY e SecureCRT.</p>
+        <p>Não, e não há importador do Remmina planejado. O MyXterm importa sessões do MobaXterm, PuTTY e SecureCRT.</p>
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-remmina-4">
         <h3 id="faq-remmina-4">O MyXterm é grátis?</h3>

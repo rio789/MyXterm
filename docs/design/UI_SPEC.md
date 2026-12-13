@@ -92,7 +92,9 @@ for linked subtrees the **files are the truth** and SQLite is only cache/index �
 workspaces, tunnels, known-host links). Writes preserve comments, key order and unknown keys; atomic temp+rename. **No secrets in files**
 (keychain references only; inline secrets load with a warning and are ignored). **Local override layer**: per-user username/key etc. on shared sessions stays in SQLite,
 shown as "local override", never written to the shared file. OS file events, no polling; network shares show "changes detected on refresh only".
-Read-only linked `~/.ssh/config`. v1.0 ships "Export all sessions to a TOML tree" and "Convert folder to linked folder".
+OpenSSH config files are outside the linked-folder workflow. MyXterm neither imports nor links `~/.ssh/config`, and
+its system OpenSSH launches skip OpenSSH config files (SSH-011). Saved SSH sessions use their explicit connection
+settings. v1.0 ships "Export all sessions to a TOML tree" and "Convert folder to linked folder".
 
 ## 8. Element inventory and tiers
 | Tier | Elements (R1 §2.x / R2 §2x) |

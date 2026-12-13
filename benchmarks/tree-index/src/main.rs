@@ -113,7 +113,7 @@ fn main() {
     let mut ix = Index::default();
     for _ in 0..RUNS {
         let t = Instant::now();
-        ix = Index::build(&entries, &folders, &[]);
+        ix = Index::build(&entries, &folders);
         build.push(t.elapsed());
     }
     let none = HashSet::new();

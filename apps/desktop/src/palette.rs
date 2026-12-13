@@ -617,7 +617,7 @@ fn fuzzy_lowered(query: &str, text: &str) -> Option<i32> {
 pub enum Item {
     /// An open tab (index into the workspace's tabs): activating it switches to the tab.
     Tab(usize),
-    /// A saved or imported session, by id. An open one focuses its tab, never a duplicate.
+    /// A saved session, by id. An open one focuses its tab, never a duplicate.
     Host(String),
     /// A command, by index into [`commands`].
     Command(usize),
@@ -658,7 +658,7 @@ pub struct TabRow {
 /// What the palette lists from (borrowed from the workspace for one query).
 pub struct Sources<'a> {
     pub tabs: &'a [TabRow],
-    /// Saved sessions, then ~/.ssh/config imports.
+    /// Saved sessions in store order.
     pub hosts: &'a [&'a myxterm_sessions::Entry],
     /// Recently opened session ids, newest first.
     pub recent: &'a [String],
@@ -768,7 +768,7 @@ pub fn items(query: &str, src: &Sources) -> (Vec<Item>, usize) {
         return items_with(query, src, &HostHits::default());
     }
     let mut index = crate::host_index::PaletteHosts::default();
-    index.refresh((0, 0), src.hosts.iter().copied());
+    index.refresh(0, src.hosts.iter().copied());
     items_with(query, src, index.hits(query, MAX_ROWS))
 }
 

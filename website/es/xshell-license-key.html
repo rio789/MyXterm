@@ -43,7 +43,7 @@
   <link rel="stylesheet" href="/assets/site.css">
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Inicio", "item": "https://myxterm.org/es/"}, {"@type": "ListItem", "position": 2, "name": "Gratuito para siempre", "item": "https://myxterm.org/es/free"}, {"@type": "ListItem", "position": 3, "name": "Licencia de Xshell", "item": "https://myxterm.org/es/xshell-license-key"}]}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "¿Necesito una clave de licencia para MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm no tiene claves de licencia, ni activación, ni cuenta. Todas las funciones están en la única edición gratuita, para uso personal y comercial, bajo la licencia Apache-2.0."}}, {"@type": "Question", "name": "¿Es gratuito Xshell?", "acceptedAnswer": {"@type": "Answer", "text": "Solo para uso doméstico y escolar. La licencia gratuita de NetSarang cubre el uso personal y educativo no comercial; el uso empresarial requiere una licencia de pago, $119 por usuario para Xshell según consulta del 6 de diciembre de 2026."}}, {"@type": "Question", "name": "¿Existe Xshell para Mac o Linux?", "acceptedAnswer": {"@type": "Answer", "text": "NetSarang indica Windows y Windows Server como los sistemas de Xshell. MyXterm funciona de forma nativa en macOS y Linux además de en Windows."}}, {"@type": "Question", "name": "¿Puede MyXterm importar sesiones de Xshell?", "acceptedAnswer": {"@type": "Answer", "text": "No, no hay importador de Xshell. MyXterm importa la configuración de OpenSSH y sesiones de PuTTY, MobaXterm y SecureCRT, y se pueden añadir hosts con la conexión rápida."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "¿Necesito una clave de licencia para MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm no tiene claves de licencia, ni activación, ni cuenta. Todas las funciones están en la única edición gratuita, para uso personal y comercial, bajo la licencia Apache-2.0."}}, {"@type": "Question", "name": "¿Es gratuito Xshell?", "acceptedAnswer": {"@type": "Answer", "text": "Solo para uso doméstico y escolar. La licencia gratuita de NetSarang cubre el uso personal y educativo no comercial; el uso empresarial requiere una licencia de pago, $119 por usuario para Xshell según consulta del 6 de diciembre de 2026."}}, {"@type": "Question", "name": "¿Existe Xshell para Mac o Linux?", "acceptedAnswer": {"@type": "Answer", "text": "NetSarang indica Windows y Windows Server como los sistemas de Xshell. MyXterm funciona de forma nativa en macOS y Linux además de en Windows."}}, {"@type": "Question", "name": "¿Puede MyXterm importar sesiones de Xshell?", "acceptedAnswer": {"@type": "Answer", "text": "No, no hay importador de Xshell. MyXterm importa sesiones de PuTTY, MobaXterm y SecureCRT, y puedes añadir hosts con Quick connect."}}]}</script>
   <script type="application/json" id="ui-strings">{"analytics_on": "Google Analytics está activado en este navegador.", "analytics_off": "La analítica está desactivada: Google Analytics no se ejecuta en este navegador.", "analytics_gpc": "El navegador envía Global Privacy Control, así que Google Analytics está desactivado.", "analytics_opt_out": "Desactivar la analítica", "analytics_opt_in": "Volver a activar la analítica"}</script>
 </head>
 <body>
@@ -135,7 +135,6 @@
       <p data-i18n="fact">MyXterm no tiene importador de Xshell, y no hay ninguno en la lista de funciones. Lo que funciona hoy:</p>
       <ul data-i18n="fact">
         <li>Si también tiene los hosts en PuTTY, MobaXterm o SecureCRT, impórtelos desde allí. Cada importador trae las sesiones SSH con sus carpetas y nunca lee contraseñas.</li>
-        <li>Si los hosts están en <code>~/.ssh/config</code>, MyXterm importa ese archivo <span class="st st-partial">parcial</span> <span class="id">SSH-011</span>.</li>
         <li>Si no, añádalos con la conexión rápida (<code>user@host:port</code>, URL <code>ssh://</code>, opciones habituales de <code>ssh</code>) y guárdelos. La importación de CSV y JSON está <span class="st st-planned">prevista</span> <span class="id">SESS-007</span>.</li>
       </ul>
 
@@ -158,7 +157,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-xshkey-4">
         <h3 id="faq-xshkey-4">¿Puede MyXterm importar sesiones de Xshell?</h3>
-        <p>No, no hay importador de Xshell. MyXterm importa la configuración de OpenSSH y sesiones de PuTTY, MobaXterm y SecureCRT, y se pueden añadir hosts con la conexión rápida.</p>
+        <p>No, no hay importador de Xshell. MyXterm importa sesiones de PuTTY, MobaXterm y SecureCRT, y puedes añadir hosts con Quick connect.</p>
       </section>
 
       <h2 id="sources">Fuentes</h2>

@@ -3,6 +3,10 @@
 Status: **Accepted** (2026-11-27, M06 start) · evidence: `docs/architecture/SSH_STACK_EVAL.md` (T2.4 spike), `crates/ssh` tests ·
 Design review R1: SSH_ENGINE_R1; our response and what changed are in the CHANGELOG (SSH engine, design review R1 fixes).
 
+**SSH-011 amendment.** MyXterm resolves saved sessions from explicit settings. It no longer imports or links
+`~/.ssh/config`. The system OpenSSH fallback also skips OpenSSH config files, including for config probes, file
+transfers, tunnels and jump hops. The comparison and migration plan below record the earlier design.
+
 ## Context
 v0.1–v0.3 run the system `/usr/bin/ssh` as a ControlMaster (`apps/desktop/src/connect.rs`) and put SFTP on that master
 (`crates/files`). That cannot do what M06 needs:
@@ -34,7 +38,7 @@ v0.1–v0.3 run the system `/usr/bin/ssh` as a ControlMaster (`apps/desktop/src/
    (hard cap 3); wrong passwords are never re-sent; Cancel aborts with nothing sent. SHA-1 `ssh-rsa` host keys are not
    offered. Host-key algorithms already recorded for a host are preferred, so a genuine server presents a key we can
    compare, and any recorded key that differs, of any type, is a Changed hard stop.
-4. **No `~/.ssh/config` in the native engine.** Callers resolve sessions (our store, or the v0.2 import) into an explicit
+4. **No `~/.ssh/config` in the native engine.** Callers resolve saved sessions (historically, v0.2 also imported this file) into an explicit
    `ConnectConfig`. Reading OpenSSH config semantics into the native path would make "where do the bytes go" depend on a
    file we do not control (VAULT_SESSION_EDITOR_R1 B2.4).
 
@@ -109,12 +113,12 @@ v0.1–v0.3 run the system `/usr/bin/ssh` as a ControlMaster (`apps/desktop/src/
 | Host-key store we can see and pin | yes | OpenSSH's own, opaque to us |
 | One transport for shell + exec + SFTP + forwards | yes, all OSes | ControlMaster: macOS/Linux only |
 | ProxyJump | yes (`direct-tcpip` chain, per-hop verification) | yes |
-| `~/.ssh/config` full semantics (`Match exec`, `ProxyCommand`, `CanonicalizeHostname`, …) | no (explicit config only) | yes |
+| OpenSSH config semantics (`Match exec`, `ProxyCommand`, `CanonicalizeHostname`, …) | no | no, config files are disabled |
 | GSSAPI/Kerberos | no (russh has the hook; no adapter yet) | yes |
 | FIDO/`sk-` keys | only through an agent (untested) | yes, direct |
 | PKCS#11 / smart cards | only through an agent | yes |
 | `@cert-authority` host certificates | refused for now | yes |
-| Legacy algorithms | off; first per-hop switch (`rsa_sha1_user_sig`) exists, the rest of SSH-015 not yet | per `~/.ssh/config` |
+| Legacy algorithms | off; first per-hop switch (`rsa_sha1_user_sig`) exists, the rest of SSH-015 not yet | OpenSSH defaults and explicit session options |
 | ProxyCommand / SOCKS / HTTP proxies | not yet (SSH-010) | yes |
 | X11 forwarding | yes (SSH-018: untrusted by default via `xauth`, trusted from Xauthority; fake cookie checked before anything reaches the X server; ends with its shell) | yes (`ForwardX11Trusted` set explicitly) |
 | Agent forwarding, remote/dynamic forwards | not yet | yes |

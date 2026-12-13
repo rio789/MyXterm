@@ -120,10 +120,10 @@ area = "app"
 tier = "P0"
 status = "partial"
 test_status = "partial"
-notes = "v0.3: Hosts tab first-run state with import / ~/.ssh/config / new host / local tiles. 2026-11-28: update consent strip (Turn on / Keep off / Details; launches 1 and 5; never takes focus; DEB/RPM/Flatpak/policy never ask). No import auto-detection yet."
+notes = "v0.3: Hosts tab first-run state with import / ~/.ssh/config / new host / local tiles. 2026-11-28: update consent strip (Turn on / Keep off / Details; launches 1 and 5; never takes focus; DEB/RPM/Flatpak/policy never ask). No import auto-detection at that point. The OpenSSH config tile was removed with SSH-011."
 source = "DES-001 R1 §2.45; DES-002 §5.1"
 acceptance = '''
-1. A fresh profile shows the first-run screen with Connect, Local terminal, Import MobaXterm, Import OpenSSH config, Create workspace and Shortcuts; no account, sign-in or e-mail field exists anywhere in the first-run flow (UI tree assertion); the optional tour is skippable in 1 step. [all]
+1. A fresh profile shows the first-run screen with Connect, Local terminal, Import MobaXterm, Create workspace and Shortcuts. There is no OpenSSH config import tile or any account, sign-in or e-mail field in the first-run flow (UI tree assertion). The optional tour is skippable in 1 step. [all]
 2. Update consent: socket-level test from process start until the first-run update answer shows zero outbound connections; if dismissed unanswered, the question returns once on the 5th launch and never again (launch-counter test); answering takes 1 step and never takes focus (UPDATE_SYSTEM step gate). [all]
 3. With a MobaXterm config fixture present, Import MobaXterm is offered on first launch; steps: "Import MobaXterm sessions" ceiling 2 and <= 60 s from first launch to a connected imported session. [all; auto-detect of MobaXterm's own install only on Windows]
 4. Distro-package (DEB/RPM) and Flatpak builds never show the update question (build-variant test). [Linux]
@@ -811,13 +811,19 @@ wave = 2
 
 [[feature]]
 id = "SSH-011"
-name = "OpenSSH config import (Include, wildcards, IdentityFile), read-only linking"
+name = "Removed: OpenSSH config import (Include, wildcards, IdentityFile), read-only linking"
 area = "ssh"
 tier = "P0"
-status = "partial"
+status = "deferred"
 test_status = "partial"
 source = "M06 T6.4; UI_SPEC §7"
 acceptance = '''
+Removal acceptance:
+1. With a synthetic `~/.ssh/config` in an isolated home, the Hosts page lists saved sessions and does not add config-only hosts. Run `cargo test -p myxterm-desktop workspace::hosts_ui_tests::the_hosts_page_only_lists_saved_sessions -- --exact` to exercise the isolated regression. [macOS automated]
+2. System OpenSSH command tests assert `-F none` for terminal probes, file operations and tunnels, preserving explicit session and route arguments. [macOS automated]
+3. Previously saved SSH sessions load and use their explicit connection settings. MobaXterm, PuTTY and SecureCRT imports remain available. [macOS automated]
+
+Historical acceptance for the removed feature:
 1. For a fixture config tree using Include (recursive, glob, with a cycle), Host wildcards and negation, the documented Match subset and IdentityFile/IdentitiesOnly, the effective settings for each test host equal OpenSSH "ssh -G" output for the supported keys. [all]
 2. Unsupported directives are listed in the import report with file and line, never dropped silently (M06 T6.4 gate); Match exec is never executed (ambiguity: Match exec handling on import not specified; narrower = not executed). [all]
 3. The linked ~/.ssh/config is read-only: its SHA-256 is unchanged after every app operation; edits are picked up via OS file events, no polling. [all]
@@ -825,7 +831,7 @@ acceptance = '''
 Regression requirements: REG-025
 '''
 wave = 2
-notes = "ARCH-001 (2026-11-27): narrowed. v1.0: one-time ~/.ssh/config import. P1: live linking | v0.2: read-only import of ~/.ssh/config (Host, HostName, User, Port, ProxyJump, IdentityFile, Include); unsupported directives reported"
+notes = "Intentionally removed from MyXterm, with no scheduled return. The deferred status records this removal in the existing lifecycle. Direct import and automatic linking are disabled, and app-managed system OpenSSH must skip configuration files. Explicitly saved SSH sessions and the other importers remain supported. Historical: ARCH-001 (2026-11-27) scoped one-time import to v1.0 and live linking to P1. v0.2 shipped read-only import of ~/.ssh/config (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) and reported unsupported directives."
 
 [[feature]]
 id = "SSH-012"
@@ -2172,7 +2178,7 @@ acceptance = '''
 Regression requirements: REG-031, REG-039, REG-055
 '''
 wave = 2
-notes = "MobaXterm expert SSH settings: sortable lists (22.2), AES-GCM + NTRU Prime (23.2), ML-KEM (25.2), hmac-sha2-512 (23.5). PQ hybrid should be default-preferred. | ARCH-001 (2026-11-27): narrowed. v1.0: sensible default order incl. library PQ KEX + per-host legacy opt-in (SSH-015). P1: sortable preference editor | 2026-11-29: post-quantum mlkem768x25519-sha256 leads the built-in engine's KEX list (test client::tests::post_quantum_key_exchange_is_offered_first); negotiated live with github.com (PUBLIC_INTEROP_2026-11-28) and OpenSSH 10.2 (lab probe). System-ssh engine follows the OS/user OpenSSH policy: macOS 26's built-in default puts ecdh-sha2-nistp256 first, so it negotiates NIST P-256 there; not overridden, because a command-line KexAlgorithms would also override the user's own ssh_config. Per-session algorithm order UI not built."
+notes = "MobaXterm expert SSH settings: sortable lists (22.2), AES-GCM + NTRU Prime (23.2), ML-KEM (25.2), hmac-sha2-512 (23.5). PQ hybrid should be default-preferred. | ARCH-001 (2026-11-27): narrowed. v1.0: sensible default order incl. library PQ KEX + per-host legacy opt-in (SSH-015). P1: sortable preference editor | 2026-11-29: post-quantum mlkem768x25519-sha256 leads the built-in engine's KEX list (test client::tests::post_quantum_key_exchange_is_offered_first); negotiated live with github.com (PUBLIC_INTEROP_2026-11-28) and OpenSSH 10.2 (lab probe). In that probe, macOS 26 system OpenSSH negotiated NIST P-256 with its default order. App-managed system OpenSSH now skips config files (SSH-011). Per-session algorithm order UI not built."
 
 [[feature]]
 id = "SSH-107"

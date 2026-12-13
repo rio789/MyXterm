@@ -42,7 +42,7 @@
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://myxterm.org/"}, {"@type": "ListItem", "position": 2, "name": "Alternatives", "item": "https://myxterm.org/alternatives"}, {"@type": "ListItem", "position": 3, "name": "WindTerm alternative", "item": "https://myxterm.org/windterm-alternative"}]}</script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "WebPage", "name": "A WindTerm alternative that is fully open source", "description": "WindTerm is a free SSH, SFTP, Telnet and serial terminal whose source is partly open. MyXterm is fully open source (Apache-2.0). How they compare.", "url": "https://myxterm.org/windterm-alternative", "datePublished": "2026-12-01", "dateModified": "2026-12-05", "isPartOf": {"@type": "WebSite", "name": "MyXterm", "url": "https://myxterm.org/"}}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is WindTerm open source?", "acceptedAnswer": {"@type": "Answer", "text": "Partly. Its README calls it a partial open source project: the source released so far is Apache-2.0, except the third-party directory, and the rest is to be opened gradually. All of MyXterm's code is Apache-2.0."}}, {"@type": "Question", "name": "Was WindTerm abandoned?", "acceptedAnswer": {"@type": "Answer", "text": "The issue titled \"This project has been abandoned\" was the maintainer's April Fools' post of 1 April 2023, and the same post says WindTerm will not be easily abandoned. Its latest GitHub release, as of 1 December 2026, is 2.7.0 from 11 March 2025."}}, {"@type": "Question", "name": "Does MyXterm support ZMODEM like WindTerm?", "acceptedAnswer": {"@type": "Answer", "text": "Partly. MyXterm detects rz and sz in SSH, Telnet and serial tabs and transfers with ZMODEM. XModem and YModem are not there yet."}}, {"@type": "Question", "name": "Can MyXterm import WindTerm sessions?", "acceptedAnswer": {"@type": "Answer", "text": "No. If the hosts are in ~/.ssh/config, MyXterm imports that file; MobaXterm, PuTTY and SecureCRT imports also work."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is WindTerm open source?", "acceptedAnswer": {"@type": "Answer", "text": "Partly. Its README calls it a partial open source project: the source released so far is Apache-2.0, except the third-party directory, and the rest is to be opened gradually. All of MyXterm's code is Apache-2.0."}}, {"@type": "Question", "name": "Was WindTerm abandoned?", "acceptedAnswer": {"@type": "Answer", "text": "The issue titled \"This project has been abandoned\" was the maintainer's April Fools' post of 1 April 2023, and the same post says WindTerm will not be easily abandoned. Its latest GitHub release, as of 1 December 2026, is 2.7.0 from 11 March 2025."}}, {"@type": "Question", "name": "Does MyXterm support ZMODEM like WindTerm?", "acceptedAnswer": {"@type": "Answer", "text": "Partly. MyXterm detects rz and sz in SSH, Telnet and serial tabs and transfers with ZMODEM. XModem and YModem are not there yet."}}, {"@type": "Question", "name": "Can MyXterm import WindTerm sessions?", "acceptedAnswer": {"@type": "Answer", "text": "No. Use Quick connect to add hosts. MyXterm imports sessions from MobaXterm, PuTTY and SecureCRT."}}]}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -88,7 +88,7 @@
             <tr><th scope="row">Protocols</th><td data-label="WindTerm">SSH v2, Telnet, raw TCP, serial and local shell <a class="src" href="#s-windterm">[1]</a></td><td data-label="MyXterm">SSH <span class="st st-partial">partial</span> <span class="id">SSH-001</span>, serial <span class="st st-partial">partial</span> <span class="id">SER-001</span>, Telnet <span class="st st-partial">partial</span> <span class="id">PROTO-001</span>, mosh <span class="st st-partial">partial</span> <span class="id">PROTO-002</span>, local shell; RDP in a built-in tab <span class="st st-partial">partial</span> <span class="id">PROTO-003</span>, VNC in the system client <span class="st st-partial">partial</span> <span class="id">SESS-111</span></td></tr>
             <tr><th scope="row">Files</th><td data-label="WindTerm">Integrated SFTP and SCP client; XModem, YModem and ZModem <a class="src" href="#s-windterm">[1]</a></td><td data-label="MyXterm">SFTP Files dock and two-panel Commander on the tab's own connection <span class="st st-partial">partial</span> <span class="id">SFTP-003</span> <span class="id">SFTP-005</span>; SCP fallback <span class="st st-partial">partial</span> <span class="id">SFTP-002</span>; ZMODEM <span class="st st-partial">partial</span> <span class="id">XFER-101</span></td></tr>
             <tr><th scope="row">tmux</th><td data-label="WindTerm">tmux integration <a class="src" href="#s-windterm">[1]</a></td><td data-label="MyXterm">Reattach to a named tmux or screen session <span class="st st-planned">planned</span> <span class="id">SSH-108</span></td></tr>
-            <tr><th scope="row">Getting hosts in</th><td data-label="WindTerm">No importer is listed in the README</td><td data-label="MyXterm">Imports from MobaXterm, PuTTY, SecureCRT and <code>~/.ssh/config</code> <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span> <span class="id">SSH-011</span></td></tr>
+            <tr><th scope="row">Getting hosts in</th><td data-label="WindTerm">No importer is listed in the README</td><td data-label="MyXterm">Imports from MobaXterm, PuTTY and SecureCRT <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -103,7 +103,7 @@
       <h2 id="differs">Where MyXterm differs</h2>
       <ul data-i18n="fact">
         <li><strong>All of the code is open.</strong> WindTerm's README says it is a partial open source project whose source will be gradually opened <a class="src" href="#s-windterm">[1]</a>. Every line of MyXterm is Apache-2.0 on GitHub, and every change goes through a public pull request.</li>
-        <li><strong>A connection manager for large inventories.</strong> A session tree with folders, environment tags and favourites, designed for 10,000+ saved sessions, with imports from MobaXterm, PuTTY, SecureCRT and <code>~/.ssh/config</code>.</li>
+        <li><strong>A connection manager for large inventories.</strong> A session tree with folders, environment tags and favourites, designed for 10,000+ saved sessions, with imports from MobaXterm, PuTTY and SecureCRT.</li>
         <li><strong>Secrets in the OS keychain:</strong> macOS Keychain, Windows Credential Manager or the Linux Secret Service.</li>
         <li><strong>SFTP bound to the connection.</strong> The Files dock reuses the SSH tab's own connection and can't drift to another host; transfers are verified with SHA-256.</li>
         <li><strong>Production marking.</strong> A non-hideable identity strip, PROD in words, a paste guard that asks on PROD before any paste with a line break, and a hard stop on a changed host key.</li>
@@ -121,7 +121,6 @@
       <h2 id="move">Moving your sessions from WindTerm</h2>
       <p data-i18n="fact">MyXterm has no WindTerm importer, and none is on the feature list. What works today:</p>
       <ul data-i18n="fact">
-        <li>If your hosts are in <code>~/.ssh/config</code>, MyXterm imports them (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) <span class="st st-partial">partial</span> <span class="id">SSH-011</span>.</li>
         <li>Quick connect takes <code>user@host:port</code>, <code>ssh://</code> URLs and common <code>ssh</code> flags; save the result as a session.</li>
         <li>Your OpenSSH key files and ssh-agent work as they are. Passwords you add go to the OS keychain.</li>
       </ul>
@@ -141,7 +140,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-windterm-4">
         <h3 id="faq-windterm-4">Can MyXterm import WindTerm sessions?</h3>
-        <p>No. If the hosts are in ~/.ssh/config, MyXterm imports that file; MobaXterm, PuTTY and SecureCRT imports also work.</p>
+        <p>No. Use Quick connect to add hosts. MyXterm imports sessions from MobaXterm, PuTTY and SecureCRT.</p>
       </section>
 
       <h2 id="sources">Sources</h2>

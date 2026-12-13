@@ -6,7 +6,7 @@
   <script src="/assets/consent-default.js"></script>
   <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-TGWDWL9G"></script>
   <title>How to manage hundreds of SSH and RDP sessions | MyXterm</title>
-  <meta name="description" content="Names, folders, environment tags, ssh_config Include, jump hosts, host keys and secrets: an SSH and RDP inventory layout that still works at 1,000 hosts.">
+  <meta name="description" content="Names, folders, environment tags, jump hosts, host keys and secrets: an SSH and RDP inventory layout that still works at 1,000 hosts.">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#111318" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#F1EFEA" media="(prefers-color-scheme: light)">
@@ -28,7 +28,7 @@
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="MyXterm">
   <meta property="og:title" content="How to manage hundreds of SSH and RDP sessions | MyXterm">
-  <meta property="og:description" content="Names, folders, environment tags, ssh_config Include, jump hosts, host keys and secrets: an SSH and RDP inventory layout that still works at 1,000 hosts.">
+  <meta property="og:description" content="Names, folders, environment tags, jump hosts, host keys and secrets: an SSH and RDP inventory layout that still works at 1,000 hosts.">
   <meta property="og:url" content="https://myxterm.org/docs/guides/manage-many-ssh-sessions">
   <meta property="og:image" content="https://myxterm.org/assets/og-card.png">
   <meta property="og:image:width" content="1200">
@@ -36,13 +36,13 @@
   <meta property="og:image:alt" content="MyXterm on a Mac: an SSH session split into two panes beside the Files panel (SFTP).">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="How to manage hundreds of SSH and RDP sessions | MyXterm">
-  <meta name="twitter:description" content="Names, folders, environment tags, ssh_config Include, jump hosts, host keys and secrets: an SSH and RDP inventory layout that still works at 1,000 hosts.">
+  <meta name="twitter:description" content="Names, folders, environment tags, jump hosts, host keys and secrets: an SSH and RDP inventory layout that still works at 1,000 hosts.">
   <meta name="twitter:image" content="https://myxterm.org/assets/og-card.png">
   <link rel="stylesheet" href="/assets/site.css">
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://myxterm.org/"}, {"@type": "ListItem", "position": 2, "name": "Docs", "item": "https://myxterm.org/docs/"}, {"@type": "ListItem", "position": 3, "name": "Guides", "item": "https://myxterm.org/docs/guides/"}, {"@type": "ListItem", "position": 4, "name": "Manage hundreds of SSH and RDP sessions", "item": "https://myxterm.org/docs/guides/manage-many-ssh-sessions"}]}</script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "Article", "headline": "How to manage hundreds of SSH and RDP sessions without losing track", "description": "Names, folders, environment tags, ssh_config Include, jump hosts, host keys and secrets: an SSH and RDP inventory layout that still works at 1,000 hosts.", "datePublished": "2026-12-01", "dateModified": "2026-12-11", "author": {"@type": "Person", "name": "Pavel Stegnii", "url": "https://github.com/adramelech"}, "publisher": {"@type": "Organization", "name": "MyXterm", "url": "https://myxterm.org/"}, "mainEntityOfPage": "https://myxterm.org/docs/guides/manage-many-ssh-sessions", "image": "https://myxterm.org/assets/crops/editor-detail.png"}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How do I organise hundreds of SSH connections?", "acceptedAnswer": {"@type": "Answer", "text": "Pick one inventory as the source of truth, name hosts by site, role, environment and number, use folders for location and a tag for the environment, and store jump hosts and credentials as settings of each session or folder."}}, {"@type": "Question", "name": "Should I use ~/.ssh/config or a GUI connection manager?", "acceptedAnswer": {"@type": "Answer", "text": "Use ~/.ssh/config if your hosts are all SSH and your team reviews changes as text. Use a connection manager when the list includes RDP, VNC, serial or Telnet, or when people need search, environment marking and imports. Many teams keep the config file as the master and import it."}}, {"@type": "Question", "name": "How do I connect through a jump host?", "acceptedAnswer": {"@type": "Answer", "text": "Use ProxyJump: ssh -J user@bastion user@target on the command line, or a ProxyJump line in ~/.ssh/config. Your laptop then checks both host keys and your private key never has to be copied to the bastion."}}, {"@type": "Question", "name": "What should I do when SSH says the remote host identification has changed?", "acceptedAnswer": {"@type": "Answer", "text": "Stop and check the new fingerprint another way, for example on the console or with the person who rebuilt the host. Only then remove the old entry with ssh-keygen -R and connect again."}}, {"@type": "Question", "name": "Where should SSH passwords be stored?", "acceptedAnswer": {"@type": "Answer", "text": "Not in the session list. Use keys with an agent where you can, and keep passwords in the operating system keychain or a password manager, referenced by name from the sessions that need them."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How do I organise hundreds of SSH connections?", "acceptedAnswer": {"@type": "Answer", "text": "Pick one inventory as the source of truth, name hosts by site, role, environment and number, use folders for location and a tag for the environment, and store jump hosts and credentials as settings of each session or folder."}}, {"@type": "Question", "name": "Should I use ~/.ssh/config or a GUI connection manager?", "acceptedAnswer": {"@type": "Answer", "text": "Use ~/.ssh/config if your hosts are all SSH and your team reviews changes as text. Use a connection manager when the list includes RDP, VNC, serial or Telnet, or when people need search, environment marking and imports. Some teams keep the config file as their inventory for command-line OpenSSH."}}, {"@type": "Question", "name": "How do I connect through a jump host?", "acceptedAnswer": {"@type": "Answer", "text": "Use ProxyJump: ssh -J user@bastion user@target on the command line, or a ProxyJump line in ~/.ssh/config. Your laptop then checks both host keys and your private key never has to be copied to the bastion."}}, {"@type": "Question", "name": "What should I do when SSH says the remote host identification has changed?", "acceptedAnswer": {"@type": "Answer", "text": "Stop and check the new fingerprint another way, for example on the console or with the person who rebuilt the host. Only then remove the old entry with ssh-keygen -R and connect again."}}, {"@type": "Question", "name": "Where should SSH passwords be stored?", "acceptedAnswer": {"@type": "Answer", "text": "Not in the session list. Use keys with an agent where you can, and keep passwords in the operating system keychain or a password manager, referenced by name from the sessions that need them."}}]}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -85,7 +85,7 @@
       <p>The worst setup isn't a messy list. It's two tidy lists that disagree. Somebody moves a firewall to a new management address, updates the spreadsheet, forgets the SSH config, and the next person connects to the old address, which by now belongs to something else.</p>
       <p>Decide which inventory wins and make everything else a copy of it:</p>
       <ul>
-        <li><strong>Text first.</strong> <code>~/.ssh/config</code> (or a repository of config fragments) is the master; your GUI tool imports from it. Good for SSH-only teams who already review changes in git.</li>
+        <li><strong>Text first.</strong> <code>~/.ssh/config</code> (or a repository of config fragments) is the master for command-line OpenSSH. Good for SSH-only teams who already review changes in git.</li>
         <li><strong>Manager first.</strong> The connection manager is the master; you export from it when you need a file. Better when the list includes RDP, VNC, serial and Telnet, which <code>ssh_config</code> can't describe.</li>
         <li><strong>Generated.</strong> At cloud scale, nobody types hosts in. A script writes the inventory from your CMDB or cloud API, and humans only add overrides.</li>
       </ul>
@@ -243,12 +243,12 @@ Host ams1-*
       <p data-i18n="fact">MyXterm is a free, open-source (Apache-2.0) connection manager and terminal for macOS, Linux and Windows. <strong><data class="rel" value="v0.1.2">v0.1.2</data> is the current stable release. macOS builds are signed and notarized; Windows and Linux builds are not code-signed yet.</strong> What exists for the ideas above:</p>
       <ul data-i18n="fact">
         <li>A session tree with folders, favourites and environment tags; bulk edit and folder defaults are not done yet <span class="st st-partial">partial</span> <span class="id">SESS-002</span>.</li>
-        <li>Import of <code>~/.ssh/config</code> (Host, Match, HostName, User, Port, ProxyJump, ProxyCommand, IdentityFile, Include), resolved per host the way <code>ssh</code> does; a host whose route can't be read with certainty is left out and named, never imported without its jump host <span class="st st-partial">partial</span> <span class="id">SSH-011</span>, and of MobaXterm, PuTTY and SecureCRT sessions <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>.</li>
+        <li>Import of MobaXterm, PuTTY and SecureCRT sessions <span class="st st-partial">partial</span> <span class="id">SESS-005</span> <span class="id">SESS-006</span> <span class="id">SESS-008</span>.</li>
         <li>Jump host chains with each hop's host key checked <span class="st st-partial">partial</span> <span class="id">SSH-009</span>; a changed host key is a hard stop <span class="st st-partial">partial</span> <span class="id">SSH-008</span>.</li>
         <li>Named credentials shared by many sessions <span class="st st-partial">partial</span> <span class="id">VAULT-101</span>, stored in the OS keychain <span class="st st-partial">partial</span> <span class="id">VAULT-001</span>.</li>
         <li>An identity strip on every pane and a paste guard that asks on PROD before any paste with a line break <span class="st st-partial">partial</span> <span class="id">TERM-017</span> <span class="id">TERM-009</span>.</li>
         <li>Last-connected date and result in the tree, to find dead entries <span class="st st-planned">planned</span> <span class="id">SESS-112</span>.</li>
-        <li>Importers for Remote Desktop Manager and mRemoteNG <span class="st st-planned">planned</span> <span class="id">SESS-107</span>, and CSV and JSON <span class="st st-planned">planned</span> <span class="id">SESS-007</span>. There is no importer for Xshell, Termius, Tabby, WindTerm, electerm or Remmina; bring those hosts over through <code>~/.ssh/config</code> or Quick connect.</li>
+        <li>OpenSSH configuration import and automatic host discovery have been removed. Create saved sessions with explicit connection settings. Importers for Remote Desktop Manager and mRemoteNG <span class="st st-planned">planned</span> <span class="id">SESS-107</span>, and CSV and JSON <span class="st st-planned">planned</span> <span class="id">SESS-007</span>.</li>
       </ul>
       <p>For what a connection manager is in the first place, see <a href="/articles/what-is-a-connection-manager">What is a connection manager?</a> Network devices bring their own problems: <a href="/docs/guides/network-engineer-ssh-serial-telnet">serial, Telnet and bulk commands</a>.</p>
 
@@ -259,7 +259,7 @@ Host ams1-*
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-manage-2">
         <h3 id="faq-manage-2">Should I use ~/.ssh/config or a GUI connection manager?</h3>
-        <p>Use ~/.ssh/config if your hosts are all SSH and your team reviews changes as text. Use a connection manager when the list includes RDP, VNC, serial or Telnet, or when people need search, environment marking and imports. Many teams keep the config file as the master and import it.</p>
+        <p>Use ~/.ssh/config if your hosts are all SSH and your team reviews changes as text. Use a connection manager when the list includes RDP, VNC, serial or Telnet, or when people need search, environment marking and imports. Some teams keep the config file as their inventory for command-line OpenSSH.</p>
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-manage-3">
         <h3 id="faq-manage-3">How do I connect through a jump host?</h3>

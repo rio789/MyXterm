@@ -2,15 +2,11 @@
 title: Переносимо сесії з MobaXterm, PuTTY і SecureCRT
 slug: importing-sessions
 publish: 2027-03-01
-summary: Імпорт сесій із MobaXterm, PuTTY, SecureCRT і ~/.ssh/config: що він читає, чого не читає ніколи і що поки не охоплено.
-source: 6a28b11e1131
+summary: Імпорт сесій із MobaXterm, PuTTY і SecureCRT: що він читає, чого не читає ніколи і що поки не охоплено.
+source: f533eff678ee
 ---
 
 Ніхто не переходить на інший термінал, якщо доведеться заново вводити двісті хостів. MyXterm має імпорт від перших днів. Ця публікація пояснює, що він читає і, не менш важливо, чого не читає.
-
-## ~/.ssh/config
-
-З 27 листопада 2026 р. бічна панель показує хости з вашого `~/.ssh/config` в окремій групі ([9555bb6](https://github.com/adramelech/MyXterm/commit/9555bb6)). Це перегляд лише для читання: MyXterm ніколи не записує в цей файл.
 
 ## MobaXterm
 

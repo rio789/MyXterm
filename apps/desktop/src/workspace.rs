@@ -21,7 +21,7 @@ use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton,
     MouseDownEvent, Subscription, Window, div, prelude::*, px,
 };
-use myxterm_sessions::{Entry, Kind, Store, ssh_config};
+use myxterm_sessions::{Entry, Kind, Store};
 use myxterm_terminal::{Command, StreamSpec};
 
 /// How long quitting waits for session logs to reach the disk (F-SEC-3).
@@ -543,7 +543,6 @@ pub struct Workspace {
     /// The Settings page's log folder and file name fields (created with the page).
     log_inputs: Option<(Entity<TextInput>, Entity<TextInput>)>,
     store: Option<Store>,
-    imported: Vec<Entry>,
     filter: String,
     filter_focus: FocusHandle,
     home_focus: FocusHandle,
@@ -781,15 +780,6 @@ impl Workspace {
             (Some(l), Some(b)) => Some(format!("{l} {b}")),
             (l, b) => l.or(b),
         };
-        let (imported, sshcfg_note) = if demo {
-            (Vec::new(), None)
-        } else {
-            let import = ssh_config::import_user_config();
-            // Hosts left out because their jump host can't be known here (issue #205): said, never silent, so nobody
-            // re-creates them by hand without the proxy.
-            let note = import.not_imported_summary();
-            (import.entries, note)
-        };
         let mut ws = Workspace {
             tabs: Vec::new(),
             editor: None,
@@ -886,7 +876,6 @@ impl Workspace {
             log_settings: settings.logging.clone(),
             log_inputs: None,
             store,
-            imported,
             filter: String::new(),
             filter_focus: side_filter.focus_handle(cx),
             home_focus: home_filter.focus_handle(cx),
@@ -939,12 +928,6 @@ impl Workspace {
                     n.text()
                 ));
             }
-        }
-        if let Some(note) = sshcfg_note {
-            ws.banner = Some(match ws.banner.take() {
-                Some(b) => format!("{b} {note}"),
-                None => note,
-            });
         }
         // Quit (menu, keys, the drawn close button, "Restart now"): the app's end-of-run work (`shutdown`). A close with
         // the window's own button runs it from the should-close handler below instead (BUG-111).
@@ -1479,7 +1462,7 @@ impl Workspace {
                 entry.name
             ));
         }
-        // Only a session in the sessions file can keep a remembered password (an imported one can't).
+        // Only a session in the sessions file can keep a remembered password.
         let saved = self
             .store
             .as_ref()
@@ -3138,7 +3121,6 @@ impl Workspace {
         self.store
             .iter()
             .flat_map(|s| s.entries())
-            .chain(self.imported.iter())
             .cloned()
             .collect()
     }
@@ -3314,11 +3296,7 @@ impl Workspace {
             self.open_local(window, cx);
             return;
         }
-        let entry = self
-            .store
-            .as_ref()
-            .and_then(|s| s.entries().iter().find(|e| e.id == id).cloned())
-            .or_else(|| self.imported.iter().find(|e| e.id == id).cloned());
+        let entry = self.store.as_ref().and_then(|s| s.get(&id).cloned());
         if let Some(e) = entry {
             self.open_entry(&e, force_new, window, cx);
         }
@@ -3372,7 +3350,7 @@ impl Workspace {
 
     /// Whether the Hosts page shows the list (chosen, or automatic above [`HOME_CARDS_MAX`] hosts) or the cards.
     fn home_list_mode(&self) -> bool {
-        let total = self.store.as_ref().map_or(0, |s| s.entries().len()) + self.imported.len();
+        let total = self.store.as_ref().map_or(0, |s| s.entries().len());
         self.home_list.unwrap_or(total > HOME_CARDS_MAX)
     }
 
@@ -3557,7 +3535,6 @@ impl Workspace {
         self.store
             .as_ref()
             .and_then(|s| s.entries().iter().find(|e| e.id == id))
-            .or_else(|| self.imported.iter().find(|e| e.id == id))
             .or_else(|| self.detached.iter().find(|e| e.id == id))
     }
 
@@ -3695,7 +3672,7 @@ impl Workspace {
 
     fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filter_focused = self.filter_focus.is_focused(window);
-        let total = self.store.as_ref().map_or(0, |s| s.entries().len()) + self.imported.len();
+        let total = self.store.as_ref().map_or(0, |s| s.entries().len());
         let list = self.tree_list(cx);
         let has_filter = !self.filter.is_empty();
         div()
@@ -4362,8 +4339,7 @@ impl Workspace {
                             .child(hop_chain(&e.label(), e.jump.as_deref()));
                     }
                     None => {
-                        let total = self.store.as_ref().map_or(0, |s| s.entries().len())
-                            + self.imported.len();
+                        let total = self.store.as_ref().map_or(0, |s| s.entries().len());
                         left = left.child(format!(
                             "{total} session{}",
                             if total == 1 { "" } else { "s" }
@@ -5509,9 +5485,6 @@ impl Workspace {
                                     .text_color(c(color::TEXT))
                                     .child(e.name.clone()),
                             )
-                            .when(e.origin == myxterm_sessions::Origin::SshConfig, |d| {
-                                d.child(icon("lock", 12.0, color::TEXT_TERTIARY))
-                            })
                             .children(env_marker(e.environment.as_deref()))
                             .when(open, |d| d.child(open_mark())),
                     )
@@ -5549,7 +5522,6 @@ impl Workspace {
         icon_name: &'static str,
         title: &'static str,
         sub: String,
-        enabled: bool,
     ) -> gpui::Stateful<gpui::Div> {
         // The text column wraps inside the tile and the tile grows (lab finding: text ran past the border).
         focusable(div().id(id))
@@ -5565,22 +5537,9 @@ impl Workspace {
             .bg(c(color::SURFACE))
             .border_1()
             .border_color(c(color::SEPARATOR))
-            .when(enabled, |d| {
-                d.cursor_pointer()
-                    .hover(|s| s.bg(c(color::RAISED)).border_color(c(color::BORDER)))
-            })
-            .child(
-                icon(
-                    icon_name,
-                    24.0,
-                    if enabled {
-                        color::TEXT_SECONDARY
-                    } else {
-                        color::TEXT_TERTIARY
-                    },
-                )
-                .flex_none(),
-            )
+            .cursor_pointer()
+            .hover(|s| s.bg(c(color::RAISED)).border_color(c(color::BORDER)))
+            .child(icon(icon_name, 24.0, color::TEXT_SECONDARY).flex_none())
             // The text column may shrink below its text's width, so the subtitle wraps inside the tile (it spilled
             // past the right edge at ~700 px, owner report); two lines at most, the rest ends in "…".
             .child(
@@ -5594,11 +5553,7 @@ impl Workspace {
                         div()
                             .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c(if enabled {
-                                color::TEXT
-                            } else {
-                                color::TEXT_SECONDARY
-                            }))
+                            .text_color(c(color::TEXT))
                             .child(title),
                     )
                     .child(
@@ -5645,24 +5600,15 @@ impl Workspace {
                             "import",
                             "Import from MobaXterm",
                             "Choose a .mxtsessions or MobaXterm.ini file…".into(),
-                            true,
                         )
                         .on_click(cx.listener(|ws, _, window, cx| ws.import_mobaxterm(window, cx))),
                     )
-                    .child(Self::action_tile(
-                        "first-sshcfg",
-                        "lock",
-                        "~/.ssh/config",
-                        "No hosts found. They appear here automatically.".into(),
-                        false,
-                    ))
                     .child(
                         Self::action_tile(
                             "first-new",
                             "plus",
                             "New SSH host",
                             "Host, user, key, jump host, folder".into(),
-                            true,
                         )
                         .on_click(cx.listener(|ws, _, window, cx| {
                             ws.open_editor(None, Vec::new(), window, cx)
@@ -5674,7 +5620,6 @@ impl Workspace {
                             "terminal",
                             "Local terminal",
                             shell_name(),
-                            true,
                         )
                         .on_click(cx.listener(|ws, _, window, cx| ws.open_local(window, cx))),
                     ),
@@ -5698,7 +5643,7 @@ impl Workspace {
 
     /// Group header (DES-007 §5.5): name, count, and a plain-text environment summary ("1 prod · 4 staging"),
     /// most severe first (ENV_COLOUR_R1 §3).
-    fn section_header(title: String, lock: bool, entries: &[&Entry]) -> gpui::Div {
+    fn section_header(title: String, entries: &[&Entry]) -> gpui::Div {
         let mix = env_summary(entries.iter().copied());
         let mut d = div()
             .flex()
@@ -5711,7 +5656,6 @@ impl Workspace {
                     .text_color(c(color::TEXT))
                     .child(title),
             )
-            .when(lock, |d| d.child(icon("lock", 12.0, color::TEXT_TERTIARY)))
             .child(
                 div()
                     .text_size(px(size::UI_TEXT))
@@ -5744,7 +5688,7 @@ impl Workspace {
         let f = self.filter.trim().to_string();
         let focused = self.home_focus.is_focused(window);
         let searching = !f.is_empty();
-        let total = self.store.as_ref().map_or(0, |s| s.entries().len()) + self.imported.len();
+        let total = self.store.as_ref().map_or(0, |s| s.entries().len());
         // The rows come from the cache: nothing here walks, clones or sorts the inventory per frame.
         let order = self.home_order();
         let matched = order.len();
@@ -5752,7 +5696,7 @@ impl Workspace {
 
         // Cards: group by top-level folder; while searching, one flat result grid with the folder path on each
         // card. The saved sessions arrive sorted by folder, then name.
-        let mut groups: Vec<(String, bool, Vec<&Entry>)> = Vec::new();
+        let mut groups: Vec<(String, Vec<&Entry>)> = Vec::new();
         if !list_mode {
             let entries = self.saved_entries();
             let saved: Vec<&Entry> = order
@@ -5760,22 +5704,15 @@ impl Workspace {
                 .iter()
                 .map(|&i| &entries[i as usize])
                 .collect();
-            let imported: Vec<&Entry> = order
-                .imported()
-                .iter()
-                .map(|&i| &self.imported[i as usize])
-                .collect();
             if searching {
-                let mut all = saved;
-                all.extend(imported);
-                if !all.is_empty() {
-                    groups.push(("Results".into(), false, all));
+                if !saved.is_empty() {
+                    groups.push(("Results".into(), saved));
                 }
             } else {
                 // Favorites first (they also stay in their folder group, like a pinned shortcut).
                 let favs: Vec<&Entry> = saved.iter().copied().filter(|e| e.favorite).collect();
                 if !favs.is_empty() {
-                    groups.push(("Favorites".into(), false, favs));
+                    groups.push(("Favorites".into(), favs));
                 }
                 // Recent (DES-007 §7 #4): the page's own job next to the sidebar's tree.
                 let recent: Vec<&Entry> = self
@@ -5784,29 +5721,26 @@ impl Workspace {
                     .filter_map(|id| saved.iter().copied().find(|e| &e.id == id))
                     .collect();
                 // With a handful of hosts every card is already on screen: "Recent" would only repeat them.
-                if !recent.is_empty() && saved.len() + self.imported.len() > RECENT_SHORTCUT_MIN {
-                    groups.push(("Recent".into(), false, recent));
+                if !recent.is_empty() && saved.len() > RECENT_SHORTCUT_MIN {
+                    groups.push(("Recent".into(), recent));
                 }
                 for e in saved {
                     let title = e.folder.first().map_or("Other hosts", |f| f.as_str());
                     // Sorted by folder, so a host almost always joins the group before it; the search through
                     // all groups only runs where a new top-level folder starts.
                     let at = match groups.last() {
-                        Some((t, _, _)) if t == title => Some(groups.len() - 1),
-                        _ => groups.iter().position(|(t, _, _)| t == title),
+                        Some((t, _)) if t == title => Some(groups.len() - 1),
+                        _ => groups.iter().position(|(t, _)| t == title),
                     };
                     match at {
-                        Some(i) => groups[i].2.push(e),
-                        None => groups.push((title.to_string(), false, vec![e])),
+                        Some(i) => groups[i].1.push(e),
+                        None => groups.push((title.to_string(), vec![e])),
                     }
                 }
                 // Unfiled hosts after the folders.
-                if let Some(i) = groups.iter().position(|(t, _, _)| t == "Other hosts") {
+                if let Some(i) = groups.iter().position(|(t, _)| t == "Other hosts") {
                     let g = groups.remove(i);
                     groups.push(g);
-                }
-                if !imported.is_empty() {
-                    groups.push(("~/.ssh/config".into(), true, imported));
                 }
             }
         }
@@ -5916,9 +5850,9 @@ impl Workspace {
         let inner = (self.main_width(window, cx) - 48.0).max(240.0);
         let cols = ((inner + 12.0) / (264.0 + 12.0)).floor().max(1.0);
         let card_w = ((inner - 12.0 * (cols - 1.0)) / cols).clamp(240.0, 340.0);
-        let cards: usize = groups.iter().map(|(_, _, g)| g.len()).sum();
+        let cards: usize = groups.iter().map(|(_, g)| g.len()).sum();
         let mut key = 0usize;
-        for (title, lock, entries) in groups {
+        for (title, entries) in groups {
             // Cards are not virtualized: never more than `HOME_CARDS_MAX` of them (the note below says so).
             if key == HOME_CARDS_MAX {
                 break;
@@ -5937,7 +5871,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(Self::section_header(title, lock, &entries))
+                    .child(Self::section_header(title, &entries))
                     .child(grid),
             );
         }
@@ -6141,19 +6075,12 @@ impl Workspace {
             .child(body)
     }
 
-    /// Hosts in list order: saved sessions by folder then name, then ~/.ssh/config, filtered by the search.
-    /// Rebuilt only when the store, the imports or the filter changed; a frame reads the stored rows.
+    /// Saved sessions sorted by folder and name, filtered by the search.
     fn home_order(&self) -> std::cell::Ref<'_, crate::host_index::HomeOrder> {
-        let key = (
-            self.store.as_ref().map_or(0, |s| s.revision()),
-            self.tree.imported_gen,
-        );
-        self.home_order.borrow_mut().refresh(
-            key,
-            &self.filter,
-            self.saved_entries(),
-            &self.imported,
-        );
+        let key = self.store.as_ref().map_or(0, |s| s.revision());
+        self.home_order
+            .borrow_mut()
+            .refresh(key, &self.filter, self.saved_entries());
         self.home_order.borrow()
     }
 
@@ -6164,15 +6091,11 @@ impl Workspace {
     ) -> Vec<gpui::AnyElement> {
         // Only the rows on screen are cloned.
         let visible: Vec<(usize, Entry)> = {
-            use crate::host_index::HomeRow;
             let order = self.home_order();
             let saved = self.saved_entries();
             range
                 .filter_map(|i| {
-                    let e = match order.row(i)? {
-                        HomeRow::Saved(s) => saved.get(s as usize)?,
-                        HomeRow::Imported(m) => self.imported.get(m as usize)?,
-                    };
+                    let e = saved.get(order.row(i)? as usize)?;
                     Some((i, e.clone()))
                 })
                 .collect()
@@ -6258,11 +6181,7 @@ impl Workspace {
                             .text_ellipsis()
                             .text_size(px(size::UI_SECONDARY))
                             .text_color(c(color::TEXT_SECONDARY))
-                            .child(if e.origin == myxterm_sessions::Origin::Saved {
-                                e.folder.join(" / ")
-                            } else {
-                                "~/.ssh/config".to_string()
-                            }),
+                            .child(e.folder.join(" / ")),
                     )
                     .child(
                         div()
@@ -6279,8 +6198,7 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// Opens the session editor: `id` = edit that session (an `~/.ssh/config` host opens as a new copy, since
-    /// that file is read-only to MyXterm); `None` = new session in `folder`.
+    /// Edits the selected session, or starts a new session in `folder`.
     fn open_editor(
         &mut self,
         id: Option<String>,
@@ -6296,16 +6214,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let entry = id
-            .as_deref()
-            .and_then(|id| self.entry_by_id(id))
-            .cloned()
-            .map(|mut e| {
-                if e.origin != myxterm_sessions::Origin::Saved {
-                    e.id = String::new();
-                }
-                e
-            });
+        let entry = id.as_deref().and_then(|id| self.entry_by_id(id)).cloned();
         let folders = self.store.as_ref().map(|s| s.folders()).unwrap_or_default();
         // Saved SSH sessions that can carry an RDP/VNC tunnel (SESS-111).
         let ssh_hosts: Vec<crate::session_editor::TunnelHost> = self
@@ -6330,9 +6239,6 @@ impl Workspace {
             ed.set_tunnel_hosts(ssh_hosts, cx);
             ed.set_app_log(log_settings);
             ed.set_vnc_tab_possible(vnc_tab_possible);
-            if entry.as_ref().is_some_and(|e| e.id.is_empty()) {
-                ed.mark_new();
-            }
             ed
         });
         let sub = cx.subscribe_in(
@@ -6788,9 +6694,7 @@ impl Workspace {
     /// The stored login password saved session `id` signs in with: (credential id, label). Reads the credential
     /// index only (no secret, no keychain).
     pub(super) fn session_password(&self, id: &str) -> Option<(String, String)> {
-        let e = self
-            .entry_by_id(id)
-            .filter(|e| e.origin == myxterm_sessions::Origin::Saved)?;
+        let e = self.entry_by_id(id)?;
         let cred = e.credential.clone()?;
         let label = crate::password_change::stored_password(&cred)?;
         Some((cred, label))
@@ -6962,7 +6866,6 @@ impl Workspace {
         match &m.target {
             MenuTarget::Session(id) => {
                 let e = self.entry_by_id(id)?.clone();
-                let read_only = e.origin != myxterm_sessions::Origin::Saved;
                 let (e1, e2, e3) = (e.clone(), e.clone(), e.clone());
                 // SESS-102: right-click inside a multi-selection offers the whole selection first.
                 if let Some(n) = self.selection_size_with(id) {
@@ -7010,16 +6913,7 @@ impl Workspace {
                     .child(sep())
                     .child(
                         sidebar_tree::with_access_key(
-                            Self::menu_item(
-                                "m-edit",
-                                "",
-                                if read_only {
-                                    "Copy to saved sessions…".into()
-                                } else {
-                                    "Edit…".into()
-                                },
-                                false,
-                            ),
+                            Self::menu_item("m-edit", "", "Edit…".into(), false),
                             "e",
                         )
                         .on_click({
@@ -7030,7 +6924,7 @@ impl Workspace {
                         }),
                     );
                 // Only for a saved session with a stored login password (read when the menu opened).
-                if !read_only && self.menu_password.as_deref() == Some(id.as_str()) {
+                if self.menu_password.as_deref() == Some(id.as_str()) {
                     items = items.child(
                         sidebar_tree::with_access_key(
                             Self::menu_item(
@@ -7068,94 +6962,86 @@ impl Workspace {
                             })),
                     );
                 }
-                if !read_only {
-                    let (id1, id2, id3, id4, id5) =
-                        (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
-                    let fav = e.favorite;
-                    items = items.child(
-                        Self::menu_item(
-                            "m-fav",
-                            "",
-                            if fav {
-                                "Remove from favorites".into()
-                            } else {
-                                "Add to favorites".into()
-                            },
-                            false,
-                        )
-                        .on_click(cx.listener(move |ws, _, _, cx| {
-                            ws.menu = None;
-                            ws.toggle_favorite(&id3, cx);
-                        })),
-                    );
-                    items = items
-                        .child(
-                            Self::menu_item("m-dup", "", "Duplicate".into(), false).on_click(
-                                cx.listener(move |ws, _, _, cx| {
-                                    ws.menu = None;
-                                    if let Some(store) = ws.store.as_mut() {
-                                        match store.duplicate(&id1) {
-                                            Ok(Some(new)) => ws.selected = Some(new),
-                                            Ok(None) => {}
-                                            Err(e) => {
-                                                ws.banner = Some(format!("Couldn't duplicate: {e}"))
-                                            }
+                let (id1, id2, id3, id4, id5) =
+                    (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
+                let fav = e.favorite;
+                items = items.child(
+                    Self::menu_item(
+                        "m-fav",
+                        "",
+                        if fav {
+                            "Remove from favorites".into()
+                        } else {
+                            "Add to favorites".into()
+                        },
+                        false,
+                    )
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.menu = None;
+                        ws.toggle_favorite(&id3, cx);
+                    })),
+                );
+                items = items
+                    .child(
+                        Self::menu_item("m-dup", "", "Duplicate".into(), false).on_click(
+                            cx.listener(move |ws, _, _, cx| {
+                                ws.menu = None;
+                                if let Some(store) = ws.store.as_mut() {
+                                    match store.duplicate(&id1) {
+                                        Ok(Some(new)) => ws.selected = Some(new),
+                                        Ok(None) => {}
+                                        Err(e) => {
+                                            ws.banner = Some(format!("Couldn't duplicate: {e}"))
                                         }
                                     }
-                                    cx.notify();
-                                }),
-                            ),
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(sep())
+                    .child(match self.tree_lock_reason() {
+                        Some(why) => {
+                            sidebar_tree::menu_disabled("m-rename", "gear", "Rename".into(), why)
+                        }
+                        None => sidebar_tree::with_access_key(
+                            Self::menu_item("m-rename", "", "Rename".into(), false),
+                            "r",
                         )
-                        .child(sep())
-                        .child(match self.tree_lock_reason() {
-                            Some(why) => sidebar_tree::menu_disabled(
-                                "m-rename",
-                                "gear",
-                                "Rename".into(),
-                                why,
-                            ),
-                            None => sidebar_tree::with_access_key(
-                                Self::menu_item("m-rename", "", "Rename".into(), false),
-                                "r",
-                            )
-                            .on_click(cx.listener(move |ws, _, window, cx| {
-                                ws.session_menu_key(&id4, "r", window, cx);
-                            }))
-                            .into_any_element(),
-                        })
-                        .child(match self.tree_lock_reason() {
-                            Some(why) => sidebar_tree::menu_disabled(
-                                "m-move",
-                                "arrow-right",
-                                "Move to…".into(),
-                                why,
-                            ),
-                            None => sidebar_tree::with_access_key(
-                                Self::menu_item("m-move", "arrow-right", "Move to…".into(), false),
-                                "m",
-                            )
-                            .on_click(cx.listener(move |ws, _, window, cx| {
-                                ws.session_menu_key(&id5, "m", window, cx);
-                            }))
-                            .into_any_element(),
-                        })
-                        .child(match self.tree_lock_reason() {
-                            Some(why) => sidebar_tree::menu_disabled(
-                                "m-delete",
-                                "trash",
-                                "Delete…".into(),
-                                why,
-                            ),
-                            None => sidebar_tree::with_access_key(
-                                Self::menu_item("m-delete", "trash", "Delete…".into(), true),
-                                "d",
-                            )
-                            .on_click(cx.listener(move |ws, _, window, cx| {
-                                ws.session_menu_key(&id2, "d", window, cx);
-                            }))
-                            .into_any_element(),
-                        });
-                }
+                        .on_click(cx.listener(move |ws, _, window, cx| {
+                            ws.session_menu_key(&id4, "r", window, cx);
+                        }))
+                        .into_any_element(),
+                    })
+                    .child(match self.tree_lock_reason() {
+                        Some(why) => sidebar_tree::menu_disabled(
+                            "m-move",
+                            "arrow-right",
+                            "Move to…".into(),
+                            why,
+                        ),
+                        None => sidebar_tree::with_access_key(
+                            Self::menu_item("m-move", "arrow-right", "Move to…".into(), false),
+                            "m",
+                        )
+                        .on_click(cx.listener(move |ws, _, window, cx| {
+                            ws.session_menu_key(&id5, "m", window, cx);
+                        }))
+                        .into_any_element(),
+                    })
+                    .child(match self.tree_lock_reason() {
+                        Some(why) => {
+                            sidebar_tree::menu_disabled("m-delete", "trash", "Delete…".into(), why)
+                        }
+                        None => sidebar_tree::with_access_key(
+                            Self::menu_item("m-delete", "trash", "Delete…".into(), true),
+                            "d",
+                        )
+                        .on_click(cx.listener(move |ws, _, window, cx| {
+                            ws.session_menu_key(&id2, "d", window, cx);
+                        }))
+                        .into_any_element(),
+                    });
             }
             MenuTarget::Tab(_) | MenuTarget::Strip => {
                 items = self.tab_menu_items(items, &m.target, cx);
@@ -7599,12 +7485,7 @@ impl Workspace {
             return crate::palette::tab_inventory(query, &self.tab_list_rows(cx));
         }
         let tabs = self.palette_tabs(cx);
-        let hosts: Vec<&Entry> = self
-            .store
-            .iter()
-            .flat_map(|s| s.entries())
-            .chain(self.imported.iter())
-            .collect();
+        let hosts: Vec<&Entry> = self.store.iter().flat_map(|s| s.entries()).collect();
         let cmds = crate::palette::commands();
         let hidden = |id: &str| self.command_blocked(id, cx).is_some();
         let workspaces = self.palette_workspaces();
@@ -7613,10 +7494,7 @@ impl Workspace {
         let hits = if query.trim().is_empty() {
             crate::host_index::HostHits::default()
         } else {
-            let key = (
-                self.store.as_ref().map_or(0, |s| s.revision()),
-                self.tree.imported_gen,
-            );
+            let key = self.store.as_ref().map_or(0, |s| s.revision());
             let mut scored = self.palette_hosts.borrow_mut();
             scored.refresh(key, hosts.iter().copied());
             scored.hits(query, crate::palette::MAX_ROWS).clone()
@@ -8067,11 +7945,10 @@ impl Workspace {
     }
 }
 
-/// What the open panes' PROD state was derived from: the saved sessions' revision, the imported sessions'
-/// generation and the installed environment labels (held, so a later set can never sit at the same address).
+/// What the open panes' PROD state was derived from: the saved sessions' revision and the installed
+/// environment labels (held, so a later set can never sit at the same address).
 struct SafetySeen {
     store: u64,
-    imported: u64,
     labels: std::sync::Arc<myxterm_sessions::env_labels::EnvLabels>,
 }
 
@@ -8081,12 +7958,9 @@ impl SafetySeen {
     fn is(
         &self,
         store: u64,
-        imported: u64,
         labels: &std::sync::Arc<myxterm_sessions::env_labels::EnvLabels>,
     ) -> bool {
-        self.store == store
-            && self.imported == imported
-            && std::sync::Arc::ptr_eq(&self.labels, labels)
+        self.store == store && std::sync::Arc::ptr_eq(&self.labels, labels)
     }
 }
 
@@ -8153,20 +8027,15 @@ impl Workspace {
     pub(crate) fn sync_safety(&mut self, cx: &mut Context<Self>) {
         self.sync_credential_usage(cx);
         let store = self.store.as_ref().map_or(0, |s| s.revision());
-        let imported = self.tree.imported_gen;
         let labels = myxterm_sessions::env_labels::installed();
         if self
             .safety_seen
             .as_ref()
-            .is_some_and(|s| s.is(store, imported, &labels))
+            .is_some_and(|s| s.is(store, &labels))
         {
             return;
         }
-        self.safety_seen = Some(SafetySeen {
-            store,
-            imported,
-            labels,
-        });
+        self.safety_seen = Some(SafetySeen { store, labels });
         self.rebind_open(cx);
     }
 
@@ -8574,18 +8443,16 @@ mod tests {
         let _labels = super::labels_test_lock();
         let seen = super::SafetySeen {
             store: 7,
-            imported: 0,
             labels: env_labels::installed(),
         };
-        assert!(seen.is(7, 0, &env_labels::installed()));
+        assert!(seen.is(7, &env_labels::installed()));
         assert!(
-            !seen.is(8, 0, &env_labels::installed()),
+            !seen.is(8, &env_labels::installed()),
             "a session was edited"
         );
-        assert!(!seen.is(7, 1, &env_labels::installed()));
         env_labels::install(EnvLabels::default());
         assert!(
-            !seen.is(7, 0, &env_labels::installed()),
+            !seen.is(7, &env_labels::installed()),
             "labels were installed"
         );
 
@@ -9353,6 +9220,7 @@ mod hosts_ui_tests {
             .env("XDG_CACHE_HOME", dir.join("cache"))
             .env("APPDATA", dir.join("appdata"))
             .env("LOCALAPPDATA", dir.join("localappdata"))
+            .env_remove("MYXTERM_DEMO")
             .output()
             .expect("run the test in a child process");
         let _ = std::fs::remove_dir_all(&dir);
@@ -9400,6 +9268,34 @@ mod hosts_ui_tests {
         cx.simulate_resize(gpui::size(px(1024.0), px(700.0)));
         cx.run_until_parked();
         (ws, cx)
+    }
+
+    #[test]
+    fn the_hosts_page_only_lists_saved_sessions() {
+        in_profile("workspace::hosts_ui_tests::user_ssh_config_does_not_add_hosts");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by the_hosts_page_only_lists_saved_sessions"]
+    fn user_ssh_config_does_not_add_hosts(cx: &mut TestAppContext) {
+        let home = myxterm_paths::home_dir().expect("test home");
+        let profile = std::path::PathBuf::from(std::env::var_os(PROFILE).expect("test profile"));
+        assert!(home.starts_with(&profile), "not the throw-away home");
+        let ssh = home.join(".ssh");
+        std::fs::create_dir_all(&ssh).expect("fixture folder");
+        std::fs::write(
+            ssh.join("config"),
+            "Host config-only.example\n    HostName 192.0.2.11\n    User nobody\n",
+        )
+        .expect("fixture config");
+
+        let (ws, cx) = open(cx, 1);
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.home_order().len(), 1);
+            let sessions = ws.session_snapshot();
+            assert_eq!(sessions.len(), 1);
+            assert_eq!(sessions[0].name, "imported-000");
+        });
     }
 
     #[test]

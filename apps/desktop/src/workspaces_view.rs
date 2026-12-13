@@ -376,14 +376,11 @@ impl Workspace {
         now || myxterm_sessions::is_prod_tag(p.environment.as_deref())
     }
 
-    /// A saved (or imported) session by id, for what a cold tab will connect to. Unlike `entry_by_id` this skips the
+    /// A saved session by id, for what a cold tab will connect to. Unlike `entry_by_id` this skips the
     /// identities kept for open tabs of deleted sessions: a deleted session is missing here (RC1 S12.06: a
     /// workspace tab of a session deleted while open still showed its endpoint and a working Connect).
     fn saved_entry(&self, id: &str) -> Option<&Entry> {
-        self.store
-            .as_ref()
-            .and_then(|s| s.get(id))
-            .or_else(|| self.imported.iter().find(|e| e.id == id))
+        self.store.as_ref().and_then(|s| s.get(id))
     }
 
     fn pane_facts(&self, p: &SavedPane) -> PaneFacts {

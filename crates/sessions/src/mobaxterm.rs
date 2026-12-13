@@ -18,7 +18,7 @@
 //! never imported: MobaXterm keeps them encrypted in other sections (`[Passwords]`, `[Credentials]`), which this
 //! parser doesn't read, and nothing here tries to decrypt anything (ENGINEERING_RULES §5).
 
-use crate::{Entry, Kind, Origin};
+use crate::{Entry, Kind};
 use std::collections::{BTreeMap, HashSet};
 
 /// Lines longer than this are ignored (reported in [`MobaImport::skipped`] when inside a bookmarks section).
@@ -348,7 +348,6 @@ impl Parser {
             identity_file: None,
             environment: None,
             notes,
-            origin: Origin::Saved,
             ..Entry::default()
         });
     }
@@ -443,7 +442,6 @@ impl Parser {
             port,
             notes: comments(groups),
             kind,
-            origin: Origin::Saved,
             ..Entry::default()
         });
     }
@@ -692,7 +690,6 @@ mod tests {
             (edge.host.as_str(), edge.user.as_deref(), edge.port),
             ("192.0.2.10", Some("admin"), Some(22))
         );
-        assert_eq!(edge.origin, Origin::Saved);
         assert_eq!(edge.environment, None);
         assert_eq!(edge.jump, None);
         assert!(edge.id.starts_with("moba:"));

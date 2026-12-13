@@ -30,7 +30,6 @@ impl SshTarget {
         s
     }
 
-    /// Structured `ssh` invocation. `--` ends options, so a destination can never be read as an option.
     /// Options shared by the terminal and the Files panel, so OpenSSH's `%C` resolves to the same control socket.
     fn shared_options(&self) -> Vec<String> {
         let mut args = Vec::new();
@@ -63,9 +62,10 @@ impl SshTarget {
                 (None, Some(k)) => format!(
                     "x{}",
                     route_tag(&format!(
-                        "x11\0{k}\0{}\0{}",
+                        "x11\0{k}\0{}\0{}\0{}",
                         self.destination(),
-                        self.port.unwrap_or(22)
+                        self.port.unwrap_or(22),
+                        self.jump.as_deref().unwrap_or_default()
                     ))
                 ),
                 (None, None) => "%C".to_string(),
@@ -158,7 +158,9 @@ impl SshTarget {
     /// The terminal's connection is an OpenSSH master (private control socket), so the Files panel reuses its
     /// authentication instead of asking for passwords or MFA codes again.
     pub fn command(&self) -> Command {
-        let mut args = self.shared_options();
+        // OpenSSH passes this explicit config choice to each ProxyJump child.
+        let mut args = vec!["-F".into(), "none".into()];
+        args.extend(self.shared_options());
         let o = &self.options;
         let mut opt = |k: &str, v: String| args.extend(["-o".to_string(), format!("{k}={v}")]);
         if o.compression {
@@ -174,6 +176,11 @@ impl SshTarget {
                 "ForwardX11Trusted",
                 if trusted { "yes" } else { "no" }.into(),
             );
+            // XQuartz installs xauth here. Apple's OpenSSH can default to the older /usr/X11R6 path.
+            let xquartz_xauth = "/opt/X11/bin/xauth";
+            if cfg!(target_os = "macos") && std::path::Path::new(xquartz_xauth).is_file() {
+                opt("XAuthLocation", xquartz_xauth.into());
+            }
             env.push(("DISPLAY".to_string(), display.clone()));
             // ssh runs xauth for the cookie; without XAUTHORITY xauth reads $HOME/.Xauthority. Name the real home's
             // file (myxterm_paths), so both engines read the same file even if this process runs with another HOME.
@@ -224,8 +231,8 @@ impl SshTarget {
 
     /// The terminal command for "Open terminal here" (SFTP-105): the same connection options (so it reuses the
     /// control master: no second sign-in), a TTY, and a constant remote command that `cd`s into `dir` (sent as base64
-    /// data, never quoted into the command line: design review R1 B2) and starts the login shell. A saved session's own remote
-    /// command is left out for this pane, and `RemoteCommand=none` overrides one from the user's ssh config (minor 14).
+    /// data, never quoted into the command line: design review R1 B2) and starts the login shell. The saved session's
+    /// own remote command is left out for this pane.
     pub fn command_in_dir(&self, dir: &str) -> Option<Command> {
         let remote = myxterm_files::terminal_here_command(dir)?;
         let mut cmd = self.command();
@@ -275,7 +282,8 @@ impl SshTarget {
     /// disconnected PROD host leaves no signed-in connection behind. Structured arguments, no shell.
     pub fn control_exit_args(&self) -> Option<Vec<String>> {
         self.control_key()?;
-        let mut args = self.shared_options();
+        let mut args = vec!["-F".into(), "none".into()];
+        args.extend(self.shared_options());
         args.extend(["-O".into(), "exit".into(), "--".into(), self.destination()]);
         Some(args)
     }
@@ -482,13 +490,14 @@ pub fn control_dir() -> Option<std::path::PathBuf> {
         // Sockets are runtime files: a portable copy keeps them out of its data folder (a FAT/exFAT stick can't hold a
         // socket) and out of the profile, in the temp directory only (APP-101).
         let layout = myxterm_paths::layout();
+        // A master from an older app version may have connected using a route from ssh_config.
         let cache = layout
             .cache_dir()
             .filter(|_| !layout.is_portable())
-            .map(|c| c.join("cm"));
+            .map(|c| c.join("cm2"));
         let dir = pick_control_dir(cache.into_iter().chain([
-            std::env::temp_dir().join(format!("myxterm-cm-{uid}")),
-            std::path::PathBuf::from(format!("/tmp/myxterm-cm-{uid}")),
+            std::env::temp_dir().join(format!("myxterm-cm2-{uid}")),
+            std::path::PathBuf::from(format!("/tmp/myxterm-cm2-{uid}")),
         ]))?;
         private_dir(&dir, uid).then_some(dir)
     })
@@ -802,7 +811,7 @@ pub fn mosh_install_hint() -> &'static str {
     }
 }
 
-/// Mosh (PROTO-002): `mosh --ssh=<ssh -p N [-i key]> -- user@host`, one argv element per word. The `--ssh` value is
+/// Mosh (PROTO-002): `mosh --ssh=<ssh -F none -p N [-i key]> -- user@host`. The `--ssh` value is
 /// built only from validated fields (port number, key path in a strict character set), never from free text.
 /// `mosh_dir` goes first on `PATH` so mosh finds its `mosh-client` even when the app was started with a minimal
 /// `PATH` (Finder, desktop launchers); a UTF-8 locale is set when none is (mosh refuses to start without one).
@@ -825,7 +834,7 @@ pub fn mosh_command(
     } else {
         "ssh"
     };
-    let mut words = vec![ssh.to_string()];
+    let mut words = vec![ssh.to_string(), "-F".into(), "none".into()];
     if let Some(p) = t.port {
         words.extend(["-p".to_string(), p.to_string()]);
     }
@@ -1093,6 +1102,7 @@ mod tests {
         assert_eq!(a.control_key(), b.control_key());
         assert_ne!(a.control_key(), c.control_key());
         let args = a.control_exit_args().unwrap();
+        assert_eq!(&args[..2], ["-F", "none"]);
         assert!(args.iter().any(|x| x.starts_with("ControlPath=")));
         let n = args.len();
         assert_eq!(&args[n - 4..n - 1], ["-O", "exit", "--"]);
@@ -1516,6 +1526,7 @@ mod tests {
     /// Runs `ssh -G` (no connection) with the arguments MyXterm builds and returns the effective config, or `None`
     /// where no ssh client is installed.
     fn ssh_g(args: &[String]) -> Option<String> {
+        assert_eq!(&args[..2], ["-F", "none"]);
         let ssh = [
             "/usr/bin/ssh",
             "/opt/homebrew/bin/ssh",
@@ -1524,7 +1535,7 @@ mod tests {
         .into_iter()
         .find(|p| std::path::Path::new(p).exists())?;
         let out = std::process::Command::new(ssh)
-            .args(["-G", "-F", "/dev/null"])
+            .arg("-G")
             .args(args)
             .output()
             .ok()?;
@@ -1745,7 +1756,7 @@ mod tests {
         assert_eq!(c.program.as_deref(), Some("/opt/homebrew/bin/mosh"));
         assert_eq!(
             c.args,
-            ["--ssh=/usr/bin/ssh -p 2222", "--", "me@dev.example"]
+            ["--ssh=/usr/bin/ssh -F none -p 2222", "--", "me@dev.example"]
         );
         let path = c
             .env
@@ -1763,7 +1774,7 @@ mod tests {
         );
         assert_eq!(
             display_mosh(&c),
-            "mosh '--ssh=/usr/bin/ssh -p 2222' -- me@dev.example"
+            "mosh '--ssh=/usr/bin/ssh -F none -p 2222' -- me@dev.example"
         );
 
         // No UTF-8 locale: one is set, since mosh refuses to start without it.
@@ -1777,7 +1788,10 @@ mod tests {
         // A key file joins the --ssh value only in a strict character set.
         e.identity_file = Some("~/.ssh/id_ed25519".into());
         let c = mosh_command(&e, mosh, "/usr/bin/ssh", None, &utf8).expect("ok");
-        assert_eq!(c.args[0], "--ssh=/usr/bin/ssh -p 2222 -i ~/.ssh/id_ed25519");
+        assert_eq!(
+            c.args[0],
+            "--ssh=/usr/bin/ssh -F none -p 2222 -i ~/.ssh/id_ed25519"
+        );
         for bad in ["~/my keys/id", "~/k\"; touch x", "-oProxyCommand=x", "a'b"] {
             e.identity_file = Some(bad.into());
             assert!(
@@ -1788,7 +1802,7 @@ mod tests {
         e.identity_file = None;
         // An ssh path mosh would split is replaced by plain `ssh`.
         let c = mosh_command(&e, mosh, "C:\\Program Files\\ssh.exe", None, &utf8).expect("ok");
-        assert_eq!(c.args[0], "--ssh=ssh -p 2222");
+        assert_eq!(c.args[0], "--ssh=ssh -F none -p 2222");
         // Validation is the SSH one; jump hosts are refused.
         e.host = "-oProxyCommand=x".into();
         assert!(mosh_command(&e, mosh, "ssh", None, &utf8).is_err());
@@ -1807,6 +1821,7 @@ mod tests {
     fn command_uses_structured_args_and_double_dash() {
         let c = parse("ssh -p 2201 tester@127.0.0.1").expect("ok").command();
         assert_eq!(c.program, Some(crate::platform::ssh_program()));
+        assert_eq!(&c.args[..2], ["-F", "none"]);
         let n = c.args.len();
         assert_eq!(&c.args[n - 2..], ["--", "tester@127.0.0.1"]);
         assert!(c.args.windows(2).any(|w| w == ["-p", "2201"]));
@@ -1997,6 +2012,9 @@ mod tests {
                         // Files rides the tab's own master.
                         let files = t.files_remote().unwrap();
                         assert!(files.options.contains(&cp(&c).unwrap()));
+                        let mut jumped = t.clone();
+                        jumped.jump = Some("ops@gateway.invalid".into());
+                        assert_ne!(cp(&jumped.command()), cp(&c));
                     }
                 }
                 None => {
@@ -2014,6 +2032,7 @@ mod tests {
         t.options.remote_command = Some("tmux attach".into());
         let base = t.command();
         let c = t.command_in_dir("/srv/it's here").expect("cmd");
+        assert_eq!(&c.args[..2], ["-F", "none"]);
         let n = c.args.len();
         assert_eq!(
             &c.args[n - 6..],

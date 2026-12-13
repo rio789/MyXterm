@@ -70,7 +70,7 @@ fn real_ssh_accepts_our_arguments_and_a_refused_connection_is_transient() {
     };
     assert_eq!(reason, "the server refused the connection", "log: {log:?}");
     assert!(
-        log[0].starts_with("ssh -N -o ExitOnForwardFailure=yes"),
+        log[0].starts_with("ssh -F none -N -o ExitOnForwardFailure=yes"),
         "{log:?}"
     );
     m.stop(&t.id);

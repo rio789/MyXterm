@@ -43,7 +43,7 @@
   <link rel="stylesheet" href="/assets/site.css">
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Главная", "item": "https://myxterm.org/ru/"}, {"@type": "ListItem", "position": 2, "name": "Бесплатно навсегда", "item": "https://myxterm.org/ru/free"}, {"@type": "ListItem", "position": 3, "name": "Ключ Royal TS", "item": "https://myxterm.org/ru/royal-ts-license-key"}]}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Нужен ли лицензионный ключ для MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "Нет. У MyXterm нет лицензионных ключей, активации и аккаунта. Все функции входят в единственную бесплатную редакцию, для личного и коммерческого использования, по лицензии Apache-2.0."}}, {"@type": "Question", "name": "Сколько стоит Royal TS?", "acceptedAnswer": {"@type": "Answer", "text": "Royal Apps указывает бесплатный режим Lite с лимитом 10 подключений, 10 учётных данных и 1 документ, а также лицензию Single User за €49 без подписки, по данным на 6 декабря 2026 г."}}, {"@type": "Question", "name": "Есть ли в MyXterm ограничение на число подключений?", "acceptedAnswer": {"@type": "Answer", "text": "Нет. В MyXterm нет режима Lite и никаких лимитов; дерево сессий рассчитано на 10 000 сохранённых сессий."}}, {"@type": "Question", "name": "Может ли MyXterm импортировать документы Royal TS?", "acceptedAnswer": {"@type": "Answer", "text": "Пока нет. Импорт из Royal TS запланирован. Сегодня MyXterm импортирует конфигурацию OpenSSH и сессии MobaXterm, PuTTY и SecureCRT."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Нужен ли лицензионный ключ для MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "Нет. У MyXterm нет лицензионных ключей, активации и аккаунта. Все функции входят в единственную бесплатную редакцию, для личного и коммерческого использования, по лицензии Apache-2.0."}}, {"@type": "Question", "name": "Сколько стоит Royal TS?", "acceptedAnswer": {"@type": "Answer", "text": "Royal Apps указывает бесплатный режим Lite с лимитом 10 подключений, 10 учётных данных и 1 документ, а также лицензию Single User за €49 без подписки, по данным на 6 декабря 2026 г."}}, {"@type": "Question", "name": "Есть ли в MyXterm ограничение на число подключений?", "acceptedAnswer": {"@type": "Answer", "text": "Нет. В MyXterm нет режима Lite и никаких лимитов; дерево сессий рассчитано на 10 000 сохранённых сессий."}}, {"@type": "Question", "name": "Может ли MyXterm импортировать документы Royal TS?", "acceptedAnswer": {"@type": "Answer", "text": "Пока нет. Импорт из Royal TS запланирован. Сейчас MyXterm импортирует сессии из MobaXterm, PuTTY и SecureCRT."}}]}</script>
   <script type="application/json" id="ui-strings">{"analytics_on": "Google Analytics включён в этом браузере.", "analytics_off": "Вы отказались: Google Analytics в этом браузере выключен.", "analytics_gpc": "Ваш браузер отправляет сигнал Global Privacy Control, поэтому Google Analytics выключен.", "analytics_opt_out": "Отказаться от аналитики", "analytics_opt_in": "Снова включить аналитику"}</script>
 </head>
 <body>
@@ -131,7 +131,7 @@
       <h2 id="move">Как перенести подключения Royal TS в MyXterm?</h2>
       <p data-i18n="fact">Импорт из Royal TS <span class="st st-planned" data-scope="part">в планах</span> <span class="id">SESS-008</span>, но не сделан. Когда он появится, он будет переносить только подключения и имена учётных данных, никогда пароли; секреты вы вводите заново, и они попадают в хранилище ключей ОС. А пока:</p>
       <ul data-i18n="fact">
-        <li>SSH-хосты из <code>~/.ssh/config</code> импортируются уже сегодня <span class="st st-partial">частично</span> <span class="id">SSH-011</span>, как и сессии MobaXterm, PuTTY и SecureCRT, если они у вас там есть.</li>
+        <li>MyXterm импортирует сессии из MobaXterm, PuTTY и SecureCRT.</li>
         <li>Сессии RDP и VNC можно создать в MyXterm. RDP открывается во встроенной вкладке; VNC, а также RDP через SSH-туннель по сохранённой SSH-сессии, открываются в системном клиенте.</li>
         <li>Импорт файлов RDCMan и файлов <code>.rdp</code> / <code>.vnc</code> <span class="st st-planned">в планах</span> <span class="id">SESS-120</span>; CSV и JSON <span class="st st-planned">в планах</span> <span class="id">SESS-007</span>.</li>
       </ul>
@@ -155,7 +155,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-royalkey-4">
         <h3 id="faq-royalkey-4">Может ли MyXterm импортировать документы Royal TS?</h3>
-        <p>Пока нет. Импорт из Royal TS запланирован. Сегодня MyXterm импортирует конфигурацию OpenSSH и сессии MobaXterm, PuTTY и SecureCRT.</p>
+        <p>Пока нет. Импорт из Royal TS запланирован. Сейчас MyXterm импортирует сессии из MobaXterm, PuTTY и SecureCRT.</p>
       </section>
 
       <h2 id="sources">Источники</h2>

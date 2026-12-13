@@ -41,7 +41,7 @@
   <link rel="stylesheet" href="/assets/site.css">
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://myxterm.org/"}, {"@type": "ListItem", "position": 2, "name": "Alternatives", "item": "https://myxterm.org/alternatives"}, {"@type": "ListItem", "position": 3, "name": "Royal TS alternative", "item": "https://myxterm.org/royal-ts-alternative"}]}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does MyXterm replace Royal TS?", "acceptedAnswer": {"@type": "Answer", "text": "Only for terminal and file work. MyXterm keeps RDP and VNC sessions in the same tree, with RDP in a built-in tab that is still partial and VNC in the system client, and it has no Windows-management connection types or team sharing. For SSH, SFTP, Telnet and serial it is a free option."}}, {"@type": "Question", "name": "Can MyXterm import Royal TS documents?", "acceptedAnswer": {"@type": "Answer", "text": "Not yet. A Royal TS importer is planned; it will import connections and credential names, never passwords. SSH config, MobaXterm, PuTTY and SecureCRT imports work today."}}, {"@type": "Question", "name": "Is there a free alternative to Royal TSX on Mac?", "acceptedAnswer": {"@type": "Answer", "text": "For SSH and SFTP, MyXterm is free on macOS with no connection limit. Royal TSX has a free Lite mode limited to 10 connections, 10 credentials and 1 document."}}, {"@type": "Question", "name": "Does MyXterm run on Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. MyXterm's Linux packages are install-tested in CI on 10 distributions, but it has not yet been checked by hand on a Linux desktop. Its Linux packages are not code-signed yet."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Does MyXterm replace Royal TS?", "acceptedAnswer": {"@type": "Answer", "text": "Only for terminal and file work. MyXterm keeps RDP and VNC sessions in the same tree, with RDP in a built-in tab that is still partial and VNC in the system client, and it has no Windows-management connection types or team sharing. For SSH, SFTP, Telnet and serial it is a free option."}}, {"@type": "Question", "name": "Can MyXterm import Royal TS documents?", "acceptedAnswer": {"@type": "Answer", "text": "Not yet. A Royal TS importer is planned; it will import connections and credential names, never passwords. MobaXterm, PuTTY and SecureCRT imports work today."}}, {"@type": "Question", "name": "Is there a free alternative to Royal TSX on Mac?", "acceptedAnswer": {"@type": "Answer", "text": "For SSH and SFTP, MyXterm is free on macOS with no connection limit. Royal TSX has a free Lite mode limited to 10 connections, 10 credentials and 1 document."}}, {"@type": "Question", "name": "Does MyXterm run on Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. MyXterm's Linux packages are install-tested in CI on 10 distributions, but it has not yet been checked by hand on a Linux desktop. Its Linux packages are not code-signed yet."}}]}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -120,7 +120,7 @@
       <h2 id="move">Moving your connections from Royal TS</h2>
       <p data-i18n="fact">A Royal TS importer is <span class="st st-planned" data-scope="part">planned</span> <span class="id">SESS-008</span>, not built. When it lands it will bring connections and credential names only, never passwords; you enter secrets again and they go to the OS keychain. Until then:</p>
       <ul data-i18n="fact">
-        <li>SSH hosts in <code>~/.ssh/config</code> import today <span class="st st-partial">partial</span> <span class="id">SSH-011</span>, and so do MobaXterm, PuTTY and SecureCRT sessions if you keep any there.</li>
+        <li>MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.</li>
         <li>RDP and VNC sessions can be created in MyXterm. RDP opens in a built-in tab; VNC, and RDP through an SSH tunnel via a saved SSH session, open in the system client.</li>
         <li>Import of RDCMan files and <code>.rdp</code> / <code>.vnc</code> files <span class="st st-planned">planned</span> <span class="id">SESS-120</span>; CSV and JSON <span class="st st-planned">planned</span> <span class="id">SESS-007</span>.</li>
       </ul>
@@ -132,7 +132,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-royal-2">
         <h3 id="faq-royal-2">Can MyXterm import Royal TS documents?</h3>
-        <p>Not yet. A Royal TS importer is planned; it will import connections and credential names, never passwords. SSH config, MobaXterm, PuTTY and SecureCRT imports work today.</p>
+        <p>Not yet. A Royal TS importer is planned; it will import connections and credential names, never passwords. MobaXterm, PuTTY and SecureCRT imports work today.</p>
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-royal-3">
         <h3 id="faq-royal-3">Is there a free alternative to Royal TSX on Mac?</h3>

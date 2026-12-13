@@ -93,7 +93,7 @@ impl Folder {
     }
 }
 
-/// The tree of saved sessions plus the read-only `~/.ssh/config` list.
+/// The tree of saved sessions.
 #[derive(Debug, Default)]
 pub struct Index {
     pub folders: Vec<Folder>,
@@ -102,18 +102,14 @@ pub struct Index {
     pub root_sessions: Vec<u32>,
     /// Favorites (indices into entries), natural order.
     pub favorites: Vec<u32>,
-    /// Imported entries, natural order.
-    pub imported: Vec<u32>,
     hay: Vec<String>,
-    imported_hay: Vec<String>,
 }
 
 impl Index {
     /// `folders` is the store's folder set (explicit records ∪ every prefix of every entry's path).
-    pub fn build(entries: &[Entry], folders: &[Vec<String>], imported: &[Entry]) -> Index {
+    pub fn build(entries: &[Entry], folders: &[Vec<String>]) -> Index {
         let mut ix = Index {
             hay: entries.iter().map(haystack).collect(),
-            imported_hay: imported.iter().map(haystack).collect(),
             ..Index::default()
         };
         // `folders` is sorted, so a parent always comes before its children.
@@ -134,16 +130,14 @@ impl Index {
                 ix.favorites.push(i as u32);
             }
         }
-        let by_name = |list: &mut Vec<u32>, of: &[Entry]| {
-            list.sort_by(|a, b| natural_cmp(&of[*a as usize].name, &of[*b as usize].name))
+        let by_name = |list: &mut [u32]| {
+            list.sort_by(|a, b| natural_cmp(&entries[*a as usize].name, &entries[*b as usize].name))
         };
-        by_name(&mut ix.root_sessions, entries);
-        by_name(&mut ix.favorites, entries);
+        by_name(&mut ix.root_sessions);
+        by_name(&mut ix.favorites);
         for f in &mut ix.folders {
-            by_name(&mut f.sessions, entries);
+            by_name(&mut f.sessions);
         }
-        ix.imported = (0..imported.len() as u32).collect();
-        by_name(&mut ix.imported, imported);
         // Child lists are taken out while they are sorted by the (immutable) folder names, then put back.
         let mut roots = std::mem::take(&mut ix.root_folders);
         let mut children: Vec<Vec<u32>> = ix
@@ -233,10 +227,9 @@ pub enum Group {
     Local,
     Favorites,
     Saved,
-    SshConfig,
 }
 
-/// One visible row. Entries are referred to by index (into the store's entries, or the imported list).
+/// One visible row. Entries are referred to by index into the store's entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     Group(Group, u32),
@@ -255,9 +248,6 @@ pub enum Row {
     Favorite {
         entry: u32,
     },
-    SshConfig {
-        entry: u32,
-    },
     /// The inline "new folder" edit row (R1 §1.3).
     NewFolder {
         depth: u16,
@@ -271,7 +261,6 @@ pub enum Key {
     Session(String),
     /// The same session's copy in the Favorites group (a separate row for the cursor).
     Favorite(String),
-    SshConfig(String),
     Folder(Vec<String>),
 }
 
@@ -298,7 +287,7 @@ fn hit(hay: &str, words: &[String]) -> bool {
     words.iter().all(|w| hay.contains(w.as_str()))
 }
 
-/// The visible rows: Local, Favorites, Saved (the folder tree), `~/.ssh/config`.
+/// The visible rows: Local, Favorites and Saved (the folder tree).
 ///
 /// While filtering, matching sessions show under their ancestor folders, every folder on the way is expanded for
 /// the duration of the filter (the saved collapse state is untouched), and folders without a match are hidden.
@@ -402,33 +391,22 @@ pub fn rows(ix: &Index, o: &ViewOpts<'_>) -> Vec<Row> {
             }
         }
     }
-    let imported: Vec<u32> = ix
-        .imported
-        .iter()
-        .copied()
-        .filter(|e| !filtering || hit(&ix.imported_hay[*e as usize], &w))
-        .collect();
-    if !imported.is_empty() {
-        out.push(Row::Group(Group::SshConfig, imported.len() as u32));
-        out.extend(imported.into_iter().map(|entry| Row::SshConfig { entry }));
-    }
     out
 }
 
 /// The identity of a row (`None` for headers and the edit row).
-pub fn key_of(row: &Row, ix: &Index, entries: &[Entry], imported: &[Entry]) -> Option<Key> {
+pub fn key_of(row: &Row, ix: &Index, entries: &[Entry]) -> Option<Key> {
     Some(match *row {
         Row::Local => Key::Local,
         Row::Folder { folder, .. } => Key::Folder(ix.folders[folder as usize].path.clone()),
         Row::Session { entry, .. } => Key::Session(entries.get(entry as usize)?.id.clone()),
         Row::Favorite { entry } => Key::Favorite(entries.get(entry as usize)?.id.clone()),
-        Row::SshConfig { entry } => Key::SshConfig(imported.get(entry as usize)?.id.clone()),
         Row::Group(..) | Row::NewFolder { .. } => return None,
     })
 }
 
 /// Whether `row` is the row `key` names, without allocating.
-pub fn row_is(row: &Row, key: &Key, ix: &Index, entries: &[Entry], imported: &[Entry]) -> bool {
+pub fn row_is(row: &Row, key: &Key, ix: &Index, entries: &[Entry]) -> bool {
     fn id_at(list: &[Entry], i: u32) -> Option<&str> {
         list.get(i as usize).map(|e| e.id.as_str())
     }
@@ -439,9 +417,6 @@ pub fn row_is(row: &Row, key: &Key, ix: &Index, entries: &[Entry], imported: &[E
             id_at(entries, *entry) == Some(id.as_str())
         }
         (Row::Favorite { entry }, Key::Favorite(id)) => id_at(entries, *entry) == Some(id.as_str()),
-        (Row::SshConfig { entry }, Key::SshConfig(id)) => {
-            id_at(imported, *entry) == Some(id.as_str())
-        }
         _ => false,
     }
 }
@@ -582,7 +557,7 @@ mod tests {
             e("fw-a", &["A", "Firewalls"]),
             e("fw-b", &["B", "Firewalls"]),
         ];
-        let ix = Index::build(&entries, &folders_of(&entries, &[]), &[]);
+        let ix = Index::build(&entries, &folders_of(&entries, &[]));
         let r = view(&ix, "", &HashSet::new());
         assert_eq!(
             render(&ix, &entries, &r),
@@ -606,11 +581,7 @@ mod tests {
             e("fw1", &["DC", "Fw"]),
             e("Alpha", &[]),
         ];
-        let ix = Index::build(
-            &entries,
-            &folders_of(&entries, &[path(&["DC", "Empty"])]),
-            &[],
-        );
+        let ix = Index::build(&entries, &folders_of(&entries, &[path(&["DC", "Empty"])]));
         let r = view(&ix, "", &HashSet::new());
         assert_eq!(
             render(&ix, &entries, &r),
@@ -645,7 +616,7 @@ mod tests {
             e("sw1", &["DC"]),
             e("lab1", &["Lab"]),
         ];
-        let ix = Index::build(&entries, &folders_of(&entries, &[]), &[]);
+        let ix = Index::build(&entries, &folders_of(&entries, &[]));
         let collapsed: HashSet<Vec<String>> = [path(&["DC"])].into_iter().collect();
         assert_eq!(
             render(&ix, &entries, &view(&ix, "", &collapsed)),
@@ -663,7 +634,7 @@ mod tests {
     #[test]
     fn the_new_folder_row_sits_under_its_parent_and_expands_it() {
         let entries = vec![e("sw1", &["DC"])];
-        let ix = Index::build(&entries, &folders_of(&entries, &[]), &[]);
+        let ix = Index::build(&entries, &folders_of(&entries, &[]));
         let collapsed: HashSet<Vec<String>> = [path(&["DC"])].into_iter().collect();
         let dc = path(&["DC"]);
         let r = rows(
@@ -682,38 +653,33 @@ mod tests {
     #[test]
     fn parent_row_and_keys_follow_the_tree() {
         let entries = vec![e("fw1", &["DC", "Fw"]), e("sw1", &["DC"])];
-        let ix = Index::build(&entries, &folders_of(&entries, &[]), &[]);
+        let ix = Index::build(&entries, &folders_of(&entries, &[]));
         let r = view(&ix, "", &HashSet::new());
         // Saved header, DC, Fw, fw1, sw1
         assert_eq!(parent_row(&r, 3), Some(2));
         assert_eq!(parent_row(&r, 4), Some(1));
         assert_eq!(parent_row(&r, 1), None);
-        let k = key_of(&r[3], &ix, &entries, &[]).expect("key");
+        let k = key_of(&r[3], &ix, &entries).expect("key");
         assert_eq!(k, Key::Session("id-fw1".into()));
-        assert!(row_is(&r[3], &k, &ix, &entries, &[]));
-        assert!(!row_is(&r[4], &k, &ix, &entries, &[]));
-        assert!(key_of(&r[0], &ix, &entries, &[]).is_none());
+        assert!(row_is(&r[3], &k, &ix, &entries));
+        assert!(!row_is(&r[4], &k, &ix, &entries));
+        assert!(key_of(&r[0], &ix, &entries).is_none());
     }
 
     #[test]
-    fn favorites_and_ssh_config_rows_are_separate_keys() {
+    fn favorite_and_saved_rows_have_distinct_keys_for_the_same_session() {
         let mut fav = e("core", &["DC"]);
         fav.favorite = true;
         let entries = vec![fav];
-        let imported = vec![e("cfg-host", &[])];
-        let ix = Index::build(&entries, &folders_of(&entries, &[]), &imported);
+        let ix = Index::build(&entries, &folders_of(&entries, &[]));
         let r = view(&ix, "", &HashSet::new());
-        let keys: Vec<Key> = r
-            .iter()
-            .filter_map(|r| key_of(r, &ix, &entries, &imported))
-            .collect();
+        let keys: Vec<Key> = r.iter().filter_map(|r| key_of(r, &ix, &entries)).collect();
         assert_eq!(
             keys,
             [
                 Key::Favorite("id-core".into()),
                 Key::Folder(path(&["DC"])),
                 Key::Session("id-core".into()),
-                Key::SshConfig("id-cfg-host".into())
             ]
         );
     }
@@ -759,7 +725,7 @@ mod tests {
             e("unknown", &["DC"]),
             env(e("lab-r1", &["Lab"]), "lab"),
         ];
-        let ix = Index::build(&entries, &folders_of(&entries, &[]), &[]);
+        let ix = Index::build(&entries, &folders_of(&entries, &[]));
         let dc = ix.folder(&path(&["DC"])).expect("DC");
         let fw = ix.folder(&path(&["DC", "Fw"])).expect("Fw");
         let lab = ix.folder(&path(&["Lab"])).expect("Lab");

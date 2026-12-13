@@ -2,7 +2,7 @@
 //! screenshots, reviews and visual regression never need real host names. Enabled with `MYXTERM_DEMO=1`; it is
 //! loaded into a throw-away store in the temp directory and never touches the user's saved sessions.
 
-use crate::{Entry, Kind, Origin, SerialOptions};
+use crate::{Entry, Kind, SerialOptions};
 
 /// (name, folder, host, user, environment, jump)
 type Demo = (
@@ -172,7 +172,6 @@ pub fn inventory() -> Vec<Entry> {
             port: *port,
             environment: env.map(str::to_string),
             kind: *kind,
-            origin: Origin::Saved,
             ..Entry::default()
         })
         .chain(std::iter::once(Entry {
@@ -185,7 +184,6 @@ pub fn inventory() -> Vec<Entry> {
                 ..SerialOptions::default()
             },
             environment: Some("lab".into()),
-            origin: Origin::Saved,
             ..Entry::default()
         }));
     HOSTS
@@ -201,7 +199,6 @@ pub fn inventory() -> Vec<Entry> {
             identity_file: None,
             environment: env.map(str::to_string),
             notes: None,
-            origin: Origin::Saved,
             ..Entry::default()
         })
         .chain(others)

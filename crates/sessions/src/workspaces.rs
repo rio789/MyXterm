@@ -50,7 +50,7 @@ pub enum SplitLayout {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaneKind {
-    /// A saved (or `~/.ssh/config`) session, by id.
+    /// A saved session, by id.
     #[default]
     Session,
     /// A plain local shell (the default shell, not a saved local session).

@@ -27,6 +27,12 @@ New entries go under `## [Unreleased]`. Before a release is tagged, rename that 
 ### Fixed
 - **RDP and VNC certificate card, "Why" line**: an untrusted certificate is now explained in words ("Not signed by an authority this computer trusts (self-signed, or a private CA).", "Expired.", "Not issued for this host name.") instead of the TLS library's internal error text. A message the system gives that MyXterm doesn't know is still shown, escaped, after "The system refused it:".
 
+### Removed
+- **OpenSSH config loading (SSH-011)**. MyXterm no longer reads or imports `~/.ssh/config`, including automatic linked
+  hosts. System OpenSSH processes launched by MyXterm for sessions, file transfers and tunnels also skip OpenSSH config
+  files. Existing explicitly configured SSH sessions and the MobaXterm, PuTTY and SecureCRT importers remain available.
+  Recreate hosts that appeared only through linking as saved sessions with explicit connection settings.
+
 ## [0.1.2] - 2026-12-12
 
 MyXterm 0.1.2 fixes what users reported after 0.1.0 and 0.1.1: the mouse now works in Midnight Commander, htop, vim and tmux (#220), hosts from `~/.ssh/config` keep their jump host (#205), the Files panel follows the terminal folder on Linux servers without OSC 7 (#207), sessions imported from MobaXterm with a stored credential get the right user name (BUG-100) and the import brings RDP and VNC sessions too (BUG-097), Settings and the other tool pages scroll with the wheel and a scrollbar (#175, #203, #212), the window remembers its size and place, however you close it, and fits small screens (#212, #221), the Tunnels page is readable in dark themes (#219), typing on a Windows COM port no longer stalls (#217), and an SSH tab no longer exits with "too long for Unix domain socket" (#196). The RDP tab gets past the licensing step that broke RDP to servers with RDS licensing (BUG-096) and no longer leaves modifier keys held on the remote (BUG-121); closing the window with its X button now finishes session logs like Quit (BUG-111); a refused sign-in names the methods the server offered (#208); the Microsoft Store package follows the Store's policy and now needs Windows 11; and p521 is updated for RUSTSEC-2026-0662.

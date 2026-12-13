@@ -42,7 +42,7 @@
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://myxterm.org/"}, {"@type": "ListItem", "position": 2, "name": "Alternatives", "item": "https://myxterm.org/alternatives"}, {"@type": "ListItem", "position": 3, "name": "Remmina alternative", "item": "https://myxterm.org/remmina-alternative"}]}</script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "WebPage", "name": "A Remmina alternative for SSH work, on Linux, Mac and Windows", "description": "Remmina is a free Linux remote desktop client. MyXterm is a free SSH client and connection manager for Linux, Mac and Windows. Where each fits.", "url": "https://myxterm.org/remmina-alternative", "datePublished": "2026-12-01", "dateModified": "2026-12-05", "isPartOf": {"@type": "WebSite", "name": "MyXterm", "url": "https://myxterm.org/"}}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is there a Remmina for Windows or Mac?", "acceptedAnswer": {"@type": "Answer", "text": "Remmina's install guide lists Linux distributions, Flatpak and Snap, and a FreeBSD build, not Windows or macOS. For SSH, SFTP and serial work MyXterm runs on all three; its RDP sessions open in Windows App on macOS and in Remote Desktop Connection on Windows."}}, {"@type": "Question", "name": "Can MyXterm replace Remmina?", "acceptedAnswer": {"@type": "Answer", "text": "For SSH, SFTP, serial and Telnet, that is what MyXterm is built for. For RDP, VNC and SPICE desktops, Remmina is the better tool today, and on Linux MyXterm opens RDP sessions in it."}}, {"@type": "Question", "name": "Can MyXterm import Remmina profiles?", "acceptedAnswer": {"@type": "Answer", "text": "No, and no Remmina importer is planned. MyXterm imports ~/.ssh/config, MobaXterm, PuTTY and SecureCRT."}}, {"@type": "Question", "name": "Is MyXterm free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. MyXterm is free and open source under Apache-2.0, with one edition for everyone and no account."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is there a Remmina for Windows or Mac?", "acceptedAnswer": {"@type": "Answer", "text": "Remmina's install guide lists Linux distributions, Flatpak and Snap, and a FreeBSD build, not Windows or macOS. For SSH, SFTP and serial work MyXterm runs on all three; its RDP sessions open in Windows App on macOS and in Remote Desktop Connection on Windows."}}, {"@type": "Question", "name": "Can MyXterm replace Remmina?", "acceptedAnswer": {"@type": "Answer", "text": "For SSH, SFTP, serial and Telnet, that is what MyXterm is built for. For RDP, VNC and SPICE desktops, Remmina is the better tool today, and on Linux MyXterm opens RDP sessions in it."}}, {"@type": "Question", "name": "Can MyXterm import Remmina profiles?", "acceptedAnswer": {"@type": "Answer", "text": "No, and no Remmina importer is planned. MyXterm imports MobaXterm, PuTTY and SecureCRT."}}, {"@type": "Question", "name": "Is MyXterm free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. MyXterm is free and open source under Apache-2.0, with one edition for everyone and no account."}}]}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -103,7 +103,7 @@
       <h2 id="differs">Where MyXterm differs</h2>
       <ul data-i18n="fact">
         <li><strong>Built for terminal work.</strong> Tabs and split panes, a session tree with folders, favourites and environment tags, quick search across thousands of saved hosts.</li>
-        <li><strong>SSH the OpenSSH way.</strong> Use your system OpenSSH with <code>~/.ssh/config</code>, keys and agent, or the built-in engine with known_hosts checks, jump-host chains and a hard stop on a changed host key.</li>
+        <li><strong>SSH the OpenSSH way.</strong> Use your system OpenSSH with your keys and agent, or the built-in engine with known_hosts checks, jump-host chains and a hard stop on a changed host key.</li>
         <li><strong>Files beside the terminal.</strong> The Files dock browses the host of the SSH tab over that same connection, with SHA-256 checked transfers.</li>
         <li><strong>Serial, Telnet and mosh</strong> for network gear and flaky links, in the same tree as SSH.</li>
         <li><strong>The same app on Mac and Windows.</strong> Remmina's install guide covers Linux and FreeBSD only <a class="src" href="#s-remmina-install">[2]</a>; MyXterm keeps one session tree on all three systems.</li>
@@ -121,7 +121,6 @@
       <h2 id="move">Moving your sessions from Remmina</h2>
       <p data-i18n="fact">MyXterm has no Remmina importer, and none is on the feature list. What works today:</p>
       <ul data-i18n="fact">
-        <li>If your SSH hosts are in <code>~/.ssh/config</code>, MyXterm imports them <span class="st st-partial">partial</span> <span class="id">SSH-011</span>.</li>
         <li>Keep Remmina installed for RDP: MyXterm's RDP sessions on Linux open in it.</li>
         <li>Quick connect takes <code>user@host:port</code>, <code>ssh://</code> URLs and common <code>ssh</code> flags; save the result as a session.</li>
         <li>Your OpenSSH key files and ssh-agent work as they are. Passwords you add go to the OS keychain.</li>
@@ -138,7 +137,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-remmina-3">
         <h3 id="faq-remmina-3">Can MyXterm import Remmina profiles?</h3>
-        <p>No, and no Remmina importer is planned. MyXterm imports ~/.ssh/config, MobaXterm, PuTTY and SecureCRT.</p>
+        <p>No, and no Remmina importer is planned. MyXterm imports MobaXterm, PuTTY and SecureCRT.</p>
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-remmina-4">
         <h3 id="faq-remmina-4">Is MyXterm free?</h3>

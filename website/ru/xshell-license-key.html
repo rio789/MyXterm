@@ -43,7 +43,7 @@
   <link rel="stylesheet" href="/assets/site.css">
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Главная", "item": "https://myxterm.org/ru/"}, {"@type": "ListItem", "position": 2, "name": "Бесплатно навсегда", "item": "https://myxterm.org/ru/free"}, {"@type": "ListItem", "position": 3, "name": "Лицензия Xshell", "item": "https://myxterm.org/ru/xshell-license-key"}]}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Нужен ли лицензионный ключ для MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "Нет. У MyXterm нет лицензионных ключей, активации и аккаунта. Все функции входят в единственную бесплатную редакцию, для личного и коммерческого использования, по лицензии Apache-2.0."}}, {"@type": "Question", "name": "Можно ли пользоваться Xshell бесплатно?", "acceptedAnswer": {"@type": "Answer", "text": "Только дома и для учёбы. Бесплатная лицензия NetSarang распространяется на личное и учебное некоммерческое использование; для бизнеса нужна платная лицензия: $119 на пользователя за Xshell, по данным на 6 декабря 2026 г."}}, {"@type": "Question", "name": "Есть ли Xshell для Mac или Linux?", "acceptedAnswer": {"@type": "Answer", "text": "NetSarang указывает для Xshell системы Windows и Windows Server. MyXterm работает нативно не только в Windows, но и в macOS и Linux."}}, {"@type": "Question", "name": "Может ли MyXterm импортировать сессии Xshell?", "acceptedAnswer": {"@type": "Answer", "text": "Нет, импорта из Xshell нет. MyXterm импортирует конфигурацию OpenSSH и сессии PuTTY, MobaXterm и SecureCRT, а хосты можно добавить через быстрое подключение (Quick connect)."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Нужен ли лицензионный ключ для MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "Нет. У MyXterm нет лицензионных ключей, активации и аккаунта. Все функции входят в единственную бесплатную редакцию, для личного и коммерческого использования, по лицензии Apache-2.0."}}, {"@type": "Question", "name": "Можно ли пользоваться Xshell бесплатно?", "acceptedAnswer": {"@type": "Answer", "text": "Только дома и для учёбы. Бесплатная лицензия NetSarang распространяется на личное и учебное некоммерческое использование; для бизнеса нужна платная лицензия: $119 на пользователя за Xshell, по данным на 6 декабря 2026 г."}}, {"@type": "Question", "name": "Есть ли Xshell для Mac или Linux?", "acceptedAnswer": {"@type": "Answer", "text": "NetSarang указывает для Xshell системы Windows и Windows Server. MyXterm работает нативно не только в Windows, но и в macOS и Linux."}}, {"@type": "Question", "name": "Может ли MyXterm импортировать сессии Xshell?", "acceptedAnswer": {"@type": "Answer", "text": "Нет, импорта из Xshell нет. MyXterm импортирует сессии из PuTTY, MobaXterm и SecureCRT, а хосты можно добавить через быстрое подключение (Quick connect)."}}]}</script>
   <script type="application/json" id="ui-strings">{"analytics_on": "Google Analytics включён в этом браузере.", "analytics_off": "Вы отказались: Google Analytics в этом браузере выключен.", "analytics_gpc": "Ваш браузер отправляет сигнал Global Privacy Control, поэтому Google Analytics выключен.", "analytics_opt_out": "Отказаться от аналитики", "analytics_opt_in": "Снова включить аналитику"}</script>
 </head>
 <body>
@@ -135,7 +135,6 @@
       <p data-i18n="fact">Импорта из Xshell в MyXterm нет, и в списке функций его тоже нет. Что работает сегодня:</p>
       <ul data-i18n="fact">
         <li>Если те же хосты есть у вас в PuTTY, MobaXterm или SecureCRT, импортируйте оттуда. Каждый импорт переносит SSH-сессии вместе с папками и никогда не читает пароли.</li>
-        <li>Если хосты есть в <code>~/.ssh/config</code>, MyXterm импортирует этот файл <span class="st st-partial">частично</span> <span class="id">SSH-011</span>.</li>
         <li>Иначе добавьте их через быстрое подключение (<code>user@host:port</code>, адреса <code>ssh://</code>, распространённые флаги <code>ssh</code>) и сохраните. Импорт из CSV и JSON <span class="st st-planned">в планах</span> <span class="id">SESS-007</span>.</li>
       </ul>
 
@@ -158,7 +157,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-xshkey-4">
         <h3 id="faq-xshkey-4">Может ли MyXterm импортировать сессии Xshell?</h3>
-        <p>Нет, импорта из Xshell нет. MyXterm импортирует конфигурацию OpenSSH и сессии PuTTY, MobaXterm и SecureCRT, а хосты можно добавить через быстрое подключение (Quick connect).</p>
+        <p>Нет, импорта из Xshell нет. MyXterm импортирует сессии из PuTTY, MobaXterm и SecureCRT, а хосты можно добавить через быстрое подключение (Quick connect).</p>
       </section>
 
       <h2 id="sources">Источники</h2>

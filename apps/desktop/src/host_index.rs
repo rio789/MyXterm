@@ -6,40 +6,28 @@
 //! - [`PaletteHosts`]: each host's lower-cased palette texts, built once per store change, and the scored hosts
 //!   of the last query, so one keystroke scores the hosts once and arrow keys and frames read the stored result.
 //!
-//! Hosts are numbered saved sessions first (store order), then the `~/.ssh/config` imports.
+//! Host indices refer to saved sessions in store order.
 //!
 //! Pure data: no GPUI, so the 10k-session benchmark (`benchmarks/host-index`) compiles this file as is.
 
 use myxterm_sessions::{Entry, search_text_matches};
 
-/// (store revision, imported generation): equal keys mean the same hosts.
-pub type HostsKey = (u64, u64);
-
-/// A row of the Hosts page: an index into the saved sessions or into the imports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HomeRow {
-    Saved(u32),
-    Imported(u32),
-}
-
 /// The Hosts page's rows for one filter (see the module text).
 #[derive(Default)]
 pub struct HomeOrder {
-    key: Option<HostsKey>,
+    key: Option<u64>,
     /// Every saved session in page order: folder path, then lower-cased name; equal ones keep store order.
     sorted: Vec<u32>,
-    /// `Entry::search_text` per saved session (store order) and per import.
+    /// `Entry::search_text` per saved session in store order.
     saved_text: Vec<String>,
-    imported_text: Vec<String>,
-    /// The filter (trimmed) the two lists below are for.
+    /// The filter (trimmed) the saved rows are for.
     filter: Option<String>,
     saved: Vec<u32>,
-    imported: Vec<u32>,
 }
 
 impl HomeOrder {
     /// Brings the rows up to date; does nothing when neither the hosts (`key`) nor the filter changed.
-    pub fn refresh(&mut self, key: HostsKey, filter: &str, saved: &[Entry], imported: &[Entry]) {
+    pub fn refresh(&mut self, key: u64, filter: &str, saved: &[Entry]) {
         let filter = filter.trim();
         let rebuilt = self.key != Some(key);
         if rebuilt {
@@ -54,26 +42,19 @@ impl HomeOrder {
                     .then_with(|| lower[a].cmp(&lower[b]))
             });
             self.saved_text = saved.iter().map(Entry::search_text).collect();
-            self.imported_text = imported.iter().map(Entry::search_text).collect();
             self.key = Some(key);
         }
         if rebuilt || self.filter.as_deref() != Some(filter) {
             let q = filter.to_lowercase();
             self.saved.clear();
-            self.imported.clear();
             if q.is_empty() {
                 self.saved.extend_from_slice(&self.sorted);
-                self.imported.extend(0..imported.len() as u32);
             } else {
                 let text = &self.saved_text;
                 self.saved.extend(
                     self.sorted
                         .iter()
                         .filter(|&&i| search_text_matches(&text[i as usize], &q)),
-                );
-                self.imported.extend(
-                    (0..imported.len() as u32)
-                        .filter(|&i| search_text_matches(&self.imported_text[i as usize], &q)),
                 );
             }
             self.filter = Some(filter.to_string());
@@ -85,25 +66,14 @@ impl HomeOrder {
         &self.saved
     }
 
-    /// Imports that match, in their own order (indices into the imports).
-    pub fn imported(&self) -> &[u32] {
-        &self.imported
-    }
-
-    /// Rows of the flat list: the saved sessions, then the imports.
+    /// Number of matching saved sessions.
     pub fn len(&self) -> usize {
-        self.saved.len() + self.imported.len()
+        self.saved.len()
     }
 
-    /// Row `i` of the flat list.
-    pub fn row(&self, i: usize) -> Option<HomeRow> {
-        match self.saved.get(i) {
-            Some(&s) => Some(HomeRow::Saved(s)),
-            None => self
-                .imported
-                .get(i - self.saved.len())
-                .map(|&m| HomeRow::Imported(m)),
-        }
+    /// The store index of row `i` in page order.
+    pub fn row(&self, i: usize) -> Option<u32> {
+        self.saved.get(i).copied()
     }
 }
 
@@ -158,7 +128,7 @@ pub struct HostHits {
 /// Lower-cased palette texts of every host and the hits of the last query (see the module text).
 #[derive(Default)]
 pub struct PaletteHosts {
-    key: Option<HostsKey>,
+    key: Option<u64>,
     /// All texts, back to back: three per host (name, label, "folders environment").
     text: String,
     /// Per text: where it ends in `text`, and its length in chars.
@@ -171,7 +141,7 @@ pub struct PaletteHosts {
 const BONUS: [i32; 3] = [2, 0, -3];
 
 impl PaletteHosts {
-    /// The texts of `hosts` (saved sessions, then imports).
+    /// The texts of the saved sessions in store order.
     fn fill<'a>(&mut self, hosts: impl IntoIterator<Item = &'a Entry>) {
         self.text.clear();
         self.ends.clear();
@@ -198,7 +168,7 @@ impl PaletteHosts {
     }
 
     /// Rebuilds the texts if the hosts changed (`key`); otherwise does nothing and keeps the last query's hits.
-    pub fn refresh<'a>(&mut self, key: HostsKey, hosts: impl IntoIterator<Item = &'a Entry>) {
+    pub fn refresh<'a>(&mut self, key: u64, hosts: impl IntoIterator<Item = &'a Entry>) {
         if self.key != Some(key) {
             self.fill(hosts);
             self.key = Some(key);
@@ -355,26 +325,18 @@ mod tests {
         "no-such-host",
     ];
 
-    fn rows(order: &HomeOrder) -> Vec<HomeRow> {
+    fn rows(order: &HomeOrder) -> Vec<u32> {
         (0..order.len()).filter_map(|i| order.row(i)).collect()
     }
 
-    fn old_rows(filter: &str, saved: &[Entry], imported: &[Entry]) -> Vec<HomeRow> {
-        let at = |list: &[Entry], e: &Entry| {
-            list.iter()
-                .position(|x| std::ptr::eq(x, e))
-                .expect("from the list") as u32
-        };
-        let flat = old::home_flat(filter, saved, imported);
-        let n_saved = old::home_saved(filter, saved).len();
-        flat.iter()
-            .enumerate()
-            .map(|(i, e)| {
-                if i < n_saved {
-                    HomeRow::Saved(at(saved, e))
-                } else {
-                    HomeRow::Imported(at(imported, e))
-                }
+    fn old_rows(filter: &str, saved: &[Entry]) -> Vec<u32> {
+        old::home_flat(filter, saved)
+            .into_iter()
+            .map(|e| {
+                saved
+                    .iter()
+                    .position(|x| std::ptr::eq(x, e))
+                    .expect("from the store") as u32
             })
             .collect()
     }
@@ -384,13 +346,12 @@ mod tests {
     fn hosts_page_order_is_the_old_order() {
         for seed in [1, 2, 3] {
             let saved = inventory(1500, seed, "s");
-            let imported = inventory(40, seed + 100, "i");
             let mut order = HomeOrder::default();
             for filter in FILTERS {
-                order.refresh((seed, 0), filter, &saved, &imported);
+                order.refresh(seed, filter, &saved);
                 assert_eq!(
                     rows(&order),
-                    old_rows(filter.trim(), &saved, &imported),
+                    old_rows(filter.trim(), &saved),
                     "seed {seed}, filter {filter:?}"
                 );
                 // The page's own clone-and-sort gave the same saved hosts in the same order.
@@ -407,29 +368,31 @@ mod tests {
     }
 
     /// The rows follow the store and the filter: a new key or filter is never answered from the old rows, and
-    /// an unchanged one does no work (the lists keep their buffers).
+    /// an unchanged one does no work (the row buffer is reused).
     #[test]
     fn hosts_page_order_follows_the_store_and_the_filter() {
         let mut saved = inventory(300, 7, "s");
-        let imported = inventory(10, 8, "i");
         let mut order = HomeOrder::default();
-        order.refresh((1, 0), "sw", &saved, &imported);
-        assert_eq!(rows(&order), old_rows("sw", &saved, &imported));
+        order.refresh(1, "sw", &saved);
+        assert_eq!(rows(&order), old_rows("sw", &saved));
         let before = order.saved().as_ptr();
-        order.refresh((1, 0), " sw ", &saved, &imported);
+        order.refresh(1, " sw ", &saved);
         assert_eq!(order.saved().as_ptr(), before, "same key and filter");
 
         saved[0].name = "zz-renamed".into();
         saved.swap(3, 200);
         saved.truncate(250);
-        order.refresh((2, 0), "sw", &saved, &imported);
-        assert_eq!(rows(&order), old_rows("sw", &saved, &imported));
-        order.refresh((2, 0), "", &saved, &imported);
-        assert_eq!(rows(&order), old_rows("", &saved, &imported));
-        assert_eq!(order.len(), saved.len() + imported.len());
-        order.refresh((2, 1), "", &saved, &[]);
-        assert_eq!(rows(&order), old_rows("", &saved, &[]));
+        order.refresh(2, "sw", &saved);
+        assert_eq!(rows(&order), old_rows("sw", &saved));
+        order.refresh(2, "", &saved);
+        assert_eq!(rows(&order), old_rows("", &saved));
+        assert_eq!(order.len(), saved.len());
         assert_eq!(order.row(order.len()), None);
+
+        saved.clear();
+        order.refresh(3, "", &saved);
+        assert!(order.saved().is_empty());
+        assert_eq!(order.row(0), None);
     }
 
     const QUERIES: [&str; 20] = [
@@ -495,10 +458,9 @@ mod tests {
     fn palette_hits_are_the_old_scores() {
         for seed in [21, 22] {
             let saved = inventory(1500, seed, "s");
-            let imported = inventory(40, seed + 100, "i");
-            let hosts: Vec<&Entry> = saved.iter().chain(&imported).collect();
+            let hosts: Vec<&Entry> = saved.iter().collect();
             let mut index = PaletteHosts::default();
-            index.refresh((seed, 0), hosts.iter().copied());
+            index.refresh(seed, &saved);
             for q in QUERIES {
                 let mut all = old::palette_host_scores(q, &hosts);
                 let matched = all.len();
@@ -519,14 +481,14 @@ mod tests {
     fn palette_hits_follow_the_store() {
         let mut saved = inventory(200, 31, "s");
         let mut index = PaletteHosts::default();
-        index.refresh((1, 0), &saved);
+        index.refresh(1, &saved);
         let first = index.hits("sw", 50).clone();
-        index.refresh((1, 0), &saved);
+        index.refresh(1, &saved);
         assert_eq!(index.hits("sw", 50), &first, "same revision, same query");
 
         saved.retain(|e| !e.name.to_lowercase().starts_with("sw"));
         saved[0].name = "sw-only".into();
-        index.refresh((2, 0), &saved);
+        index.refresh(2, &saved);
         let hosts: Vec<&Entry> = saved.iter().collect();
         let mut want = old::palette_host_scores("sw", &hosts);
         want.sort_by_key(|a| std::cmp::Reverse(a.0));

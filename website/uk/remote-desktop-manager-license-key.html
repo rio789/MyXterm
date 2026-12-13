@@ -43,7 +43,7 @@
   <link rel="stylesheet" href="/assets/site.css">
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Головна", "item": "https://myxterm.org/uk/"}, {"@type": "ListItem", "position": 2, "name": "Безкоштовно назавжди", "item": "https://myxterm.org/uk/free"}, {"@type": "ListItem", "position": 3, "name": "Ліцензія Remote Desktop Manager", "item": "https://myxterm.org/uk/remote-desktop-manager-license-key"}]}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Чи потрібен ліцензійний ключ для MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "Ні. У MyXterm немає ліцензійних ключів, активації й облікового запису. Усі функції — в одній безкоштовній редакції, для особистого й комерційного використання, за ліцензією Apache-2.0."}}, {"@type": "Question", "name": "Чи Remote Desktop Manager безкоштовний?", "acceptedAnswer": {"@type": "Answer", "text": "Devolutions пропонує редакцію RDM Free, зокрема й для комерційного використання, для тих, хто не ділиться підключеннями чи обліковими даними з командою. Редакція Team коштує $400 за користувача на рік (перевірено 6 грудня 2026 р.)."}}, {"@type": "Question", "name": "Чи може MyXterm ділитися підключеннями з командою?", "acceptedAnswer": {"@type": "Answer", "text": "Ні. У MyXterm немає спільного сховища, прав доступу чи сервера. Спільні списки сесій лише для читання заплановано; для командної роботи сьогодні є редакція Team у RDM."}}, {"@type": "Question", "name": "Чи може MyXterm імпортувати записи Remote Desktop Manager?", "acceptedAnswer": {"@type": "Answer", "text": "Поки ні. Імпорт з RDM заплановано. Сьогодні MyXterm імпортує конфігурацію OpenSSH і сесії MobaXterm, PuTTY та SecureCRT."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Чи потрібен ліцензійний ключ для MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "Ні. У MyXterm немає ліцензійних ключів, активації й облікового запису. Усі функції — в одній безкоштовній редакції, для особистого й комерційного використання, за ліцензією Apache-2.0."}}, {"@type": "Question", "name": "Чи Remote Desktop Manager безкоштовний?", "acceptedAnswer": {"@type": "Answer", "text": "Devolutions пропонує редакцію RDM Free, зокрема й для комерційного використання, для тих, хто не ділиться підключеннями чи обліковими даними з командою. Редакція Team коштує $400 за користувача на рік (перевірено 6 грудня 2026 р.)."}}, {"@type": "Question", "name": "Чи може MyXterm ділитися підключеннями з командою?", "acceptedAnswer": {"@type": "Answer", "text": "Ні. У MyXterm немає спільного сховища, прав доступу чи сервера. Спільні списки сесій лише для читання заплановано; для командної роботи сьогодні є редакція Team у RDM."}}, {"@type": "Question", "name": "Чи може MyXterm імпортувати записи Remote Desktop Manager?", "acceptedAnswer": {"@type": "Answer", "text": "Поки що ні. Імпортера RDM заплановано. Зараз MyXterm імпортує сесії MobaXterm, PuTTY і SecureCRT."}}]}</script>
   <script type="application/json" id="ui-strings">{"analytics_on": "Google Analytics увімкнено в цьому браузері.", "analytics_off": "Ви відмовилися: Google Analytics у цьому браузері вимкнено.", "analytics_gpc": "Ваш браузер надсилає сигнал Global Privacy Control, тому Google Analytics вимкнено.", "analytics_opt_out": "Відмовитися від аналітики", "analytics_opt_in": "Знову ввімкнути аналітику"}</script>
 </head>
 <body>
@@ -132,7 +132,7 @@
       <h2 id="move">Як перенести записи з Remote Desktop Manager?</h2>
       <p data-i18n="fact">Імпорт з Remote Desktop Manager (разом із mRemoteNG, SuperPuTTY і PuTTY Connection Manager) <span class="st st-planned">заплановано</span> <span class="id">SESS-107</span>, але не зроблено. А поки:</p>
       <ul data-i18n="fact">
-        <li>SSH-хости з <code>~/.ssh/config</code> імпортуються вже сьогодні <span class="st st-partial">частково</span> <span class="id">SSH-011</span>; так само сесії MobaXterm, PuTTY і SecureCRT.</li>
+        <li>MyXterm імпортує сесії MobaXterm, PuTTY і SecureCRT.</li>
         <li>Записи RDP і VNC можна заново створити як сесії MyXterm: RDP відкривається у вбудованій вкладці, VNC&nbsp;— у системному клієнті.</li>
         <li>Імпорт CSV і JSON <span class="st st-planned">заплановано</span> <span class="id">SESS-007</span>. Жоден імпорт MyXterm ніколи не переносить паролі; ви додаєте їх знову, і вони потрапляють у сховище ключів ОС.</li>
       </ul>
@@ -156,7 +156,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-rdmkey-4">
         <h3 id="faq-rdmkey-4">Чи може MyXterm імпортувати записи Remote Desktop Manager?</h3>
-        <p>Поки ні. Імпорт з RDM заплановано. Сьогодні MyXterm імпортує конфігурацію OpenSSH і сесії MobaXterm, PuTTY та SecureCRT.</p>
+        <p>Поки що ні. Імпортера RDM заплановано. Зараз MyXterm імпортує сесії MobaXterm, PuTTY і SecureCRT.</p>
       </section>
 
       <h2 id="sources">Джерела</h2>

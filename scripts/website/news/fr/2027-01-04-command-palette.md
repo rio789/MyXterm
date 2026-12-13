@@ -1,20 +1,20 @@
 ---
-title: Une seule boîte pour les hôtes et les commandes
+title: Une seule boîte pour les sessions enregistrées et les commandes
 slug: command-palette
 publish: 2027-01-04
-summary: La palette de commandes sur Cmd+K / Ctrl+Shift+K : onglets ouverts, hôtes récents, toutes les commandes et user@host, sans jamais présélectionner la production.
+summary: Cmd+K / Ctrl+Shift+K ouvre la palette : onglets ouverts, sessions récentes, commandes et connexion via user@host, sans présélectionner la production.
 image: assets/crops/palette-detail.png
 image_alt: Palette de commandes avec les résultats de la recherche « web-eu » et l’indication Connect to PROD.
 image_full: assets/shots1120/palette-dark.png
 image_caption: La palette de commandes avec une recherche sur « web-eu ». Données de démonstration fictives.
-source: dd9665aefb00
+source: 65bedbe681bf
 ---
 
 Si vous ne retenez qu’un raccourci dans MyXterm, retenez ⌘K sur macOS ou Ctrl+Shift+K sous Windows et Linux. Il ouvre une seule boîte qui trouve les hôtes et les commandes, et qui peut se connecter à une destination que vous tapez.
 
 ## Comment on en est arrivé là
 
-La palette est arrivée le 27 novembre 2026 sous forme de liste à recherche approximative sur toutes les commandes et tous les hôtes enregistrés ou issus de `~/.ssh/config` ([3a08ab2](https://github.com/adramelech/MyXterm/commit/3a08ab2)). Dès le départ, le menu principal et la palette sont construits à partir d’une seule liste de commandes, et un test unitaire vérifie que les identifiants de commande sont uniques et qu’aucun raccourci ⌘ ne déborde sur Windows ou Linux.
+La palette est arrivée le 27 novembre 2026 sous forme de liste à recherche approximative sur toutes les commandes et toutes les sessions enregistrées ([3a08ab2](https://github.com/adramelech/MyXterm/commit/3a08ab2)). Dès le départ, le menu principal et la palette sont construits à partir d’une seule liste de commandes, et un test unitaire vérifie que les identifiants de commande sont uniques et qu’aucun raccourci ⌘ ne déborde sur Windows ou Linux.
 
 Le 28 novembre, elle est aussi devenue la boîte unique pour se connecter ([e1a3236](https://github.com/adramelech/MyXterm/commit/e1a3236)). Le champ de connexion rapide séparé a été retiré, et un test vérifie que la palette connecte tout ce que l’ancien champ connectait : `user@host`, `ssh -p 2222 user@host`, les URL `ssh://` et `ssh host`. ⌘Entrée sur une destination tapée l’enregistre d’abord comme session. Une destination qui ne se lit pas explique pourquoi dans la liste. ⌘O et ⌘⇧P ouvrent toujours la même boîte.
 

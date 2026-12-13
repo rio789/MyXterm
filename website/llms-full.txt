@@ -88,7 +88,7 @@ The same windows, panels and shortcuts on each system, with Ctrl+Shift where the
 
 An SSH client and connection manager for engineers who work across hundreds or thousands of servers, switches and firewalls. Every feature is free, for everyone.
 
-- Thousands of hosts, one treeFolders, favourites, search and environment tags, designed for 10,000+ sessions. Import from MobaXterm, PuTTY, SecureCRT and `~/.ssh/config`.
+- Thousands of hosts, one treeFolders, favourites, search and environment tags, designed for 10,000+ sessions. Import from MobaXterm, PuTTY and SecureCRT.
 - Production stays obviousPROD is shown in words on host cards and in every pane's identity strip. A changed host key is a hard stop, and a multi-line paste asks first.
 - SSH your waySystem OpenSSH or the built-in engine: passwords, MFA, keys, agent, jump hosts, proxies and X11 forwarding.
 - File transfers you can checkAn SFTP panel bound to the tab's own connection, a two-panel Commander, and every transfer verified with SHA-256.
@@ -170,7 +170,7 @@ By marking production in words and asking again before risky actions. Every remo
 
 #### Can it import my MobaXterm sessions?
 
-Yes. File, Import MobaXterm Sessions reads a .mxtsessions export or MobaXterm.ini and imports SSH, RDP and VNC sessions with their folders. Other session types are skipped and counted. It never reads saved passwords. PuTTY, SecureCRT and OpenSSH config imports exist too; Royal TS is planned. MyXterm is not affiliated with Mobatek or MobaXterm.
+Yes. File, Import MobaXterm Sessions reads a .mxtsessions export or MobaXterm.ini and imports SSH, RDP and VNC sessions with their folders. Other session types are skipped and counted. It never reads saved passwords. PuTTY and SecureCRT imports exist too; Royal TS is planned. MyXterm is not affiliated with Mobatek or MobaXterm.
 
 #### Is there a MobaXterm for Mac or Linux?
 
@@ -204,10 +204,10 @@ Counted from `features.toml` each time the site is built. “Partial” means it
 
 | Tier | Total | Planned | In progress | Partial | Implemented | Verified |
 |---|---|---|---|---|---|---|
-| P0 (v1.0) | 95 | 31 | 1 | 63 | 0 | 0 |
+| P0 (v1.0) | 95 | 31 | 1 | 62 | 0 | 0 |
 | P1 | 77 | 62 | 0 | 12 | 3 | 0 |
-| P2 | 58 | 56 | 0 | 2 | 0 | 0 |
-| All | 230 | 149 | 1 | 77 | 3 | 0 |
+| P2 | 58 | 55 | 1 | 2 | 0 | 0 |
+| All | 230 | 148 | 2 | 76 | 3 | 0 |
 
 Regression requirements and defects (`bugs.toml`) are counted in [docs/PROJECT_STATUS.md](https://github.com/adramelech/MyXterm/blob/main/docs/PROJECT_STATUS.md).
 
@@ -231,7 +231,7 @@ All of this is in the current release for macOS, Windows and Linux. Items that b
 
 - System OpenSSH, or the built-in engine (russh) with in-pane sign-in: password, keyboard-interactive/MFA, keys, agent.
 - Host-key card with fingerprint; a changed key is a hard stop.
-- ProxyJump chains; `~/.ssh/config` import that resolves each host as `ssh` does, `ProxyCommand` included, and leaves out a host whose route it can't be sure of.
+- ProxyJump chains.
 - SOCKS5, HTTP CONNECT and proxy-command proxies in front of the first hop; a failed proxy never falls back to a direct connection.
 - X11 forwarding in both SSH engines, untrusted by default; MyXterm finds the local X server (XQuartz, Xorg or XWayland, WSLg, VcXsrv).
 - An SSH keys tab: your keys with fingerprints, Ed25519, ECDSA and RSA key generation, the agent's keys, a known-hosts manager, and deploying a public key to a host (like `ssh-copy-id`).
@@ -251,7 +251,7 @@ All of this is in the current release for macOS, Windows and Linux. Items that b
 
 - A session store designed for 10,000+ hosts: folders, environments (PROD / STG / LAB / custom), favourites, recent ([sidebar index measured at 10,000 sessions](https://github.com/adramelech/MyXterm/blob/main/benchmarks/results/2026-11-28-session-tree-index/README.md); the in-app frame is not measured yet).
 - Grid and list views. Quick connect and paste-to-connect.
-- Import from MobaXterm (SSH, RDP and VNC sessions), PuTTY, SecureCRT and OpenSSH config (Royal TS planned).
+- Import from MobaXterm (SSH, RDP and VNC sessions), PuTTY and SecureCRT (Royal TS planned).
 
 #### Credentials
 
@@ -389,7 +389,7 @@ MobaXterm column: what Mobatek's own pages say, each cell linked to its page, as
 | Price and editions | Free Home edition with stated limits (12 saved sessions, 2 SSH tunnels, 4 macros); paid Professional edition per user. [download page](https://mobaxterm.mobatek.net/download.html) | Free for everyone, forever. One edition, no caps, no license keys, no account |
 | Licence | Mobatek's licence terms; Home edition for one user per copy. [licence page](https://mobaxterm.mobatek.net/license.html) | Open source, Apache-2.0 |
 | Releases | Installer and portable editions. [download page](https://mobaxterm.mobatek.net/download.html) | v0.1.2 is the current stable release. macOS builds are signed and notarized; Windows and Linux builds are not code-signed yet. Installers and packages [partial] `APP-102`; portable mode [implemented] `APP-101` |
-| Import sessions | Not applicable | Imports MobaXterm SSH, RDP and VNC sessions and folders, never reads passwords [partial] `SESS-005`; also PuTTY `SESS-006`, SecureCRT `SESS-008` (Royal TS planned), OpenSSH config `SSH-011` |
+| Import sessions | Not applicable | Imports MobaXterm SSH, RDP and VNC sessions and folders, never reads passwords [partial] `SESS-005`; also PuTTY `SESS-006`, SecureCRT `SESS-008` (Royal TS planned) |
 | Session types | SSH, Telnet, Rsh, XDMCP, RDP, VNC, FTP, SFTP, Serial, File, Shell, Browser, Mosh, AWS S3, WSL. [documentation §1.2](https://mobaxterm.mobatek.net/documentation.html#1_2) | SSH `SSH-013`, Telnet `PROTO-001`, serial `SER-001`, mosh `PROTO-002`, local shells `TERM-111` [partial]; RDP in a built-in tab `PROTO-003` [partial]; VNC in the system client `SESS-111` [partial]; FTP/FTPS engine only, not in the app yet `PROTO-006`; S3 [planned] `PROTO-007` |
 | Split panes | Split into 2 terminals (vertical or horizontal) or 4. [documentation §2.1](https://mobaxterm.mobatek.net/documentation.html#2_1) | Up to 9 panes per tab in columns, rows or grid [partial] `TERM-004` |
 | Jump hosts | SSH gateway, several chained jump hosts. [documentation §4.10](https://mobaxterm.mobatek.net/documentation.html#4_10) | ProxyJump chains [partial] `SSH-009` |
@@ -473,7 +473,6 @@ Licences and prices as each vendor publishes them, read on 28 November 2026. Pri
 - **From SecureCRT:** import an XML export or the `Config` folder (“Import SecureCRT sessions”). Folders, host, port and user come across; saved passwords are counted, never read.
 - **From PuTTY:** import a `.reg` export of `HKEY_CURRENT_USER\Software\SimonTatham\PuTTY\Sessions` on Windows, or `~/.putty/sessions` on Linux (“Import PuTTY sessions”).
 - **From MobaXterm:** a `.mxtsessions` export or `MobaXterm.ini`; see the [MobaXterm alternative page](https://myxterm.org/mobaxterm-alternative).
-- **From any tool that writes `~/.ssh/config`:** MyXterm imports Host, HostName, User, Port, ProxyJump, IdentityFile and Include.
 - Passwords are never imported. Add them again in MyXterm, and they go straight to the OS keychain.
 
 ### FAQ
@@ -536,7 +535,7 @@ Descriptions, platforms and prices as each vendor publishes them, read on 28 Nov
 | [Remmina](https://myxterm.org/remmina-alternative) | Remote desktop client: RDP, VNC, SPICE, X2Go, SSH [16]. Runs on Linux [17] | No | Free, GPLv2+ [16] |
 | [WindTerm](https://myxterm.org/windterm-alternative) | SSH, SFTP, Telnet, serial and shell terminal [18]. Runs on Windows, macOS, Linux [18] | No | Free, also for commercial use; partly open source (Apache-2.0) [18] |
 | [electerm](https://myxterm.org/electerm-alternative) | Terminal, SSH, SFTP, FTP, Telnet, serial, RDP and VNC client [19]. Runs on Windows, macOS, Linux, Android, iOS [19] | No | Free, MIT licence [19] |
-| MyXterm | SSH client and connection manager with SFTP, serial, Telnet, mosh, a built-in RDP tab and a VNC launcher. Runs on macOS, Windows, Linux (desktop only) | Also `~/.ssh/config` [partial] `SSH-011` | Free, Apache-2.0, one edition, no account |
+| MyXterm | SSH client and connection manager with SFTP, serial, Telnet, mosh, a built-in RDP tab and a VNC launcher. Runs on macOS, Windows, Linux (desktop only) | MobaXterm, PuTTY and SecureCRT | Free, Apache-2.0, one edition, no account |
 
 Comparing several at once? The [Termius, SecureCRT and Royal TS overview](https://myxterm.org/termius-securecrt-alternative) puts six of them on one page.
 
@@ -563,7 +562,6 @@ Short answers, from the facts in the table and on each page. If more than one fi
 ### What MyXterm imports today
 
 - **MobaXterm** (`.mxtsessions` or `MobaXterm.ini`), **PuTTY** (`.reg` export or `~/.putty/sessions`) and **SecureCRT** (XML export or the `Config` folder): SSH sessions with their folders, and from MobaXterm also RDP and VNC sessions. Other session types are skipped and counted in the summary.
-- **`~/.ssh/config`**: Host, Match, HostName, User, Port, ProxyJump, ProxyCommand, IdentityFile and Include, resolved per host as `ssh` does; a host whose route can't be read with certainty is left out and named.
 - **Planned:** Royal TS `SESS-008`; Remote Desktop Manager, mRemoteNG, SuperPuTTY and PuTTY Connection Manager `SESS-107`; RDCMan and `.rdp` files `SESS-120`; CSV and JSON `SESS-007`.
 - Passwords are never imported. Add them again in MyXterm and they go straight to the OS keychain.
 
@@ -571,7 +569,7 @@ Short answers, from the facts in the table and on each page. If more than one fi
 
 #### Which tools can MyXterm import sessions from?
 
-Today: MobaXterm, PuTTY and SecureCRT (SSH sessions with their folders, plus RDP and VNC from MobaXterm) and ~/.ssh/config. Royal TS, Remote Desktop Manager, mRemoteNG, RDCMan and CSV/JSON importers are planned. Passwords are never imported.
+Today: MobaXterm, PuTTY and SecureCRT (SSH sessions with their folders, plus RDP and VNC from MobaXterm). Royal TS, Remote Desktop Manager, mRemoteNG, RDCMan and CSV/JSON importers are planned. Passwords are never imported.
 
 #### Is MyXterm free for companies?
 
@@ -762,7 +760,6 @@ Termius column: Termius's home and pricing pages, read on 28 November 2026. Pric
 
 MyXterm has no Termius importer, and none is on the feature list. What works today:
 
-- **If your hosts are in `~/.ssh/config`**, MyXterm reads them (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) [partial] `SSH-011`.
 - **Quick connect** takes `user@host:port`, `ssh://` URLs and common `ssh` flags (`-p`, `-l`, `-J`, `-i`), and you can save the result [partial] `SESS-004`.
 - CSV and JSON import is [planned] `SESS-007`.
 - Keys: point sessions at your OpenSSH key files, or use your ssh-agent. Passwords go into the OS keychain when you add them.
@@ -787,7 +784,7 @@ No. MyXterm is a desktop app for macOS, Windows and Linux, and mobile apps are n
 
 #### Can I import my Termius hosts into MyXterm?
 
-Not directly; there is no Termius importer. If your hosts are also in ~/.ssh/config, MyXterm imports that file. CSV and JSON import is planned.
+Not directly; there is no Termius importer. Use Quick connect to add hosts. CSV and JSON import is planned.
 
 ### Sources
 
@@ -945,7 +942,6 @@ Xshell column: NetSarang's product, feature and free-licence pages, read on 28 N
 MyXterm has no Xshell importer, and none is on the feature list. What works today:
 
 - If you also have the hosts in PuTTY, MobaXterm or SecureCRT, import from there. Each importer brings SSH sessions with their folders and never reads passwords.
-- If the hosts are in `~/.ssh/config`, MyXterm imports that file [partial] `SSH-011`.
 - Otherwise add them with Quick connect (`user@host:port`, `ssh://` URLs, common `ssh` flags) and save. CSV and JSON import is [planned] `SESS-007`.
 
 ### FAQ
@@ -960,7 +956,7 @@ Yes. MyXterm is Apache-2.0 with one free edition, for personal and commercial us
 
 #### Can MyXterm import Xshell sessions?
 
-No, there is no Xshell importer. MyXterm imports PuTTY, MobaXterm and SecureCRT sessions and ~/.ssh/config; CSV and JSON import is planned.
+No, there is no Xshell importer. MyXterm imports PuTTY, MobaXterm and SecureCRT sessions; CSV and JSON import is planned.
 
 #### Does MyXterm have scripting like Xshell?
 
@@ -1030,7 +1026,7 @@ Royal TS column: Royal Apps' feature pages for Windows and macOS, read on 28 Nov
 
 A Royal TS importer is [planned] `SESS-008`, not built. When it lands it will bring connections and credential names only, never passwords; you enter secrets again and they go to the OS keychain. Until then:
 
-- SSH hosts in `~/.ssh/config` import today [partial] `SSH-011`, and so do MobaXterm, PuTTY and SecureCRT sessions if you keep any there.
+- MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.
 - RDP and VNC sessions can be created in MyXterm. RDP opens in a built-in tab; VNC, and RDP through an SSH tunnel via a saved SSH session, open in the system client.
 - Import of RDCMan files and `.rdp` / `.vnc` files [planned] `SESS-120`; CSV and JSON [planned] `SESS-007`.
 
@@ -1042,7 +1038,7 @@ Only for terminal and file work. MyXterm keeps RDP and VNC sessions in the same 
 
 #### Can MyXterm import Royal TS documents?
 
-Not yet. A Royal TS importer is planned; it will import connections and credential names, never passwords. SSH config, MobaXterm, PuTTY and SecureCRT imports work today.
+Not yet. A Royal TS importer is planned; it will import connections and credential names, never passwords. MobaXterm, PuTTY and SecureCRT imports work today.
 
 #### Is there a free alternative to Royal TSX on Mac?
 
@@ -1115,7 +1111,7 @@ RDM column: Devolutions' product and pricing pages, read on 28 November 2026.
 
 An importer for Remote Desktop Manager (together with mRemoteNG, SuperPuTTY and PuTTY Connection Manager) is [planned] `SESS-107`, not built. Until then:
 
-- SSH hosts in `~/.ssh/config` import today [partial] `SSH-011`; so do MobaXterm, PuTTY and SecureCRT sessions.
+- MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.
 - RDP and VNC entries can be recreated as MyXterm sessions: RDP opens in a built-in tab, VNC in the system client.
 - CSV and JSON import is [planned] `SESS-007`. Passwords are never imported by any MyXterm importer; you add them again and they go to the OS keychain.
 
@@ -1127,7 +1123,7 @@ For SSH, SFTP, Telnet and serial work by one person, it can be: MyXterm is free 
 
 #### Can MyXterm import from Remote Desktop Manager?
 
-Not yet. An RDM importer is planned, together with mRemoteNG and SuperPuTTY. SSH config, MobaXterm, PuTTY and SecureCRT imports work today.
+Not yet. An RDM importer is planned, together with mRemoteNG and SuperPuTTY. MobaXterm, PuTTY and SecureCRT imports work today.
 
 #### Does MyXterm share connections with a team?
 
@@ -1186,7 +1182,7 @@ Tabby column: its GitHub repository, README and releases, read on 28 November 20
 
 - **A native app, not a web runtime.** Tabby's own README says it isn't lightweight and points to other terminals if RAM matters [1]. MyXterm is written in Rust with a GPU-rendered interface and a performance budget. We don't publish speed or memory comparisons until a reproducible benchmark suite exists [planned] `BENCH-001`.
 - **Secrets in the OS keychain** instead of an app-managed container: macOS Keychain, Windows Credential Manager or the Linux Secret Service.
-- **A connection manager for large inventories.** A session tree with folders, environment tags and favourites, designed for 10,000+ saved sessions, with imports from MobaXterm, PuTTY, SecureCRT and `~/.ssh/config`.
+- **A connection manager for large inventories.** A session tree with folders, environment tags and favourites, designed for 10,000+ saved sessions, with imports from MobaXterm, PuTTY and SecureCRT.
 - **SFTP bound to the connection.** The Files dock reuses the SSH tab's own connection and can't drift to another host; transfers are verified with SHA-256.
 - **Production marking.** A non-hideable identity strip, PROD in words, a paste guard that asks on PROD before any paste with a line break, and a hard stop on a changed host key.
 - **Remote desktop in the same tree.** RDP sessions open in a built-in tab [partial] `PROTO-003`; VNC sessions launch the system client [partial] `SESS-111`.
@@ -1202,7 +1198,6 @@ Tabby column: its GitHub repository, README and releases, read on 28 November 20
 
 MyXterm has no Tabby importer, and none is on the feature list. What works today:
 
-- If your hosts are in `~/.ssh/config`, MyXterm imports them (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) [partial] `SSH-011`.
 - Quick connect takes `user@host:port`, `ssh://` URLs and common `ssh` flags; save the result as a session.
 - Your OpenSSH key files and ssh-agent work as they are. Passwords you add go to the OS keychain.
 
@@ -1222,7 +1217,7 @@ Not yet. A capability-based plugin system is planned. Today MyXterm has no plugi
 
 #### Can MyXterm import Tabby connections?
 
-Not directly. If the hosts are in ~/.ssh/config, MyXterm imports that file; MobaXterm, PuTTY and SecureCRT imports also work.
+Not directly. Use Quick connect to add hosts. MyXterm imports sessions from MobaXterm, PuTTY and SecureCRT.
 
 ### Sources
 
@@ -1257,9 +1252,9 @@ mRemoteNG column: its GitHub repository, README, releases and documentation, rea
 | Runs on | Windows 11, 10, 8.1 and Windows Server 2012 R2 to 2022; needs the .NET Desktop Runtime [1] | macOS, Windows, Linux (desktop only) |
 | Release state | Latest stable release v1.76.20, published 12 April 2019; nightly builds of 1.78.2, the newest on 11 November 2026 [2] | Stable release v0.1.2; signed on macOS only |
 | Protocols | RDP, VNC, SSH, Telnet, HTTP/HTTPS, rlogin, raw sockets, PowerShell remoting, AnyDesk [1] | SSH [partial] `SSH-001`, SFTP [partial] `SFTP-001`, serial [partial] `SER-001`, Telnet [partial] `PROTO-001`, mosh [partial] `PROTO-002`; rlogin [planned] `PROTO-101` |
-| SSH | Through PuTTYNG, a customised PuTTY fork bundled with the app [3] | Your system OpenSSH or the built-in engine, per session; reads `~/.ssh/config` [partial] `SSH-011`; a changed host key is a hard stop [partial] `SSH-008` |
+| SSH | Through PuTTYNG, a customised PuTTY fork bundled with the app [3] | Your system OpenSSH or the built-in engine, per session; a changed host key is a hard stop [partial] `SSH-008` |
 | Remote desktop | RDP and VNC inside the app [1] | RDP in a built-in tab by default [partial] `PROTO-003`; VNC, and RDP when you choose, in the system client [partial] `SESS-111`; embedded VNC [planned] `PROTO-004` |
-| Getting hosts in | Import from mRemoteNG XML or CSV files, Active Directory, and a port scan that uses nmap; export to XML or CSV [4] | Imports from MobaXterm, PuTTY, SecureCRT and `~/.ssh/config` [partial] `SESS-005` `SESS-006` `SESS-008` `SSH-011`; mRemoteNG import [planned] `SESS-107` |
+| Getting hosts in | Import from mRemoteNG XML or CSV files, Active Directory, and a port scan that uses nmap; export to XML or CSV [4] | Imports from MobaXterm, PuTTY and SecureCRT [partial] `SESS-005` `SESS-006` `SESS-008`; mRemoteNG import [planned] `SESS-107` |
 | Files | Not a protocol in its list; its README names an SshTransfer plugin [1] | SFTP Files dock and two-panel Commander on the tab's own connection [partial] `SFTP-003` `SFTP-005`; ZMODEM [partial] `XFER-101` |
 
 ### Who should stay with mRemoteNG
@@ -1272,7 +1267,7 @@ mRemoteNG column: its GitHub repository, README, releases and documentation, rea
 ### Where MyXterm differs
 
 - **It runs on macOS and Linux too.** mRemoteNG lists only Windows [1]. MyXterm keeps the same session tree on all three systems.
-- **SSH without a bundled PuTTY.** Use your system OpenSSH with your `~/.ssh/config`, keys and agent, or the built-in engine with known_hosts checks and jump-host chains.
+- **SSH without a bundled PuTTY.** Use your system OpenSSH with your keys and agent, or the built-in engine with known_hosts checks and jump-host chains.
 - **Passwords stay off the command line.** mRemoteNG's known-issues page says that for SSH passwords it passes the value to the command line that starts PuTTY [3]. MyXterm keeps passwords in the OS keychain and never puts them on a command line, RDP and VNC launches included.
 - **Files beside the terminal.** The Files dock browses the host of the SSH tab over that same connection, and transfers are checked with SHA-256.
 - **Serial consoles.** mRemoteNG's protocol list has no serial; MyXterm has serial sessions with vendor presets and BREAK.
@@ -1290,7 +1285,6 @@ mRemoteNG column: its GitHub repository, README, releases and documentation, rea
 MyXterm can't read mRemoteNG's connection file yet. An mRemoteNG importer that keeps the folder structure is on the feature list, but not built:
 
 - mRemoteNG import [planned] `SESS-107`, and CSV import [planned] `SESS-007` for its CSV export.
-- If your SSH hosts are also in `~/.ssh/config`, MyXterm imports that file today [partial] `SSH-011`.
 - Quick connect takes `user@host:port`, `ssh://` URLs and common `ssh` flags; save the result as a session. RDP and VNC sessions are added in the session editor.
 - Passwords are never imported. Add them again in MyXterm and they go straight to the OS keychain.
 
@@ -1302,7 +1296,7 @@ No. mRemoteNG's README lists only Windows and Windows Server. MyXterm runs on ma
 
 #### Can MyXterm import mRemoteNG connections?
 
-Not yet. An mRemoteNG importer is planned, and so is CSV import. Today MyXterm imports MobaXterm, PuTTY, SecureCRT and ~/.ssh/config.
+Not yet. An mRemoteNG importer is planned, and so is CSV import. Today MyXterm imports MobaXterm, PuTTY and SecureCRT.
 
 #### Does MyXterm do RDP like mRemoteNG?
 
@@ -1360,7 +1354,7 @@ Remmina column: its GitLab repository, README, releases and website, read on 1 D
 ### Where MyXterm differs
 
 - **Built for terminal work.** Tabs and split panes, a session tree with folders, favourites and environment tags, quick search across thousands of saved hosts.
-- **SSH the OpenSSH way.** Use your system OpenSSH with `~/.ssh/config`, keys and agent, or the built-in engine with known_hosts checks, jump-host chains and a hard stop on a changed host key.
+- **SSH the OpenSSH way.** Use your system OpenSSH with your keys and agent, or the built-in engine with known_hosts checks, jump-host chains and a hard stop on a changed host key.
 - **Files beside the terminal.** The Files dock browses the host of the SSH tab over that same connection, with SHA-256 checked transfers.
 - **Serial, Telnet and mosh** for network gear and flaky links, in the same tree as SSH.
 - **The same app on Mac and Windows.** Remmina's install guide covers Linux and FreeBSD only [2]; MyXterm keeps one session tree on all three systems.
@@ -1377,7 +1371,6 @@ Remmina column: its GitLab repository, README, releases and website, read on 1 D
 
 MyXterm has no Remmina importer, and none is on the feature list. What works today:
 
-- If your SSH hosts are in `~/.ssh/config`, MyXterm imports them [partial] `SSH-011`.
 - Keep Remmina installed for RDP: MyXterm's RDP sessions on Linux open in it.
 - Quick connect takes `user@host:port`, `ssh://` URLs and common `ssh` flags; save the result as a session.
 - Your OpenSSH key files and ssh-agent work as they are. Passwords you add go to the OS keychain.
@@ -1394,7 +1387,7 @@ For SSH, SFTP, serial and Telnet, that is what MyXterm is built for. For RDP, VN
 
 #### Can MyXterm import Remmina profiles?
 
-No, and no Remmina importer is planned. MyXterm imports ~/.ssh/config, MobaXterm, PuTTY and SecureCRT.
+No, and no Remmina importer is planned. MyXterm imports MobaXterm, PuTTY and SecureCRT.
 
 #### Is MyXterm free?
 
@@ -1436,7 +1429,7 @@ WindTerm column: its GitHub repository, README and releases, read on 1 December 
 | Protocols | SSH v2, Telnet, raw TCP, serial and local shell [1] | SSH [partial] `SSH-001`, serial [partial] `SER-001`, Telnet [partial] `PROTO-001`, mosh [partial] `PROTO-002`, local shell; RDP in a built-in tab [partial] `PROTO-003`, VNC in the system client [partial] `SESS-111` |
 | Files | Integrated SFTP and SCP client; XModem, YModem and ZModem [1] | SFTP Files dock and two-panel Commander on the tab's own connection [partial] `SFTP-003` `SFTP-005`; SCP fallback [partial] `SFTP-002`; ZMODEM [partial] `XFER-101` |
 | tmux | tmux integration [1] | Reattach to a named tmux or screen session [planned] `SSH-108` |
-| Getting hosts in | No importer is listed in the README | Imports from MobaXterm, PuTTY, SecureCRT and `~/.ssh/config` [partial] `SESS-005` `SESS-006` `SESS-008` `SSH-011` |
+| Getting hosts in | No importer is listed in the README | Imports from MobaXterm, PuTTY and SecureCRT [partial] `SESS-005` `SESS-006` `SESS-008` |
 
 ### Who should stay with WindTerm
 
@@ -1447,7 +1440,7 @@ WindTerm column: its GitHub repository, README and releases, read on 1 December 
 ### Where MyXterm differs
 
 - **All of the code is open.** WindTerm's README says it is a partial open source project whose source will be gradually opened [1]. Every line of MyXterm is Apache-2.0 on GitHub, and every change goes through a public pull request.
-- **A connection manager for large inventories.** A session tree with folders, environment tags and favourites, designed for 10,000+ saved sessions, with imports from MobaXterm, PuTTY, SecureCRT and `~/.ssh/config`.
+- **A connection manager for large inventories.** A session tree with folders, environment tags and favourites, designed for 10,000+ saved sessions, with imports from MobaXterm, PuTTY and SecureCRT.
 - **Secrets in the OS keychain:** macOS Keychain, Windows Credential Manager or the Linux Secret Service.
 - **SFTP bound to the connection.** The Files dock reuses the SSH tab's own connection and can't drift to another host; transfers are verified with SHA-256.
 - **Production marking.** A non-hideable identity strip, PROD in words, a paste guard that asks on PROD before any paste with a line break, and a hard stop on a changed host key.
@@ -1464,7 +1457,6 @@ WindTerm column: its GitHub repository, README and releases, read on 1 December 
 
 MyXterm has no WindTerm importer, and none is on the feature list. What works today:
 
-- If your hosts are in `~/.ssh/config`, MyXterm imports them (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) [partial] `SSH-011`.
 - Quick connect takes `user@host:port`, `ssh://` URLs and common `ssh` flags; save the result as a session.
 - Your OpenSSH key files and ssh-agent work as they are. Passwords you add go to the OS keychain.
 
@@ -1484,7 +1476,7 @@ Partly. MyXterm detects rz and sz in SSH, Telnet and serial tabs and transfers w
 
 #### Can MyXterm import WindTerm sessions?
 
-No. If the hosts are in ~/.ssh/config, MyXterm imports that file; MobaXterm, PuTTY and SecureCRT imports also work.
+No. Use Quick connect to add hosts. MyXterm imports sessions from MobaXterm, PuTTY and SecureCRT.
 
 ### Sources
 
@@ -1537,7 +1529,7 @@ electerm column: its GitHub repository, README, `package.json` and releases, rea
 - **Secrets in the OS keychain:** macOS Keychain, Windows Credential Manager or the Linux Secret Service, never in a sync service.
 - **No AI and no cloud by default.** Nothing in MyXterm sends your sessions or terminal output anywhere; a planned assistant would be local and off unless you turn it on.
 - **Host keys checked before anything is sent.** A first-use card shows the fingerprint; a changed host key is a hard stop with both fingerprints, before any password or key is offered.
-- **A connection manager for large inventories.** A session tree with folders, environment tags and favourites, designed for 10,000+ saved sessions, with imports from MobaXterm, PuTTY, SecureCRT and `~/.ssh/config`.
+- **A connection manager for large inventories.** A session tree with folders, environment tags and favourites, designed for 10,000+ saved sessions, with imports from MobaXterm, PuTTY and SecureCRT.
 - **Production marking.** A non-hideable identity strip, PROD in words, and a paste guard that asks on PROD before any paste with a line break.
 
 ### Where MyXterm is behind today
@@ -1551,7 +1543,6 @@ electerm column: its GitHub repository, README, `package.json` and releases, rea
 
 MyXterm has no electerm importer, and none is on the feature list. What works today:
 
-- If your hosts are in `~/.ssh/config`, MyXterm imports them (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) [partial] `SSH-011`.
 - Quick connect takes `user@host:port`, `ssh://` URLs and common `ssh` flags; save the result as a session.
 - Your OpenSSH key files and ssh-agent work as they are. Passwords you add go to the OS keychain.
 
@@ -1571,7 +1562,7 @@ Not yet. MyXterm has no sync and no account. Export to a plain TOML folder that 
 
 #### Can MyXterm import electerm bookmarks?
 
-No. If the hosts are in ~/.ssh/config, MyXterm imports that file; MobaXterm, PuTTY and SecureCRT imports also work.
+No. Use Quick connect to add hosts. MyXterm imports sessions from MobaXterm, PuTTY and SecureCRT.
 
 ### Sources
 
@@ -1623,7 +1614,7 @@ All of it is on GitHub: [github.com/adramelech/MyXterm](https://github.com/adram
 
 - **Terminal and files:** SSH with a built-in engine or the system OpenSSH, SFTP in a Files dock and a two-panel Commander, tunnels, serial consoles, Telnet and mosh.
 - **Remote desktop and X11:** RDP in a built-in tab (experimental), VNC through the system VNC client (a built-in VNC tab is on the roadmap) and X11 forwarding (partial).
-- **Imports:** MobaXterm, PuTTY and SecureCRT sessions and OpenSSH config. Saved passwords are never read.
+- **Imports:** MobaXterm, PuTTY and SecureCRT sessions. Saved passwords are never read.
 - **Production safety:** an identity strip on every remote pane that can't be hidden, PROD marked in words, and a hard stop on a changed host key.
 - **Secrets:** only in the OS keychain, never in a MyXterm file.
 
@@ -1944,7 +1935,6 @@ MyXterm column: [features.toml](https://github.com/adramelech/MyXterm/blob/main/
 MyXterm has no Xshell importer, and none is on the feature list. What works today:
 
 - If you also have the hosts in PuTTY, MobaXterm or SecureCRT, import from there. Each importer brings SSH sessions with their folders and never reads passwords.
-- If the hosts are in `~/.ssh/config`, MyXterm imports that file [partial] `SSH-011`.
 - Otherwise add them with Quick connect (`user@host:port`, `ssh://` URLs, common `ssh` flags) and save. CSV and JSON import is [planned] `SESS-007`.
 
 ### Download MyXterm
@@ -1967,7 +1957,7 @@ NetSarang lists Windows and Windows Server as Xshell's systems. MyXterm runs nat
 
 #### Can MyXterm import Xshell sessions?
 
-No, there is no Xshell importer. MyXterm imports OpenSSH config, PuTTY, MobaXterm and SecureCRT sessions, and you can add hosts with Quick connect.
+No, there is no Xshell importer. MyXterm imports PuTTY, MobaXterm and SecureCRT sessions, and you can add hosts with Quick connect.
 
 ### Sources
 
@@ -2044,7 +2034,6 @@ MyXterm column: [features.toml](https://github.com/adramelech/MyXterm/blob/main/
 
 MyXterm has no Termius importer, and none is on the feature list. What works today:
 
-- **If your hosts are in `~/.ssh/config`**, MyXterm reads them (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) [partial] `SSH-011`.
 - **Quick connect** takes `user@host:port`, `ssh://` URLs and common `ssh` flags (`-p`, `-l`, `-J`, `-i`), and you can save the result [partial] `SESS-004`.
 - CSV and JSON import is [planned] `SESS-007`.
 - Keys: point sessions at your OpenSSH key files, or use your ssh-agent. Passwords go into the OS keychain when you add them.
@@ -2141,7 +2130,7 @@ MyXterm column: [features.toml](https://github.com/adramelech/MyXterm/blob/main/
 
 A Royal TS importer is [planned] `SESS-008`, not built. When it lands it will bring connections and credential names only, never passwords; you enter secrets again and they go to the OS keychain. Until then:
 
-- SSH hosts in `~/.ssh/config` import today [partial] `SSH-011`, and so do MobaXterm, PuTTY and SecureCRT sessions if you keep any there.
+- MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.
 - RDP and VNC sessions can be created in MyXterm. RDP opens in a built-in tab; VNC, and RDP through an SSH tunnel via a saved SSH session, open in the system client.
 - Import of RDCMan files and `.rdp` / `.vnc` files [planned] `SESS-120`; CSV and JSON [planned] `SESS-007`.
 
@@ -2165,7 +2154,7 @@ No. MyXterm has no Lite mode and no caps; its session tree is designed for 10,00
 
 #### Can MyXterm import Royal TS documents?
 
-Not yet. A Royal TS importer is planned. Today MyXterm imports OpenSSH config and MobaXterm, PuTTY and SecureCRT sessions.
+Not yet. A Royal TS importer is planned. Today MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.
 
 ### Sources
 
@@ -2238,7 +2227,7 @@ MyXterm column: [features.toml](https://github.com/adramelech/MyXterm/blob/main/
 
 An importer for Remote Desktop Manager (together with mRemoteNG, SuperPuTTY and PuTTY Connection Manager) is [planned] `SESS-107`, not built. Until then:
 
-- SSH hosts in `~/.ssh/config` import today [partial] `SSH-011`; so do MobaXterm, PuTTY and SecureCRT sessions.
+- MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.
 - RDP and VNC entries can be recreated as MyXterm sessions: RDP opens in a built-in tab, VNC in the system client.
 - CSV and JSON import is [planned] `SESS-007`. Passwords are never imported by any MyXterm importer; you add them again and they go to the OS keychain.
 
@@ -2262,7 +2251,7 @@ No. MyXterm has no shared vault, permissions or server. Read-only shared session
 
 #### Can MyXterm import Remote Desktop Manager entries?
 
-Not yet. An RDM importer is planned. Today MyXterm imports OpenSSH config and MobaXterm, PuTTY and SecureCRT sessions.
+Not yet. An RDM importer is planned. Today MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.
 
 ### Sources
 
@@ -2498,7 +2487,7 @@ In Windows Credential Manager, for your user on this computer only. MyXterm neve
 
 URL: https://myxterm.org/download-macos
 
-MyXterm is a free, open-source (Apache-2.0) SSH client and connection manager for the Mac, with tabbed terminals and SFTP. It is a native app, not a Windows tool under Wine: saved hosts, jump hosts, tunnels, serial consoles and file transfers in one keyboard-first window, with secrets in the macOS Keychain. It imports MobaXterm, PuTTY and `~/.ssh/config` sessions.
+MyXterm is a free, open-source (Apache-2.0) SSH client and connection manager for the Mac, with tabbed terminals and SFTP. It is a native app, not a Windows tool under Wine: saved hosts, jump hosts, tunnels, serial consoles and file transfers in one keyboard-first window, with secrets in the macOS Keychain. It imports MobaXterm, PuTTY and SecureCRT sessions.
 
 v0.1.2 is the current stable release. macOS builds are signed and notarized; Windows and Linux builds are not code-signed yet · Developed and run on macOS 26, Apple silicon · Intel Macs not checked · [Known limitations](https://myxterm.org/docs/changelog#v0.1.0-limitations).
 
@@ -2589,7 +2578,7 @@ To get a `MyXterm.app` bundle, run `cargo build --release -p myxterm-desktop` an
 ### What's different on the Mac
 
 - **Shortcuts:** `⌘` like other Mac apps: `⌘T` new tab, `⌘W` close tab, `⌘K` command palette, `⌘C` / `⌘V` copy and paste, `⌘D` split, `⌘1`…`⌘9` switch tabs. `Ctrl` keys go to the shell. There is a native menu bar.
-- **SSH:** new SSH sessions use your system OpenSSH by default, so your `~/.ssh/config`, agent and keys work as they do in Terminal. The built-in SSH engine is available per session.
+- **SSH:** new SSH sessions use system OpenSSH by default. The built-in SSH engine is available per session.
 - **mosh** from Homebrew or MacPorts is found even when the app starts from Finder with a minimal `PATH`.
 - **RDP and VNC:** RDP sessions open in a MyXterm tab by default, so no other app is needed. If you choose the system app (Settings, Remote desktop, or the session's **Open in**), they open in Microsoft's Windows App (or the older Microsoft Remote Desktop), or in Homebrew's FreeRDP when neither is installed. VNC sessions open in Screen Sharing or your default VNC app. MyXterm never passes a password to a system client; the client asks.
 - **Secrets:** the macOS Keychain (see Data and settings).
@@ -2642,7 +2631,7 @@ Source for the MobaXterm platform statement: [MobaXterm changelog](https://mobax
 
 URL: https://myxterm.org/download-linux
 
-MyXterm is a free, open-source (Apache-2.0) SSH client and connection manager for Linux desktops on Wayland or X11, with tabbed terminals and SFTP. Saved hosts, jump hosts, tunnels, serial consoles and file transfers sit in one keyboard-first app, with secrets in the Secret Service. It imports MobaXterm, PuTTY and `~/.ssh/config` sessions. Packages: .deb, .rpm, AppImage and .tar.gz.
+MyXterm is a free, open-source (Apache-2.0) SSH client and connection manager for Linux desktops on Wayland or X11, with tabbed terminals and SFTP. Saved hosts, jump hosts, tunnels, serial consoles and file transfers sit in one keyboard-first app, with secrets in the Secret Service. It imports MobaXterm, PuTTY and SecureCRT sessions. Packages: .deb, .rpm, AppImage and .tar.gz.
 
 v0.1.2 is the current stable release. macOS builds are signed and notarized; Windows and Linux builds are not code-signed yet · Linux tested on Ubuntu and install-tested on 10 distributions · [Known limitations](https://myxterm.org/docs/changelog#v0.1.0-limitations).
 
@@ -2756,7 +2745,7 @@ On other distributions, install the matching development packages. `mold` speeds
 ### What's different on Linux
 
 - **Shortcuts:** plain `Ctrl`+letter belongs to the shell, so app shortcuts use `Ctrl+Shift`, as in GNOME Terminal: `Ctrl+Shift+T` new tab, `Ctrl+Shift+W` close tab, `Ctrl+Shift+K` command palette, `Ctrl+Shift+C` / `Ctrl+Shift+V` copy and paste (also `Ctrl+Insert` / `Shift+Insert`), `Alt+1`…`Alt+9` switch tabs.
-- **SSH:** new SSH sessions use your system OpenSSH by default, so `~/.ssh/config`, your agent and keys work as they do in a terminal. The built-in SSH engine is available per session.
+- **SSH:** new SSH sessions use system OpenSSH by default. The built-in SSH engine is available per session.
 - **RDP and VNC:** RDP sessions open in a MyXterm tab by default; every package carries the helper it needs. If you choose the system app (Settings, Remote desktop, or the session's **Open in**), they open in Remmina, or in FreeRDP (`sdl-freerdp3`, `xfreerdp3`, `xfreerdp`) when Remmina isn't installed. VNC sessions open in `vncviewer` or Remmina. MyXterm never passes a password to a system client; the client asks.
 - **Secrets:** the Secret Service (see Data and settings).
 - **Window identity:** the app id `org.myxterm.MyXterm` is the Wayland app_id and X11 WM_CLASS, for window rules.
@@ -2921,6 +2910,10 @@ The Windows `.zip` and the Linux `.tar.gz` ship a `MyXterm.portable` file, so th
 
 The release workflow also builds an MSIX package for the Microsoft Store, and the name MyXterm is reserved there. MyXterm is not in the Store yet. Store certification refused the first package because it turned Windows' file and registry virtualization off for the whole app. From 0.1.2 the package keeps it on and excludes only MyXterm's two data folders, so the Store version needs Windows 11; on Windows 10 use the .msi, zip or winget package. Inside the Store package the built-in updater is off and portable mode can't switch on.
 
+### SSH config and saved sessions
+
+The [0.1.2 release notes](https://myxterm.org/docs/changelog#v0.1.2) describe the earlier import. Builds from the current source skip `~/.ssh/config`, including when MyXterm runs system OpenSSH for SSH sessions, file transfers or tunnels. Existing saved SSH sessions still use their explicit settings. For hosts that appeared only through linking, create a saved session and enter its host, user and any jump hosts or proxy settings.
+
 ### New in 0.1.2
 
 What changed in 0.1.2 and how to use it. Part of it is covered by automated tests only; the [release notes](https://myxterm.org/docs/changelog#v0.1.2-limitations) say what was checked by hand.
@@ -2933,19 +2926,6 @@ Programs that ask for the mouse, such as Midnight Commander, htop, vim with `mou
 - In a PROD pane, the click that moves focus into it only focuses it, so it can't press a button of the program by accident; click again to use the mouse there. Mouse paste stays off in PROD tabs.
 - While input is locked or a file transfer runs, the mouse selects text as usual.
 - In programs that don't use the mouse, such as less and man, the wheel still sends arrow keys, unless the program turns that off.
-
-#### Hosts from ~/.ssh/config
-
-Hosts from `~/.ssh/config` are resolved the way `ssh` resolves them [partial] `SSH-011`: lines above the first `Host`, every matching `Host` block (wildcards and `!` included), `Match all`, `Match host` and `Match originalhost` blocks and `Include` files, in order, and the first value wins. `ProxyJump` becomes the session's jump host chain, and `ProxyCommand` its proxy command, started without a shell. If a host has several `IdentityFile` lines, only the first is used.
-
-When MyXterm can't be sure how `ssh` would reach a host, it leaves the host out and names it in a notice at start, rather than importing it without its jump host. That happens with:
-
-- a `ProxyCommand` that needs a shell, for example a pipe, `$`, `~` or a `%` token other than `%h`, `%p`, `%r` and `%%`;
-- a `Match exec`, `Match final` or other `Match` that MyXterm can't evaluate, when it sets a jump host or the address;
-- `CanonicalizeHostname` together with jump hosts set in other blocks;
-- a `Port` that isn't a number, or a `HostName` with a token MyXterm doesn't expand.
-
-For such a host, write the route as a plain `ProxyJump` line, or create the session by hand with its jump host. These rules are covered by automated tests; they have not been checked by hand against a real bastion yet.
 
 #### Files panel: follow the terminal folder
 
@@ -2996,7 +2976,7 @@ The worst setup isn't a messy list. It's two tidy lists that disagree. Somebody 
 
 Decide which inventory wins and make everything else a copy of it:
 
-- **Text first.** `~/.ssh/config` (or a repository of config fragments) is the master; your GUI tool imports from it. Good for SSH-only teams who already review changes in git.
+- **Text first.** `~/.ssh/config` (or a repository of config fragments) is the master for command-line OpenSSH. Good for SSH-only teams who already review changes in git.
 - **Manager first.** The connection manager is the master; you export from it when you need a file. Better when the list includes RDP, VNC, serial and Telnet, which `ssh_config` can't describe.
 - **Generated.** At cloud scale, nobody types hosts in. A script writes the inventory from your CMDB or cloud API, and humans only add overrides.
 
@@ -3123,12 +3103,12 @@ Two patterns are worth noticing. Team tools (Royal TS, Remote Desktop Manager, T
 MyXterm is a free, open-source (Apache-2.0) connection manager and terminal for macOS, Linux and Windows. **v0.1.2 is the current stable release. macOS builds are signed and notarized; Windows and Linux builds are not code-signed yet.** What exists for the ideas above:
 
 - A session tree with folders, favourites and environment tags; bulk edit and folder defaults are not done yet [partial] `SESS-002`.
-- Import of `~/.ssh/config` (Host, Match, HostName, User, Port, ProxyJump, ProxyCommand, IdentityFile, Include), resolved per host the way `ssh` does; a host whose route can't be read with certainty is left out and named, never imported without its jump host [partial] `SSH-011`, and of MobaXterm, PuTTY and SecureCRT sessions [partial] `SESS-005` `SESS-006` `SESS-008`.
+- Import of MobaXterm, PuTTY and SecureCRT sessions [partial] `SESS-005` `SESS-006` `SESS-008`.
 - Jump host chains with each hop's host key checked [partial] `SSH-009`; a changed host key is a hard stop [partial] `SSH-008`.
 - Named credentials shared by many sessions [partial] `VAULT-101`, stored in the OS keychain [partial] `VAULT-001`.
 - An identity strip on every pane and a paste guard that asks on PROD before any paste with a line break [partial] `TERM-017` `TERM-009`.
 - Last-connected date and result in the tree, to find dead entries [planned] `SESS-112`.
-- Importers for Remote Desktop Manager and mRemoteNG [planned] `SESS-107`, and CSV and JSON [planned] `SESS-007`. There is no importer for Xshell, Termius, Tabby, WindTerm, electerm or Remmina; bring those hosts over through `~/.ssh/config` or Quick connect.
+- OpenSSH configuration import and automatic host discovery have been removed. Create saved sessions with explicit connection settings. Importers for Remote Desktop Manager and mRemoteNG [planned] `SESS-107`, and CSV and JSON [planned] `SESS-007`.
 
 For what a connection manager is in the first place, see [What is a connection manager?](https://myxterm.org/articles/what-is-a-connection-manager) Network devices bring their own problems: [serial, Telnet and bulk commands](https://myxterm.org/docs/guides/network-engineer-ssh-serial-telnet).
 
@@ -3140,7 +3120,7 @@ Pick one inventory as the source of truth, name hosts by site, role, environment
 
 #### Should I use ~/.ssh/config or a GUI connection manager?
 
-Use ~/.ssh/config if your hosts are all SSH and your team reviews changes as text. Use a connection manager when the list includes RDP, VNC, serial or Telnet, or when people need search, environment marking and imports. Many teams keep the config file as the master and import it.
+Use ~/.ssh/config if your hosts are all SSH and your team reviews changes as text. Use a connection manager when the list includes RDP, VNC, serial or Telnet, or when people need search, environment marking and imports. Some teams keep the config file as their inventory for command-line OpenSSH.
 
 #### How do I connect through a jump host?
 
@@ -3584,7 +3564,7 @@ MyXterm is a free, open-source (Apache-2.0) connection manager and terminal for 
 - Saved sessions in a tree with folders, favourites and environment tags, built for 10,000+ entries [partial] `SESS-001` `SESS-002`.
 - Passwords in the OS keychain, never in the session file [partial] `VAULT-001`.
 - A changed host key is a hard stop [partial] `SSH-008`; jump host chains [partial] `SSH-009`.
-- Imports from `~/.ssh/config`, MobaXterm, PuTTY and SecureCRT [partial] `SSH-011` `SESS-005` `SESS-006` `SESS-008`; export and backup [planned] `SESS-007`.
+- Imports from MobaXterm, PuTTY and SecureCRT [partial] `SESS-005` `SESS-006` `SESS-008`; export and backup [planned] `SESS-007`.
 - RDP sessions open in a built-in tab by default [partial] `PROTO-003`; VNC sessions, and RDP when you choose, open in the system client [partial] `SESS-111`; embedded VNC [planned] `PROTO-004`.
 
 If you need a mature tool with a long track record today, MyXterm isn't it yet. [See the full comparison](https://myxterm.org/alternatives), which sets it beside all twelve tools, or go straight to one: [MobaXterm](https://myxterm.org/mobaxterm-alternative), [PuTTY](https://myxterm.org/putty-alternative), [Termius](https://myxterm.org/termius-alternative), [SecureCRT](https://myxterm.org/securecrt-alternative), [Xshell](https://myxterm.org/xshell-alternative), [Royal TS](https://myxterm.org/royal-ts-alternative), [Remote Desktop Manager](https://myxterm.org/remote-desktop-manager-alternative), [Tabby](https://myxterm.org/tabby-alternative), [mRemoteNG](https://myxterm.org/mremoteng-alternative), [Remmina](https://myxterm.org/remmina-alternative), [WindTerm](https://myxterm.org/windterm-alternative) and [electerm](https://myxterm.org/electerm-alternative).
@@ -3731,7 +3711,7 @@ MyXterm is a free, open-source (Apache-2.0) SSH client and connection manager fo
 
 It sits in the workstation corner, aimed at people with hundreds or thousands of hosts who also want a terminal that feels native. What works today, each item partial:
 
-- A session tree built for 10,000+ entries with fast search [partial] `SESS-001`; imports from `~/.ssh/config`, MobaXterm, PuTTY and SecureCRT [partial] `SSH-011`.
+- A session tree built for 10,000+ entries with fast search [partial] `SESS-001`; imports from MobaXterm, PuTTY and SecureCRT [partial] `SESS-005` `SESS-006` `SESS-008`.
 - A changed host key is a hard stop [partial] `SSH-008`; passwords go to the OS keychain [partial] `VAULT-001`.
 - SFTP beside the terminal [partial] `SFTP-001`; serial [partial] `SER-001`, Telnet [partial] `PROTO-001` and mosh [partial] `PROTO-002`; typing into many sessions at once [partial] `AUTO-003`.
 - RDP opens in a built-in tab by default [partial] `PROTO-003`; VNC in the system client [partial] `SESS-111`.
@@ -3808,7 +3788,7 @@ Count your hosts, then multiply by three, because inventories only grow. Ask thr
 
 Check for a hard cap too. MobaXterm's free Home edition stops at 12 saved sessions [2], and the free Lite tier of Royal TSX at 10 connections [6]. PuTTY keeps its saved sessions in the Windows Registry [7], and KiTTY, a fork of it, adds a session filter on top [8].
 
-**MyXterm:** a session tree with folders, favourites and environment tags (PROD, STG, LAB), in a store built for 10,000+ hosts with a filter that matches as you type [partial] `SESS-001` `SESS-002`. It imports `~/.ssh/config` and SSH sessions with their folders from MobaXterm, PuTTY and SecureCRT [partial] `SSH-011` `SESS-005` `SESS-006`. The guide [Managing hundreds of SSH sessions](https://myxterm.org/docs/guides/manage-many-ssh-sessions) shows a folder layout that holds up.
+**MyXterm:** a session tree with folders, favourites and environment tags (PROD, STG, LAB), in a store built for 10,000+ hosts with a filter that matches as you type [partial] `SESS-001` `SESS-002`. It imports SSH sessions with their folders from MobaXterm, PuTTY and SecureCRT [partial] `SESS-005` `SESS-006`. The guide [Managing hundreds of SSH sessions](https://myxterm.org/docs/guides/manage-many-ssh-sessions) shows a folder layout that holds up.
 
 #### 2. Tabs and splits for a long day
 
@@ -4680,7 +4660,7 @@ What you do not get:
 - **Mobile apps.** None, and none are planned.
 - **A shared team vault.** None.
 - **Autocomplete and snippets.** Termius lists both; in MyXterm snippets are [planned] `AUTO-001` and there is no autocomplete.
-- **A Termius importer.** None. MyXterm reads the hosts in `~/.ssh/config` [partial] `SSH-011`.
+- **A Termius importer.** For now, add hosts with Quick connect.
 - **A long track record.** MyXterm's latest stable release is v0.1.2. The macOS builds are signed and notarized. The Windows and Linux downloads are not code-signed; a Microsoft Store package has been submitted and is still in certification [7].
 
 The side-by-side table with Termius, and how to move your hosts, is on the [Termius alternative](https://myxterm.org/termius-alternative) page.
@@ -4694,7 +4674,7 @@ Then MyXterm is the wrong tool today. These have what it lacks, by their own des
 - **Termius Pro.** Sync across mobile and desktop and a personal cloud vault, with iOS and Android apps [2] [3].
 - **electerm.** Free and open source (MIT) for Linux, Mac, Windows, Android and iOS; its README lists bookmark sync to a secret GitHub or Gitee gist, WebDAV, a custom server or electerm cloud [4].
 - **Termix.** Open source (Apache-2.0) and self-hosted: you run the server yourself in Docker, and reach it from a browser, desktop apps or iOS and Android apps. Accounts live on your own server [5].
-- **Your own dotfiles.** Hosts kept in `~/.ssh/config` and synced by a tool you already trust work with OpenSSH, with MyXterm and with most other clients. The README of Tabby, another free client, describes a web app that you can host yourself [6].
+- **Your own dotfiles.** Hosts kept in `~/.ssh/config` and synced by a tool you already trust work with command-line OpenSSH. The README of Tabby, another free client, describes a web app that you can host yourself [6].
 
 We have not tested electerm's or Termix's sync and can't compare how well they work.
 
@@ -4714,7 +4694,7 @@ Several. MyXterm (Apache-2.0) is a desktop SSH client with no account and no pai
 
 #### Does MyXterm sync hosts between my computers?
 
-No. MyXterm has no sync and no cloud. It reads ~/.ssh/config, so hosts you keep in that file and sync yourself appear on each computer.
+No. MyXterm stores sessions locally on each computer.
 
 ### Sources
 
@@ -5539,7 +5519,7 @@ On 4 December 2026, on macOS 26.6 with the system `OpenSSH_10.3p1`, we pointed `
 
 We make MyXterm, a free, open-source SSH client and connection manager; its latest stable release is v0.1.2. Here is exactly what it does with such devices today. It has two SSH engines, chosen per session in Advanced SSH.
 
-- **System OpenSSH** is the default on macOS and Linux. The tab runs your own `ssh`, which reads `~/.ssh/config`, so the `Host` block above works for MyXterm sessions as it is. MyXterm doesn't pass algorithm options of its own, so that your configuration stays in charge [11]. The DSA limit is the same as in a terminal.
+- **System OpenSSH** is the default on macOS and Linux. The host block above applies to command-line OpenSSH. MyXterm builds from the current source skip OpenSSH config files, including in system OpenSSH tabs [11].
 - **The built-in engine** is the default on Windows and optional elsewhere. It offers no SHA-1 `ssh-rsa` host keys, no SHA-1 key exchange, no CBC ciphers and no DSA, and it has no switch for them yet [12]. A per-host opt-in for legacy algorithms is [planned] `SSH-015`. Until then, a device that offers only `ssh-rsa` can't be reached with this engine.
 
 We have not tested MyXterm against real legacy network devices. For the rest of the network engineer's kit (serial consoles, Telnet, SCP to devices without SFTP), see the [guide for network engineers](https://myxterm.org/docs/guides/network-engineer-ssh-serial-telnet).
@@ -5657,7 +5637,7 @@ We tried this setting as a command-line option (`-o`), and the connection then u
 MyXterm is the free, open-source SSH client we build; its latest stable release is v0.1.2. It has two SSH engines, and they differ here.
 
 - **The built-in engine** (the default on Windows) offers `mlkem768x25519-sha256` first, then `curve25519-sha256`, the NIST ECDH curves and the SHA-2 Diffie-Hellman groups; a unit test pins that order [6]. It negotiated the hybrid with github.com and gitlab.com in our interoperability run of 28 November 2026 [7]. It does not offer `sntrup761x25519-sha512`. It prints no warning of its own when a server only does classic key exchange, and the app doesn't show the negotiated algorithm yet; a connection diagnostics view is [planned] `SSH-002`.
-- **System OpenSSH** (the default on macOS and Linux) is your own `ssh` in a tab. You see exactly the warnings a terminal would show, your `WarnWeakCrypto` lines apply, and on a Mac the Apple order described above applies too. MyXterm doesn't override it [8].
+- **System OpenSSH** is the default on macOS and Linux. Current-source MyXterm builds skip user and system OpenSSH config files. Settings such as `WarnWeakCrypto` in those files apply to command-line OpenSSH [8].
 
 A setting to order algorithms per session is not built yet [partial] `SSH-106`.
 
@@ -6052,7 +6032,7 @@ URL: https://myxterm.org/articles/myxterm-on-linux · Last updated: 2026-12-06
 
 By Pavel Stegnii · Published 2026-12-06 · [All articles](https://myxterm.org/articles/)
 
-**Short answer.** MobaXterm is a Windows program. MyXterm is a free, open-source MobaXterm alternative for Linux: an SSH client with tabs and an SFTP browser for x64 desktops under Wayland or X11 with a Vulkan driver. Install the `.deb` on Debian and Ubuntu, the `.rpm` on Fedora, RHEL and openSUSE, or the AppImage or portable `.tar.gz` anywhere else. The packages are not GPG-signed yet, so check the SHA-256. SSH uses your system OpenSSH and `~/.ssh/config` by default, passwords go to the Secret Service (GNOME Keyring, KWallet or KeePassXC), and serial ports need the `dialout` group. Checked on 6 December 2026 against v0.1.0.
+**Short answer.** MobaXterm is a Windows program. MyXterm is a free, open-source MobaXterm alternative for Linux: an SSH client with tabs and an SFTP browser for x64 desktops under Wayland or X11 with a Vulkan driver. Install the `.deb` on Debian and Ubuntu, the `.rpm` on Fedora, RHEL and openSUSE, or the AppImage or portable `.tar.gz` anywhere else. The packages are not GPG-signed yet, so check the SHA-256. SSH uses your system OpenSSH by default, passwords go to the Secret Service (GNOME Keyring, KWallet or KeePassXC), and serial ports need the `dialout` group. Checked on 6 December 2026 against v0.1.0.
 
 ### System requirements for Linux
 
@@ -6111,9 +6091,9 @@ MyXterm draws its window through Vulkan and runs natively under Wayland and unde
 
 A new local tab runs your login shell from `$SHELL` with `-l`, so your profile and `PATH` load; without `$SHELL` it is `/bin/bash`. The shell picker lists the shells in `/etc/shells` and zsh, bash, fish, nushell and pwsh when they are on your `PATH`.
 
-### SSH with OpenSSH and ~/.ssh/config, and an SFTP browser
+### SSH sessions and the SFTP browser
 
-On Linux new SSH sessions use your system OpenSSH, so `~/.ssh/config`, your agent and your keys work as in a terminal. The hosts in `~/.ssh/config` are listed, read-only, in the sidebar, and the command palette finds them. The built-in engine can be chosen per session. Both engines trust the same `~/.ssh/known_hosts`; the `.tar.gz` keeps its own in `data/ssh/known_hosts`.
+New SSH sessions use system OpenSSH by default. You can select the built-in engine per session. The session editor stores the host, user and route explicitly. Both engines trust the same `~/.ssh/known_hosts`; the `.tar.gz` keeps its own in `data/ssh/known_hosts`.
 
 On an SSH tab the Files panel browses the server over SFTP on the same connection, and the Commander copies between this computer and the server in two panels. Sessions tagged PROD get a red identity strip and ask before a paste with a line break.
 
@@ -6198,7 +6178,7 @@ URL: https://myxterm.org/articles/myxterm-on-macos · Last updated: 2026-12-06
 
 By Pavel Stegnii · Published 2026-12-06 · [All articles](https://myxterm.org/articles/)
 
-**Short answer.** MobaXterm is a Windows program. MyXterm is a free, open-source MobaXterm alternative for Mac: an SSH client with tabs and an SFTP browser for Macs with Apple silicon or Intel, with a separate package for each. Install it from the `.dmg` or with `brew install --cask adramelech/tap/myxterm`. The app is signed with a Developer ID and notarized by Apple, so Gatekeeper only asks once whether to open it. SSH uses your system OpenSSH, `~/.ssh/config` and agent by default, passwords go to your login keychain, shortcuts use `⌘`, and Remote Desktop opens in a tab. Checked on 6 December 2026 against v0.1.0.
+**Short answer.** MobaXterm is a Windows program. MyXterm is a free, open-source MobaXterm alternative for Mac: an SSH client with tabs and an SFTP browser for Macs with Apple silicon or Intel, with a separate package for each. Install it from the `.dmg` or with `brew install --cask adramelech/tap/myxterm`. The app is signed with a Developer ID and notarized by Apple, so Gatekeeper only asks once whether to open it. SSH uses your system OpenSSH and agent by default, passwords go to your login keychain, shortcuts use `⌘`, and Remote Desktop opens in a tab. Checked on 6 December 2026 against v0.1.0.
 
 ### System requirements for the Mac
 
@@ -6226,9 +6206,9 @@ Builds from 3 December 2026 on are signed with the Developer ID of Pavel Stegnii
 
 MyXterm opens on the Hosts page. `MYXTERM_DEMO=1 /Applications/MyXterm.app/Contents/MacOS/MyXterm` in Terminal starts it with synthetic hosts that are never saved. **Import** on the Hosts page reads MobaXterm, PuTTY and SecureCRT sessions, never their passwords.
 
-### SSH with ~/.ssh/config, and an SFTP browser
+### SSH sessions and the SFTP browser
 
-On a Mac new SSH sessions use your system OpenSSH, so your `~/.ssh/config`, agent and keys work as they do in Terminal. The hosts in `~/.ssh/config` are listed, read-only, in the sidebar, and the command palette finds them. The built-in SSH engine can be chosen per session. Both trust the same `~/.ssh/known_hosts`. A new local tab runs your login shell, zsh unless `$SHELL` says otherwise, and the shell picker lists the others in `/etc/shells` or on your `PATH`. mosh from Homebrew or MacPorts is found even when MyXterm starts from the Finder with its minimal `PATH`.
+New SSH sessions use system OpenSSH by default. You can select the built-in engine per session. The session editor stores the host, user and route explicitly. Both trust the same `~/.ssh/known_hosts`. A new local tab runs your login shell, zsh unless `$SHELL` says otherwise, and the shell picker lists the others in `/etc/shells` or on your `PATH`. mosh from Homebrew or MacPorts is found even when MyXterm starts from the Finder with its minimal `PATH`.
 
 ### Where are passwords stored? The macOS Keychain
 
@@ -6286,7 +6266,7 @@ Yes: `brew install --cask adramelech/tap/myxterm`, and `brew upgrade --cask myxt
 
 #### Does MyXterm read my ~/.ssh/config?
 
-Yes. With the default system OpenSSH engine your config, agent and keys work as in Terminal, and the hosts in it are listed in the sidebar.
+Builds from the current source skip ~/.ssh/config, including for system OpenSSH sessions. Use the session editor to save a host and its connection settings. Version 0.1.2 still had the importer.
 
 #### Does MyXterm run on Intel Macs?
 
@@ -6392,7 +6372,7 @@ Jump hosts are a setting of each saved SSH session [partial] `SSH-009` [6]:
 - **Every hop is checked.** On the built-in SSH engine each jump host's key is checked against the same store as the target. An unknown key gets its own fingerprint card, and a changed key stops the connection at that hop.
 - **Every hop signs in on its own.** A password or code card says which hop is asking, for example “JUMP 1/2”. A jump host's saved password comes from that jump host's own saved session, and the target's password is never sent to a jump host.
 - **You can see the route.** The pane's identity strip shows the target followed by “via” and the jump hosts, and the close confirmation names them too.
-- **Imports keep the chain.** `ProxyJump` lines from `~/.ssh/config` and MobaXterm's SSH gateways become jump host chains, and a `ProxyCommand` such as `ssh bastion -W %h:%p` becomes the session's proxy command, run without a shell. Each host from `~/.ssh/config` is resolved as `ssh` resolves it, wildcard `Host` blocks and `Match` blocks included; a host whose route MyXterm can't be sure of is left out and named, never imported without its jump host. SecureCRT's firewall and jump settings are listed in the import report, not applied.
+- **Imported jump hosts.** MobaXterm's SSH gateways become jump host chains. The SecureCRT importer lists firewall and jump settings in its report. Enter those settings in the saved session before connecting.
 - **Copy SSH command** in the tab menu gives you the matching `ssh -J …` line, without keys, proxies or passwords.
 - **A proxy in front.** A SOCKS5 or HTTP proxy, or a proxy command, can carry the first hop of a chain on the built-in engine.
 
@@ -6421,7 +6401,7 @@ No. The session to the target is encrypted from your computer to the target, and
 
 #### How do I copy files through a jump host?
 
-scp and sftp accept -J like ssh, and rsync can use ssh -J as its remote shell. With a ProxyJump line in ~/.ssh/config, every tool that runs ssh uses the jump host without extra options.
+scp and sftp accept -J like ssh, and rsync can use ssh -J as its remote shell. With a ProxyJump line in ~/.ssh/config, command-line OpenSSH uses the jump host for that destination.
 
 ### Sources
 

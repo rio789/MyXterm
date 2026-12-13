@@ -167,6 +167,9 @@ MYXTERM_DEMO=1 cargo run -p myxterm-desktop    # synthetic demo inventory; nothi
       <h3 id="store">Paquet Microsoft Store</h3>
       <p data-i18n="fact">Le workflow de publication construit aussi un paquet MSIX pour le Microsoft Store, et le nom MyXterm y est réservé. MyXterm n’est pas encore dans le Store. La certification du Store a refusé le premier paquet parce qu’il désactivait la virtualisation des fichiers et du registre de Windows pour toute l’application. À partir de la 0.1.2, le paquet la laisse activée et n’exclut que les deux dossiers de données de MyXterm ; la version du Store exige donc Windows 11, et sous Windows 10 il faut utiliser le paquet .msi, zip ou winget. Dans le paquet du Store, le programme de mise à jour intégré est désactivé et le mode portable ne peut pas être activé.</p>
 
+      <h2 id="ssh-config">Configuration SSH et sessions enregistrées</h2>
+      <p data-i18n="fact">Les <a href="/fr/docs/changelog#v0.1.2">notes de la version 0.1.2</a> décrivent l’ancienne fonction d’importation. Les versions compilées depuis les sources actuelles ignorent <code>~/.ssh/config</code>, y compris lorsque MyXterm lance l’OpenSSH du système pour les sessions SSH, les transferts de fichiers ou les tunnels. Les sessions SSH déjà enregistrées continuent d’utiliser leurs réglages explicites. Pour un hôte qui apparaissait uniquement grâce à l’association avec ce fichier, créez une session enregistrée et renseignez l’hôte, l’utilisateur et, le cas échéant, les hôtes de rebond ou les réglages du proxy.</p>
+
       <h2 id="new-0-1-2">Nouveautés de la 0.1.2</h2>
       <p data-i18n="fact">Ce qui a changé dans la 0.1.2 et comment l’utiliser. Une partie des changements n’est couverte que par des tests automatiques&nbsp;; les <a href="/fr/docs/changelog#v0.1.2-limitations">notes de version</a> indiquent ce qui a été vérifié à la main.</p>
 
@@ -178,17 +181,6 @@ MYXTERM_DEMO=1 cargo run -p myxterm-desktop    # synthetic demo inventory; nothi
         <li>Tant que la saisie est verrouillée ou qu’un transfert de fichier est en cours, la souris sélectionne le texte comme d’habitude.</li>
         <li>Dans les programmes qui n’utilisent pas la souris, comme less et man, la molette envoie toujours des touches fléchées, sauf si le programme le désactive.</li>
       </ul>
-
-      <h3 id="ssh-config">Les hôtes de ~/.ssh/config</h3>
-      <p data-i18n="fact">Les hôtes de <code>~/.ssh/config</code> sont résolus comme <code>ssh</code> les résout <span class="st st-partial">partiel</span> <span class="id">SSH-011</span> : les lignes au-dessus du premier <code>Host</code>, chaque bloc <code>Host</code> correspondant (jokers et <code>!</code> compris), les blocs <code>Match all</code>, <code>Match host</code> et <code>Match originalhost</code> et les fichiers <code>Include</code>, dans l’ordre, la première valeur l’emportant. <code>ProxyJump</code> devient la chaîne d’hôtes de rebond de la session, et <code>ProxyCommand</code> sa commande de proxy, lancée sans shell. Si un hôte a plusieurs lignes <code>IdentityFile</code>, seule la première est utilisée.</p>
-      <p data-i18n="fact">Quand MyXterm ne peut pas être sûr de la façon dont <code>ssh</code> atteindrait un hôte, il laisse cet hôte de côté et le nomme dans un avis au démarrage, plutôt que de l’importer sans son hôte de rebond. C’est le cas avec :</p>
-      <ul data-i18n="fact">
-        <li>une <code>ProxyCommand</code> qui a besoin d’un shell, par exemple un tube, <code>$</code>, <code>~</code> ou un jeton <code>%</code> autre que <code>%h</code>, <code>%p</code>, <code>%r</code> et <code>%%</code> ;</li>
-        <li>un <code>Match exec</code>, <code>Match final</code> ou un autre <code>Match</code> que MyXterm ne peut pas évaluer, quand il définit un hôte de rebond ou l’adresse ;</li>
-        <li><code>CanonicalizeHostname</code> combiné à des hôtes de rebond définis dans d’autres blocs ;</li>
-        <li>un <code>Port</code> qui n’est pas un nombre, ou un <code>HostName</code> contenant un jeton que MyXterm ne développe pas.</li>
-      </ul>
-      <p data-i18n="fact">Pour un tel hôte, écrivez le trajet sous la forme d’une simple ligne <code>ProxyJump</code>, ou créez la session à la main avec son hôte de rebond. Ces règles sont couvertes par des tests automatiques ; elles n’ont pas encore été vérifiées à la main sur un vrai bastion.</p>
 
       <h3 id="follow-folder">Panneau Fichiers : suivre le dossier du terminal</h3>
       <p data-i18n="fact">Activez <strong>Follow terminal folder</strong> dans le panneau Fichiers, ou utilisez <strong>Go to terminal folder</strong> une fois <span class="st st-partial">partiel</span> <span class="id">SFTP-003</span>. Quand le shell du serveur signale son dossier avec OSC 7, le panneau l’utilise. Sur les serveurs Linux dont le shell ne le fait pas (bash standard, par exemple), le panneau interroge le serveur à chaque fois que vous appuyez sur Entrée dans le terminal : une commande fixe, en lecture seule, sur son propre canal de la même connexion, donc rien n’est tapé dans votre terminal. Après <code>sudo -i</code>, dans tmux ou screen, ou sur des serveurs qui ne sont pas sous Linux, l’info-bulle dit qu’elle ne peut pas le savoir ; après un <code>ssh</code> vers une autre machine, elle indique que le terminal est sur un autre hôte. Vérifié à la main sur un serveur Linux, aussi depuis Windows 11&nbsp;; pas encore sur Check Point.</p>

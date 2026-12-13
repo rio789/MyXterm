@@ -41,7 +41,7 @@
   <link rel="stylesheet" href="/assets/site.css">
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://myxterm.org/"}, {"@type": "ListItem", "position": 2, "name": "Alternatives", "item": "https://myxterm.org/alternatives"}, {"@type": "ListItem", "position": 3, "name": "Termius alternative", "item": "https://myxterm.org/termius-alternative"}]}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is MyXterm a free alternative to Termius?", "acceptedAnswer": {"@type": "Answer", "text": "For desktop SSH and SFTP, yes: MyXterm is free for everyone under Apache-2.0, with no account and no paid plan. It has no mobile apps and no sync, and most of its features are partial, so Termius is more finished today."}}, {"@type": "Question", "name": "Does MyXterm need an account?", "acceptedAnswer": {"@type": "Answer", "text": "No. There is no sign-up, no login and no MyXterm server. Sessions are stored on your computer and saved secrets in your OS keychain."}}, {"@type": "Question", "name": "Does MyXterm sync hosts between devices?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no sync and no cloud vault. Read-only shared session lists over HTTPS or SFTP are planned, but not device sync."}}, {"@type": "Question", "name": "Is there a MyXterm app for iPhone or Android?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm is a desktop app for macOS, Windows and Linux, and mobile apps are not planned."}}, {"@type": "Question", "name": "Can I import my Termius hosts into MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "Not directly; there is no Termius importer. If your hosts are also in ~/.ssh/config, MyXterm imports that file. CSV and JSON import is planned."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Is MyXterm a free alternative to Termius?", "acceptedAnswer": {"@type": "Answer", "text": "For desktop SSH and SFTP, yes: MyXterm is free for everyone under Apache-2.0, with no account and no paid plan. It has no mobile apps and no sync, and most of its features are partial, so Termius is more finished today."}}, {"@type": "Question", "name": "Does MyXterm need an account?", "acceptedAnswer": {"@type": "Answer", "text": "No. There is no sign-up, no login and no MyXterm server. Sessions are stored on your computer and saved secrets in your OS keychain."}}, {"@type": "Question", "name": "Does MyXterm sync hosts between devices?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no sync and no cloud vault. Read-only shared session lists over HTTPS or SFTP are planned, but not device sync."}}, {"@type": "Question", "name": "Is there a MyXterm app for iPhone or Android?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm is a desktop app for macOS, Windows and Linux, and mobile apps are not planned."}}, {"@type": "Question", "name": "Can I import my Termius hosts into MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "Not directly; there is no Termius importer. Use Quick connect to add hosts. CSV and JSON import is planned."}}]}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -121,7 +121,6 @@
       <h2 id="move">Moving your hosts from Termius</h2>
       <p data-i18n="fact">MyXterm has no Termius importer, and none is on the feature list. What works today:</p>
       <ul data-i18n="fact">
-        <li><strong>If your hosts are in <code>~/.ssh/config</code></strong>, MyXterm reads them (Host, HostName, User, Port, ProxyJump, IdentityFile, Include) <span class="st st-partial">partial</span> <span class="id">SSH-011</span>.</li>
         <li><strong>Quick connect</strong> takes <code>user@host:port</code>, <code>ssh://</code> URLs and common <code>ssh</code> flags (<code>-p</code>, <code>-l</code>, <code>-J</code>, <code>-i</code>), and you can save the result <span class="st st-partial">partial</span> <span class="id">SESS-004</span>.</li>
         <li>CSV and JSON import is <span class="st st-planned">planned</span> <span class="id">SESS-007</span>.</li>
         <li>Keys: point sessions at your OpenSSH key files, or use your ssh-agent. Passwords go into the OS keychain when you add them.</li>
@@ -146,7 +145,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-termius-5">
         <h3 id="faq-termius-5">Can I import my Termius hosts into MyXterm?</h3>
-        <p>Not directly; there is no Termius importer. If your hosts are also in ~/.ssh/config, MyXterm imports that file. CSV and JSON import is planned.</p>
+        <p>Not directly; there is no Termius importer. Use Quick connect to add hosts. CSV and JSON import is planned.</p>
       </section>
 
       <h2 id="sources">Sources</h2>

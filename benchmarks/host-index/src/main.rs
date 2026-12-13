@@ -2,7 +2,7 @@
 //! index (`apps/desktop/src/host_index.rs`).
 //!
 //! The inventory is the one `benchmarks/tree-index` uses (20 sites × 4 roles × racks, names like `sw-7`,
-//! documentation addresses only) plus 40 `~/.ssh/config` imports.
+//! documentation addresses only).
 //!
 //! Hosts page:
 //! - before, per frame: the page cloned and sorted every matching entry (`home`), then built the flat list again,
@@ -20,7 +20,7 @@
 //! Run: `cargo run --profile fast -p host-index`.
 //!
 //! Both sides are compiled from the app's own source files: the new code as the app runs it, the old code as it
-//! was (kept as the reference the app's tests compare against).
+//! ran for saved sessions (kept as the reference the app's tests compare against).
 
 #[path = "../../../apps/desktop/src/host_index.rs"]
 #[allow(dead_code)]
@@ -29,7 +29,7 @@ mod host_index;
 #[allow(dead_code)]
 mod host_index_reference;
 
-use host_index::{HomeOrder, HomeRow, PaletteHosts};
+use host_index::{HomeOrder, PaletteHosts};
 use host_index_reference as old;
 use myxterm_sessions::Entry;
 use std::hint::black_box;
@@ -95,21 +95,6 @@ fn inventory() -> Vec<Entry> {
     mixed
 }
 
-fn imports() -> Vec<Entry> {
-    (0..40)
-        .map(|i| {
-            let mut e = myxterm_sessions::entry(
-                &format!("jump-{i}"),
-                &format!("203.0.113.{}", i + 1),
-                Some("ops"),
-                None,
-            );
-            e.id = format!("i-{i}");
-            e
-        })
-        .collect()
-}
-
 fn stats(mut v: Vec<Duration>) -> (f64, f64, f64) {
     v.sort();
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
@@ -136,11 +121,9 @@ fn report(name: &str, s: (f64, f64, f64), note: &str) {
 
 fn main() {
     let saved = inventory();
-    let imported = imports();
     println!(
-        "inventory: {} saved sessions, {} imports, {RUNS} runs each, median / p99 / max",
-        saved.len(),
-        imported.len()
+        "inventory: {} saved sessions, {RUNS} runs each, median / p99 / max",
+        saved.len()
     );
 
     println!("\nHosts page");
@@ -154,8 +137,8 @@ fn main() {
         let mut rows = 0;
         let before = time(RUNS, || {
             let cards = old::home_saved(filter, &saved);
-            let n = old::home_flat(filter, &saved, &imported).len();
-            let flat = old::home_flat(filter, &saved, &imported);
+            let n = old::home_flat(filter, &saved).len();
+            let flat = old::home_flat(filter, &saved);
             let visible: Vec<Entry> = flat.iter().take(VISIBLE).map(|e| (*e).clone()).collect();
             rows = n;
             black_box((cards, visible));
@@ -167,16 +150,13 @@ fn main() {
         );
         // After: one frame of the list view (rows already stored).
         let mut order = HomeOrder::default();
-        order.refresh((1, 0), filter, &saved, &imported);
+        order.refresh(1, filter, &saved);
         assert_eq!(order.len(), rows, "same rows as before");
         let frame = time(RUNS, || {
-            order.refresh((1, 0), filter, &saved, &imported);
+            order.refresh(1, filter, &saved);
             let n = order.len();
             let visible: Vec<Entry> = (0..VISIBLE.min(n))
-                .filter_map(|i| match order.row(i)? {
-                    HomeRow::Saved(s) => saved.get(s as usize).cloned(),
-                    HomeRow::Imported(m) => imported.get(m as usize).cloned(),
-                })
+                .filter_map(|i| saved.get(order.row(i)? as usize).cloned())
                 .collect();
             black_box((n, visible));
         });
@@ -186,7 +166,7 @@ fn main() {
     let mut order = HomeOrder::default();
     let rebuild = time(RUNS, || {
         rev += 1;
-        order.refresh((rev, 0), "", &saved, &imported);
+        order.refresh(rev, "", &saved);
         black_box(order.len());
     });
     report(
@@ -197,12 +177,7 @@ fn main() {
     let mut flip = false;
     let filter = time(RUNS * 2, || {
         flip = !flip;
-        order.refresh(
-            (rev, 0),
-            if flip { "sw-1" } else { "fw site-07" },
-            &saved,
-            &imported,
-        );
+        order.refresh(rev, if flip { "sw-1" } else { "fw site-07" }, &saved);
         black_box(order.len());
     });
     report(
@@ -212,12 +187,12 @@ fn main() {
     );
 
     println!("\nPalette, typed query");
-    let hosts: Vec<&Entry> = saved.iter().chain(&imported).collect();
+    let hosts: Vec<&Entry> = saved.iter().collect();
     let mut index = PaletteHosts::default();
     let mut rev = 0u64;
     let build = time(RUNS, || {
         rev += 1;
-        index.refresh((rev, 0), hosts.iter().copied());
+        index.refresh(rev, &saved);
     });
     for query in ["s", "sw-1", "fw site-07", "prod rack 3"] {
         let mut matched = 0;
@@ -258,7 +233,7 @@ fn main() {
             assert_eq!(hits.matched, matched, "same matches as before");
             black_box(ids);
             let t = Instant::now();
-            index.refresh((rev, 0), hosts.iter().copied());
+            index.refresh(rev, &saved);
             let hits = index.hits(query, MAX_ROWS).clone();
             let ids: Vec<String> = hits
                 .top

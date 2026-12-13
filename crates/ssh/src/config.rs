@@ -1,5 +1,4 @@
-//! Connection configuration. Everything is explicit: no `~/.ssh/config` is read here (the system-ssh path keeps that,
-//! ADR-0004), and the known_hosts files to consult are passed in by the caller.
+//! Built-in SSH connection configuration. The caller supplies connection settings and the known_hosts files to consult.
 
 use crate::proxy::Proxy;
 use std::path::PathBuf;

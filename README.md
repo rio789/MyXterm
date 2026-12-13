@@ -108,8 +108,10 @@ Each item works on macOS today. Most are partial against their full spec
 
 **SSH**
 - System OpenSSH, or the built-in engine (russh) with in-pane sign-in: password, keyboard-interactive/MFA, keys, agent.
+- In builds from the current source, MyXterm uses explicit connection settings and skips `~/.ssh/config`. This includes
+  automatic host import and any system OpenSSH process MyXterm starts for a session or tunnel.
 - Host-key card with fingerprint; a changed key is a hard stop.
-- ProxyJump chains, SOCKS5 / HTTP CONNECT / proxy-command proxies, `~/.ssh/config` import.
+- ProxyJump chains, SOCKS5 / HTTP CONNECT / proxy-command proxies.
 - X11 forwarding in both engines, untrusted by default; finds XQuartz, Xorg/XWayland, WSLg or VcXsrv.
 - An SSH keys tab: key list with fingerprints, Ed25519/ECDSA/RSA generation, the agent's keys, a known-hosts manager,
   and deploying a public key to a host (like `ssh-copy-id`).
@@ -128,7 +130,9 @@ Each item works on macOS today. Most are partial against their full spec
 **Sessions**
 - A session store built for 10,000+ hosts: folders, environments (PROD / STG / LAB / custom), favourites, recent.
 - Grid and list views. Quick connect and paste-to-connect.
-- Import from MobaXterm, PuTTY, SecureCRT and OpenSSH config (Royal TS planned).
+- Existing explicitly configured SSH sessions remain available. Hosts that appeared only through automatic linking can
+  be recreated as saved sessions with the host name, user and any jump hosts or proxy settings entered explicitly.
+- Import from MobaXterm, PuTTY and SecureCRT (Royal TS planned).
 
 **Credentials**
 - Named credentials in the OS keychain; one change updates every session that uses one.

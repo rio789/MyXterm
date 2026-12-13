@@ -44,8 +44,8 @@ fn row_prefix(slot: Option<gpui::AnyElement>, glyph: gpui::AnyElement) -> gpui::
         .child(glyph)
 }
 
-/// (index key, filter, collapse generation, Local visible, new-folder parent).
-type RowsKey = ((u64, u64), String, u64, bool, Option<Vec<String>>);
+/// (store revision, filter, collapse generation, Local visible, new-folder parent).
+type RowsKey = (u64, String, u64, bool, Option<Vec<String>>);
 
 /// A drag's origin and what it moves: (session id, folder) pairs and top-most folders.
 pub(super) type DragPayload = (Key, Vec<(String, Vec<String>)>, Vec<Vec<String>>);
@@ -82,9 +82,9 @@ pub(super) struct Confirm {
 pub(super) struct TreeState {
     pub index: Index,
     pub rows: Vec<Row>,
-    /// (store revision, imported generation) the index was built from.
-    index_of: Option<(u64, u64)>,
-    /// What the rows were built from: index key, filter, collapse generation, local-visible, new-folder parent.
+    /// The store revision the index was built from.
+    index_of: Option<u64>,
+    /// What the rows were built from: store revision, filter, collapse generation, Local visible, new-folder parent.
     rows_of: Option<RowsKey>,
     pub collapsed: HashSet<Vec<String>>,
     collapsed_gen: u64,
@@ -94,7 +94,6 @@ pub(super) struct TreeState {
     pub scroll: UniformListScrollHandle,
     /// The keyboard cursor (a row identity, so it survives rebuilds).
     pub cursor: Option<Key>,
-    pub imported_gen: u64,
     pub confirm: Option<Confirm>,
     pub confirm_focus: FocusHandle,
     /// The inline create / rename row.
@@ -139,7 +138,6 @@ impl TreeState {
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             cursor: None,
-            imported_gen: 0,
             confirm: None,
             confirm_focus: cx.focus_handle(),
             edit: None,
@@ -186,13 +184,10 @@ impl Workspace {
 
     /// Rebuilds the index and rows if (and only if) something they derive from changed.
     pub(super) fn refresh_tree(&mut self) {
-        let index_key = (
-            self.store.as_ref().map_or(0, |s| s.revision()),
-            self.tree.imported_gen,
-        );
-        if self.tree.index_of != Some(index_key) {
+        let revision = self.store.as_ref().map_or(0, |s| s.revision());
+        if self.tree.index_of != Some(revision) {
             let folders = self.store.as_ref().map(|s| s.folders()).unwrap_or_default();
-            self.tree.index = Index::build(self.saved_entries(), &folders, &self.imported);
+            self.tree.index = Index::build(self.saved_entries(), &folders);
             if !self.tree.collapsed_saved && self.tree.index_of.is_none() {
                 // First run: a big inventory starts with its top level collapsed (R1 §4 #1).
                 if self.tree.index.saved_count() > COLLAPSE_DEFAULT_ABOVE {
@@ -205,7 +200,7 @@ impl Workspace {
                         .collect();
                 }
             }
-            self.tree.index_of = Some(index_key);
+            self.tree.index_of = Some(revision);
         }
         let f = self.filter.trim().to_lowercase();
         let local = f.is_empty() || "local terminal".contains(&f) || shell_name().contains(&f);
@@ -214,7 +209,7 @@ impl Workspace {
             _ => None,
         };
         let rows_key = (
-            index_key,
+            revision,
             self.filter.clone(),
             self.tree.collapsed_gen,
             local,
@@ -240,22 +235,15 @@ impl Workspace {
         let agrees = match (&self.tree.cursor, self.selected.as_deref()) {
             (Some(Key::Folder(_)), None) => true,
             (Some(Key::Local), Some("local")) => true,
-            (Some(Key::Session(a) | Key::Favorite(a) | Key::SshConfig(a)), Some(b)) => a == b,
+            (Some(Key::Session(a) | Key::Favorite(a)), Some(b)) => a == b,
             (None, None) => true,
             _ => false,
         };
         if !agrees {
-            self.tree.cursor = self.selected.as_deref().map(|id| self.key_for_id(id));
-        }
-    }
-
-    fn key_for_id(&self, id: &str) -> Key {
-        if id == "local" {
-            Key::Local
-        } else if self.store.as_ref().is_some_and(|s| s.get(id).is_some()) {
-            Key::Session(id.to_string())
-        } else {
-            Key::SshConfig(id.to_string())
+            self.tree.cursor = self.selected.as_deref().map(|id| match id {
+                "local" => Key::Local,
+                _ => Key::Session(id.to_string()),
+            });
         }
     }
 
@@ -263,7 +251,7 @@ impl Workspace {
     pub(super) fn set_cursor(&mut self, key: Option<Key>) {
         self.selected = match &key {
             Some(Key::Local) => Some("local".into()),
-            Some(Key::Session(id) | Key::Favorite(id) | Key::SshConfig(id)) => Some(id.clone()),
+            Some(Key::Session(id) | Key::Favorite(id)) => Some(id.clone()),
             Some(Key::Folder(_)) | None => None,
         };
         self.tree.cursor = key;
@@ -271,43 +259,31 @@ impl Workspace {
 
     pub(super) fn key_at(&self, i: usize) -> Option<Key> {
         let row = self.tree.rows.get(i)?;
-        st::key_of(row, &self.tree.index, self.saved_entries(), &self.imported)
+        st::key_of(row, &self.tree.index, self.saved_entries())
     }
 
     /// The cursor's row index in the visible rows.
     pub(super) fn cursor_row(&self) -> Option<usize> {
-        let key = self.tree.cursor.as_ref()?;
-        let (ix, entries, imported) = (&self.tree.index, self.saved_entries(), &self.imported);
-        self.tree
-            .rows
-            .iter()
-            .position(|r| st::row_is(r, key, ix, entries, imported))
+        self.row_of(self.tree.cursor.as_ref()?)
     }
 
     fn row_selected(&self, i: usize) -> bool {
         let Some(key) = self.tree.cursor.as_ref() else {
             return false;
         };
-        self.tree.rows.get(i).is_some_and(|r| {
-            st::row_is(
-                r,
-                key,
-                &self.tree.index,
-                self.saved_entries(),
-                &self.imported,
-            )
-        })
+        self.tree
+            .rows
+            .get(i)
+            .is_some_and(|r| st::row_is(r, key, &self.tree.index, self.saved_entries()))
     }
 
     /// The first selectable session row (the filter's default selection).
     pub(super) fn first_match(&mut self) -> Option<Key> {
         self.refresh_tree();
-        let i = self.tree.rows.iter().position(|r| {
-            matches!(
-                r,
-                Row::Session { .. } | Row::Favorite { .. } | Row::SshConfig { .. } | Row::Local
-            )
-        })?;
+        let i =
+            self.tree.rows.iter().position(|r| {
+                matches!(r, Row::Session { .. } | Row::Favorite { .. } | Row::Local)
+            })?;
         self.key_at(i)
     }
 
@@ -412,9 +388,7 @@ impl Workspace {
         let at = self.row_anchor(i, window);
         let target = match self.tree.cursor.clone() {
             Some(Key::Folder(p)) => MenuTarget::Folder(p),
-            Some(Key::Session(id) | Key::Favorite(id) | Key::SshConfig(id)) => {
-                MenuTarget::Session(id)
-            }
+            Some(Key::Session(id) | Key::Favorite(id)) => MenuTarget::Session(id),
             _ => return false,
         };
         self.open_menu(target, at, cx);
@@ -428,12 +402,10 @@ impl Workspace {
             let first = if self.filter.trim().is_empty() {
                 self.tree.rows.iter().position(st::selectable)
             } else {
-                self.tree.rows.iter().position(|r| {
-                    matches!(
-                        r,
-                        Row::Session { .. } | Row::Favorite { .. } | Row::SshConfig { .. }
-                    )
-                })
+                self.tree
+                    .rows
+                    .iter()
+                    .position(|r| matches!(r, Row::Session { .. } | Row::Favorite { .. }))
             };
             let key = first.and_then(|i| self.key_at(i));
             self.set_cursor(key);
@@ -723,7 +695,7 @@ impl Workspace {
             "p" if self.menu_password.as_deref() == Some(id) => {
                 self.open_password_sheet(id, window, cx);
             }
-            "r" | "d" | "m" if e.origin == myxterm_sessions::Origin::Saved => {
+            "r" | "d" | "m" => {
                 self.menu = None;
                 if self.store.as_ref().is_some_and(|s| s.get(id).is_none()) {
                     return true;
@@ -1012,13 +984,6 @@ impl Workspace {
                 let data = SessionRowData::of(e, 0, false);
                 self.session_row(i, data, tree_focused, wide, cx)
             }
-            Row::SshConfig { entry } => {
-                let Some(e) = self.imported.get(entry as usize) else {
-                    return div().h(px(ROW_H)).into_any_element();
-                };
-                let data = SessionRowData::of(e, 0, false);
-                self.session_row(i, data, tree_focused, wide, cx)
-            }
             Row::NewFolder { depth } => self.new_folder_row(i, depth),
         }
     }
@@ -1034,16 +999,11 @@ impl Workspace {
             Group::Local => "Local",
             Group::Favorites => "Favorites",
             Group::Saved => "Saved",
-            Group::SshConfig => "~/.ssh/config",
         };
         let _ = cx;
         // ENV_COLOUR_R1 §5.3: caps 11 px secondary with 12 px above, so the labels read as headings and not as two
-        // more rows (kept rather than dropped: "Saved" is the top level's drop target). The file path keeps its case.
-        let label = if g == Group::SshConfig {
-            gpui::SharedString::from(label)
-        } else {
-            gpui::SharedString::from(label.to_uppercase())
-        };
+        // more rows (kept rather than dropped: "Saved" is the top level's drop target).
+        let label = gpui::SharedString::from(label.to_uppercase());
         // The top level is a drop target: "Saved" lights up like a folder row (R1 §2.2).
         let target = g == Group::Saved
             && self
@@ -1072,9 +1032,6 @@ impl Workspace {
             .font_weight(FontWeight::MEDIUM)
             .text_color(c(color::TEXT_SECONDARY))
             .child(label)
-            .when(g == Group::SshConfig, |d| {
-                d.child(icon("lock", 12.0, color::TEXT_TERTIARY))
-            })
             .when(count > 0 && g != Group::Saved, |d| {
                 d.child(
                     div()
@@ -1293,7 +1250,7 @@ pub(super) struct SessionRowData {
     pub env: Option<String>,
     pub depth: u16,
     pub kind: Kind,
-    /// A saved session in its folder (not its Favorites copy, not `~/.ssh/config`).
+    /// A saved session in the folder tree.
     pub draggable: bool,
 }
 
@@ -1306,7 +1263,7 @@ impl SessionRowData {
             env: e.environment.clone(),
             depth,
             kind: e.kind,
-            draggable: in_tree && e.origin == myxterm_sessions::Origin::Saved,
+            draggable: in_tree,
         }
     }
 }
@@ -1735,11 +1692,11 @@ impl Workspace {
     }
 
     pub(super) fn row_of(&self, key: &Key) -> Option<usize> {
-        let (ix, entries, imported) = (&self.tree.index, self.saved_entries(), &self.imported);
+        let (ix, entries) = (&self.tree.index, self.saved_entries());
         self.tree
             .rows
             .iter()
-            .position(|r| st::row_is(r, key, ix, entries, imported))
+            .position(|r| st::row_is(r, key, ix, entries))
     }
 
     fn end_edit(&mut self, from_blur: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1930,7 +1887,7 @@ impl Workspace {
                         sessions.push((id.clone(), e.folder.clone()));
                     }
                 }
-                Key::Local | Key::SshConfig(_) => {}
+                Key::Local => {}
             }
         }
         st::normalize(sessions, folders)
@@ -2736,7 +2693,7 @@ impl Workspace {
                 .saved_entries()
                 .get(*entry as usize)
                 .map(|e| e.folder.clone()),
-            // ~/.ssh/config, Local, Favorites and the edit row take no drop in v1 (R1 §2.2).
+            // Local, Favorites and the edit row take no drop in v1 (R1 §2.2).
             Some(_) => None,
         };
         let valid = to.as_ref().is_some_and(|to| {

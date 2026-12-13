@@ -20,7 +20,7 @@ use crate::putty::{
     decode_text, display_name, parse_port, read_bounded,
 };
 pub use crate::putty::{Import, ImportError, Skipped};
-use crate::{Entry, Kind, Origin};
+use crate::{Entry, Kind};
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use std::path::Path;
@@ -538,7 +538,6 @@ fn session(b: &mut Builder, folder: &[String], name: &str, f: &Fields, password:
         user,
         port,
         kind: Kind::Ssh,
-        origin: Origin::Saved,
         ..Entry::default()
     });
 }

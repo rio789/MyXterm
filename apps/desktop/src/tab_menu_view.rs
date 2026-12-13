@@ -181,8 +181,7 @@ impl Workspace {
         let is_home = |j: usize| matches!(self.tabs.get(j), Some(Tab::Home));
         let saved = self
             .tab_session(tab)
-            .and_then(|id| self.entry_by_id(&id).cloned())
-            .filter(|e| e.origin == myxterm_sessions::Origin::Saved);
+            .and_then(|id| self.entry_by_id(&id).cloned());
         let edit = match &saved {
             Some(_) => Ok(()),
             None => Err("Not a saved session"),
@@ -258,13 +257,7 @@ impl Workspace {
             Tab::Cold(t) => {
                 f.kind = TabKind::Cold;
                 f.edit = match t.saved.panes.first().and_then(|p| p.session.as_deref()) {
-                    Some(id)
-                        if self
-                            .entry_by_id(id)
-                            .is_some_and(|e| e.origin == myxterm_sessions::Origin::Saved) =>
-                    {
-                        Ok(())
-                    }
+                    Some(id) if self.entry_by_id(id).is_some() => Ok(()),
                     _ => Err("Not a saved session"),
                 };
             }

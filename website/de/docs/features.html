@@ -88,10 +88,10 @@
         <table>
           <thead><tr><th scope="col">Stufe</th><th scope="col" class="num">Gesamt</th><th scope="col" class="num">Geplant</th><th scope="col" class="num">In Arbeit</th><th scope="col" class="num">Teilweise</th><th scope="col" class="num">Umgesetzt</th><th scope="col" class="num">Verifiziert</th></tr></thead>
           <tbody>
-            <tr><th scope="row">P0 (v1.0)</th><td class="num"><data class="fcount" value="P0">95</data></td><td class="num"><data class="fcount" value="P0:planned">31</data></td><td class="num"><data class="fcount" value="P0:in_progress">1</data></td><td class="num"><data class="fcount" value="P0:partial">63</data></td><td class="num"><data class="fcount" value="P0:implemented">0</data></td><td class="num"><data class="fcount" value="P0:verified">0</data></td></tr>
+            <tr><th scope="row">P0 (v1.0)</th><td class="num"><data class="fcount" value="P0">95</data></td><td class="num"><data class="fcount" value="P0:planned">31</data></td><td class="num"><data class="fcount" value="P0:in_progress">1</data></td><td class="num"><data class="fcount" value="P0:partial">62</data></td><td class="num"><data class="fcount" value="P0:implemented">0</data></td><td class="num"><data class="fcount" value="P0:verified">0</data></td></tr>
             <tr><th scope="row">P1</th><td class="num"><data class="fcount" value="P1">77</data></td><td class="num"><data class="fcount" value="P1:planned">62</data></td><td class="num"><data class="fcount" value="P1:in_progress">0</data></td><td class="num"><data class="fcount" value="P1:partial">12</data></td><td class="num"><data class="fcount" value="P1:implemented">3</data></td><td class="num"><data class="fcount" value="P1:verified">0</data></td></tr>
-            <tr><th scope="row">P2</th><td class="num"><data class="fcount" value="P2">58</data></td><td class="num"><data class="fcount" value="P2:planned">56</data></td><td class="num"><data class="fcount" value="P2:in_progress">0</data></td><td class="num"><data class="fcount" value="P2:partial">2</data></td><td class="num"><data class="fcount" value="P2:implemented">0</data></td><td class="num"><data class="fcount" value="P2:verified">0</data></td></tr>
-            <tr><th scope="row">Alle</th><td class="num"><data class="fcount" value="total">230</data></td><td class="num"><data class="fcount" value="planned">149</data></td><td class="num"><data class="fcount" value="in_progress">1</data></td><td class="num"><data class="fcount" value="partial">77</data></td><td class="num"><data class="fcount" value="implemented">3</data></td><td class="num"><data class="fcount" value="verified">0</data></td></tr>
+            <tr><th scope="row">P2</th><td class="num"><data class="fcount" value="P2">58</data></td><td class="num"><data class="fcount" value="P2:planned">55</data></td><td class="num"><data class="fcount" value="P2:in_progress">1</data></td><td class="num"><data class="fcount" value="P2:partial">2</data></td><td class="num"><data class="fcount" value="P2:implemented">0</data></td><td class="num"><data class="fcount" value="P2:verified">0</data></td></tr>
+            <tr><th scope="row">Alle</th><td class="num"><data class="fcount" value="total">230</data></td><td class="num"><data class="fcount" value="planned">148</data></td><td class="num"><data class="fcount" value="in_progress">2</data></td><td class="num"><data class="fcount" value="partial">76</data></td><td class="num"><data class="fcount" value="implemented">3</data></td><td class="num"><data class="fcount" value="verified">0</data></td></tr>
           </tbody>
         </table>
       </div>
@@ -114,7 +114,7 @@
         <div class="card"><h3>SSH</h3><ul>
           <li>System-OpenSSH oder die eingebaute Engine (russh) mit Anmeldung direkt im Bereich: Passwort, keyboard-interactive/MFA, Schlüssel, Agent.</li>
           <li>Host-Key-Karte mit Fingerprint; ein geänderter Key führt zum harten Abbruch.</li>
-          <li>ProxyJump-Ketten; <code>~/.ssh/config</code>-Import, der jeden Host so auflöst wie <code>ssh</code>, <code>ProxyCommand</code> eingeschlossen, und einen Host auslässt, dessen Route er nicht sicher kennt.</li>
+          <li>ProxyJump-Ketten.</li>
           <li>Proxys über SOCKS5, HTTP CONNECT oder einen Proxy-Befehl vor dem ersten Hop; ein ausgefallener Proxy führt nie zu einer direkten Verbindung.</li>
           <li>X11-Weiterleitung in beiden SSH-Engines, standardmäßig nicht vertrauenswürdig; MyXterm findet den lokalen X-Server (XQuartz, Xorg oder XWayland, WSLg, VcXsrv).</li>
           <li>Ein Tab für SSH-Schlüssel: Ihre Schlüssel mit Fingerprints, Erzeugung von Ed25519-, ECDSA- und RSA-Schlüsseln, die Schlüssel des Agents, eine Verwaltung der bekannten Hosts und das Verteilen eines öffentlichen Schlüssels auf einen Host (wie <code>ssh-copy-id</code>).</li>
@@ -132,7 +132,7 @@
         <div class="card"><h3>Sessions</h3><ul>
           <li>Ein Session-Speicher, ausgelegt für 10.000+ Hosts: Ordner, Umgebungen (PROD / STG / LAB / eigene), Favoriten, zuletzt verwendet (<a href="https://github.com/adramelech/MyXterm/blob/main/benchmarks/results/2026-11-28-session-tree-index/README.md">Index der Seitenleiste mit 10.000 Sessions gemessen</a>; der Frame in der App ist noch nicht gemessen).</li>
           <li>Raster- und Listenansicht. Schnellverbindung und Verbinden per Einfügen.</li>
-          <li>Import aus MobaXterm (SSH-, RDP- und VNC-Sessions), PuTTY, SecureCRT und OpenSSH-Konfiguration (Royal TS geplant).</li>
+          <li>Import aus MobaXterm (SSH-, RDP- und VNC-Sessions), PuTTY und SecureCRT (Royal TS geplant).</li>
         </ul></div>
         <div class="card"><h3>Zugangsdaten</h3><ul>
           <li>Benannte Zugangsdaten im Schlüsselbund des Betriebssystems; eine Änderung aktualisiert jede Session, die sie verwendet.</li>
@@ -435,7 +435,7 @@
 <tr><td class="id">SSH-008</td><td>Host-Key-Speicher (kompatibel mit known_hosts), Karte bei erster Verwendung, harter Abbruch bei geändertem Key</td><td>P0</td><td><span class="st st-partial">teilweise</span></td></tr>
 <tr><td class="id">SSH-009</td><td>Jump-Hosts (ProxyJump-Ketten)</td><td>P0</td><td><span class="st st-partial">teilweise</span></td></tr>
 <tr><td class="id">SSH-010</td><td>Proxys: SOCKS5, HTTP CONNECT, ProxyCommand (strukturierte Argumente)</td><td>P0</td><td><span class="st st-partial">teilweise</span></td></tr>
-<tr><td class="id">SSH-011</td><td>Import der OpenSSH-Konfiguration (Include, Platzhalter, IdentityFile), schreibgeschützte Verknüpfung</td><td>P0</td><td><span class="st st-partial">teilweise</span></td></tr>
+<tr><td class="id">SSH-011</td><td>OpenSSH-Konfigurationsimport und automatische Host-Erkennung entfernt</td><td>P0</td><td><span class="st st-deferred">zurückgestellt</span></td></tr>
 <tr><td class="id">SSH-012</td><td>Erneutes Verbinden mit Backoff, Behandlung von Ruhezustand/Aufwachen und Netzwerkwechsel, ehrliche Bedienung</td><td>P0</td><td><span class="st st-partial">teilweise</span></td></tr>
 <tr><td class="id">SSH-013</td><td>Auth-Broker: eine Abfrage pro Zugangsdaten und Verbindung, gemeinsamer Transport</td><td>P0</td><td><span class="st st-partial">teilweise</span></td></tr>
 <tr><td class="id">SSH-014</td><td>Oberfläche zur Verwaltung von Schlüsseln, Agent und known_hosts</td><td>P0</td><td><span class="st st-partial">teilweise</span></td></tr>
@@ -623,7 +623,7 @@
       <p>© 2026 Pavel Stegnii und die Mitwirkenden von MyXterm · Lizenziert unter <a href="https://github.com/adramelech/MyXterm/blob/main/LICENSE">Apache-2.0</a> · Entwickelt von Pavel Stegnii, <a href="mailto:p.s.adramelech@gmail.com">p.s.adramelech@gmail.com</a></p>
       <p data-i18n="fact">MyXterm ist ein unabhängiges Projekt und steht in keiner Verbindung zu Mobatek oder MobaXterm. MobaXterm ist eine Marke von Mobatek. Diese Website nutzt Google Analytics, das Cookies setzt, um Besuche zu zählen (<a href="/de/privacy#analytics">Datenschutz und Opt-out</a>); die Download- und Release-Seiten fragen außerdem die Release-Liste bei der öffentlichen GitHub-API ab.</p>
       <p>Apple und macOS sind Marken von Apple Inc. Windows ist eine Marke der Microsoft Corporation. Linux ist eine eingetragene Marke von Linus Torvalds. Apple- und Linux-Symbole von <a href="https://simpleicons.org/">Simple Icons</a> (CC0); das Windows-Symbol ist ein allgemeines Fenster, das für diese Website gezeichnet wurde.</p>
-      <p class="updated footer-updated" data-content="f34c44cc3af4">Zuletzt aktualisiert: <time datetime="2026-12-12">12.12.2026</time></p>
+      <p class="updated footer-updated" data-content="f44b8e16b428">Zuletzt aktualisiert: <time datetime="2026-12-13">13.12.2026</time></p>
     </div>
   </footer>
 </body>

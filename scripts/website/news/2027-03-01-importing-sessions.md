@@ -2,14 +2,10 @@
 title: Bringing your sessions over from MobaXterm, PuTTY and SecureCRT
 slug: importing-sessions
 publish: 2027-03-01
-summary: The session importers for MobaXterm, PuTTY, SecureCRT and ~/.ssh/config: what they read, what they never read, and what isn't covered yet.
+summary: The session importers for MobaXterm, PuTTY and SecureCRT: what they read, what they never read, and what isn't covered yet.
 ---
 
 Nobody switches terminals if it means typing in two hundred hosts again. MyXterm has had importers since its first days. This post explains what they read and, just as important, what they don't.
-
-## ~/.ssh/config
-
-Since 27 November 2026 the sidebar shows the hosts in your `~/.ssh/config` in their own group ([9555bb6](https://github.com/adramelech/MyXterm/commit/9555bb6)). It is a read-only view: MyXterm never writes to that file.
 
 ## MobaXterm
 

@@ -61,8 +61,9 @@ MyXterm\
 - **Saved passwords stay on the PC they were saved on**: they are in that PC's keychain, never in `data`. On another PC
   the sessions are there and ask for their password (or use a password manager source such as KeePassXC). The opt-in
   encrypted vault file, planned, will make passwords portable.
-- A portable copy trusts only its own `data\ssh\known_hosts`, never the PC's `~/.ssh/known_hosts`. Sessions that use the
-  system OpenSSH client still use OpenSSH's own files.
+- In a portable copy, the built-in SSH engine trusts only `data\ssh\known_hosts`. Sessions that use system OpenSSH
+  can still use OpenSSH's known-hosts files. MyXterm skips `~/.ssh/config` in both portable and installed copies,
+  including when it launches system OpenSSH.
 - If `data` can't be written (a write-protected stick, a read-only folder), MyXterm says so in a banner and the status
   bar shows **PORTABLE · READ-ONLY**: it shows what is in `data` but saves nothing, and never falls back to the profile.
 - To switch a portable copy to the normal per-user folder, delete `MyXterm.portable`. To move your data between the

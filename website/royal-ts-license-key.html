@@ -41,7 +41,7 @@
   <link rel="stylesheet" href="/assets/site.css">
   <script src="/assets/analytics.js" defer></script>
   <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://myxterm.org/"}, {"@type": "ListItem", "position": 2, "name": "Free forever", "item": "https://myxterm.org/free"}, {"@type": "ListItem", "position": 3, "name": "Royal TS license key", "item": "https://myxterm.org/royal-ts-license-key"}]}</script>
-  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a license key for MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no license keys, no activation and no account. Every feature is in the one free edition, for personal and commercial use, under the Apache-2.0 license."}}, {"@type": "Question", "name": "How much does Royal TS cost?", "acceptedAnswer": {"@type": "Answer", "text": "Royal Apps lists a free Lite mode with up to 10 connections, 10 credentials and 1 document, and a Single User license at €49 with no subscription, as checked on 6 December 2026."}}, {"@type": "Question", "name": "Is there a connection limit in MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no Lite mode and no caps; its session tree is designed for 10,000 saved sessions."}}, {"@type": "Question", "name": "Can MyXterm import Royal TS documents?", "acceptedAnswer": {"@type": "Answer", "text": "Not yet. A Royal TS importer is planned. Today MyXterm imports OpenSSH config and MobaXterm, PuTTY and SecureCRT sessions."}}]}</script>
+  <script type="application/ld+json" data-i18n="fact">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I need a license key for MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no license keys, no activation and no account. Every feature is in the one free edition, for personal and commercial use, under the Apache-2.0 license."}}, {"@type": "Question", "name": "How much does Royal TS cost?", "acceptedAnswer": {"@type": "Answer", "text": "Royal Apps lists a free Lite mode with up to 10 connections, 10 credentials and 1 document, and a Single User license at €49 with no subscription, as checked on 6 December 2026."}}, {"@type": "Question", "name": "Is there a connection limit in MyXterm?", "acceptedAnswer": {"@type": "Answer", "text": "No. MyXterm has no Lite mode and no caps; its session tree is designed for 10,000 saved sessions."}}, {"@type": "Question", "name": "Can MyXterm import Royal TS documents?", "acceptedAnswer": {"@type": "Answer", "text": "Not yet. A Royal TS importer is planned. Today MyXterm imports MobaXterm, PuTTY and SecureCRT sessions."}}]}</script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -127,7 +127,7 @@
       <h2 id="move">How do I move my Royal TS connections to MyXterm?</h2>
       <p data-i18n="fact">A Royal TS importer is <span class="st st-planned" data-scope="part">planned</span> <span class="id">SESS-008</span>, not built. When it lands it will bring connections and credential names only, never passwords; you enter secrets again and they go to the OS keychain. Until then:</p>
       <ul data-i18n="fact">
-        <li>SSH hosts in <code>~/.ssh/config</code> import today <span class="st st-partial">partial</span> <span class="id">SSH-011</span>, and so do MobaXterm, PuTTY and SecureCRT sessions if you keep any there.</li>
+        <li>MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.</li>
         <li>RDP and VNC sessions can be created in MyXterm. RDP opens in a built-in tab; VNC, and RDP through an SSH tunnel via a saved SSH session, open in the system client.</li>
         <li>Import of RDCMan files and <code>.rdp</code> / <code>.vnc</code> files <span class="st st-planned">planned</span> <span class="id">SESS-120</span>; CSV and JSON <span class="st st-planned">planned</span> <span class="id">SESS-007</span>.</li>
       </ul>
@@ -151,7 +151,7 @@
       </section>
       <section data-i18n="fact" class="faq" aria-labelledby="faq-royalkey-4">
         <h3 id="faq-royalkey-4">Can MyXterm import Royal TS documents?</h3>
-        <p>Not yet. A Royal TS importer is planned. Today MyXterm imports OpenSSH config and MobaXterm, PuTTY and SecureCRT sessions.</p>
+        <p>Not yet. A Royal TS importer is planned. Today MyXterm imports MobaXterm, PuTTY and SecureCRT sessions.</p>
       </section>
 
       <h2 id="sources">Sources</h2>
