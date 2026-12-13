@@ -131,7 +131,15 @@ impl Index {
             }
         }
         let by_name = |list: &mut [u32]| {
-            list.sort_by(|a, b| natural_cmp(&entries[*a as usize].name, &entries[*b as usize].name))
+            list.sort_by(|a, b| {
+                let (a, b) = (&entries[*a as usize], &entries[*b as usize]);
+                match (a.manual_order, b.manual_order) {
+                    (Some(a_order), Some(b_order)) => a_order.cmp(&b_order),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => natural_cmp(&a.name, &b.name),
+                }
+            })
         };
         by_name(&mut ix.root_sessions);
         by_name(&mut ix.favorites);
@@ -592,6 +600,21 @@ mod tests {
         let dc = ix.folder(&path(&["DC"])).expect("DC");
         assert_eq!((dc.total, dc.subfolders), (3, 2));
         assert_eq!(ix.folder(&path(&["DC", "Empty"])).expect("empty").total, 0);
+    }
+
+    #[test]
+    fn sessions_in_a_folder_follow_manual_order() {
+        let mut first = e("Alpha", &["DC"]);
+        first.manual_order = Some(1);
+        let mut second = e("Beta", &["DC"]);
+        second.manual_order = Some(0);
+        let entries = vec![first, second];
+        let ix = Index::build(&entries, &folders_of(&entries, &[]));
+
+        assert_eq!(
+            render(&ix, &entries, &view(&ix, "", &HashSet::new())),
+            ["DC/", "  Beta", "  Alpha"]
+        );
     }
 
     #[test]

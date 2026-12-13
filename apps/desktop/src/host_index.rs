@@ -36,10 +36,14 @@ impl HomeOrder {
             // Stable, like the sort it replaces: equal (folder, name) keep store order.
             self.sorted.sort_by(|&a, &b| {
                 let (a, b) = (a as usize, b as usize);
-                saved[a]
-                    .folder
-                    .cmp(&saved[b].folder)
-                    .then_with(|| lower[a].cmp(&lower[b]))
+                saved[a].folder.cmp(&saved[b].folder).then_with(|| {
+                    match (saved[a].manual_order, saved[b].manual_order) {
+                        (Some(a_order), Some(b_order)) => a_order.cmp(&b_order),
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => lower[a].cmp(&lower[b]),
+                    }
+                })
             });
             self.saved_text = saved.iter().map(Entry::search_text).collect();
             self.key = Some(key);
@@ -365,6 +369,29 @@ mod tests {
                 assert_eq!(ids, cloned, "seed {seed}, filter {filter:?}");
             }
         }
+    }
+
+    #[test]
+    fn hosts_page_uses_manual_order_within_each_folder() {
+        let mut first = myxterm_sessions::entry("Alpha", "192.0.2.1", None, None);
+        first.id = "first".into();
+        first.folder = vec!["DC".into()];
+        first.manual_order = Some(1);
+        let mut second = myxterm_sessions::entry("Beta", "192.0.2.2", None, None);
+        second.id = "second".into();
+        second.folder = vec!["DC".into()];
+        second.manual_order = Some(0);
+        let saved = [first, second];
+        let mut order = HomeOrder::default();
+
+        order.refresh(1, "", &saved);
+
+        let names: Vec<&str> = order
+            .saved()
+            .iter()
+            .map(|&index| saved[index as usize].name.as_str())
+            .collect();
+        assert_eq!(names, ["Beta", "Alpha"]);
     }
 
     /// The rows follow the store and the filter: a new key or filter is never answered from the old rows, and

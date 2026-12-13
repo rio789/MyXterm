@@ -350,6 +350,7 @@ impl Tab {
 enum MenuTarget {
     Session(String),
     Folder(Vec<String>),
+    Hosts(Vec<String>),
     /// The "Import" button's source picker.
     Import,
     /// One menu of the menu bar (index into `palette::MENUS`): its commands with their shortcuts.
@@ -396,6 +397,27 @@ impl ImportSource {
 struct ContextMenu {
     target: MenuTarget,
     at: gpui::Point<gpui::Pixels>,
+}
+
+#[derive(Clone)]
+struct HomeDraggedSession {
+    id: String,
+    label: gpui::SharedString,
+}
+
+struct HomeDragPreview(gpui::SharedString);
+
+impl Render for HomeDragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_2()
+            .bg(c(color::RAISED))
+            .border_1()
+            .border_color(c(color::BORDER))
+            .rounded(px(size::R_SM))
+            .child(self.0.clone())
+    }
 }
 
 /// An inline tab rename in progress (Enter commits, Esc cancels, leaving the field commits; empty restores the
@@ -5433,6 +5455,7 @@ impl Workspace {
         key: usize,
         e: &Entry,
         show_folder: bool,
+        allow_drag: bool,
         width: f32,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -5440,8 +5463,14 @@ impl Workspace {
         let selected = self.selected.as_deref() == Some(e.id.as_str());
         let light = theme::theme() == theme::Theme::Light;
         let entry = e.clone();
+        let drag_id = e.id.clone();
+        let drag_name = e.name.clone();
+        let target_id = e.id.clone();
+        let target_folder = e.folder.clone();
+        let can_drop = allow_drag && self.tree_lock_reason().is_none();
         let edge = card_edge(e.environment.as_deref());
         focusable(div().id(("host-card", key)))
+            .debug_selector(move || format!("host-card-{key}"))
             .w(px(width))
             .h(px(68.0))
             .flex_none()
@@ -5471,6 +5500,29 @@ impl Workspace {
                 d.hover(|s| s.bg(c(color::RAISED)).shadow(theme::card_hover()))
             })
             .active(|s| s.bg(c(color::HOVER)))
+            .when(can_drop, |d| {
+                let target_id = target_id.clone();
+                let target_folder = target_folder.clone();
+                d.can_drop(move |_, _, _| can_drop).on_drop(cx.listener(
+                    move |ws, dragged: &HomeDraggedSession, _, cx| {
+                        ws.finish_home_drag_at(
+                            dragged,
+                            target_folder.clone(),
+                            Some(target_id.clone()),
+                            cx,
+                        );
+                    },
+                ))
+            })
+            .when(allow_drag && self.tree_lock_reason().is_none(), |d| {
+                d.on_drag(
+                    HomeDraggedSession {
+                        id: drag_id,
+                        label: drag_name.into(),
+                    },
+                    |dragged, _, _, cx| cx.new(|_| HomeDragPreview(dragged.label.clone())),
+                )
+            })
             .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
                 ws.selected = Some(entry.id.clone());
                 let keyboard = matches!(ev, gpui::ClickEvent::Keyboard(_));
@@ -5485,7 +5537,8 @@ impl Workspace {
                 let id = e.id.clone();
                 cx.listener(move |ws, ev: &MouseDownEvent, _, cx| {
                     ws.selected = Some(id.clone());
-                    ws.open_menu(MenuTarget::Session(id.clone()), ev.position, cx)
+                    ws.open_menu(MenuTarget::Session(id.clone()), ev.position, cx);
+                    cx.stop_propagation();
                 })
             })
             .tooltip(crate::files_panel::tip(
@@ -5758,7 +5811,7 @@ impl Workspace {
 
         // Cards: group by top-level folder; while searching, one flat result grid with the folder path on each
         // card. The saved sessions arrive sorted by folder, then name.
-        let mut groups: Vec<(String, Vec<&Entry>)> = Vec::new();
+        let mut groups: Vec<(String, Vec<&Entry>, Option<Vec<String>>)> = Vec::new();
         if !list_mode {
             let entries = self.saved_entries();
             let saved: Vec<&Entry> = order
@@ -5768,13 +5821,13 @@ impl Workspace {
                 .collect();
             if searching {
                 if !saved.is_empty() {
-                    groups.push((text(cx, "hosts-results", "Results"), saved));
+                    groups.push((text(cx, "hosts-results", "Results"), saved, None));
                 }
             } else {
                 // Favorites first (they also stay in their folder group, like a pinned shortcut).
                 let favs: Vec<&Entry> = saved.iter().copied().filter(|e| e.favorite).collect();
                 if !favs.is_empty() {
-                    groups.push((text(cx, "hosts-favorites", "Favorites"), favs));
+                    groups.push((text(cx, "hosts-favorites", "Favorites"), favs, None));
                 }
                 // Recent (DES-007 §7 #4): the page's own job next to the sidebar's tree.
                 let recent: Vec<&Entry> = self
@@ -5784,17 +5837,43 @@ impl Workspace {
                     .collect();
                 // With a handful of hosts every card is already on screen: "Recent" would only repeat them.
                 if !recent.is_empty() && saved.len() > RECENT_SHORTCUT_MIN {
-                    groups.push((text(cx, "hosts-recent", "Recent"), recent));
+                    groups.push((text(cx, "hosts-recent", "Recent"), recent, None));
                 }
-                // The input is sorted by folder path, keeping each top-level folder contiguous.
-                let (unfiled, filed) =
-                    saved.split_at(saved.partition_point(|e| e.folder.is_empty()));
-                for folder in filed.chunk_by(|a, b| a.folder[0] == b.folder[0]) {
-                    groups.push((folder[0].folder[0].clone(), folder.to_vec()));
+                let mut folder_names: Vec<String> = saved
+                    .iter()
+                    .filter_map(|entry| entry.folder.first().cloned())
+                    .collect();
+                if let Some(store) = &self.store {
+                    folder_names.extend(
+                        store
+                            .folders()
+                            .into_iter()
+                            .filter(|path| path.len() == 1)
+                            .filter_map(|path| path.first().cloned()),
+                    );
                 }
-                // Unfiled hosts after the folders.
-                if !unfiled.is_empty() {
-                    groups.push((text(cx, "hosts-other", "Other hosts"), unfiled.to_vec()));
+                folder_names.sort_by(|a, b| crate::session_tree::natural_cmp(a, b));
+                folder_names.dedup();
+                for name in folder_names {
+                    let entries = saved
+                        .iter()
+                        .copied()
+                        .filter(|entry| entry.folder.first() == Some(&name))
+                        .collect();
+                    groups.push((name.clone(), entries, Some(vec![name])));
+                }
+                let unfiled: Vec<&Entry> = saved
+                    .iter()
+                    .copied()
+                    .filter(|entry| entry.folder.is_empty())
+                    .collect();
+                // Keep the top-level target visible even when every host is in a group.
+                if !unfiled.is_empty() || groups.is_empty() {
+                    groups.push((
+                        text(cx, "hosts-other", "Other hosts"),
+                        unfiled,
+                        Some(Vec::new()),
+                    ));
                 }
             }
         }
@@ -5925,16 +6004,17 @@ impl Workspace {
         let inner = (self.main_width(window, cx) - 48.0).max(240.0);
         let cols = ((inner + 12.0) / (264.0 + 12.0)).floor().max(1.0);
         let card_w = ((inner - 12.0 * (cols - 1.0)) / cols).clamp(240.0, 340.0);
-        let cards: usize = groups.iter().map(|(_, g)| g.len()).sum();
+        let cards: usize = groups.iter().map(|(_, entries, _)| entries.len()).sum();
         let mut key = 0usize;
-        for (title, entries) in groups {
+        for (title, entries, folder) in groups {
             // Cards are not virtualized: never more than `HOME_CARDS_MAX` of them (the note below says so).
             if key == HOME_CARDS_MAX {
                 break;
             }
+            let allow_drag = folder.is_some() && !searching;
             let mut grid = div().flex().flex_wrap().gap_3();
             for e in entries.iter().take(HOME_CARDS_MAX - key) {
-                grid = grid.child(self.host_card(key, e, searching, card_w, cx));
+                grid = grid.child(self.host_card(key, e, searching, allow_drag, card_w, cx));
                 key += 1;
             }
             body = body.child(
@@ -5946,8 +6026,26 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap_3()
+                    .when_some(folder.clone(), |d, folder| {
+                        let selector = format!("host-group-{}", folder.join("/"));
+                        let can_drop = !searching && self.tree_lock_reason().is_none();
+                        d.debug_selector(move || selector)
+                            .can_drop(move |_, _, _| can_drop)
+                            .on_drop(cx.listener(move |ws, dragged: &HomeDraggedSession, _, cx| {
+                                ws.finish_home_drag_at(dragged, folder.clone(), None, cx);
+                            }))
+                    })
                     .child(Self::section_header(title, &entries, cx))
-                    .child(grid),
+                    .child(grid)
+                    .when_some(folder, |d, folder| {
+                        d.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |ws, ev: &MouseDownEvent, _, cx| {
+                                ws.open_menu(MenuTarget::Hosts(folder.clone()), ev.position, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                    }),
             );
         }
         if key < cards {
@@ -5980,6 +6078,32 @@ impl Workspace {
             .into_any_element()
     }
 
+    fn finish_home_drag_at(
+        &mut self,
+        dragged: &HomeDraggedSession,
+        folder: Vec<String>,
+        before: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let destination = if folder.is_empty() {
+            text(cx, "sessions-top-level", "Top level")
+        } else {
+            folder.join(" / ")
+        };
+        let done =
+            text(cx, "hosts-moved-to-group", "Moved to $group.").replace("$group", &destination);
+        self.tree_apply_or_say(
+            myxterm_sessions::Op::PlaceSession {
+                id: dragged.id.clone(),
+                folder,
+                before,
+            },
+            done,
+            cx,
+        );
+        cx.notify();
+    }
+
     /// The Hosts tab around its body: title, search, view switch and actions.
     fn home_frame(
         &self,
@@ -5995,6 +6119,12 @@ impl Workspace {
             .flex()
             .flex_col()
             .bg(c(color::TERMINAL))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|ws, ev: &MouseDownEvent, _, cx| {
+                    ws.open_menu(MenuTarget::Hosts(Vec::new()), ev.position, cx);
+                }),
+            )
             .child(
                 div()
                     .min_h(px(56.0))
@@ -6939,6 +7069,37 @@ impl Workspace {
             }));
         let sep = || div().h(px(1.0)).my_1().bg(c(color::SEPARATOR));
         match &m.target {
+            MenuTarget::Hosts(folder) => {
+                let folder = folder.clone();
+                items = items
+                    .child(
+                        Self::menu_item(
+                            "m-new-group",
+                            "folder-plus",
+                            text(cx, "hosts-new-group", "New group…"),
+                            false,
+                        )
+                        .on_click(cx.listener({
+                            let folder = folder.clone();
+                            move |ws, _, window, cx| {
+                                ws.menu = None;
+                                ws.start_new_folder(Some(folder.clone()), window, cx);
+                            }
+                        })),
+                    )
+                    .child(
+                        Self::menu_item(
+                            "m-new-session",
+                            "plus",
+                            text(cx, "hosts-new-session", "New session…"),
+                            false,
+                        )
+                        .on_click(cx.listener(move |ws, _, window, cx| {
+                            ws.menu = None;
+                            ws.open_editor(None, folder.clone(), window, cx);
+                        })),
+                    );
+            }
             MenuTarget::Session(id) => {
                 let e = self.entry_by_id(id)?.clone();
                 let (e1, e2, e3) = (e.clone(), e.clone(), e.clone());
@@ -9450,6 +9611,108 @@ mod hosts_ui_tests {
     #[test]
     fn the_hosts_page_only_lists_saved_sessions() {
         in_profile("workspace::hosts_ui_tests::user_ssh_config_does_not_add_hosts");
+    }
+
+    #[test]
+    fn the_hosts_cards_reorder_and_move_between_groups_by_drag() {
+        in_profile("workspace::hosts_ui_tests::cards_reorder_and_move_between_groups_by_drag");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by the_hosts_cards_reorder_and_move_between_groups_by_drag"]
+    fn cards_reorder_and_move_between_groups_by_drag(cx: &mut TestAppContext) {
+        profile(0);
+        let data = myxterm_sessions::data_dir().expect("data dir");
+        let mut store = Store::load(data.join("sessions.toml")).expect("store");
+        store
+            .apply(myxterm_sessions::Op::CreateFolder(vec!["222".into()]))
+            .expect("create destination group");
+        for (name, host, folder) in [
+            ("Alpha", "192.0.2.10", "111"),
+            ("Beta", "192.0.2.11", "111"),
+            ("Gamma", "192.0.2.12", "222"),
+        ] {
+            store
+                .add(Entry {
+                    name: name.into(),
+                    host: host.into(),
+                    folder: vec![folder.into()],
+                    ..Entry::default()
+                })
+                .expect("add test host");
+        }
+        let (ws, cx) = cx.add_window_view(Workspace::new);
+        cx.simulate_resize(gpui::size(px(1024.0), px(700.0)));
+        cx.run_until_parked();
+
+        let alpha = cx.debug_bounds("host-card-0").expect("Alpha card");
+        let beta = cx.debug_bounds("host-card-1").expect("Beta card");
+        drag_host_card(cx, beta.center(), alpha.center());
+
+        let mut ordered: Vec<Entry> = ws.read_with(cx, |ws, _| {
+            ws.saved_entries()
+                .iter()
+                .filter(|entry| entry.folder == ["111"])
+                .cloned()
+                .collect()
+        });
+        ordered.sort_by_key(|entry| entry.manual_order);
+        assert_eq!(
+            ordered
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Beta", "Alpha"]
+        );
+
+        cx.run_until_parked();
+        let beta = cx.debug_bounds("host-card-0").expect("reordered Beta card");
+        let destination = cx
+            .debug_bounds("host-group-222")
+            .expect("destination group");
+        let destination_area = gpui::point(
+            destination.origin.x + destination.size.width - px(24.0),
+            destination.center().y,
+        );
+        drag_host_card(cx, beta.center(), destination_area);
+
+        ws.read_with(cx, |ws, _| {
+            let moved = ws
+                .saved_entries()
+                .iter()
+                .find(|entry| entry.name == "Beta")
+                .expect("Beta remains saved");
+            assert_eq!(moved.folder, ["222"]);
+        });
+        let persisted = Store::load(data.join("sessions.toml")).expect("reloaded store");
+        let moved = persisted
+            .entries()
+            .iter()
+            .find(|entry| entry.name == "Beta")
+            .expect("Beta remains persisted");
+        assert_eq!(moved.folder, ["222"]);
+    }
+
+    fn drag_host_card(
+        cx: &mut VisualTestContext,
+        from: gpui::Point<gpui::Pixels>,
+        to: gpui::Point<gpui::Pixels>,
+    ) {
+        cx.simulate_mouse_move(from, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_down(from, gpui::MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        let promoted = gpui::point(from.x + px(20.0), from.y);
+        cx.simulate_mouse_move(promoted, gpui::MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_move(to, gpui::MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, app| app.has_active_drag()),
+            "GPUI did not start drag from {from:?} to {to:?}"
+        );
+        cx.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
     }
 
     #[gpui::test]

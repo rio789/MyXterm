@@ -1240,13 +1240,14 @@ status = "partial"
 test_status = "partial"
 mobaxterm = "both"
 source = "M07 T7.1"
-notes = "v0.3: session editor (type row, Basic incl. environment, Advanced SSH / Network / Bookmark pages, ssh preview), right-click + menu-bar actions (connect, edit, duplicate, copy as ssh, delete with confirm), folder rename / open all / remove (keep sessions), favorites flag; custom environment: a Custom… chip with a name field (max 12 characters, uppercase neutral tag; prod/production/prd/live are PROD everywhere incl. Run-On; imported unknown tags open as custom; keyboard Tab stops, GPUI-tested); no bulk edit or inheritance yet; folder menu and the custom field not yet verified in the running app"
+notes = "v0.3: session editor (type row, Basic incl. environment, Advanced SSH / Network / Bookmark pages, ssh preview), right-click + menu-bar actions (connect, edit, duplicate, copy as ssh, delete with confirm), folder rename / open all / remove (keep sessions), favorites flag; custom environment: a Custom… chip with a name field (max 12 characters, uppercase neutral tag; prod/production/prd/live are PROD everywhere incl. Run-On; imported unknown tags open as custom; keyboard Tab stops, GPUI-tested); hosts card view supports right-click creation and drag reorder / cross-folder placement with persisted manual order and undo; macOS test-app verification: blank-area menu, group/session creation and restart persistence passed; GPUI UI test covers same-folder reorder and cross-folder move; no bulk edit or inheritance yet"
 acceptance = '''
 1. Folder defaults apply to children that don't override; a session override never leaks to its folder or siblings; clearing restores the inherited value (REG-055). [all]
 2. Favorites, recent, tags and environments (prod/staging/lab/custom) can be filtered in the tree and the box; PROD sessions carry the PROD text tag in the tree (UI_SPEC §5). [all]
 3. Bulk edit changes exactly the selected sessions; bulk move/delete confirm with the item count. [all]
 4. Bulk edit of 10k sessions never blocks the UI (main-thread longest task <= 50 ms, single DB writer). [all]
 5. Session and folder names with non-ASCII text display and search correctly (REG-042). [all]
+6. In the Hosts card view, right-clicking blank space or a group offers New group and New session; dragging a saved host before another reorders its folder, and dropping on a group moves it there. Changes persist after restart and can be undone. [all]
 Regression requirements: REG-042, REG-050, REG-055
 '''
 wave = 2

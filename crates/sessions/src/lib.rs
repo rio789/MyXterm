@@ -596,6 +596,9 @@ pub struct Entry {
     /// Folder path, e.g. ["DC-East", "Firewalls"]; empty = top level.
     #[serde(default)]
     pub folder: Vec<String>,
+    /// User-defined position among sessions in `folder`; absent keeps the legacy name order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_order: Option<u32>,
     pub host: String,
     #[serde(default)]
     pub user: Option<String>,
@@ -845,6 +848,39 @@ fn next_revision() -> u64 {
     REVISION.fetch_add(1, Ordering::Relaxed)
 }
 
+fn compare_manual_order(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+    match (a.manual_order, b.manual_order) {
+        (Some(a_order), Some(b_order)) => a_order.cmp(&b_order),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    .then_with(|| a.id.cmp(&b.id))
+}
+
+fn next_manual_order(entries: &[Entry], folder: &[String]) -> Option<u32> {
+    entries
+        .iter()
+        .filter(|entry| entry.folder == folder)
+        .filter_map(|entry| entry.manual_order)
+        .max()
+        .map(|last| last.saturating_add(1))
+}
+
+fn assign_manual_order(entries: &mut [Entry], folder: &[String]) {
+    let mut indices: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.folder == folder)
+        .map(|(i, _)| i)
+        .collect();
+    indices.sort_by(|a, b| compare_manual_order(&entries[*a], &entries[*b]));
+    for (position, index) in indices.into_iter().enumerate() {
+        entries[index].manual_order = Some(position as u32);
+    }
+}
+
 /// One undoable change to the store. Every operation writes the file once (SESSION_TREE_R1 §1.6, F5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
@@ -856,6 +892,12 @@ pub enum Op {
     Move {
         ids: Vec<String>,
         folder: Vec<String>,
+    },
+    /// Place one session in a folder, immediately before another session or at the end.
+    PlaceSession {
+        id: String,
+        folder: Vec<String>,
+        before: Option<String>,
     },
     /// Move a folder (with everything inside) under `parent`; refused into itself or its own descendants.
     MoveFolder {
@@ -1027,6 +1069,7 @@ impl Store {
     /// Adds a session (a fresh id is assigned) and saves. Returns the id.
     pub fn add(&mut self, mut entry: Entry) -> Result<String, Error> {
         self.writable()?;
+        entry.manual_order = next_manual_order(&self.entries, &entry.folder);
         entry.id = new_id();
         let id = entry.id.clone();
         self.entries.push(entry);
@@ -1064,6 +1107,7 @@ impl Store {
                 dup += 1;
                 continue;
             }
+            e.manual_order = next_manual_order(&self.entries, &e.folder);
             self.entries.push(e);
             added += 1;
         }
@@ -1113,9 +1157,20 @@ impl Store {
     /// Replaces the entry with the same id and saves. Returns false (nothing written) if the id is unknown.
     pub fn update(&mut self, entry: Entry) -> Result<bool, Error> {
         self.writable()?;
-        let Some(slot) = self.entries.iter_mut().find(|e| e.id == entry.id) else {
+        let Some(old) = self.entries.iter().find(|e| e.id == entry.id).cloned() else {
             return Ok(false);
         };
+        let mut entry = entry;
+        if old.folder != entry.folder {
+            entry.manual_order = next_manual_order(&self.entries, &entry.folder);
+        } else {
+            entry.manual_order = old.manual_order;
+        }
+        let slot = self
+            .entries
+            .iter_mut()
+            .find(|e| e.id == entry.id)
+            .expect("entry found above");
         let old = std::mem::replace(slot, entry);
         self.revision = next_revision();
         if let Err(e) = self.save() {
@@ -1279,6 +1334,7 @@ impl Store {
                 true
             }
             Op::Move { ids, folder } => {
+                let mut next_order = next_manual_order(&self.entries, &folder);
                 if !self.folder_exists(&folder) {
                     return invalid("The target folder no longer exists.");
                 }
@@ -1286,10 +1342,58 @@ impl Store {
                 for e in &mut self.entries {
                     if ids.contains(&e.id) && e.folder != folder {
                         e.folder = folder.clone();
+                        e.manual_order = next_order;
+                        next_order = next_order.map(|order| order.saturating_add(1));
                         n += 1;
                     }
                 }
                 n > 0
+            }
+            Op::PlaceSession { id, folder, before } => {
+                if !self.folder_exists(&folder) {
+                    return invalid("The target folder no longer exists.");
+                }
+                let Some(source) = self.entries.iter().position(|e| e.id == id) else {
+                    return invalid("That session no longer exists.");
+                };
+                if before.as_deref() == Some(id.as_str()) && self.entries[source].folder == folder {
+                    return Ok(false);
+                }
+                if let Some(target) = before.as_deref()
+                    && !self
+                        .entries
+                        .iter()
+                        .any(|e| e.id == target && e.folder == folder)
+                {
+                    return invalid("The target session no longer exists in that folder.");
+                }
+                let old_folder = self.entries[source].folder.clone();
+                let mut ordered: Vec<(usize, String)> = self
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.folder == folder && e.id != id)
+                    .map(|(i, e)| (i, e.id.clone()))
+                    .collect();
+                ordered.sort_by(|(ai, _), (bi, _)| {
+                    compare_manual_order(&self.entries[*ai], &self.entries[*bi])
+                });
+                let insert_at = before
+                    .as_deref()
+                    .and_then(|target| ordered.iter().position(|(_, other)| other == target))
+                    .unwrap_or(ordered.len());
+                let mut id_order: Vec<String> = ordered.into_iter().map(|(_, id)| id).collect();
+                id_order.insert(insert_at, id.clone());
+                self.entries[source].folder = folder.clone();
+                for (position, entry_id) in id_order.iter().enumerate() {
+                    if let Some(entry) = self.entries.iter_mut().find(|e| e.id == *entry_id) {
+                        entry.manual_order = Some(position as u32);
+                    }
+                }
+                if old_folder != folder {
+                    assign_manual_order(&mut self.entries, &old_folder);
+                }
+                true
             }
             Op::MoveFolder { path, parent } => {
                 if path.is_empty() || !self.folder_exists(&path) {
@@ -1728,6 +1832,114 @@ mod tests {
         // One write per operation: the backup holds exactly the state before this move (SESSION_TREE_R1 F5).
         let bak = std::fs::read_to_string(s.path().with_extension("toml.bak")).expect("bak");
         assert_eq!(bak, pre_file);
+    }
+
+    #[test]
+    fn placing_a_session_reorders_and_moves_it_in_one_persisted_change() {
+        let mut s = store_with(
+            "place-session",
+            &[
+                ("Alpha", &["Source"], None),
+                ("Beta", &["Target"], None),
+                ("Charlie", &["Target"], None),
+            ],
+        );
+        let source = s
+            .entries()
+            .iter()
+            .find(|e| e.name == "Alpha")
+            .unwrap()
+            .id
+            .clone();
+        let before = s
+            .entries()
+            .iter()
+            .find(|e| e.name == "Charlie")
+            .unwrap()
+            .id
+            .clone();
+        let undo = s
+            .apply(Op::PlaceSession {
+                id: source.clone(),
+                folder: path(&["Target"]),
+                before: Some(before),
+            })
+            .expect("place")
+            .expect("changed");
+
+        let mut ordered: Vec<&Entry> = s
+            .entries()
+            .iter()
+            .filter(|e| e.folder == path(&["Target"]))
+            .collect();
+        ordered.sort_by_key(|entry| entry.manual_order);
+        assert_eq!(
+            ordered.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            ["Beta", "Alpha", "Charlie"]
+        );
+        assert_eq!(
+            ordered.iter().map(|e| e.manual_order).collect::<Vec<_>>(),
+            [Some(0), Some(1), Some(2)]
+        );
+        let reloaded = Store::load(s.path()).expect("reload");
+        assert_eq!(reloaded.get(&source).unwrap().folder, path(&["Target"]));
+        assert_eq!(reloaded.get(&source).unwrap().manual_order, Some(1));
+
+        s.undo(undo).expect("undo");
+        assert_eq!(s.get(&source).unwrap().folder, path(&["Source"]));
+        assert_eq!(s.get(&source).unwrap().manual_order, None);
+    }
+
+    #[test]
+    fn placing_a_session_refuses_stale_targets_and_ignores_its_current_position() {
+        let mut s = store_with(
+            "place-session-boundaries",
+            &[("Alpha", &["DC"], None), ("Beta", &["DC"], None)],
+        );
+        let alpha = s
+            .entries()
+            .iter()
+            .find(|entry| entry.name == "Alpha")
+            .unwrap()
+            .id
+            .clone();
+        let beta = s
+            .entries()
+            .iter()
+            .find(|entry| entry.name == "Beta")
+            .unwrap()
+            .id
+            .clone();
+        let unchanged = s.entries().to_vec();
+
+        assert!(
+            s.apply(Op::PlaceSession {
+                id: alpha.clone(),
+                folder: path(&["DC"]),
+                before: Some(alpha.clone()),
+            })
+            .expect("same position")
+            .is_none()
+        );
+        assert_eq!(s.entries(), unchanged);
+        assert!(matches!(
+            s.apply(Op::PlaceSession {
+                id: alpha.clone(),
+                folder: path(&["Missing"]),
+                before: None,
+            }),
+            Err(Error::Invalid(_))
+        ));
+        assert!(matches!(
+            s.apply(Op::PlaceSession {
+                id: alpha,
+                folder: path(&["DC"]),
+                before: Some("stale-session-id".into()),
+            }),
+            Err(Error::Invalid(_))
+        ));
+        assert_eq!(s.entries(), unchanged);
+        assert!(s.get(&beta).is_some());
     }
 
     #[test]
