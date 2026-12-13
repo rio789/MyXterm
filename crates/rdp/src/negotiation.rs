@@ -4,7 +4,7 @@
 //!
 //! The selection arrives in cleartext before TLS: anyone on the path can forge it. So a refusal never weakens a
 //! setting by itself (the app words the advice, RDP_TLS_GFX_R1 A-3), and on the TLS path the app keeps a per-host
-//! record of what the server did before ([`crate::host_security`]).
+//! record of what the server did before.
 //!
 //! Standard RDP Security (`PROTOCOL_RDP`, selected = 0) is never requested and always refused: IronRDP implements
 //! it only without encryption (no RC4 Security Exchange), which would send the password in the clear.
@@ -24,7 +24,7 @@ pub const PROTOCOL_RDSAAD: u32 = 0x0000_0010;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum NlaPolicy {
     /// Offer NLA and TLS; the server picks. NLA whenever the server can do it; TLS without NLA goes through the
-    /// app's per-host consent ([`crate::host_security`]). The default (RDP_TLS_GFX_R1 Q1, with the host record).
+    /// app's per-host consent. The default (RDP_TLS_GFX_R1 Q1, with the host record).
     #[default]
     Prefer,
     /// Offer NLA only; anything else is refused before TLS.

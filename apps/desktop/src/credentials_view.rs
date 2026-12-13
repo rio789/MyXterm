@@ -696,7 +696,7 @@ impl Focusable for CredentialsView {
     }
 }
 
-/// Opens the credential index next to the sessions file, backed by this platform's secret store.
+/// Opens the profile's credential index, backed by this platform's secret store.
 pub fn open_store() -> Result<Store, String> {
     // Demo mode (screenshots, UI tests): a throw-away index and an in-memory secret store, so the real
     // keychain is never touched. The memory store lives for the whole process.
@@ -708,13 +708,13 @@ pub fn open_store() -> Result<Store, String> {
             .clone();
         let path = std::env::temp_dir()
             .join(format!("myxterm-demo-{}", std::process::id()))
-            .join("credentials.toml");
+            .join(myxterm_sessions::PROFILE_DB_FILE);
         return CredentialStore::load(path, Box::new(mem) as Box<dyn SecretStore>)
             .map_err(|e| e.to_string());
     }
     let dir = myxterm_sessions::data_dir().ok_or("no home directory")?;
     CredentialStore::load(
-        dir.join("credentials.toml"),
+        dir.join(myxterm_sessions::PROFILE_DB_FILE),
         myxterm_vault::platform_store(),
     )
     .map_err(|e| e.to_string())

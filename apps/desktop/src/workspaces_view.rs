@@ -2670,7 +2670,7 @@ mod open_all_ui_tests {
             "not the throw-away profile: {data:?}"
         );
         std::fs::create_dir_all(&data).expect("data dir");
-        let mut store = Store::load(data.join("sessions.toml")).expect("store");
+        let mut store = Store::load(data.join(myxterm_sessions::PROFILE_DB_FILE)).expect("store");
         for name in ["lab-1", "lab-2", "lab-3", "lab-4", "lab-prod"] {
             let mut e = Entry {
                 name: name.into(),

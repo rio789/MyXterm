@@ -1,20 +1,23 @@
-//! The persisted update state (`<data dir>/updates/state.json`). No secrets, no identifiers. A missing or damaged
-//! file is the default state: consent undecided, so nothing automatic happens.
+//! The update state lives in the local profile database. It holds no secrets or identifiers. A new profile
+//! starts with consent undecided. An unreadable SQLite record prevents checking for updates.
 //!
-//! The last verified offer is kept as the raw signed bytes and re-verified on load, so editing this file can't
+//! The last verified offer is kept as the raw signed bytes and re-verified on load, so editing the record can't
 //! make the app offer something unsigned.
 
 use crate::Secs;
+use crate::boot::Layout;
 use crate::decision::Decisions;
 use crate::schedule::{Consent, Frequency, Schedule};
 use crate::source::Policy;
 use crate::verify::{KeyRecord, KeyState};
 use crate::version::{self, Version};
+use myxterm_paths::profile_db;
 use serde::{Deserialize, Serialize};
+use std::io::{self, Read as _};
 use std::path::Path;
 
-/// Largest state file read.
-const STATE_MAX: u64 = 512 * 1024;
+/// Largest state payload accepted.
+const STATE_MAX: usize = 512 * 1024;
 
 /// The outcome of the last check, for the Updates page ("Checked 14:02, verified").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,24 +99,85 @@ impl State {
     }
 }
 
-/// Loads the state; anything unreadable is the default.
-pub fn load(path: &Path) -> State {
-    let Ok(m) = std::fs::metadata(path) else {
-        return State::default();
-    };
-    if m.len() > STATE_MAX {
-        return State::default();
+fn decode(bytes: &[u8]) -> io::Result<State> {
+    if bytes.len() > STATE_MAX {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Update state exceeds its size limit",
+        ));
     }
-    std::fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    Ok(serde_json::from_slice(bytes)?)
 }
 
-/// Saves the state atomically.
-pub fn save(path: &Path, s: &State) -> std::io::Result<()> {
-    let b = serde_json::to_vec_pretty(s).map_err(std::io::Error::other)?;
-    crate::swap::write_atomic(path, &b)
+fn load_legacy(path: &Path) -> io::Result<State> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_file() || meta.len() > STATE_MAX as u64 => {
+            return Ok(State::default());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(State::default()),
+        Err(error) => return Err(error),
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(STATE_MAX as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(decode(&bytes).unwrap_or_default())
+}
+
+/// Loads the SQLite record, importing legacy JSON once when the record is missing.
+pub fn load(layout: &Layout) -> io::Result<State> {
+    match profile_db::read(&layout.profile_db(), profile_db::UPDATE_STATE_KEY)? {
+        Some(bytes) => decode(&bytes),
+        None => edit(layout, |_| {}),
+    }
+}
+
+/// Saves the state in SQLite, keeping the higher replay watermark if another window advanced it.
+pub fn save(layout: &Layout, state: &mut State) -> io::Result<()> {
+    let persisted = edit(layout, |current| {
+        let live_watermark = current.newest_seen.take().filter(|(date, _)| {
+            state
+                .newest_seen
+                .as_ref()
+                .is_none_or(|(seen, _)| date > seen)
+        });
+        *current = state.clone();
+        if let Some(watermark) = live_watermark {
+            current.newest_seen = Some(watermark);
+        }
+    })?;
+    state.newest_seen = persisted.newest_seen;
+    Ok(())
+}
+
+/// Marks a rolled-back version and drops its cached offer in the same transaction.
+pub fn mark_rolled_back(layout: &Layout, version: &str) -> io::Result<()> {
+    edit(layout, |state| {
+        state.decisions.mark_failed(version);
+        state.offer = None;
+    })?;
+    Ok(())
+}
+
+fn edit(layout: &Layout, edit: impl FnOnce(&mut State)) -> io::Result<State> {
+    let mut updated = State::default();
+    profile_db::update::<io::Error>(&layout.profile_db(), profile_db::UPDATE_STATE_KEY, |data| {
+        updated = match data {
+            Some(bytes) => decode(bytes)?,
+            None => load_legacy(&layout.legacy_state())?,
+        };
+        edit(&mut updated);
+        let bytes = serde_json::to_vec(&updated)?;
+        if bytes.len() > STATE_MAX {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Update state exceeds its size limit",
+            ));
+        }
+        Ok(bytes)
+    })?;
+    Ok(updated)
 }
 
 /// The key-rotation record: missing → none; present but unreadable, oversized or not JSON → damaged (fail closed).
@@ -130,7 +194,7 @@ pub fn load_keys(path: &Path) -> KeyRecord {
     }
 }
 
-/// Writes the key-rotation record (atomically; before the state file, so a crash between the two keeps the key).
+/// Writes the key-rotation record atomically before saving update state, so a crash between writes keeps the key.
 pub fn save_keys(path: &Path, k: &KeyState) -> std::io::Result<()> {
     let b = serde_json::to_vec_pretty(k).map_err(std::io::Error::other)?;
     crate::swap::write_atomic(path, &b)
@@ -141,42 +205,87 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_damaged_and_oversized_files_are_the_undecided_default() {
+    fn fresh_profile_uses_default_state_without_creating_legacy_json() {
         let dir = tempfile::tempdir().expect("d");
-        let p = dir.path().join("state.json");
-        assert_eq!(load(&p), State::default());
-        assert_eq!(load(&p).consent, Consent::Undecided);
-        std::fs::write(&p, "{not json").expect("w");
-        assert_eq!(load(&p), State::default());
-        std::fs::write(&p, vec![b' '; 600 * 1024]).expect("w");
-        assert_eq!(load(&p), State::default());
+        let layout = Layout::new(dir.path().join("updates"));
+        let mut state = load(&layout).unwrap();
+        assert_eq!(state, State::default());
+        state.count_launch();
+        save(&layout, &mut state).unwrap();
+        assert_eq!(load(&layout).unwrap(), state);
+        assert!(!layout.legacy_state().exists());
     }
 
     #[test]
-    fn state_round_trips_and_old_files_keep_defaults() {
+    fn legacy_state_is_imported_once_without_changing_the_file() {
         let dir = tempfile::tempdir().expect("d");
-        let p = dir.path().join("updates/state.json");
-        let mut s = State {
+        let layout = Layout::new(dir.path().join("updates"));
+        let mut legacy = State {
             consent: Consent::On,
             frequency: Frequency::Weekly,
             include_previews: true,
+            auto_download: true,
+            newest_seen: Some((4, "1.2.3".into())),
+            offer: Some(SavedOffer {
+                metadata: "{}".into(),
+                signature: "cached signature".into(),
+                source: "example.test".into(),
+                verified_at: 5,
+            }),
             ..State::default()
         };
-        s.count_launch();
-        s.schedule.last_success = Some(5);
-        save(&p, &s).expect("save");
-        assert_eq!(load(&p), s);
-        std::fs::write(&p, r#"{"consent":"off"}"#).expect("w");
-        let old = load(&p);
-        assert_eq!(old.consent, Consent::Off);
-        assert_eq!(old.frequency, Frequency::LaunchAndDaily);
-        assert!(!old.include_previews && !old.auto_download);
+        legacy.count_launch();
+        legacy.schedule.last_success = Some(5);
+        legacy.decisions.mark_failed("1.1.0");
+        let bytes = serde_json::to_vec_pretty(&legacy).unwrap();
+        std::fs::create_dir(&layout.dir).unwrap();
+        std::fs::write(layout.legacy_state(), &bytes).unwrap();
+        let mut state = load(&layout).unwrap();
+        assert_eq!(state, legacy);
+        state.consent = Consent::Off;
+        save(&layout, &mut state).unwrap();
+        assert_eq!(std::fs::read(layout.legacy_state()).unwrap(), bytes);
+        assert_eq!(load(&layout).unwrap(), state);
     }
 
     #[test]
-    fn the_key_record_survives_a_damaged_state_file_and_fails_closed_itself() {
+    fn stale_saves_cannot_lower_the_replay_watermark() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path().join("updates"));
+        let mut newer = load(&layout).unwrap();
+        let mut stale = load(&layout).unwrap();
+        newer.newest_seen = Some((10, "2.0.0".into()));
+        save(&layout, &mut newer).unwrap();
+        stale.newest_seen = Some((5, "1.0.0".into()));
+        save(&layout, &mut stale).unwrap();
+        assert_eq!(stale.newest_seen, newer.newest_seen);
+        assert_eq!(load(&layout).unwrap().newest_seen, newer.newest_seen);
+    }
+
+    #[test]
+    fn damaged_sqlite_state_cannot_restore_legacy_consent_or_be_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path().join("updates"));
+        std::fs::create_dir(&layout.dir).unwrap();
+        std::fs::write(layout.legacy_state(), r#"{"consent":"on"}"#).unwrap();
+        let db = layout.profile_db();
+        profile_db::update::<io::Error>(&db, profile_db::UPDATE_STATE_KEY, |_| {
+            Ok(b"broken payload".to_vec())
+        })
+        .unwrap();
+        assert!(load(&layout).is_err());
+        assert!(save(&layout, &mut State::default()).is_err());
+        assert_eq!(
+            profile_db::read(&db, profile_db::UPDATE_STATE_KEY).unwrap(),
+            Some(b"broken payload".to_vec())
+        );
+    }
+
+    #[test]
+    fn the_key_record_survives_damaged_update_state_and_fails_closed_itself() {
         let dir = tempfile::tempdir().expect("d");
-        let (st, keys) = (dir.path().join("state.json"), dir.path().join("keys.json"));
+        let layout = Layout::new(dir.path().join("updates"));
+        let keys = layout.keys();
         assert_eq!(load_keys(&keys), KeyRecord::None);
         let k = KeyState {
             seq: 3,
@@ -185,12 +294,15 @@ mod tests {
             signature: "g".into(),
         };
         save_keys(&keys, &k).expect("save");
-        std::fs::write(&st, "{not json").expect("w");
-        assert_eq!(load(&st), State::default());
+        profile_db::update::<io::Error>(&layout.profile_db(), profile_db::UPDATE_STATE_KEY, |_| {
+            Ok(vec![b' '; STATE_MAX + 1])
+        })
+        .unwrap();
+        assert!(load(&layout).is_err());
         assert_eq!(
             load_keys(&keys),
             KeyRecord::Known(k),
-            "the state file can't take it along"
+            "an invalid update record can't take it along"
         );
         std::fs::write(&keys, "{oops").expect("w");
         assert_eq!(load_keys(&keys), KeyRecord::Damaged);
@@ -234,14 +346,20 @@ mod tests {
         let dir = tempfile::tempdir().expect("d");
         let p = dir.path().join("state.json");
         std::fs::write(&p, r#"{"consent":"on","include_previews":false}"#).expect("w");
-        let old = load(&p);
+        let old = load_legacy(&p).unwrap();
+        assert_eq!(old.frequency, Frequency::LaunchAndDaily);
+        assert!(!old.auto_download);
         assert!(!old.previews_set);
         assert!(old.previews(&open, &rc) && !old.previews(&open, &stable));
         std::fs::write(&p, r#"{"consent":"on","include_previews":true}"#).expect("w");
-        assert!(load(&p).previews(&open, &stable), "an earlier on stays on");
+        assert!(
+            load_legacy(&p).unwrap().previews(&open, &stable),
+            "an earlier on stays on"
+        );
         // The explicit choice survives a save and a load.
-        save(&p, &off).expect("save");
-        assert!(!load(&p).previews(&open, &rc));
+        let layout = Layout::new(dir.path().join("updates"));
+        save(&layout, &mut off).expect("save");
+        assert!(!load(&layout).unwrap().previews(&open, &rc));
     }
 
     #[test]

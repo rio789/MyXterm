@@ -1,6 +1,6 @@
 //! The Sessions sidebar tree (SESSION_TREE_R1): a virtualized list (`uniform_list`) over the cached index in
 //! `session_tree`, rebuilt only when the store, the filter or the collapse state changes; its own keyboard focus
-//! with the full navigation table of R1 §1.8; collapse state persisted in `settings.toml`; and the confirmation
+//! with the full navigation table of R1 §1.8; collapse state persisted in app settings; and the confirmation
 //! sheet that guards "Open all" (R1 F7).
 
 use super::*;
@@ -165,7 +165,7 @@ pub(super) struct TreeState {
     scroll_speed: f32,
     autoscrolling: bool,
     pub picker: Option<MovePicker>,
-    /// "Lock arrangement" (settings.toml).
+    /// "Lock arrangement" (app settings).
     pub locked: bool,
 }
 

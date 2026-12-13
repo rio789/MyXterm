@@ -200,8 +200,11 @@ fn connect(t: &Target, broker: Arc<UiBroker>) -> myxterm_ssh::Result<myxterm_ssh
 type Store = Mutex<CredentialStore<MemoryStore>>;
 
 fn vault(dir: &Path, hosts: &[&str], secret: &str, username: Option<&str>) -> (Arc<Store>, String) {
-    let mut store =
-        CredentialStore::load(dir.join("credentials.toml"), MemoryStore::new()).unwrap();
+    let mut store = CredentialStore::load(
+        dir.join(myxterm_paths::profile_db::FILE_NAME),
+        MemoryStore::new(),
+    )
+    .unwrap();
     let mut c = Credential::new("lab-root", Kind::Password);
     c.username = username.map(String::from);
     c.hosts = hosts.iter().map(|h| h.to_string()).collect();
@@ -218,8 +221,11 @@ fn proxy_vault(
     secret: &str,
     username: Option<&str>,
 ) -> (Arc<Store>, String) {
-    let mut store =
-        CredentialStore::load(dir.join("credentials.toml"), MemoryStore::new()).unwrap();
+    let mut store = CredentialStore::load(
+        dir.join(myxterm_paths::profile_db::FILE_NAME),
+        MemoryStore::new(),
+    )
+    .unwrap();
     let mut c = Credential::new("lab-root", Kind::Password);
     c.username = username.map(String::from);
     c.hosts = hosts.iter().map(|h| h.to_string()).collect();
@@ -689,7 +695,11 @@ fn keyboard_interactive_second_round_is_never_answered_with_the_stored_password(
 
 fn empty_vault(dir: &Path) -> Arc<Store> {
     Arc::new(Mutex::new(
-        CredentialStore::load(dir.join("credentials.toml"), MemoryStore::new()).unwrap(),
+        CredentialStore::load(
+            dir.join(myxterm_paths::profile_db::FILE_NAME),
+            MemoryStore::new(),
+        )
+        .unwrap(),
     ))
 }
 
@@ -752,8 +762,11 @@ fn remembered_password_is_stored_after_success_scoped_to_the_host_and_used_next_
         assert!(!c.allow_unencrypted);
         assert!(!s.allows_host(&id, "127.0.0.2").unwrap());
         // The index file never holds the secret.
-        let text = std::fs::read_to_string(dir.path().join("credentials.toml")).unwrap();
-        assert!(!text.contains(CANARY));
+        let db = std::fs::read(dir.path().join(myxterm_paths::profile_db::FILE_NAME)).unwrap();
+        assert!(
+            !db.windows(CANARY.len())
+                .any(|bytes| bytes == CANARY.as_bytes())
+        );
     }
     drop(conn);
     assert!(!log.everything().contains(CANARY));
@@ -932,8 +945,11 @@ fn each_hop_signs_in_with_its_own_credential_through_a_jump_host() {
     let dir = tempfile::tempdir().unwrap();
     let mut t = target(&server, "alice", known_hosts(dir.path(), &server));
     t.jumps.push(Hop::new("127.0.0.1", server.port(), "jumper"));
-    let mut store =
-        CredentialStore::load(dir.path().join("credentials.toml"), MemoryStore::new()).unwrap();
+    let mut store = CredentialStore::load(
+        dir.path().join(myxterm_paths::profile_db::FILE_NAME),
+        MemoryStore::new(),
+    )
+    .unwrap();
     let mut add = |user: &str| {
         let mut c = Credential::new(user, Kind::Password);
         c.username = Some(user.into());

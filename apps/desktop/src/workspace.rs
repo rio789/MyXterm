@@ -494,7 +494,7 @@ pub struct Workspace {
     drag_armed: bool,
     /// Label widths measured once with the UI font (overflow decisions use real text widths).
     bar_metrics: Option<command_bar::Metrics>,
-    /// Recently opened session ids, newest first (Hosts page "Recent"; saved in settings.toml).
+    /// Recently opened session ids, newest first (Hosts page "Recent"; saved in the profile database).
     recent: Vec<String>,
     /// Tab keys (`Tab::key`), most recently activated first: the palette's "Open tabs" order.
     tab_mru: Vec<u64>,
@@ -783,7 +783,7 @@ impl Workspace {
                 .max_len(256)
         });
         let (store, banner) = match myxterm_sessions::data_dir()
-            .map(|d| Store::load(d.join("sessions.toml")))
+            .map(|d| Store::load(d.join(myxterm_sessions::PROFILE_DB_FILE)))
         {
             Some(Ok(mut s)) => {
                 // SESSION_TREE_R1 §1.1: a newer file is shown, never written.
@@ -4944,8 +4944,8 @@ impl Render for Workspace {
 fn demo_store() -> (Option<Store>, Option<String>) {
     let dir = std::env::temp_dir().join(format!("myxterm-demo-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::remove_file(dir.join("sessions.toml"));
-    match Store::load(dir.join("sessions.toml")) {
+    let _ = std::fs::remove_file(dir.join(myxterm_sessions::PROFILE_DB_FILE));
+    match Store::load(dir.join(myxterm_sessions::PROFILE_DB_FILE)) {
         Ok(mut s) => {
             let _ = s.import(myxterm_sessions::demo::inventory());
             (Some(s), Some("Demo mode: invented hosts on documentation networks. Your saved sessions are not loaded.".into()))
@@ -9142,7 +9142,8 @@ mod tests {
             std::env::temp_dir().join(format!("myxterm-remember-scan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("mkdir");
-        let mut sessions = Store::load(dir.join("sessions.toml")).expect("sessions");
+        let mut sessions =
+            Store::load(dir.join(myxterm_sessions::PROFILE_DB_FILE)).expect("sessions");
         let id = sessions
             .add(Entry {
                 name: "db1".into(),
@@ -9152,7 +9153,7 @@ mod tests {
             })
             .expect("add");
         let mut creds = myxterm_vault::CredentialStore::load(
-            dir.join("credentials.toml"),
+            dir.join(myxterm_sessions::PROFILE_DB_FILE),
             myxterm_vault::MemoryStore::new(),
         )
         .expect("creds");
@@ -9165,7 +9166,7 @@ mod tests {
         );
         let (cred, _) = held.store(&mut creds).expect("store");
         assign_credential(&mut sessions, &id, &cred).expect("assign");
-        let reloaded = Store::load(dir.join("sessions.toml")).expect("reload");
+        let reloaded = Store::load(dir.join(myxterm_sessions::PROFILE_DB_FILE)).expect("reload");
         assert_eq!(
             reloaded.get(&id).and_then(|e| e.credential.clone()),
             Some(cred.clone())
@@ -9656,7 +9657,7 @@ mod hosts_ui_tests {
             "not the throw-away profile: {data:?}"
         );
         std::fs::create_dir_all(&data).expect("data dir");
-        let mut store = Store::load(data.join("sessions.toml")).expect("store");
+        let mut store = Store::load(data.join(myxterm_sessions::PROFILE_DB_FILE)).expect("store");
         for i in 0..sessions {
             store
                 .add(Entry {
@@ -10038,7 +10039,7 @@ mod hosts_ui_tests {
     fn cards_reorder_and_move_between_groups_by_drag(cx: &mut TestAppContext) {
         profile(0);
         let data = myxterm_sessions::data_dir().expect("data dir");
-        let mut store = Store::load(data.join("sessions.toml")).expect("store");
+        let mut store = Store::load(data.join(myxterm_sessions::PROFILE_DB_FILE)).expect("store");
         store
             .apply(myxterm_sessions::Op::CreateFolder(vec!["222".into()]))
             .expect("create destination group");
@@ -10099,7 +10100,8 @@ mod hosts_ui_tests {
                 .expect("Beta remains saved");
             assert_eq!(moved.folder, ["222"]);
         });
-        let persisted = Store::load(data.join("sessions.toml")).expect("reloaded store");
+        let persisted =
+            Store::load(data.join(myxterm_sessions::PROFILE_DB_FILE)).expect("reloaded store");
         let moved = persisted
             .entries()
             .iter()
@@ -11032,7 +11034,7 @@ mod settings_scroll_ui_tests {
     }
 }
 
-/// QA B27 (BUG-109): the window's size and place are written to window.toml, by the delayed save and when the window
+/// QA B27 (BUG-109): the window's size and place are written to the geometry record, by the delayed save and when the window
 /// closes with its own button.
 #[cfg(test)]
 mod window_geometry_ui_tests {
@@ -11046,13 +11048,12 @@ mod window_geometry_ui_tests {
         );
         let path = myxterm_paths::config_dir()
             .expect("config dir")
-            .join("window.toml");
+            .join(myxterm_paths::profile_db::FILE_NAME);
         assert!(
             path.starts_with(&dir),
             "not the throw-away profile: {path:?}"
         );
-        let text = std::fs::read_to_string(&path).ok()?;
-        crate::window_geometry::parse(&text)
+        crate::window_geometry::read_file(&path)
     }
 
     #[test]
@@ -11060,7 +11061,7 @@ mod window_geometry_ui_tests {
         in_profile("workspace::window_geometry_ui_tests::still_child");
     }
 
-    /// REG-165: resized to 900x600, nothing else: a moment later window.toml holds 900x600. Before the fix the
+    /// REG-165: resized to 900x600, nothing else: a moment later the geometry record holds 900x600. Before the fix the
     /// delayed save dropped its own task and with it the write; the file was never written.
     #[gpui::test]
     #[ignore = "runs in a throw-away profile, started by the_window_size_is_written_once_the_window_is_still"]
@@ -11071,7 +11072,7 @@ mod window_geometry_ui_tests {
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(3));
         cx.run_until_parked();
-        let s = saved().expect("window.toml written");
+        let s = saved().expect("the geometry record written");
         assert_eq!((s.width, s.height), (900.0, 600.0), "{s:?}");
     }
 
@@ -11081,7 +11082,7 @@ mod window_geometry_ui_tests {
     }
 
     /// REG-165: resized, then closed at once with the title-bar button (the window and the workspace are gone
-    /// before the app's quit handlers run): window.toml holds the new size.
+    /// before the app's quit handlers run): the geometry record holds the new size.
     #[gpui::test]
     #[ignore = "runs in a throw-away profile, started by the_window_size_is_written_when_its_close_button_closes_it"]
     fn close_child(cx: &mut TestAppContext) {
@@ -11089,7 +11090,7 @@ mod window_geometry_ui_tests {
         cx.simulate_resize(gpui::size(px(910.0), px(610.0)));
         cx.run_until_parked();
         assert!(cx.simulate_close(), "no live sessions: the window closes");
-        let s = saved().expect("window.toml written at close");
+        let s = saved().expect("the geometry record written at close");
         assert_eq!((s.width, s.height), (910.0, 610.0), "{s:?}");
     }
 }

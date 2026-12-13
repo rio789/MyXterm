@@ -718,7 +718,7 @@ pub struct SessionEditor {
     require_nla: bool,
     /// RDP in a tab: no graphics pipeline (bitmap updates only).
     legacy_graphics: bool,
-    /// VNC in a tab: TLS only (sessions.toml `require_tls`).
+    /// VNC in a tab: TLS only (session option `require_tls`).
     require_tls: bool,
     /// VNC: what was recorded for (via, host, port) when the editor opened, when the tunnel hosts arrived or after
     /// Forget.

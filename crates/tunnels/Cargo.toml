@@ -2,14 +2,14 @@
 name = "myxterm-tunnels"
 version = "0.1.0"
 publish = false
-description = "MyXterm SSH tunnel manager: tunnel model, TOML store, conflict detection and a system-OpenSSH runner"
+description = "MyXterm SSH tunnel manager: tunnel model, profile database store, conflict detection and a system-OpenSSH runner"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-toml = "0.9"
+serde_json = "1"
 # Saved-session carriers (`Via::Session`) and the shared per-user data directory.
 myxterm-sessions = { path = "../sessions" }
 myxterm-paths = { path = "../paths" }

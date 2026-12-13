@@ -353,12 +353,13 @@ pub fn sheet_key(key: &str, focus: SheetButton, restart_enabled: bool) -> SheetA
 pub struct Updater {
     pub state: State,
     layout: Option<Layout>,
+    state_unreadable: bool,
     pub kind: InstallKind,
     /// The policy in force (empty when there is none, or when it is ignored or damaged).
     pub policy: Policy,
     /// What the policy lookup found (a damaged policy makes updates unavailable; an untrusted one is shown).
     pub policy_load: Loaded,
-    /// Why this build can't check (no checker, no keys, demo, no data dir, damaged policy); `None` = it can.
+    /// Why this build can't check. `None` means it can.
     pub unavailable: Option<String>,
     /// The compiled-in signing keys (`None`: not configured).
     anchors: Option<myxterm_update::keys::Anchors>,
@@ -385,10 +386,12 @@ pub struct Updater {
 impl Updater {
     pub fn new(notice: Option<Notice>) -> Updater {
         let layout = layout();
-        let mut state = layout
-            .as_ref()
-            .map(|l| state::load(&l.state()))
-            .unwrap_or_default();
+        let loaded = layout.as_ref().map(state::load).transpose();
+        let state_unreadable = loaded.is_err();
+        if let Err(error) = &loaded {
+            eprintln!("myxterm: couldn't load update state: {error}");
+        }
+        let mut state = loaded.ok().flatten().unwrap_or_default();
         if let Some(l) = &layout {
             state.keys = state::load_keys(&l.keys());
         }
@@ -420,6 +423,7 @@ impl Updater {
             cancel: Default::default(),
             state,
             layout,
+            state_unreadable,
             kind,
             policy,
             policy_load,
@@ -476,6 +480,11 @@ impl Updater {
         if !myxterm_update::has_checker() || self.kind == InstallKind::Flatpak {
             return Some("Updates are delivered by Flatpak.".into());
         }
+        if self.state_unreadable {
+            return Some(
+                "Updates are off because the saved update state could not be read.".into(),
+            );
+        }
         if self.anchors.is_none() {
             return Some("Updates are not configured for this build (no signing keys yet).".into());
         }
@@ -521,15 +530,23 @@ impl Updater {
     }
 
     /// Saves the key record first (so a crash between the two never loses a key rotation), then the state.
-    pub fn save(&self) {
-        if let Some(l) = &self.layout {
+    pub fn save(&mut self) -> bool {
+        if self.state_unreadable {
+            return false;
+        }
+        let result = self.layout.as_ref().map_or(Ok(()), |l| {
             if let KeyRecord::Known(k) = &self.state.keys
                 && state::load_keys(&l.keys()) != KeyRecord::Known(k.clone())
             {
-                let _ = state::save_keys(&l.keys(), k);
+                state::save_keys(&l.keys(), k)?;
             }
-            let _ = state::save(&l.state(), &self.state);
+            state::save(l, &mut self.state)
+        });
+        if let Err(error) = result {
+            eprintln!("myxterm: couldn't save update state: {error}");
+            return false;
         }
+        true
     }
 
     pub fn layout(&self) -> Option<&Layout> {
@@ -673,7 +690,13 @@ impl Updater {
         let now = now_secs();
         match myxterm_update::check::begin(&mut self.state, env, trigger, now) {
             Ok(p) => {
-                self.save();
+                if !self.save() {
+                    if trigger == Trigger::Manual {
+                        self.phase =
+                            Phase::Failed("Couldn't save the update check attempt.".into());
+                    }
+                    return None;
+                }
                 self.phase = Phase::Checking { since: now };
                 self.manual = trigger == Trigger::Manual;
                 Some((p, ctx, self.state.clone()))
@@ -1225,10 +1248,9 @@ fn run_msi(_msi: &Path, _size: u64, _sha: &[u8; 32]) -> Result<i32, String> {
 
 /// After a rollback: the version is "failed to start here" and its offer goes.
 fn mark_rolled_back(l: &Layout, version: &str) {
-    let mut st = state::load(&l.state());
-    st.decisions.mark_failed(version);
-    st.offer = None;
-    let _ = state::save(&l.state(), &st);
+    if let Err(error) = state::mark_rolled_back(l, version) {
+        eprintln!("myxterm: couldn't mark the rolled-back update: {error}");
+    }
 }
 
 #[cfg(windows)]

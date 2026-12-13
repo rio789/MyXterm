@@ -3,7 +3,7 @@
 # Keep the %query%, %error%, %count%, %origin% and %reason% markers for runtime values.
 
 settings-title = Settings
-settings-description = Saved on this computer in settings.toml. No account, nothing synced.
+settings-description = Settings are saved locally on this computer.
 settings-search-placeholder = Search settings
 settings-search-empty = No setting matches “%query%”.
 settings-language-change-error = Couldn't change the display language: %error%

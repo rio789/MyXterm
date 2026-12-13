@@ -100,7 +100,8 @@ fn main() {
     // `Store::folders` (the folder set the index is built from), on a real store in a temp directory.
     let dir = std::env::temp_dir().join(format!("myxterm-tree-index-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let mut store = myxterm_sessions::Store::load(dir.join("sessions.toml")).expect("store");
+    let mut store =
+        myxterm_sessions::Store::load(dir.join(myxterm_sessions::PROFILE_DB_FILE)).expect("store");
     store.import(entries.clone()).expect("import");
     let mut set = Vec::new();
     for _ in 0..RUNS {

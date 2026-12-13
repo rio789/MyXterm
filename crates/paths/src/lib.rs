@@ -65,6 +65,7 @@
 #![forbid(unsafe_code)]
 
 pub mod crash;
+pub mod profile_db;
 pub mod store;
 
 use std::ffi::OsString;

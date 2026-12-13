@@ -3,7 +3,7 @@
 # Keep the %query%, %error%, %count%, %origin% and %reason% markers for runtime values.
 
 settings-title = 设置
-settings-description = 设置保存在此电脑的 settings.toml 文件中，无需账户，也不会同步。
+settings-description = 设置保存在此电脑上。
 settings-search-placeholder = 搜索设置
 settings-search-empty = 没有与“%query%”匹配的设置。
 settings-language-change-error = 无法更改界面语言：%error%

@@ -288,10 +288,12 @@ impl Focusable for TunnelsView {
 
 fn open_store() -> Result<TunnelStore, LoadError> {
     let path = if std::env::var_os("MYXTERM_DEMO").is_some() {
+        // Demo sessions recreate their database when a workspace opens.
         Some(
             std::env::temp_dir()
                 .join(format!("myxterm-demo-{}", std::process::id()))
-                .join("tunnels.toml"),
+                .join("tunnels")
+                .join(myxterm_paths::profile_db::FILE_NAME),
         )
     } else {
         TunnelStore::default_path()

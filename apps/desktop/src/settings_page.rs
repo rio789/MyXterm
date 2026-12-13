@@ -1,5 +1,5 @@
 //! The Settings tab (APP-007): every preference in one searchable page, grouped in sections, each with a reset to
-//! its default and the "needs reconnect / restart" marker its schema says. Settings live in `settings.toml`
+//! its default and the "needs reconnect / restart" marker its schema says. Settings live in the profile database
 //! (`app_settings`, written atomically). A policy scope can lock a row (padlock, origin, reason); there is no
 //! policy file yet (P1), so the lock path is exercised by tests.
 
@@ -730,7 +730,7 @@ impl Workspace {
                     .child(div().text_color(c(color::TEXT_SECONDARY)).child(text(
                         cx,
                         "settings-description",
-                        "Saved on this computer in settings.toml. No account, nothing synced.",
+                        "Settings are saved locally on this computer.",
                     ))),
             )
             .children(

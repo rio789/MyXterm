@@ -6,7 +6,7 @@
 //!   session without a Secret Service gets [`Error::Unavailable`]. There is no file fallback, plaintext or otherwise
 //!   (ENGINEERING_RULES §5, REG-022).
 //! - [`credentials`]: named, reusable credentials. One keychain item per credential holds a small versioned record:
-//!   the secret plus its authoritative scope (user name, allowed hosts). `credentials.toml` is only a non-authoritative
+//!   the secret plus its authoritative scope (user name, allowed hosts). The profile database holds a non-authoritative
 //!   index (id, label, kind, presence flag) for drawing lists without touching the keychain; it never holds a secret
 //!   and is never trusted for the scope (DES-005 B1).
 //! - [`external`]: 1Password, Bitwarden and KeePassXC as read-only credential sources (VAULT-102). A credential
@@ -144,7 +144,7 @@ pub enum Error {
         id: String,
         host: String,
     },
-    /// The index (`credentials.toml`) and the keychain record disagree; nothing is released.
+    /// The profile's credential index and the keychain record disagree; nothing is released.
     Inconsistent(String),
     /// The stored secret was rejected by a server (askpass saw a second prompt); it is not sent automatically again
     /// until it is rotated or the user confirms it ([`CredentialStore::confirm`]).
@@ -559,8 +559,11 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("myxterm-vault-real-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let mut s =
-            CredentialStore::load(dir.join("credentials.toml"), platform_store()).expect("load");
+        let mut s = CredentialStore::load(
+            dir.join(myxterm_paths::profile_db::FILE_NAME),
+            platform_store(),
+        )
+        .expect("load");
         let mut c = Credential::new("selftest", Kind::Password);
         c.username = Some("selftest".into());
         c.hosts = vec!["selftest.invalid".into()];
@@ -603,8 +606,11 @@ mod tests {
             prod: false,
             exact_scope: false,
         };
-        let reloaded =
-            CredentialStore::load(dir.join("credentials.toml"), platform_store()).expect("reload");
+        let reloaded = CredentialStore::load(
+            dir.join(myxterm_paths::profile_db::FILE_NAME),
+            platform_store(),
+        )
+        .expect("reload");
         assert_eq!(
             reloaded
                 .release_to(&unenc, &plain)

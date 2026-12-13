@@ -1,6 +1,6 @@
 //! The main window's size, position and maximized / full-screen state across runs (issue #212, BUG-102).
 //!
-//! - Kept in `window.toml` in the data folder (`myxterm-paths`, so portable copies keep it beside the program and the
+//! - Kept in the profile database (`myxterm-paths`, so portable copies keep it beside the program and the
 //!   Store build in its own folder). View state only: no hosts, no secrets. Demo mode and `MYXTERM_WINDOW` (layout
 //!   checks) neither read nor write it.
 //! - Written about a second after the window stops moving or resizing (each change restarts the wait; nothing runs
@@ -15,6 +15,7 @@
 //!   bar ended up above its top edge, so the window could not be moved, resized or closed). On Windows the title bar
 //!   and frame lie outside the bounds GPUI reports, so room is kept for them ([`Chrome`]); Linux gets the same room.
 
+use myxterm_paths::profile_db;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -35,7 +36,7 @@ const REACH_H: f32 = 40.0;
 const REACH_SLACK: f32 = 8.0;
 /// Quiet time after the last move or resize before the file is written.
 const WRITE_DELAY: Duration = Duration::from_millis(1000);
-const FILE: &str = "window.toml";
+const KEY: &str = "window_geometry";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -64,7 +65,7 @@ impl Rect {
     }
 }
 
-/// What `window.toml` holds.
+/// Saved window geometry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
     pub x: f32,
@@ -101,16 +102,11 @@ fn valid_rect(r: Rect) -> bool {
         && (MIN_SIZE.1..=MAX_SIDE).contains(&r.h)
 }
 
-/// `window.toml` as text. `None` (the default window) for anything that isn't a whole, sane record.
-pub fn parse(text: &str) -> Option<Saved> {
-    toml::from_str::<Saved>(text).ok().filter(Saved::valid)
-}
-
-pub fn to_text(s: &Saved) -> String {
-    format!(
-        "# MyXterm window size and position (rewritten when the window moves)\n\n{}",
-        toml::to_string(s).unwrap_or_default()
-    )
+/// Returns the default window for a missing, malformed or out-of-range record.
+fn parse(bytes: &[u8]) -> Option<Saved> {
+    serde_json::from_slice::<Saved>(bytes)
+        .ok()
+        .filter(Saved::valid)
 }
 
 /// A connected display: its stable id (if the platform has one) and the area windows may use (the work area: no
@@ -417,7 +413,7 @@ fn push_normal(normals: &mut Vec<Normal>, r: Rect, at: std::time::Instant) {
     normals.push(Normal { r, at, held: false });
 }
 
-/// Where `window.toml` lives; `None` = nothing is read or written in this run.
+/// Where the profile database lives; `None` = nothing is read or written in this run.
 fn path() -> Option<PathBuf> {
     if std::env::var_os("MYXTERM_DEMO").is_some() || std::env::var_os("MYXTERM_WINDOW").is_some() {
         return None;
@@ -425,21 +421,21 @@ fn path() -> Option<PathBuf> {
     path_in(myxterm_paths::layout())
 }
 
-/// `window.toml` in `layout`'s config folder (a portable copy: `<exe dir>/data/config/window.toml`).
+/// The database in the installed or portable config folder.
 fn path_in(layout: &myxterm_paths::Layout) -> Option<PathBuf> {
-    layout.config_dir().map(|d| d.join(FILE))
+    layout.config_dir().map(|d| d.join(profile_db::FILE_NAME))
 }
 
 static LOADED: std::sync::OnceLock<Option<Saved>> = std::sync::OnceLock::new();
 
-/// Reads `window.toml` once, before the window opens. Missing, unreadable or damaged: `None` (the default window).
+/// Reads saved geometry once, before the window opens. Missing, unreadable or damaged: `None` (the default window).
 pub fn load() -> Option<Saved> {
     LOADED.get_or_init(|| read_file(&path()?)).clone()
 }
 
-fn read_file(path: &std::path::Path) -> Option<Saved> {
-    let bytes = myxterm_paths::store::read(path).ok()??;
-    parse(std::str::from_utf8(&bytes).ok()?)
+pub(crate) fn read_file(path: &std::path::Path) -> Option<Saved> {
+    let bytes = profile_db::read(path, KEY).ok()??;
+    parse(&bytes)
 }
 
 /// How the window is asked to open for a saved `mode`, and the state to ask for once it is on screen. X11 window
@@ -465,7 +461,8 @@ pub fn defer(mode: Option<Mode>) {
 
 fn write(path: &std::path::Path, s: &Saved) -> std::io::Result<()> {
     myxterm_paths::ensure_writable().map_err(std::io::Error::other)?;
-    myxterm_paths::store::write_atomic(path, to_text(s).as_bytes(), false)
+    let bytes = serde_json::to_vec(s).map_err(std::io::Error::other)?;
+    profile_db::update(path, KEY, |_| Ok(bytes))
 }
 
 /// The main window's record while the app runs (owned by the workspace).
@@ -595,7 +592,7 @@ impl Tracker {
         self.task = Some(cx.spawn(async move |view, cx| {
             cx.background_executor().timer(WRITE_DELAY).await;
             // BUG-109: this task must not drop its own handle (`task = None`) here. Dropping a running task cancels
-            // it at its next await, the write below: window.toml was never written by this delayed save. The
+            // it at its next await, the write below: the geometry record was never written by this delayed save. The
             // finished task stays in `task` until the next change replaces it.
             let job = view.update(cx, |v, _| this(v).pending()).ok().flatten();
             let Some((path, s)) = job else { return };
@@ -662,25 +659,23 @@ mod tests {
     #[test]
     fn the_file_round_trips_and_damage_means_the_default() {
         let s = saved(100.0, 80.0, 1400.0, 900.0, Mode::Maximized, Some("abc"));
-        assert_eq!(parse(&to_text(&s)), Some(s));
-        // Older or hand-written files without the optional keys.
+        assert_eq!(parse(&serde_json::to_vec(&s).unwrap()), Some(s));
         assert_eq!(
-            parse("x = 1\ny = 2\nwidth = 800\nheight = 600\n"),
+            parse(br#"{"x":1,"y":2,"width":800,"height":600}"#),
             Some(saved(1.0, 2.0, 800.0, 600.0, Mode::Normal, None))
         );
         for bad in [
             "",
-            "not toml at all [",
-            "x = 1\ny = 2\nwidth = 800\n",
-            "x = 1\ny = 2\nwidth = 800\nheight = 600\nmode = \"minimized\"\n",
-            "x = 1\ny = 2\nwidth = 10\nheight = 600\n",
-            "x = 1\ny = 2\nwidth = 800\nheight = 1e9\n",
-            "x = nan\ny = 2\nwidth = 800\nheight = 600\n",
-            "x = inf\ny = 2\nwidth = 800\nheight = 600\n",
-            "x = 1e9\ny = 2\nwidth = 800\nheight = 600\n",
-            "x = \"left\"\ny = 2\nwidth = 800\nheight = 600\n",
+            "not JSON",
+            r#"{"x":1,"y":2,"width":800}"#,
+            r#"{"x":1,"y":2,"width":800,"height":600,"mode":"minimized"}"#,
+            r#"{"x":1,"y":2,"width":10,"height":600}"#,
+            r#"{"x":1,"y":2,"width":800,"height":1e9}"#,
+            r#"{"x":null,"y":2,"width":800,"height":600}"#,
+            r#"{"x":1e9,"y":2,"width":800,"height":600}"#,
+            r#"{"x":"left","y":2,"width":800,"height":600}"#,
         ] {
-            assert_eq!(parse(bad), None, "{bad:?}");
+            assert_eq!(parse(bad.as_bytes()), None, "{bad:?}");
         }
     }
 
@@ -876,7 +871,7 @@ mod tests {
             "the bounds to return to are the size before maximizing"
         );
 
-        // Second run: window.toml holds `first`. On X11 the window opens normal at those bounds, then is maximized.
+        // Second run: the geometry record holds `first`. On X11 the window opens normal at those bounds, then is maximized.
         assert_eq!(
             open_mode(first.mode, true),
             (Mode::Normal, Some(Mode::Maximized))
@@ -1192,11 +1187,11 @@ mod tests {
         );
     }
 
-    /// REG-165 (BUG-109, QA B27): a portable copy keeps `window.toml` in `data/config` beside the program, and what
+    /// REG-165 (BUG-109, QA B27): a portable copy keeps `the geometry record` in `data/config` beside the program, and what
     /// it writes there comes back at the next start: a 900x600 window where it was (not clamped away by the #221
     /// room for the title bar), and a maximized one maximized.
     #[test]
-    fn a_portable_copy_writes_window_toml_beside_the_program_and_reads_it_back() {
+    fn a_portable_copy_writes_geometry_beside_the_program_and_reads_it_back() {
         use myxterm_paths::{Layout, MARKER, Os, Probe};
         let root = std::env::temp_dir().join(format!("myxterm-wg-portable-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1218,7 +1213,10 @@ mod tests {
         });
         assert!(layout.is_portable(), "{layout:?}");
         let path = path_in(&layout).expect("a config folder");
-        assert_eq!(path, bin.join("data").join("config").join(FILE));
+        assert_eq!(
+            path,
+            bin.join("data").join("config").join(profile_db::FILE_NAME)
+        );
         // Nothing saved yet: the default window.
         assert_eq!(read_file(&path), None);
 
@@ -1232,7 +1230,7 @@ mod tests {
             saved(300.0, 200.0, 900.0, 600.0, Mode::Maximized, Some("mon")),
         ] {
             write(&path, &s).unwrap();
-            let back = read_file(&path).expect("window.toml read back");
+            let back = read_file(&path).expect("the geometry record read back");
             assert_eq!(back, s);
             let p = place(Some(&back), None, &screens, Some(0), chrome);
             assert_eq!(p.mode, s.mode, "{s:?}");

@@ -2,7 +2,7 @@
 //! through their official CLIs.
 //!
 //! A named credential may say "my secret lives in 1Password" ([`ExternalRef`]). The reference is kept in the
-//! keychain record next to the scope (DES-005 B1); `credentials.toml` only gets the provider name as a display hint.
+//! keychain record next to the scope (DES-005 B1); the profile index only gets the provider name as a display hint.
 //! The secret is fetched only at release time, after the scope check, held only in a [`Secret`] and never cached.
 //!
 //! Design review VAULT-102-R1 shaped the rules below.

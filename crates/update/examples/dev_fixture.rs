@@ -1,14 +1,15 @@
 //! Developer fixture for looking at the update UI without a release: makes a throw-away root + release key pair,
-//! a signed `latest.json` for a newer version, and an update `state.json` that already holds that verified offer.
+//! a signed `latest.json` for a newer version, and a `profile.sqlite3` that already holds that verified offer.
 //!
 //! ```text
 //! cargo run -p myxterm-update --example dev_fixture -- <out-dir> [version] [severity]
 //! ```
 //! Then (local build only, never committed): copy `<out-dir>/root.pub` and `release.pub` over
-//! `crates/update/keys/*.pub`, build the app, and start it with `HOME=<fresh dir>` after copying `state.json` to
-//! `<fresh dir>/Library/Application Support/MyXterm/updates/state.json` (macOS; `~/.config/myxterm/updates` on Linux).
+//! `crates/update/keys/*.pub`, build the app, and start it with `HOME=<fresh dir>` after copying `profile.sqlite3` to
+//! `<fresh dir>/Library/Application Support/MyXterm/` (macOS; `~/.config/myxterm/` on Linux).
 //! The keys are generated here and exist nowhere else.
 
+use myxterm_update::boot::Layout;
 use myxterm_update::metadata::rfc3339;
 use myxterm_update::schedule::Consent;
 use myxterm_update::state::{LastResult, SavedOffer, State};
@@ -57,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .into_string();
     std::fs::write(out.join("latest.json"), &meta)?;
     std::fs::write(out.join("latest.json.minisig"), &sig)?;
-    let state = State {
+    let mut state = State {
         consent: Consent::On,
         include_previews: true,
         launches: 6,
@@ -76,7 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }),
         ..State::default()
     };
-    myxterm_update::state::save(&out.join("state.json"), &state)?;
+    myxterm_update::state::save(&Layout::new(out.join("updates")), &mut state)?;
     println!("wrote fixture to {}", out.display());
     Ok(())
 }

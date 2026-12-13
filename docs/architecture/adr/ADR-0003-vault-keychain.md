@@ -17,7 +17,7 @@ Status: **Accepted for P0** · 2026-11-27 · design review: DES-005 (VAULT_SESSI
   `MemoryStore` is for tests.
 - **The stored item is authoritative (DES-005 B1).**
   - Its value is a small versioned binary record: `MXK\x01 | kind | username | hosts | secret`. Release decisions read the scope from it.
-  - `credentials.toml` is a non-authoritative index (id, label, kind, presence flag) for drawing lists without touching the store. It has `deny_unknown_fields`, so a hand-added `hosts`/`username`/`password` field is an error.
+  - The `credentials` record in `profile.sqlite3` is a non-authoritative index (id, label, kind, presence flag) for drawing lists without touching the store. It has `deny_unknown_fields`, so a hand-added `hosts`/`username`/`password` field is an error. SESS-122 starts an empty index and leaves the old `credentials.toml` and keychain items alone. SQLite transactions coordinate index writes and retain conflict checks between windows.
   - Records are capped at 2560 bytes on every OS (the Windows `CRED_MAX_CREDENTIAL_BLOB_SIZE`). The secret is capped at 1024 bytes.
 - **Askpass is an adapter, not the broker (DES-005 B2–B4, §2.3). It is Unix only.**
   - The socket sits in the 0700 control directory and the token is 256 bits.
@@ -71,7 +71,7 @@ Status: **Accepted for P0** · 2026-11-27 · design review: DES-005 (VAULT_SESSI
   - No integration test against real OpenSSH yet.
 
 ## Consequences
-Secrets and their scope never touch a file on any OS. Editing `sessions.toml` or `credentials.toml` can't redirect a stored password to another host. `CredentialStore` and askpass are independent of the backend.
+Secrets and their scope never touch the profile database on any OS. Editing a saved session or the credential index can't redirect a stored password to another host. `CredentialStore` and askpass are independent of the backend.
 
 Update (2026-11-28): ADR-0008 adds an **opt-in** encrypted vault file as a second store a user can choose per profile. It is never a fallback: with no keyring and no opt-in, storage still fails and no file is written.
 
@@ -84,7 +84,7 @@ Status: **Accepted for P0**, partial; revised after design review VAULT-102-R1 (
   - 1Password: `op://vault/item[/section]/field`.
   - Bitwarden: item UUID, password field only.
   - KeePassXC: absolute path to an existing `.kdbx`, plus the entry path.
-- **Where the reference lives.** In the keychain record next to the scope (record `MXK\x02`; credentials without a source keep `MXK\x01`). `credentials.toml` only gets `provider = "…"`. If the hint and the record disagree, nothing is released.
+- **Where the reference lives.** In the keychain record next to the scope (record `MXK\x02`; credentials without a source keep `MXK\x01`). The profile index only gets the provider name. If the hint and the record disagree, nothing is released.
 - **Scope required.** An external credential must have at least one allowed host; a record rewritten to an empty scope is malformed.
 - **Release in three steps:**
   1. `prepare_release(id, host)` is synchronous and cheap. It checks the rejected mark, the record, the scope and the confirmed executable, and runs nothing. It returns a `PendingRelease` whose `card_text()` names the provider, reference, user and host for the consent card.

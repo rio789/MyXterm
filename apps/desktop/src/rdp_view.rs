@@ -24,6 +24,7 @@
 //!   to fit, aspect kept.
 
 use crate::rdp_files::{Download, Next, Offer, OfferedFile, Sending};
+use crate::rdp_host_security::{self, Seen, TlsGate};
 use crate::secure_input::SecureInput;
 use crate::text_input::TextInput;
 use crate::theme::{self, c, color, size};
@@ -35,7 +36,6 @@ use gpui::{
     Window, canvas, div, prelude::*, px, size as gsize,
 };
 use myxterm_rdp::client::{Flush, Outbox};
-use myxterm_rdp::host_security::{HostSecurity, TlsGate};
 use myxterm_rdp::input::{Fit, Keyboard, Mods, Wheel, is_text_key};
 use myxterm_rdp::proto::{
     ClipboardMode, Command, ConnectRequest, Event, NlaPolicy, RemoteFile, SecretText, Stage,
@@ -295,11 +295,7 @@ fn host_security_path() -> Option<std::path::PathBuf> {
     if std::env::var_os("MYXTERM_DEMO").is_some() {
         return None;
     }
-    myxterm_sessions::data_dir().map(|d| d.join("rdp_security.txt"))
-}
-
-fn host_security() -> Option<HostSecurity> {
-    HostSecurity::open(&host_security_path()?).ok()
+    myxterm_sessions::data_dir().map(|d| d.join(myxterm_sessions::PROFILE_DB_FILE))
 }
 
 /// The session's "Require NLA" setting as the engine's policy.
@@ -2225,10 +2221,20 @@ impl RdpView {
             return self.supply_password(source, nonce, true, cx);
         }
         // The Sequence refused `nla: false` already if the session requires NLA.
-        let seen = host_security()
-            .map(|h| h.get(&self.host, self.port))
-            .unwrap_or(myxterm_rdp::host_security::Seen::None);
-        match myxterm_rdp::host_security::tls_gate(seen, self.credential.is_some()) {
+        let seen = host_security_path()
+            .map(|path| rdp_host_security::seen(&path, &self.host, self.port))
+            .unwrap_or(Ok(Seen::None));
+        let seen = match seen {
+            Ok(seen) => seen,
+            Err(error) => {
+                self.notice = Some((
+                    format!("Couldn't read the RDP security record: {error}"),
+                    true,
+                ));
+                Seen::Nla // Require the stronger consent prompt when the previous state is unknown.
+            }
+        };
+        match rdp_host_security::tls_gate(seen, self.credential.is_some()) {
             TlsGate::Proceed => self.supply_tls(source, nonce, cx),
             gate => {
                 self.phase = Phase::TlsConsent {
@@ -2272,8 +2278,7 @@ impl RdpView {
         // password writes it. The server's own sign-in screen is for this connection only, and the card shows again
         // next time (on a downgrade card the host stays `nla`).
         if send && let Some(path) = host_security_path() {
-            let saved =
-                HostSecurity::open(&path).and_then(|mut h| h.accept_tls(&self.host, self.port));
+            let saved = rdp_host_security::accept_tls(&path, &self.host, self.port);
             if let Err(e) = saved {
                 self.notice = Some((format!("Couldn't save the choice for this host: {e}"), true));
             }
@@ -2609,8 +2614,7 @@ impl RdpView {
                     // An NLA sign-in completed: a later fall to TLS on this host is a downgrade (A-1).
                     if nla
                         && let Some(path) = host_security_path()
-                        && let Err(e) = HostSecurity::open(&path)
-                            .and_then(|mut h| h.record_nla(&self.host, self.port))
+                        && let Err(e) = rdp_host_security::record_nla(&path, &self.host, self.port)
                     {
                         self.notice = Some((
                             format!("Couldn't record that this host uses NLA: {e}"),
@@ -4456,9 +4460,11 @@ mod tests {
     fn an_update_replaces_the_refused_credential_in_place() {
         let dir = tmp("update");
         let secrets = std::sync::Arc::new(myxterm_vault::MemoryStore::new());
-        let mut vault =
-            myxterm_vault::CredentialStore::load(dir.join("credentials.toml"), secrets.clone())
-                .unwrap();
+        let mut vault = myxterm_vault::CredentialStore::load(
+            dir.join(myxterm_sessions::PROFILE_DB_FILE),
+            secrets.clone(),
+        )
+        .unwrap();
         let (id, label) = save_rdp_credential(
             &mut vault,
             "win-lab",
@@ -4601,10 +4607,13 @@ mod tests {
     fn a_remembered_password_goes_to_the_keychain_and_never_into_the_sessions_file() {
         let dir = tmp("vault");
         let secrets = std::sync::Arc::new(myxterm_vault::MemoryStore::new());
-        let mut vault =
-            myxterm_vault::CredentialStore::load(dir.join("credentials.toml"), secrets.clone())
-                .unwrap();
-        let mut sessions = myxterm_sessions::Store::load(dir.join("sessions.toml")).unwrap();
+        let mut vault = myxterm_vault::CredentialStore::load(
+            dir.join(myxterm_sessions::PROFILE_DB_FILE),
+            secrets.clone(),
+        )
+        .unwrap();
+        let mut sessions =
+            myxterm_sessions::Store::load(dir.join(myxterm_sessions::PROFILE_DB_FILE)).unwrap();
         let mut e = Entry {
             name: "win-lab".into(),
             host: "win01.lab.example".into(),
@@ -4626,21 +4635,26 @@ mod tests {
         assert_eq!(label, "RDP win-lab");
         assign_credential(&mut sessions, &session, &id).unwrap();
 
-        let text = std::fs::read_to_string(dir.join("sessions.toml")).unwrap();
-        assert!(!text.contains(password), "{text}");
-        assert!(text.contains(&format!("credential = \"{id}\"")), "{text}");
-        let index = std::fs::read_to_string(dir.join("credentials.toml")).unwrap();
+        let bytes = std::fs::read(dir.join(myxterm_sessions::PROFILE_DB_FILE)).unwrap();
         assert!(
-            !index.contains(password),
-            "the credential index holds no secret: {index}"
+            !bytes
+                .windows(password.len())
+                .any(|part| part == password.as_bytes())
         );
+        let reopened = myxterm_vault::CredentialStore::load(
+            dir.join(myxterm_sessions::PROFILE_DB_FILE),
+            secrets,
+        )
+        .unwrap();
+        assert_eq!(reopened.get(&id).unwrap().label, label);
         // The secret is in the (keychain) store, released only for the session's host.
         let rel = vault.release_for_host(&id, "win01.lab.example").unwrap();
         assert_eq!(rel.secret.expose(), password.as_bytes());
         assert_eq!(rel.username.as_deref(), Some("LAB\\alice"));
         assert!(vault.release_for_host(&id, "other.example").is_err());
         // The next connect finds it through the session.
-        let reloaded = myxterm_sessions::Store::load(dir.join("sessions.toml")).unwrap();
+        let reloaded =
+            myxterm_sessions::Store::load(dir.join(myxterm_sessions::PROFILE_DB_FILE)).unwrap();
         assert_eq!(
             reloaded.get(&session).and_then(|e| e.credential.clone()),
             Some(id)

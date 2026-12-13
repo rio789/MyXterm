@@ -9,10 +9,11 @@ license.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "0.9"
 zeroize = "1.9"
 getrandom = "0.3"
-# Atomic, durable, private writes of credentials.toml with a change check against a second instance (F-SEC-1).
+# Transactional writes to the shared profile database and three-way merges (F-SEC-1).
 myxterm-paths = { path = "../paths" }
 
 [target.'cfg(unix)'.dependencies]

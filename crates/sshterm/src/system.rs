@@ -951,7 +951,11 @@ mod tests {
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             hosts.join("_").replace('*', "x")
         ));
-        let mut store = CredentialStore::load(dir.join("c.toml"), MemoryStore::new()).unwrap();
+        let mut store = CredentialStore::load(
+            dir.join(myxterm_paths::profile_db::FILE_NAME),
+            MemoryStore::new(),
+        )
+        .unwrap();
         let mut c = Credential::new("db1-ops", Kind::Password);
         c.hosts = hosts.iter().map(|h| h.to_string()).collect();
         let id = store

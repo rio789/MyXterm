@@ -1,5 +1,5 @@
 //! SSH tunnels (MobaXterm's MobaSSHTunnel, TUN-001): the tunnel model, validation and conflict detection, the
-//! `tunnels.toml` store, and a runner that drives the system OpenSSH client with structured arguments.
+//! profile database store, and a runner that drives the system OpenSSH client with structured arguments.
 //!
 //! Transport for now is `ssh -N` with key or agent authentication only (`BatchMode=yes`: no password or MFA
 //! prompts). Nothing here runs a shell. Listeners bind to loopback unless a tunnel explicitly allows the LAN.
@@ -118,7 +118,7 @@ impl SshVia {
 #[serde(rename_all = "snake_case")]
 pub enum Via {
     Ssh(SshVia),
-    /// Id of a saved session in `sessions.toml`.
+    /// Id of a saved session.
     Session(String),
 }
 
@@ -658,8 +658,8 @@ mod tests {
         t.target_port = None;
         assert_eq!(t.validate().map_err(|e| e.field), Err(Field::TargetPort));
         assert!(
-            toml::from_str::<Tunnel>(
-                "id='x'\nname='x'\nkind='local'\nbind_port=70000\nvia={session='s'}"
+            serde_json::from_str::<Tunnel>(
+                r#"{"id":"x","name":"x","kind":"local","bind_port":70000,"via":{"session":"s"}}"#
             )
             .is_err()
         );

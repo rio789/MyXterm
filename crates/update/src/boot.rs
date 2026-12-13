@@ -19,6 +19,7 @@
 use crate::Secs;
 use crate::schedule::DAY;
 use crate::swap::{self, Item, Phase, Plan, Recovery, SwapError};
+use myxterm_paths::profile_db;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -39,8 +40,13 @@ impl Layout {
     pub fn new(dir: impl Into<PathBuf>) -> Layout {
         Layout { dir: dir.into() }
     }
-    pub fn state(&self) -> PathBuf {
+    /// The update state file used by versions before SQLite storage.
+    pub(crate) fn legacy_state(&self) -> PathBuf {
         self.dir.join("state.json")
+    }
+    /// The profile database next to the updates folder.
+    pub(crate) fn profile_db(&self) -> PathBuf {
+        self.dir.with_file_name(profile_db::FILE_NAME)
     }
     pub fn keys(&self) -> PathBuf {
         self.dir.join("keys.json")
@@ -239,34 +245,26 @@ pub fn prepare(id: &str, pairs: &[(PathBuf, PathBuf)]) -> Result<Plan, SwapError
     })
 }
 
-/// Copies the session-store files into `dest` (missing files are skipped).
-pub fn snapshot(data_dir: &Path, files: &[&str], dest: &Path) -> std::io::Result<()> {
+/// Copies a consistent profile database into the update snapshot.
+fn snapshot(data_dir: &Path, dest: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dest)?;
-    for f in files {
-        let src = data_dir.join(f);
-        if src.is_file() {
-            std::fs::copy(&src, dest.join(f))?;
-        }
+    let source = data_dir.join(profile_db::FILE_NAME);
+    if source.try_exists()? {
+        profile_db::copy_database(&source, &dest.join(profile_db::FILE_NAME))?;
     }
     Ok(())
 }
 
-/// Puts snapshot files back (atomically each), removing files the snapshot didn't have.
-pub fn restore(snapshot: &Path, data_dir: &Path, files: &[&str]) -> std::io::Result<()> {
-    for f in files {
-        let src = snapshot.join(f);
-        let dst = data_dir.join(f);
-        if src.is_file() {
-            swap::write_atomic(&dst, &std::fs::read(&src)?)?;
-        } else {
-            let _ = std::fs::remove_file(&dst);
-        }
+fn restore(snapshot: &Path, data_dir: &Path) -> std::io::Result<()> {
+    let source = snapshot.join(profile_db::FILE_NAME);
+    let destination = data_dir.join(profile_db::FILE_NAME);
+    if source.try_exists()? {
+        profile_db::restore_snapshot(&source, &destination)?;
     }
+    // An older updater may have created a snapshot with no SQLite database.
+    // Keep any new database so it is still available after re-upgrading.
     Ok(())
 }
-
-/// The session-store files a snapshot covers.
-pub const DATA_FILES: [&str; 2] = ["sessions.toml", "settings.toml"];
 
 /// Applies a prepared plan (at quit, by the old version). `kill` is a test failpoint.
 pub fn apply(
@@ -281,7 +279,7 @@ pub fn apply(
     // Snapshot before the new version can open the session store.
     let snap = l.snapshot(to);
     let _ = swap::remove_tree(&snap);
-    snapshot(data_dir, &DATA_FILES, &snap).map_err(|e| SwapError::NotReady(e.to_string()))?;
+    snapshot(data_dir, &snap).map_err(|e| SwapError::NotReady(e.to_string()))?;
     // The records go first: a kill after the commit still leaves the new version on probation and revertible.
     let items = plan
         .items
@@ -603,7 +601,7 @@ pub fn go_back_with(
     // Keep the session files the restore will replace (before anything changes).
     let replaced = replaced_dir(l, &rec.to);
     let _ = swap::remove_tree(&replaced);
-    if let Err(e) = snapshot(data_dir, &DATA_FILES, &replaced) {
+    if let Err(e) = snapshot(data_dir, &replaced) {
         clear_areas();
         return Err(not_ready(e));
     }
@@ -621,7 +619,7 @@ pub fn go_back_with(
         return Err(e);
     }
     // Committed: from here on the previous version is the installed one.
-    restore(&rec.snapshot, data_dir, &DATA_FILES).map_err(|e| SwapError::Io(e.to_string()))?;
+    restore(&rec.snapshot, data_dir).map_err(|e| SwapError::Io(e.to_string()))?;
     for a in &added {
         let _ = swap::remove_tree(a);
     }
@@ -689,14 +687,27 @@ mod tests {
         root: PathBuf,
     }
 
+    fn write_sessions(dir: &Path, text: &str) {
+        profile_db::update::<std::io::Error>(&dir.join(profile_db::FILE_NAME), "sessions", |_| {
+            Ok(text.as_bytes().to_vec())
+        })
+        .expect("save sessions");
+    }
+
+    fn read_sessions(dir: &Path) -> String {
+        let data = profile_db::read(&dir.join(profile_db::FILE_NAME), "sessions")
+            .expect("read database")
+            .expect("session data");
+        String::from_utf8(data).expect("test sessions")
+    }
+
     fn env() -> Env {
         let dir = tempfile::tempdir().expect("d");
         let root = dir.path().join("Applications");
         let app = fake_install(&root, "1.2.4");
         let data = dir.path().join("data");
         std::fs::create_dir_all(&data).expect("data");
-        std::fs::write(data.join("sessions.toml"), "sessions before").expect("w");
-        std::fs::write(data.join("settings.toml"), "settings before").expect("w");
+        write_sessions(&data, "sessions before");
         Env {
             layout: Layout::new(data.join("updates")),
             _dir: dir,
@@ -722,10 +733,7 @@ mod tests {
         assert_eq!(version_of(&e.app).as_deref(), Some("1.3.0"));
         let rec = read_installed(&e.layout).expect("record");
         assert_eq!(version_of(&rec.items[0].1).as_deref(), Some("1.2.4"));
-        assert_eq!(
-            std::fs::read_to_string(rec.snapshot.join("sessions.toml")).expect("snap"),
-            "sessions before"
-        );
+        assert_eq!(read_sessions(&rec.snapshot), "sessions before");
         assert!(!sibling_area(&e.app, "1.3.0").exists(), "tidied");
         assert!(
             std::fs::read_dir(&e.root).expect("ls").count() == 1,
@@ -737,6 +745,13 @@ mod tests {
     #[test]
     fn two_failed_starts_roll_back_with_the_snapshot() {
         let e = env();
+        let path = e.data.join(profile_db::FILE_NAME);
+        let write = |key, bytes: &[u8]| {
+            profile_db::update::<std::io::Error>(&path, key, |_| Ok(bytes.to_vec())).unwrap();
+        };
+        write(profile_db::CREDENTIALS_KEY, b"old index");
+        write(profile_db::RDP_SECURITY_KEY, b"old consent");
+        let mut update_state = crate::state::load(&e.layout).unwrap();
         update_to_130(&e, T0);
         assert_eq!(
             start(&e.layout, "1.3.0"),
@@ -746,17 +761,44 @@ mod tests {
             }
         );
         // The new version writes the store, then crashes before "started".
-        std::fs::write(e.data.join("sessions.toml"), "written by 1.3.0").expect("w");
+        write_sessions(&e.data, "written by 1.3.0");
+        write(profile_db::CREDENTIALS_KEY, b"live index");
+        write(profile_db::RDP_SECURITY_KEY, b"live consent");
+        update_state.consent = crate::schedule::Consent::On;
+        update_state.newest_seen = Some((T0, "1.3.0".into()));
+        update_state.offer = Some(crate::state::SavedOffer {
+            metadata: "{}".into(),
+            signature: "cached signature".into(),
+            source: "example.test".into(),
+            verified_at: T0,
+        });
+        crate::state::save(&e.layout, &mut update_state).unwrap();
+        write("new setting", b"new data");
         assert_eq!(start(&e.layout, "1.3.0"), Start::Probation { attempt: 2 });
         let Start::Rollback(rec) = start(&e.layout, "1.3.0") else {
             panic!("third start must roll back");
         };
         go_back(&e.layout, &e.data, &rec, Back::Rollback, T0 + 60).expect("rollback");
         assert_eq!(version_of(&e.app).as_deref(), Some("1.2.4"));
+        assert_eq!(read_sessions(&e.data), "sessions before");
         assert_eq!(
-            std::fs::read_to_string(e.data.join("sessions.toml")).expect("r"),
-            "sessions before"
+            profile_db::read(&path, profile_db::CREDENTIALS_KEY)
+                .unwrap()
+                .unwrap(),
+            b"live index"
         );
+        assert_eq!(
+            profile_db::read(&path, profile_db::RDP_SECURITY_KEY)
+                .unwrap()
+                .unwrap(),
+            b"live consent"
+        );
+        assert!(profile_db::read(&path, "new setting").unwrap().is_none());
+        assert_eq!(crate::state::load(&e.layout).unwrap(), update_state);
+        crate::state::mark_rolled_back(&e.layout, &rec.to).unwrap();
+        update_state.decisions.mark_failed(&rec.to);
+        update_state.offer = None;
+        assert_eq!(crate::state::load(&e.layout).unwrap(), update_state);
         let n = take_notice(&e.layout).expect("notice");
         assert!(matches!(n, Notice::RolledBack { .. }) && n.is_warning());
         assert!(n.text().contains("failed to start twice"));
@@ -871,7 +913,7 @@ mod tests {
 
     /// The first half of `apply` (records + committed swap) without `settle`.
     fn apply_until_commit(e: &Env, mut plan: Plan, tail_ran: &mut bool) -> Result<(), SwapError> {
-        snapshot(&e.data, &DATA_FILES, &e.layout.snapshot("1.3.0")).expect("snap");
+        snapshot(&e.data, &e.layout.snapshot("1.3.0")).expect("snap");
         let items = plan
             .items
             .iter()
@@ -1003,14 +1045,11 @@ mod tests {
     fn a_rollback_keeps_the_session_files_it_replaces() {
         let e = env();
         update_to_130(&e, T0);
-        std::fs::write(e.data.join("sessions.toml"), "edited on 1.3.0").expect("w");
+        write_sessions(&e.data, "edited on 1.3.0");
         let rec = read_installed(&e.layout).expect("rec");
         go_back(&e.layout, &e.data, &rec, Back::Rollback, T0 + 60).expect("back");
         let kept = replaced_dir(&e.layout, "1.3.0");
-        assert_eq!(
-            std::fs::read_to_string(kept.join("sessions.toml")).expect("kept"),
-            "edited on 1.3.0"
-        );
+        assert_eq!(read_sessions(&kept), "edited on 1.3.0");
         let n = take_notice(&e.layout).expect("notice");
         assert!(
             n.text().contains(&kept.display().to_string()),

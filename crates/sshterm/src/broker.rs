@@ -1696,7 +1696,11 @@ mod tests {
     fn setup(tag: &str) -> (Arc<UiBroker>, mpsc::Receiver<Request>, Store) {
         let dir =
             std::env::temp_dir().join(format!("myxterm-sshterm-unit-{}-{tag}", std::process::id()));
-        let mut store = CredentialStore::load(dir.join("c.toml"), MemoryStore::new()).unwrap();
+        let mut store = CredentialStore::load(
+            dir.join(myxterm_paths::profile_db::FILE_NAME),
+            MemoryStore::new(),
+        )
+        .unwrap();
         let mut c = Credential::new("db-root", Kind::Password);
         c.hosts = vec!["db.lab".into()];
         let id = store

@@ -99,7 +99,7 @@ mirror configured + unreachable → no public fallback · redirect outside allow
    builds" (default off: stable only). While only previews exist, the switch says so.
    *Amended 2026-12-04 (BUG-051, owner request "an old version shows that a new one is out"):* the default follows the
    installed version: a copy that is itself a pre-release (`0.1.0-rc.3`) includes pre-releases until the user sets the
-   switch; a stable copy stays stable-only. An explicit user choice (`previews_set` in `state.json`) and the policy lock
+   switch; a stable copy stays stable-only. An explicit user choice (`previews_set` in the update state) and the policy lock
    `allow_previews = false` win. The releases-API lookup takes the highest SemVer tag with signed metadata, not the
    first release in GitHub's list order.
    The automatic `preview-<short sha>` pre-releases that every push to `main` publishes (release-build.yml, job
@@ -158,8 +158,15 @@ mirror configured + unreachable → no public fallback · redirect outside allow
   the older `.msi` from the releases page (Windows refuses a lower MSI version until MyXterm is uninstalled; sessions
   and settings are kept). Revert and rollback exist for the self-replacing kinds (macOS `.app`, Windows zip/portable,
   AppImage).
-- **Snapshot** = copies of `sessions.toml` and `settings.toml`, taken by the old version at quit before the swap; restored on
-  rollback and on user revert (14 days); the files a restore replaces are kept as `snapshot/<version>-replaced` for 14 days.
+- **Snapshot** = consistent copy of `profile.sqlite3`, taken by the old version at quit before the swap. Rollback and
+  user revert (14 days) restore the saved profile data while keeping the live credential index in step with the keychain
+  and retaining current RDP security decisions and update state. Before restoring, the updater saves a copy in
+  `snapshot/<version>-replaced` for 14 days.
+- **Update state** lives in the `update_state` record in `profile.sqlite3`. When the record is absent, the app imports
+  valid `updates/state.json` once, including consent, preferences, check history, version decisions, the replay
+  watermark and the signed offer cache. A fresh profile starts with consent undecided. The original JSON remains
+  available to older builds. A damaged SQLite record disables checks. Cached offers are re-verified on load.
+  The updates folder still holds key rotations, installation bookkeeping, staging files and rollback backups.
 - **Failed start** = a start of the new version that neither reached "started" (first frame + 10 s) nor quit cleanly; only the
   instance holding `updates/instance.lock` (an OS file lock) counts. Two failed starts → rollback. A rolled-back version is
   shown as "failed to start on this computer · Try again"; a security release among them keeps the indicator.

@@ -316,7 +316,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        dir.join("credentials.toml")
+        dir.join(myxterm_paths::profile_db::FILE_NAME)
     }
 
     #[test]
@@ -373,7 +373,7 @@ mod tests {
         }
         // The secret never goes into the index file. (The label is display text, `user@host` by default as agreed in
         // VAULT_R1 §5; the authoritative scope stays in the keychain record.)
-        let text = std::fs::read_to_string(&p).expect("index");
+        let text = String::from_utf8_lossy(&std::fs::read(&p).expect("index")).into_owned();
         assert!(!text.contains("typed-pw-1"));
         assert!(!text.contains("hosts") && !text.contains("username"));
     }
@@ -506,13 +506,17 @@ mod tests {
             .store(&mut s)
             .expect("store")
             .0;
-        let text = std::fs::read_to_string(&p).expect("read");
-        let forged = text.replace(
-            &format!("id = \"{id}\""),
-            &format!("id = \"{id}\"\nunencrypted = true"),
-        );
-        assert_ne!(forged, text);
-        std::fs::write(&p, forged).expect("write");
+        myxterm_paths::profile_db::update::<std::io::Error>(
+            &p,
+            myxterm_paths::profile_db::CREDENTIALS_KEY,
+            |bytes| {
+                let mut index: serde_json::Value = serde_json::from_slice(bytes.unwrap()).unwrap();
+                assert_eq!(index["credentials"][0]["id"], id);
+                index["credentials"][0]["unencrypted"] = true.into();
+                Ok(serde_json::to_vec(&index).unwrap())
+            },
+        )
+        .unwrap();
         let s2 = CredentialStore::load(&p, &store).expect("reload");
         assert!(matches!(
             s2.release_to(
@@ -657,9 +661,10 @@ mod tests {
         assert_eq!(c.hosts, vec!["db1"]);
         assert_eq!(c.username.as_deref(), Some("ops"));
         assert!(
-            !std::fs::read_to_string(&p)
+            !std::fs::read(&p)
                 .expect("index")
-                .contains("new-pw")
+                .windows(b"new-pw".len())
+                .any(|part| part == b"new-pw")
         );
     }
 

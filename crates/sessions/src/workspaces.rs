@@ -1,4 +1,4 @@
-//! Saved workspaces (WS-001) and the last session (`workspaces.toml`, `last-session.toml`, next to `sessions.toml`).
+//! Saved workspaces (WS-001) and the last session (`workspaces.toml`, `last-session.toml`, next to the profile database).
 //!
 //! A workspace is a list of tabs: per tab its panes, split layout, focused pane and the user's own tab title; per pane
 //! only a **reference**: a saved-session id (with the session's name and environment when saved, so a deleted session

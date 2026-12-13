@@ -4,7 +4,7 @@
 //! scan of precomputed strings.
 //!
 //! Order (R1 §1.2): folders first, then sessions, at every level; case-insensitive natural order (`sw-2` before
-//! `sw-10`). Collapse state lives outside `sessions.toml` (settings), keyed by folder path.
+//! `sw-10`). Collapse state lives in app settings, keyed by folder path.
 //!
 //! Pure data: no GPUI, so the 10k-session benchmark (`benchmarks/tree-index`) compiles this file as is.
 

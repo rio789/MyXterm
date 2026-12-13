@@ -1,5 +1,5 @@
 //! Custom environment labels (discussion #86): a name, a colour and a "production-like" flag, kept in
-//! `environments.toml` next to `sessions.toml`.
+//! `environments.toml` next to the profile database.
 //!
 //! - **PROD stays built in**: `prod` / `production` (and the built-in `staging` / `lab` words) can't be redefined.
 //!   A custom label marked production-like gets every PROD guard, because [`crate::is_prod_env`] asks the installed

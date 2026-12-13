@@ -1,27 +1,22 @@
-//! `tunnels.toml`: saved tunnels, next to `sessions.toml`. Atomic, durable, private write with a `.bak` of the
-//! previous file (`myxterm_paths::store`); a damaged file is an error, never silently replaced. A second MyXterm
+//! Saved tunnels in the profile database (`myxterm_paths::profile_db`). Damaged data is an error. A second MyXterm
 //! window's changes are merged by tunnel id on save, and a clash is refused with a message (F-SEC-1). No secret is
 //! ever written here.
 
 use crate::{Carrier, Tunnel, ValidationError};
-use serde::{Deserialize, Serialize};
+use myxterm_paths::{
+    profile_db,
+    store::{Fingerprint, merge_keyed},
+};
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    #[serde(default)]
-    version: u32,
-    #[serde(default, rename = "tunnel")]
-    tunnels: Vec<Tunnel>,
-}
+const KEY: &str = "tunnels";
 
 #[derive(Debug)]
 pub enum Error {
     Io(PathBuf, std::io::Error),
     Parse(PathBuf, String),
     Invalid(ValidationError),
-    /// Another MyXterm changed the same tunnel (or the file can't be read any more); nothing was written.
+    /// Another MyXterm changed the same tunnel (or the stored data can't be read any more); nothing was written.
     Conflict(String),
 }
 
@@ -43,11 +38,11 @@ impl std::error::Error for Error {}
 pub struct TunnelStore {
     path: PathBuf,
     tunnels: Vec<Tunnel>,
-    /// The file as last read or written here, and the tunnels it held (the base of a merge).
-    disk: myxterm_paths::store::Fingerprint,
+    /// The payload as last read or written here, and the tunnels it held (the base of a merge).
+    disk: Fingerprint,
     base: Vec<Tunnel>,
-    /// After a refused save: the file as it is now, taken over once the refused change is rolled back.
-    on_disk: Option<(Vec<Tunnel>, myxterm_paths::store::Fingerprint)>,
+    /// After a refused save: the current stored tunnels, taken over once the refused change is rolled back.
+    on_disk: Option<(Vec<Tunnel>, Fingerprint)>,
 }
 
 impl From<std::io::Error> for Error {
@@ -56,10 +51,8 @@ impl From<std::io::Error> for Error {
     }
 }
 
-fn parse(path: &Path, bytes: &[u8]) -> Result<File, Error> {
-    let text =
-        std::str::from_utf8(bytes).map_err(|e| Error::Parse(path.to_path_buf(), e.to_string()))?;
-    toml::from_str::<File>(text).map_err(|e| Error::Parse(path.to_path_buf(), e.to_string()))
+fn parse(path: &Path, bytes: &[u8]) -> Result<Vec<Tunnel>, Error> {
+    serde_json::from_slice(bytes).map_err(|e| Error::Parse(path.to_path_buf(), e.to_string()))
 }
 
 fn new_id() -> String {
@@ -73,25 +66,24 @@ fn new_id() -> String {
 }
 
 impl TunnelStore {
-    /// `<data dir>/tunnels.toml` (same directory as `sessions.toml`).
+    /// The shared profile database in the per-user data directory.
     pub fn default_path() -> Option<PathBuf> {
-        myxterm_sessions::data_dir().map(|d| d.join("tunnels.toml"))
+        myxterm_sessions::data_dir().map(|d| d.join(profile_db::FILE_NAME))
     }
 
-    /// Loads `path`; a missing file is an empty store. A damaged file is an error.
+    /// Loads tunnels from the profile database at `path`. A missing record is an empty store.
     pub fn load(path: impl Into<PathBuf>) -> Result<TunnelStore, Error> {
         let path = path.into();
-        let bytes =
-            myxterm_paths::store::read_for_load(&path).map_err(|e| Error::Io(path.clone(), e))?;
+        let bytes = profile_db::read(&path, KEY).map_err(|e| Error::Io(path.clone(), e))?;
         let tunnels = match &bytes {
-            Some(b) => parse(&path, b)?.tunnels,
+            Some(b) => parse(&path, b)?,
             None => Vec::new(),
         };
         Ok(TunnelStore {
             path,
             base: tunnels.clone(),
             tunnels,
-            disk: myxterm_paths::store::Fingerprint::of(bytes.as_deref()),
+            disk: Fingerprint::of(bytes.as_deref()),
             on_disk: None,
         })
     }
@@ -223,7 +215,7 @@ impl TunnelStore {
         let r = self.save();
         if r.is_err() {
             self.tunnels = snap;
-            // A clash: show the file as it is now, so the next attempt starts from the other window's version.
+            // A clash: show the stored tunnels so the next attempt starts from the other window's version.
             if let Some((tunnels, disk)) = self.on_disk.take() {
                 self.base = tunnels.clone();
                 self.tunnels = tunnels;
@@ -233,30 +225,25 @@ impl TunnelStore {
         r
     }
 
-    /// Writes the file. If another MyXterm changed it since it was read or written here, both are merged by tunnel
-    /// id (this store then holds the merged list); the same tunnel changed on both sides is refused and nothing is
-    /// written.
+    /// Saves the tunnels. If another MyXterm changed the record, both lists are merged by tunnel id (this store
+    /// then holds the merged list). If both changed the same tunnel differently, the save is refused.
     pub fn save(&mut self) -> Result<(), Error> {
-        let path = self.path.clone();
+        let path = &self.path;
         let mut merged = None;
         let mut clash = None;
-        let disk = myxterm_paths::store::save_checked(&self.path, self.disk, true, |on_disk| {
-            use myxterm_paths::store::OnDisk;
-            let tunnels = match on_disk {
-                OnDisk::Unchanged | OnDisk::Changed(None) => self.tunnels.clone(),
-                OnDisk::Changed(Some(b)) => {
-                    let theirs = parse(&path, &b).map_err(|e| {
+        let saved = profile_db::update(path, KEY, |current| {
+            let disk = Fingerprint::of(current);
+            let tunnels = match current {
+                Some(b) if disk != self.disk => {
+                    let theirs = parse(path, b).map_err(|e| {
                         Error::Conflict(format!(
                             "{} was changed outside this window and can't be read now ({e}); nothing was saved.",
                             path.display()
                         ))
                     })?;
-                    let fp = myxterm_paths::store::Fingerprint::of(Some(&b));
-                    myxterm_paths::store::merge_keyed(&self.base, &self.tunnels, &theirs.tunnels, |t| {
-                        t.id.as_str()
-                    })
+                    merge_keyed(&self.base, &self.tunnels, &theirs, |t| t.id.as_str())
                     .map_err(|ids| {
-                        clash = Some((theirs.tunnels.clone(), fp));
+                        clash = Some((theirs, disk));
                         let names: Vec<String> = ids
                             .iter()
                             .map(|id| {
@@ -275,29 +262,22 @@ impl TunnelStore {
                         ))
                     })?
                 }
+                _ => self.tunnels.clone(),
             };
-            let file = File {
-                version: 1,
-                tunnels: tunnels.clone(),
-            };
-            let text = toml::to_string_pretty(&file)
+            let bytes = serde_json::to_vec(&tunnels)
                 .map_err(|e| Error::Parse(path.clone(), e.to_string()))?;
-            merged = Some(tunnels);
-            let header = "# MyXterm SSH tunnels. No passwords or keys are stored here.\n\n";
-            Ok(format!("{header}{text}").into_bytes())
+            merged = Some((tunnels, Fingerprint::of(Some(&bytes))));
+            Ok(bytes)
         })
         .map_err(|e| match e {
             Error::Io(_, e) => Error::Io(path.clone(), e),
             e => e,
         });
-        let disk = match disk {
-            Ok(d) => d,
-            Err(e) => {
-                self.on_disk = clash;
-                return Err(e);
-            }
-        };
-        let tunnels = merged.unwrap_or_default();
+        if let Err(e) = saved {
+            self.on_disk = clash;
+            return Err(e);
+        }
+        let (tunnels, disk) = merged.expect("profile database update produced a tunnel payload");
         self.tunnels = tunnels.clone();
         self.base = tunnels;
         self.disk = disk;
@@ -316,7 +296,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        dir.join("tunnels.toml")
+        dir.join(profile_db::FILE_NAME)
     }
 
     fn sample() -> Vec<Tunnel> {
@@ -345,16 +325,27 @@ mod tests {
     }
 
     #[test]
-    fn round_trip_through_the_file() {
+    fn round_trip_through_the_profile_database() {
         let p = tmp("roundtrip");
-        let mut s = TunnelStore::load(&p).expect("missing file is empty");
+        profile_db::update::<std::io::Error>(&p, "other", |_| Ok(b"other record".to_vec()))
+            .expect("write another profile record");
+        let mut s = TunnelStore::load(&p).expect("missing record is empty");
         assert!(s.tunnels().is_empty());
         let ids: Vec<String> = sample()
             .into_iter()
             .map(|t| s.add(t).expect("add"))
             .collect();
-        let text = std::fs::read_to_string(&p).expect("written");
-        assert!(text.starts_with("# MyXterm SSH tunnels."));
+        let bytes = profile_db::read(&p, "tunnels")
+            .expect("read")
+            .expect("written");
+        let saved: Vec<Tunnel> = serde_json::from_slice(&bytes).expect("tunnels are JSON");
+        assert_eq!(saved, s.tunnels());
+        assert_eq!(
+            profile_db::read(&p, "other")
+                .expect("read other record")
+                .as_deref(),
+            Some(b"other record".as_slice())
+        );
         let back = TunnelStore::load(&p).expect("reload");
         assert_eq!(back.tunnels(), s.tunnels());
         assert_eq!(back.get(&ids[0]).expect("web").bind_host, "127.0.0.1");
@@ -364,25 +355,32 @@ mod tests {
     }
 
     #[test]
-    fn invalid_tunnels_are_refused_and_damaged_files_are_errors() {
+    fn invalid_tunnels_and_damaged_payloads_are_refused() {
         let p = tmp("invalid");
         let mut s = TunnelStore::load(&p).expect("load");
         let mut bad = sample().remove(1);
         bad.allow_lan = false;
         assert!(matches!(s.add(bad), Err(Error::Invalid(_))));
         assert!(!p.exists(), "nothing written for an invalid tunnel");
-        std::fs::create_dir_all(p.parent().expect("dir")).expect("dir");
-        std::fs::write(&p, "[[tunnel]]\nid='x'\nname='x'\nkind='local'\nbind_port=1\npassword='hunter2'\nvia={session='s'}\n")
-            .expect("write");
+        let damaged = br#"[{"id":"x","name":"x","kind":"local","bind_port":1,"password":"fake","via":{"session":"s"}}]"#;
+        profile_db::update::<std::io::Error>(&p, KEY, |_| Ok(damaged.to_vec())).expect("write");
         assert!(
             matches!(TunnelStore::load(&p), Err(Error::Parse(..))),
             "unknown fields are refused"
+        );
+        assert!(matches!(s.add(sample().remove(0)), Err(Error::Conflict(_))));
+        assert!(s.tunnels().is_empty(), "failed save rolls back the change");
+        assert_eq!(
+            profile_db::read(&p, KEY)
+                .expect("read damaged record")
+                .as_deref(),
+            Some(damaged.as_slice())
         );
         let _ = std::fs::remove_dir_all(p.parent().expect("dir"));
     }
 
     #[test]
-    fn update_duplicate_reorder_remove_and_backup() {
+    fn update_duplicate_reorder_and_remove() {
         let p = tmp("ops");
         let mut s = TunnelStore::load(&p).expect("load");
         let ids: Vec<String> = sample()
@@ -398,9 +396,36 @@ mod tests {
         assert!(!s.tunnels()[1].autostart);
         assert!(s.reorder(&copy, 99).expect("reorder"));
         assert_eq!(s.tunnels().last().expect("last").id, copy);
+        assert_eq!(
+            TunnelStore::load(&p).expect("reload").tunnels(),
+            s.tunnels()
+        );
         assert!(s.remove(&copy).expect("remove"));
         assert!(!s.remove(&copy).expect("remove again"));
-        assert!(p.with_extension("toml.bak").exists());
+        assert_eq!(
+            TunnelStore::load(&p).expect("reload").tunnels(),
+            s.tunnels()
+        );
+        let _ = std::fs::remove_dir_all(p.parent().expect("dir"));
+    }
+
+    #[test]
+    fn legacy_toml_is_ignored() {
+        let p = tmp("legacy");
+        let dir = p.parent().expect("dir");
+        let legacy = dir.join("tunnels.toml");
+        let legacy_data = b"[[tunnel]]\nid='old'\nname='old'\nkind='dynamic'\nbind_port=3000\nvia={session='s'}\n";
+        std::fs::create_dir_all(dir).expect("create dir");
+        std::fs::write(&legacy, legacy_data).expect("write legacy file");
+        let mut s = TunnelStore::load(&p).expect("load");
+        assert!(s.tunnels().is_empty());
+        s.add(sample().remove(0)).expect("add");
+        s.add(sample().remove(1)).expect("add again");
+        assert_eq!(
+            std::fs::read(&legacy).expect("read legacy file"),
+            legacy_data
+        );
+        assert!(!dir.join("tunnels.toml.bak").exists());
         let _ = std::fs::remove_dir_all(p.parent().expect("dir"));
     }
 
@@ -439,11 +464,24 @@ mod tests {
         let mut it = sample().into_iter();
         let first = a.add(it.next().unwrap()).expect("add");
         let mut b = TunnelStore::load(&p).expect("second window");
-        a.add(it.next().unwrap()).expect("a adds");
-        b.add(it.next().unwrap())
+        let second = a.add(it.next().unwrap()).expect("a adds");
+        assert!(a.reorder(&second, 0).expect("a reorders"));
+        let third = b
+            .add(it.next().unwrap())
             .expect("b adds without seeing a's");
-        assert_eq!(TunnelStore::load(&p).expect("reload").tunnels().len(), 3);
-        assert_eq!(b.tunnels().len(), 3, "b merged a's tunnel");
+        let ids = |store: &TunnelStore| {
+            store
+                .tunnels()
+                .iter()
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&b), [second.clone(), first.clone(), third.clone()]);
+        assert_eq!(
+            TunnelStore::load(&p).expect("reload").tunnels(),
+            b.tunnels()
+        );
+        assert!(b.reorder(&third, 0).expect("b reorders"));
         let mut x = a.get(&first).unwrap().clone();
         x.bind_port = 3001;
         a.update(x).expect("a edits");
@@ -461,5 +499,31 @@ mod tests {
         );
         let disk = TunnelStore::load(&p).expect("reload");
         assert_eq!(disk.get(&first).unwrap().bind_port, 3001);
+        assert_eq!(ids(&disk), [third, second, first]);
+        assert_eq!(b.tunnels(), disk.tunnels());
+        let _ = std::fs::remove_dir_all(p.parent().expect("dir"));
+    }
+
+    #[test]
+    fn simultaneous_first_saves_keep_both_tunnels() {
+        let p = tmp("simultaneous");
+        let mut a = TunnelStore::load(&p).expect("load first store");
+        let mut b = TunnelStore::load(&p).expect("load second store");
+        let [web, socks, _] = sample().try_into().expect("three sample tunnels");
+        let start = std::sync::Barrier::new(2);
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                start.wait();
+                a.add(web).expect("first save")
+            });
+            start.wait();
+            let second = b.add(socks).expect("second save");
+            (first.join().expect("first writer"), second)
+        });
+        let saved = TunnelStore::load(&p).expect("reload");
+        assert_eq!(saved.tunnels().len(), 2);
+        assert!(saved.get(&first).is_some());
+        assert!(saved.get(&second).is_some());
+        let _ = std::fs::remove_dir_all(p.parent().expect("dir"));
     }
 }

@@ -1,5 +1,5 @@
 //! APP-101: a portable folder never holds a secret. A credential with a fixture secret is saved through the real
-//! credential store into a portable layout (`data/config/credentials.toml`, as the app does), then every byte under
+//! credential store into a portable layout (`data/config/profile.sqlite3`, as the app does), then every byte under
 //! `data/` is scanned for the secret in the encodings a careless writer could use.
 
 use myxterm_paths::{Layout, MARKER, Os, Probe};
@@ -40,7 +40,9 @@ fn a_saved_password_never_reaches_the_portable_data_folder() {
     let cfg = layout.config_dir().expect("config dir");
 
     let keychain = MemoryStore::default();
-    let mut store = CredentialStore::load(cfg.join("credentials.toml"), &keychain).expect("load");
+    let mut store =
+        CredentialStore::load(cfg.join(myxterm_paths::profile_db::FILE_NAME), &keychain)
+            .expect("load");
     let mut cred = Credential::new("Lab admin (fixture)", Kind::Password);
     cred.username = Some("labadmin".into());
     cred.hosts = vec!["*.lab.example".into()];
@@ -49,8 +51,9 @@ fn a_saved_password_never_reaches_the_portable_data_folder() {
         .expect("add");
 
     // Not vacuous: the index was written into data/, and the secret really is in the (memory) keychain.
-    let index = std::fs::read_to_string(cfg.join("credentials.toml")).expect("index");
-    assert!(index.contains("Lab admin (fixture)"), "{index}");
+    let db = cfg.join(myxterm_paths::profile_db::FILE_NAME);
+    let reopened = CredentialStore::load(db, &keychain).expect("reload");
+    assert_eq!(reopened.get(&id).unwrap().label, "Lab admin (fixture)");
     let rec = keychain.get(&id).expect("get").expect("record");
     assert!(contains(rec.expose(), FIXTURE_SECRET.as_bytes()));
 

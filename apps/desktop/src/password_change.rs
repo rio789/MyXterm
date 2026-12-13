@@ -471,7 +471,7 @@ mod tests {
             std::env::temp_dir().join(format!("myxterm-pw-change-{}-offer", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut s = myxterm_vault::CredentialStore::load(
-            dir.join("c.toml"),
+            dir.join(myxterm_paths::profile_db::FILE_NAME),
             myxterm_vault::MemoryStore::new(),
         )
         .unwrap();

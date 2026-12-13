@@ -30,10 +30,11 @@ NLA, but two common Linux servers failed:
    paths. NLA: it goes to CredSSP. TLS without NLA: into the Client Info PDU with INFO_AUTOLOGON; an empty answer
    means the server's own sign-in screen. Because the X.224 selection is cleartext and forgeable, and on the TLS path
    whoever holds the accepted certificate receives the password, the app keeps a **per host:port record**
-   (`crates/rdp/src/host_security.rs`, `rdp_security.txt` next to the pins): the first TLS-only sign-in to a host
+   (`apps/desktop/src/rdp_host_security.rs`, `rdp_security` in `profile.sqlite3`): the first TLS-only sign-in to a host
    asks for consent; TLS after NLA was seen there (or for a host with a remembered credential) shows a stronger
    downgrade card; only an accepted host gets its password (typed or saved) without asking. "Remember this password"
-   still stores only after an NLA success.
+   still stores only after an NLA success. Missing records start with no remembered consent. SESS-122 leaves the
+   old `rdp_security.txt` in place without import. Certificate pins use their existing store.
 4. **Graphics pipeline.** Advertised by default to every server (RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL, 32 bpp, the
    `Microsoft::Windows::RDS::Graphics` dynamic channel), using IronRDP's `GraphicsPipelineClient` (ZGFX, every GFX
    PDU, frame acknowledgement, bitmap cache; Uncompressed, Planar, ClearCodec, RemoteFX, RFX Progressive, Alpha)

@@ -32,6 +32,7 @@ mod password_change;
 mod paste_guard;
 mod platform;
 mod rdp_files;
+mod rdp_host_security;
 mod rdp_view;
 mod reconnect;
 mod remote_desktop;

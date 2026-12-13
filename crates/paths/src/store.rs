@@ -1,5 +1,5 @@
-//! Writing MyXterm's own files (F-SEC-1): `sessions.toml`, `tunnels.toml`, `settings.toml`, `workspaces.toml`,
-//! `last-session.toml` and `credentials.toml` all go through here, so the rules are written once.
+//! Writing MyXterm's own files (F-SEC-1): `workspaces.toml`,
+//! `last-session.toml` and other file-backed stores use these shared rules.
 //!
 //! [`write_atomic`] / [`save_checked`]:
 //! 1. Take the writers' lock: an in-process mutex plus an exclusive OS lock on `.<name>.lock` beside the file
@@ -222,7 +222,7 @@ fn file_name(path: &Path) -> io::Result<String> {
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "a store path needs a file name"))
 }
 
-/// Prefix of the temp files of `name` (`.sessions.toml.tmp-`), recognisable when a crash leaves one behind.
+/// Prefix of the temp files of `name` (`.workspaces.toml.tmp-`), recognisable when a crash leaves one behind.
 fn temp_prefix(name: &str) -> String {
     format!(".{name}.tmp-")
 }

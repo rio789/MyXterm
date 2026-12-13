@@ -43,8 +43,11 @@ fn secret_service_stores_reads_and_deletes_a_named_credential() {
 
     let dir = std::env::temp_dir().join(format!("myxterm-ss-it-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let mut store =
-        CredentialStore::load(dir.join("credentials.toml"), platform_store()).expect("load index");
+    let mut store = CredentialStore::load(
+        dir.join(myxterm_paths::profile_db::FILE_NAME),
+        platform_store(),
+    )
+    .expect("load index");
 
     let mut c = Credential::new("ci secret service test", Kind::Password);
     c.username = Some("ci".into());
@@ -55,8 +58,11 @@ fn secret_service_stores_reads_and_deletes_a_named_credential() {
     let _cleanup = Cleanup(id.clone());
 
     // Read back through a fresh store and the scope check.
-    let reloaded = CredentialStore::load(dir.join("credentials.toml"), platform_store())
-        .expect("reload index");
+    let reloaded = CredentialStore::load(
+        dir.join(myxterm_paths::profile_db::FILE_NAME),
+        platform_store(),
+    )
+    .expect("reload index");
     let r = reloaded
         .release_for_host(&id, "ss-test.invalid")
         .expect("release for its own host");
@@ -80,9 +86,12 @@ fn secret_service_stores_reads_and_deletes_a_named_credential() {
     ));
 
     // The index never holds the secret, the user or the host.
-    let text = std::fs::read_to_string(dir.join("credentials.toml")).expect("index");
-    for needle in ["ci-secret-service-canary", "ss-test.invalid", "\"ci\""] {
-        assert!(!text.contains(needle), "{needle} leaked into the index");
+    let db = std::fs::read(dir.join(myxterm_paths::profile_db::FILE_NAME)).expect("index");
+    for needle in ["ci-secret-service-canary", "ss-test.invalid", r#""ci""#] {
+        assert!(
+            !db.windows(needle.len())
+                .any(|bytes| bytes == needle.as_bytes())
+        );
     }
 
     assert!(store.delete(&id).expect("delete"));
@@ -114,8 +123,11 @@ fn no_secret_service_is_a_clear_error_never_a_file() {
     }
     let dir = std::env::temp_dir().join(format!("myxterm-ss-none-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let mut store =
-        CredentialStore::load(dir.join("credentials.toml"), platform_store()).expect("load");
+    let mut store = CredentialStore::load(
+        dir.join(myxterm_paths::profile_db::FILE_NAME),
+        platform_store(),
+    )
+    .expect("load");
     let mut c = Credential::new("x", Kind::Password);
     c.hosts = vec!["h.invalid".into()];
     assert!(matches!(
@@ -124,5 +136,5 @@ fn no_secret_service_is_a_clear_error_never_a_file() {
     ));
     assert!(store.list().is_empty());
     // Nothing was written anywhere instead: not even the index.
-    assert!(!dir.join("credentials.toml").exists());
+    assert!(!dir.join(myxterm_paths::profile_db::FILE_NAME).exists());
 }

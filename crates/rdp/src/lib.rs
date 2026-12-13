@@ -6,7 +6,6 @@
 //!
 //! - [`proto`]: the versioned, length-capped pipe protocol (the helper links it too).
 //! - [`negotiation`]: what the X.224 request offers and which server selections are acceptable (helper and tests).
-//! - [`host_security`]: the app's per-host record of NLA / accepted TLS, so a fall to TLS is never silent.
 //! - [`Client`]: spawns and supervises one helper; frames land in a bounded [`Framebuffer`] with damage.
 //! - [`input`]: GPUI key names and mouse positions → RDP scancodes, Unicode events and absolute pointer moves.
 //! - Pin decisions use `myxterm-tlstrust`, shared with FTPS (B2): the helper runs the TLS handshake with MyXterm's
@@ -15,7 +14,7 @@
 //! Security invariants: Standard RDP Security is never offered or accepted; a session either requires NLA or
 //! offers NLA and TLS (the server picks, NLA when it can); the helper asks for the password only after the
 //! certificate is verified, on both paths, and on the TLS path the app releases it only after the user accepted TLS
-//! without NLA for that host ([`host_security`]); the app checks the order of everything the helper says
+//! without NLA for that host; the app checks the order of everything the helper says
 //! ([`Sequence`]); no clipboard, drive, audio or printer channel is registered in the helper. Smart-card sign-in
 //! code is in the helper's build (IronRDP's connector enables `sspi`'s `scard` feature) but unreachable: it only
 //! runs with smart-card credentials, which the helper never creates.
@@ -24,7 +23,6 @@
 
 pub mod client;
 pub mod framebuffer;
-pub mod host_security;
 pub mod input;
 pub mod negotiation;
 pub mod proto;

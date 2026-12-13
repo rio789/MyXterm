@@ -31,7 +31,7 @@ fn setup(tag: &str) -> (Mock, Config, Arc<Store>, PathBuf) {
     let mut config = Config::new("127.0.0.1", Security::Unencrypted);
     config.port = mock.addr.port();
     config.reply_timeout = Duration::from_secs(5);
-    let index = dir.join("credentials.toml");
+    let index = dir.join(myxterm_paths::profile_db::FILE_NAME);
     let store = Arc::new(Mutex::new(
         CredentialStore::load(&index, MemoryStore::new()).unwrap(),
     ));
@@ -80,10 +80,11 @@ fn plain_ftp_password_is_remembered_after_success_with_the_unencrypted_consent_s
         assert!(c.allow_unencrypted, "the user's explicit tick");
         assert!(!s.allows_host(&id, "127.0.0.2").unwrap());
     }
-    // Never in the index file; the index only hints the flag.
-    let text = std::fs::read_to_string(&index).unwrap();
-    assert!(!text.contains(PASS));
-    assert!(text.contains("unencrypted = true"));
+    // The database holds the display flag but never the password.
+    let db = std::fs::read(&index).unwrap();
+    assert!(!db.windows(PASS.len()).any(|bytes| bytes == PASS.as_bytes()));
+    let reloaded = CredentialStore::load(&index, MemoryStore::new()).unwrap();
+    assert!(reloaded.get(&id).unwrap().unencrypted);
     drop(signed);
 
     // Next sign-in with the stored credential: no typing, and the strip is told it went unencrypted.

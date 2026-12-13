@@ -1,16 +1,17 @@
-//! Small persisted app preferences (`settings.toml` next to `sessions.toml`). No secrets ever.
+//! Small app preferences stored as JSON in the profile database. No secrets ever.
 //!
-//! - Written atomically and durably, 0600, previous version kept as `.bak` (`myxterm_paths::store`, F-SEC-1).
-//! - A second MyXterm window never silently undoes this one's preferences: a save writes only the keys this window
-//!   changed since it read the file, on top of what is on disk now; every other key (including ones a newer MyXterm
-//!   wrote that this build doesn't know) keeps the value on disk.
-//! - A damaged file (not TOML) is never overwritten (F-SEC-2): it is kept as `settings.toml.damaged-<time>`, the
-//!   previous version (`settings.toml.bak`) is loaded if it reads, else the defaults, and a banner that stays until
-//!   dismissed says so, naming session logging (which a reset turns off). A missing file beside a backup loads the
-//!   backup. A file that is TOML but holds a value this build can't read keeps every key it can read.
+//! - A save merges only the keys this window changed, inside the database update. Other keys keep their
+//!   stored values, including preferences from newer builds.
+//! - A damaged record is left untouched (F-SEC-2). MyXterm uses defaults for this run and shows a banner.
+//!   A valid JSON object with unreadable values keeps every preference this build can read.
 
+use myxterm_paths::profile_db;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use serde_json::{Map, Value};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 /// User's theme choice. `System` follows the OS light/dark appearance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -127,11 +128,11 @@ pub struct Settings {
     /// The Rich profile (ENV_COLOUR_R1 §4.2): also addresses, interface names, URLs and generic success words.
     #[serde(default)]
     pub highlight_rich: bool,
-    /// Session logging (TERM-014), the `[logging]` table.
+    /// Session logging (TERM-014), the `logging` object.
     #[serde(default)]
     pub logging: LogSettings,
     /// Sessions-tree folders the user collapsed (paths). View state is per user and machine, never in
-    /// `sessions.toml` (SESSION_TREE_R1 §1.1). `None` until the user first collapses or expands a folder.
+    /// the saved session tree (SESSION_TREE_R1 §1.1). `None` until the user first collapses or expands a folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collapsed_folders: Option<Vec<Vec<String>>>,
     /// "Lock arrangement" (SESSION_TREE_R1 §2.3): no drag, cut/paste, rename or delete in the Sessions tree.
@@ -381,69 +382,76 @@ impl Default for Settings {
     }
 }
 
+const KEY: &str = "settings";
+type Table = Map<String, Value>;
+
 fn path() -> Option<PathBuf> {
     if std::env::var_os("MYXTERM_DEMO").is_some() {
         return None; // demo mode never persists preferences
     }
-    myxterm_sessions::data_dir().map(|d| d.join("settings.toml"))
+    myxterm_sessions::data_dir().map(|d| d.join(profile_db::FILE_NAME))
 }
 
-/// `settings.toml` as this process last read or wrote it.
+/// Settings as this process last read or wrote them.
 pub struct SettingsFile {
     path: PathBuf,
-    /// The file on disk as last read or written here, and its keys (some may be ones this build doesn't know).
-    disk: myxterm_paths::store::Fingerprint,
-    disk_table: toml::Table,
-    /// What this window's preferences were when last read or written: a key whose value is still this one was not
-    /// changed here, so a save leaves the value on disk alone.
-    base: toml::Table,
-    /// Saving is off (the file couldn't be read or set aside): never overwrite what we couldn't keep.
+    /// Last stored record, including keys this build doesn't know, in case the record disappears.
+    disk_table: Option<Table>,
+    /// What this window's preferences were when last read or written. Unchanged keys keep their stored values.
+    base: Table,
+    /// An unreadable record blocks saves for the run.
     blocked: bool,
 }
 
-fn to_table(s: &Settings) -> toml::Table {
-    toml::Table::try_from(s).unwrap_or_default()
+fn to_table(s: &Settings) -> io::Result<Table> {
+    match serde_json::to_value(s).map_err(io::Error::other)? {
+        Value::Object(table) => Ok(table),
+        _ => Err(io::Error::other("Preferences must be a JSON object")),
+    }
 }
 
-/// Every key of `disk` that this build can read; the keys it can't, as `key` or `table.key`.
-fn lenient(disk: &toml::Table) -> (Settings, Vec<String>) {
-    let mut good = toml::Table::new();
+/// Every key of `disk` that this build can read, and the unreadable keys as `key` or `object.key`.
+fn lenient(disk: &Table) -> (Settings, Vec<String>) {
+    let mut good = Table::new();
     let mut bad = Vec::new();
-    let ok = |t: &toml::Table| t.clone().try_into::<Settings>().is_ok();
+    let decode = |t: Table| serde_json::from_value::<Settings>(Value::Object(t));
     for (k, v) in disk {
-        let mut try_it = good.clone();
-        try_it.insert(k.clone(), v.clone());
-        if ok(&try_it) {
-            good = try_it;
+        let mut candidate = good.clone();
+        candidate.insert(k.clone(), v.clone());
+        if decode(candidate.clone()).is_ok() {
+            good = candidate;
             continue;
         }
-        // A table (`[logging]`): keep each of its keys that reads.
-        if let toml::Value::Table(sub) = v {
-            let mut kept = toml::Table::new();
+        // If this setting accepts an object (such as logging), keep each of its readable keys.
+        candidate.insert(k.clone(), Value::Object(Table::new()));
+        if let Some(sub) = v.as_object()
+            && decode(candidate).is_ok()
+        {
+            let mut kept = Table::new();
             for (sk, sv) in sub {
                 let mut t = kept.clone();
                 t.insert(sk.clone(), sv.clone());
-                let mut try_it = good.clone();
-                try_it.insert(k.clone(), toml::Value::Table(t.clone()));
-                if ok(&try_it) {
+                let mut candidate = good.clone();
+                candidate.insert(k.clone(), Value::Object(t.clone()));
+                if decode(candidate).is_ok() {
                     kept = t;
                 } else {
                     bad.push(format!("{k}.{sk}"));
                 }
             }
-            good.insert(k.clone(), toml::Value::Table(kept));
+            good.insert(k.clone(), Value::Object(kept));
         } else {
             bad.push(k.clone());
         }
     }
-    (good.try_into().unwrap_or_default(), bad)
+    (decode(good).unwrap_or_default(), bad)
 }
 
-/// Three-way merge of preference tables: theirs (on disk now), with every key ours changed since `base` set to
-/// ours. Tables merge key by key.
-fn merge_tables(base: &toml::Table, ours: &toml::Table, theirs: &toml::Table) -> toml::Table {
+/// Three-way merge of preference objects: theirs (stored now), with every key ours changed since `base` set to
+/// ours. Objects merge key by key.
+fn merge_tables(base: &Table, ours: &Table, theirs: &Table) -> Table {
     let mut out = theirs.clone();
-    // Cleared here (an `Option` set back to `None` serialises as nothing): cleared there too, unless changed there.
+    // Cleared here (an `Option` set back to `None` serializes as nothing): clear it there too, unless changed there.
     for (k, bv) in base {
         if !ours.contains_key(k) && theirs.get(k) == Some(bv) {
             out.remove(k);
@@ -452,11 +460,11 @@ fn merge_tables(base: &toml::Table, ours: &toml::Table, theirs: &toml::Table) ->
     for (k, ov) in ours {
         let bv = base.get(k);
         if bv == Some(ov) {
-            continue; // not changed here: the disk's value stays
+            continue; // not changed here: the stored value stays
         }
         match (ov, bv, theirs.get(k)) {
-            (toml::Value::Table(o), Some(toml::Value::Table(b)), Some(toml::Value::Table(t))) => {
-                out.insert(k.clone(), toml::Value::Table(merge_tables(b, o, t)));
+            (Value::Object(o), Some(Value::Object(b)), Some(Value::Object(t))) => {
+                out.insert(k.clone(), Value::Object(merge_tables(b, o, t)));
             }
             _ => {
                 out.insert(k.clone(), ov.clone());
@@ -466,12 +474,23 @@ fn merge_tables(base: &toml::Table, ours: &toml::Table, theirs: &toml::Table) ->
     out
 }
 
-const HEADER: &str = "# MyXterm preferences\n\n";
+fn parse_table(bytes: &[u8]) -> io::Result<Table> {
+    match serde_json::from_slice(bytes)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+    {
+        Value::Object(table) => Ok(table),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Preferences must be a JSON object",
+        )),
+    }
+}
 
-fn parse_table(bytes: &[u8]) -> Result<toml::Table, String> {
-    std::str::from_utf8(bytes)
-        .map_err(|e| e.to_string())
-        .and_then(|t| t.parse::<toml::Table>().map_err(|e| e.to_string()))
+fn read_table(path: &Path) -> io::Result<Option<Table>> {
+    profile_db::read(path, KEY)?
+        .as_deref()
+        .map(parse_table)
+        .transpose()
 }
 
 /// "Some preferences couldn't be read…", naming session logging when one of its keys is among them.
@@ -485,143 +504,67 @@ fn unreadable_notice(name: &str, bad: &[String]) -> String {
         ""
     };
     format!(
-        "Some preferences in {name} couldn't be read and use their defaults here: {}. The file keeps them.{logging}",
+        "Some preferences in {name} couldn't be read and use their defaults here: {}. The database keeps them.{logging}",
         bad.join(", ")
     )
 }
 
-/// `<file>.<what>-<local time>`, with `-2`, `-3`… if that name is taken.
-fn free_name(path: &std::path::Path, what: &str) -> PathBuf {
-    let stem = format!(
-        "{}.{what}-{}",
-        path.file_name().unwrap_or_default().to_string_lossy(),
-        jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S")
-    );
-    let mut p = path.with_file_name(&stem);
-    let mut n = 2;
-    while std::fs::symlink_metadata(&p).is_ok() {
-        p = path.with_file_name(format!("{stem}-{n}"));
-        n += 1;
-    }
-    p
-}
-
 impl SettingsFile {
-    /// Reads `path`. Returns the preferences and, when something went wrong, a notice for a lasting banner.
+    /// Reads the preferences from the profile database and returns a banner notice if something went wrong.
     pub fn open(path: PathBuf) -> (SettingsFile, Settings, Option<String>) {
-        let mut f = SettingsFile {
-            path,
-            disk: myxterm_paths::store::Fingerprint::MISSING,
-            disk_table: toml::Table::new(),
-            base: toml::Table::new(),
-            blocked: false,
-        };
-        let name = f.path.display().to_string();
-        let bytes = match myxterm_paths::store::read(&f.path) {
-            Ok(b) => b,
-            Err(e) => {
-                f.blocked = true;
-                let s = Settings::default();
-                return (
-                    f,
-                    s,
-                    Some(format!(
-                        "Preferences couldn't be read ({name}: {e}). MyXterm started with defaults and won't save preferences in this run, so the file stays as it is. Session logging is off unless a session turns it on."
-                    )),
-                );
-            }
-        };
-        f.disk = myxterm_paths::store::Fingerprint::of(bytes.as_deref());
-        let bak = myxterm_paths::store::backup_path(&f.path);
-        let Some(bytes) = bytes else {
-            // Missing beside a backup (an interrupted save on a stick without atomic rename): the backup.
-            if let Some((s, notice)) = f.load_backup(&bak) {
-                return (
-                    f,
-                    s,
-                    Some(format!(
-                        "{name} was missing; preferences were restored from {}{notice}. Check Settings, including session logging.",
-                        bak.display()
-                    )),
-                );
-            }
-            let s = Settings::default();
-            f.base = to_table(&s);
-            return (f, s, None);
-        };
-        match parse_table(&bytes) {
-            Ok(t) => {
-                let (s, bad) = lenient(&t);
-                f.base = to_table(&s);
-                f.disk_table = t;
-                let notice = (!bad.is_empty()).then(|| unreadable_notice(&name, &bad));
-                (f, s, notice)
-            }
-            Err(why) => {
-                let aside = free_name(&f.path, "damaged");
-                if let Err(e) = std::fs::rename(&f.path, &aside) {
-                    f.blocked = true;
-                    let s = Settings::default();
-                    return (
-                        f,
-                        s,
-                        Some(format!(
-                            "Preferences were damaged ({why}) and couldn't be set aside ({e}). MyXterm started with defaults and won't save preferences in this run: session logging is off unless a session turns it on."
-                        )),
-                    );
-                }
-                f.disk = myxterm_paths::store::Fingerprint::MISSING;
-                if let Some((s, notice)) = f.load_backup(&bak) {
-                    return (
-                        f,
-                        s,
-                        Some(format!(
-                            "Preferences were damaged ({why}) and were kept as {}. The previous version ({}) was loaded instead{notice}: check Settings, including session logging.",
-                            aside.display(),
-                            bak.display()
-                        )),
-                    );
-                }
-                let s = Settings::default();
-                f.base = to_table(&s);
+        let loaded = read_table(&path).and_then(|disk_table| {
+            let (settings, bad) = disk_table.as_ref().map(lenient).unwrap_or_default();
+            Ok((to_table(&settings)?, disk_table, settings, bad))
+        });
+        match loaded {
+            Ok((base, disk_table, settings, bad)) => {
+                let notice =
+                    (!bad.is_empty()).then(|| unreadable_notice(&path.display().to_string(), &bad));
                 (
-                    f,
-                    s,
-                    Some(format!(
-                        "Preferences were damaged ({why}) and were kept as {}. MyXterm started with default preferences: session logging is off until you turn it on again in Settings → Logging.",
-                        aside.display()
-                    )),
+                    SettingsFile {
+                        path,
+                        disk_table,
+                        base,
+                        blocked: false,
+                    },
+                    settings,
+                    notice,
+                )
+            }
+            Err(e) => {
+                let notice = format!(
+                    "Preferences couldn't be read ({}: {e}). MyXterm started with defaults and won't save preferences in this run, so the stored data stays as it is. Session logging is off unless a session turns it on.",
+                    path.display()
+                );
+                (
+                    SettingsFile {
+                        path,
+                        disk_table: None,
+                        base: Table::new(),
+                        blocked: true,
+                    },
+                    Settings::default(),
+                    Some(notice),
                 )
             }
         }
     }
 
-    /// The preferences in the backup, if it reads; the main file is treated as missing (its keys come from there).
-    fn load_backup(&mut self, bak: &std::path::Path) -> Option<(Settings, String)> {
-        let t = parse_table(&std::fs::read(bak).ok()?).ok()?;
-        let (s, bad) = lenient(&t);
-        self.base = to_table(&s);
-        self.disk_table = t;
-        let note = if bad.is_empty() {
-            String::new()
-        } else {
-            format!(" ({} unreadable there)", bad.join(", "))
-        };
-        Some((s, note))
-    }
-
-    /// Writes `s`: the keys changed here since the last read or write, on top of the file as it is now.
-    pub fn save(&mut self, s: &Settings) -> std::io::Result<()> {
-        let ours = toml::Table::try_from(s).map_err(std::io::Error::other)?;
+    /// Writes the workspace's changed keys. Language has its own explicit write path.
+    pub fn save(&mut self, s: &Settings) -> io::Result<()> {
+        let mut ours = to_table(s)?;
+        if let Some(language) = self.base.get("language") {
+            ours.insert("language".into(), language.clone());
+        }
         self.save_table(ours, self.base.clone())
     }
 
-    fn save_language(&mut self, language: crate::i18n::Language) -> std::io::Result<()> {
+    fn save_language(&mut self, language: crate::i18n::Language) -> io::Result<()> {
         if self.blocked {
-            return Err(std::io::Error::other("The settings file is read-only"));
+            return Err(io::Error::other("The settings database is read-only"));
         }
         let mut base = self.base.clone();
-        let value = toml::Value::try_from(language).map_err(std::io::Error::other)?;
+        let value = serde_json::to_value(language).map_err(io::Error::other)?;
         let mut ours = base.clone();
         ours.insert("language".into(), value);
         // An explicit user selection wins even if another process edited the value.
@@ -629,42 +572,42 @@ impl SettingsFile {
         self.save_table(ours, base)
     }
 
-    fn save_table(&mut self, ours: toml::Table, base: toml::Table) -> std::io::Result<()> {
+    fn save_table(&mut self, ours: Table, base: Table) -> io::Result<()> {
         if self.blocked {
             return Ok(()); // the lasting banner says why
         }
-        let path = self.path.clone();
         let mut written = None;
-        let disk = myxterm_paths::store::save_checked(&self.path, self.disk, true, |on_disk| {
-            use myxterm_paths::store::OnDisk;
+        profile_db::update(&self.path, KEY, |on_disk| {
             let table = match on_disk {
-                // Keys this window didn't change keep the disk's value, including keys this build doesn't know.
-                OnDisk::Unchanged => merge_tables(&base, &ours, &self.disk_table),
-                OnDisk::Changed(Some(b)) => {
-                    let theirs = parse_table(&b).map_err(|e| {
-                        std::io::Error::other(format!(
-                            "{} was changed by another program and can't be read ({e}); it was left as it is",
-                            path.display()
-                        ))
+                Some(bytes) => {
+                    let theirs = parse_table(bytes).map_err(|e| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!(
+                                "Preferences in {} can't be read ({e}); the record was left as it is",
+                                self.path.display()
+                            ),
+                        )
                     })?;
                     merge_tables(&base, &ours, &theirs)
                 }
-                // The file went away meanwhile: all of this window's preferences (never only the changed keys, or
-                // logging would read as off next time), plus the keys this build doesn't know.
-                OnDisk::Changed(None) => {
-                    let mut t = ours.clone();
-                    for (k, v) in &self.disk_table {
-                        t.entry(k.clone()).or_insert_with(|| v.clone());
+                // A previously stored record disappeared. Restore all local preferences, plus unknown keys.
+                None => match &self.disk_table {
+                    Some(previous) => {
+                        let mut table = ours.clone();
+                        for (k, v) in previous {
+                            table.entry(k.clone()).or_insert_with(|| v.clone());
+                        }
+                        table
                     }
-                    t
-                }
+                    None => merge_tables(&base, &ours, &Table::new()),
+                },
             };
-            let text = toml::to_string_pretty(&table).map_err(std::io::Error::other)?;
+            let bytes = serde_json::to_vec(&table).map_err(io::Error::other)?;
             written = Some(table);
-            Ok::<_, std::io::Error>(format!("{HEADER}{text}").into_bytes())
+            Ok::<_, io::Error>(bytes)
         })?;
-        self.disk = disk;
-        self.disk_table = written.unwrap_or_default();
+        self.disk_table = written;
         self.base = ours;
         Ok(())
     }
@@ -685,15 +628,14 @@ pub fn load() -> (Settings, Option<String>) {
 /// The theme saved on disk (read only, for "follow system" re-checks). Defaults on any problem.
 pub fn saved_theme() -> ThemeChoice {
     path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|p| read_table(&p).ok().flatten())
         .map(|t| lenient(&t).0.theme)
         .unwrap_or_default()
 }
 
-/// Writes `settings.toml` (see the module notes). A read-only portable folder saves nothing (the startup banner says so).
-pub fn save(s: &Settings) -> std::io::Result<()> {
-    if myxterm_paths::ensure_writable().is_err() {
+/// Writes preferences to the profile database. A read-only portable folder saves nothing (the startup banner says so).
+pub fn save(s: &Settings) -> io::Result<()> {
+    if std::env::var_os("MYXTERM_DEMO").is_some() || myxterm_paths::ensure_writable().is_err() {
         return Ok(());
     }
     let mut g = FILE.lock().unwrap_or_else(|e| e.into_inner());
@@ -701,16 +643,7 @@ pub fn save(s: &Settings) -> std::io::Result<()> {
         let Some(p) = path() else { return Ok(()) };
         *g = Some(SettingsFile::open(p).0);
     }
-    g.as_mut().map_or(Ok(()), |f| {
-        // The Workspace owns the other preferences. Locale changes have their own write path.
-        let mut settings = s.clone();
-        settings.language = f
-            .base
-            .get("language")
-            .and_then(|v| v.clone().try_into().ok())
-            .unwrap_or_default();
-        f.save(&settings)
-    })
+    g.as_mut().map_or(Ok(()), |f| f.save(s))
 }
 
 /// Changes only the application-wide language, merging with other preferences on disk.
@@ -734,31 +667,40 @@ pub(crate) fn save_language(language: crate::i18n::Language) -> Result<(), Strin
 mod tests {
     use super::*;
 
+    fn write_record(path: &Path, value: &[u8]) {
+        profile_db::update(path, KEY, |_| Ok::<_, io::Error>(value.to_vec())).expect("write");
+    }
+
     #[test]
     fn language_preference_defaults_and_merges_with_external_settings() {
         use crate::i18n::Language;
 
         let dir = tempfile::tempdir().expect("temp settings directory");
-        let path = dir.path().join("settings.toml");
-        std::fs::write(&path, "theme = 'dark'\n").expect("old settings");
-        let (mut file, settings, notice) = SettingsFile::open(path.clone());
+        let path = dir.path().join(profile_db::FILE_NAME);
+        write_record(&path, br#"{"theme":"dark"}"#);
+        let (mut file, mut settings, notice) = SettingsFile::open(path.clone());
         assert_eq!(settings.language, Language::English);
         assert!(notice.is_none());
 
-        std::fs::write(&path, "theme = 'light'\nother_tool = 7\n").expect("external edit");
+        write_record(
+            &path,
+            br#"{"theme":"light","other_tool":7,"language":"zh-CN"}"#,
+        );
+        file.save_language(Language::English)
+            .expect("explicit default overrides the stored language");
+        assert_eq!(read_table(&path).unwrap().unwrap()["language"], "en-US");
         file.save_language(Language::SimplifiedChinese)
             .expect("save Chinese");
+        settings.highlight_rich = true;
+        file.save(&settings).expect("save stale workspace settings");
+
         let (_, settings, _) = SettingsFile::open(path.clone());
         assert_eq!(settings.language, Language::SimplifiedChinese);
         assert_eq!(settings.theme, ThemeChoice::Light);
-        assert_eq!(file.disk_table["other_tool"].as_integer(), Some(7));
+        assert!(settings.highlight_rich);
+        assert_eq!(read_table(&path).unwrap().unwrap()["other_tool"], 7);
 
-        file.save_language(Language::English)
-            .expect("reset to English");
-        let (_, settings, _) = SettingsFile::open(path.clone());
-        assert_eq!(settings.language, Language::English);
-
-        std::fs::write(&path, "language = 'unknown'\ntheme = 'light'\n").expect("unknown language");
+        write_record(&path, br#"{"language":"unknown","theme":"light"}"#);
         let (_, settings, notice) = SettingsFile::open(path);
         assert_eq!(settings.language, Language::English);
         assert_eq!(settings.theme, ThemeChoice::Light);
@@ -767,11 +709,11 @@ mod tests {
 
     #[test]
     fn theme_choice_round_trips_and_defaults_to_system() {
-        let s: Settings = toml::from_str("").expect("empty");
+        let s: Settings = serde_json::from_str("{}").expect("empty");
         assert_eq!(s.theme, ThemeChoice::System);
-        let s: Settings = toml::from_str("theme = \"high-contrast\"").expect("hc");
+        let s: Settings = serde_json::from_str(r#"{"theme":"high-contrast"}"#).expect("hc");
         assert_eq!(s.theme, ThemeChoice::HighContrast);
-        let back = toml::to_string(&s).expect("ser");
+        let back = serde_json::to_string(&s).expect("ser");
         assert!(back.contains("high-contrast"));
     }
 
@@ -780,26 +722,26 @@ mod tests {
     #[test]
     fn vnc_client_defaults_to_the_system_app_and_round_trips() {
         assert_eq!(Settings::default().vnc_client, VncClient::System);
-        let back = toml::to_string(&Settings::default()).expect("write");
+        let back = serde_json::to_string(&Settings::default()).expect("write");
         assert!(
             !back.contains("vnc_client"),
             "the default is not written: {back}"
         );
-        let s: Settings = toml::from_str("vnc_client = \"builtin\"").expect("builtin");
+        let s: Settings = serde_json::from_str(r#"{"vnc_client":"builtin"}"#).expect("builtin");
         assert_eq!(s.vnc_client, VncClient::Builtin);
-        let back = toml::to_string(&s).expect("write");
-        assert!(back.contains("vnc_client = \"builtin\""), "{back}");
+        let back = serde_json::to_string(&s).expect("write");
+        assert_eq!(serde_json::from_str::<Settings>(&back).expect("read"), s);
     }
 
     #[test]
     fn rdp_client_defaults_to_built_in_and_round_trips() {
         assert_eq!(Settings::default().rdp_client, RdpClient::Builtin);
-        let s: Settings = toml::from_str("rdp_in_tab = false").expect("old file");
+        let s: Settings = serde_json::from_str(r#"{"rdp_in_tab":false}"#).expect("old file");
         assert_eq!(s.rdp_client, RdpClient::Builtin);
-        let s: Settings = toml::from_str("rdp_client = \"system\"").expect("system");
+        let s: Settings = serde_json::from_str(r#"{"rdp_client":"system"}"#).expect("system");
         assert_eq!(s.rdp_client, RdpClient::System);
-        let back = toml::to_string(&s).expect("ser");
-        assert!(back.contains("rdp_client = \"system\""), "{back}");
+        let back = serde_json::to_string(&s).expect("ser");
+        assert_eq!(serde_json::from_str::<Settings>(&back).expect("read"), s);
         assert!(!back.contains("rdp_in_tab"));
     }
 
@@ -809,14 +751,15 @@ mod tests {
         let d = Settings::default();
         assert!(!d.copy_on_select);
         assert_eq!(d.mouse_paste, MousePaste::Off);
-        let s: Settings = toml::from_str("theme = \"dark\"").expect("old file");
+        let s: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).expect("old file");
         assert!(!s.copy_on_select && s.mouse_paste == MousePaste::Off);
         let s: Settings =
-            toml::from_str("copy_on_select = true\nmouse_paste = \"right-click\"").expect("on");
+            serde_json::from_str(r#"{"copy_on_select":true,"mouse_paste":"right-click"}"#)
+                .expect("on");
         assert!(s.copy_on_select);
         assert_eq!(s.mouse_paste, MousePaste::RightClick);
-        let back = toml::to_string(&s).expect("ser");
-        assert!(back.contains("mouse_paste = \"right-click\""), "{back}");
+        let back = serde_json::to_string(&s).expect("ser");
+        assert!(back.contains(r#""mouse_paste":"right-click""#), "{back}");
         // Which button pastes.
         assert!(!MousePaste::Off.pastes_on(true) && !MousePaste::Off.pastes_on(false));
         assert!(MousePaste::RightClick.pastes_on(true) && !MousePaste::RightClick.pastes_on(false));
@@ -833,45 +776,54 @@ mod tests {
             push_recent(&mut r, id);
         }
         assert_eq!(r, ["g", "f", "e", "d", "a", "c"]);
-        let s: Settings = toml::from_str("").expect("empty");
+        let s: Settings = serde_json::from_str("{}").expect("empty");
         assert!(s.recent.is_empty());
     }
 
     #[test]
     fn command_bar_is_pinned_with_labels_by_default_and_round_trips() {
-        let s: Settings = toml::from_str("theme = \"dark\"").expect("old file");
+        let s: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).expect("old file");
         assert!(
             s.command_bar_pinned && s.command_bar_labels,
             "files from before the bar keep it visible"
         );
-        assert_eq!(Settings::default(), toml::from_str("").expect("empty"));
+        assert_eq!(
+            Settings::default(),
+            serde_json::from_str("{}").expect("empty")
+        );
         let off = Settings {
             command_bar_pinned: false,
             command_bar_labels: false,
             ..Settings::default()
         };
-        let back: Settings = toml::from_str(&toml::to_string(&off).expect("ser")).expect("de");
+        let back: Settings =
+            serde_json::from_str(&serde_json::to_string(&off).expect("ser")).expect("de");
         assert_eq!(back, off);
     }
 
     #[test]
     fn navigation_labels_default_on_and_round_trip() {
-        let old: Settings = toml::from_str("theme = \"dark\"").expect("old settings");
+        let old: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).expect("old settings");
         assert!(old.navigation_labels);
         let hidden = Settings {
             navigation_labels: false,
             ..Settings::default()
         };
         let back: Settings =
-            toml::from_str(&toml::to_string(&hidden).expect("serialize")).expect("deserialize");
+            serde_json::from_str(&serde_json::to_string(&hidden).expect("serialize"))
+                .expect("deserialize");
         assert_eq!(back, hidden);
     }
 
     #[test]
     fn collapsed_folders_are_absent_until_used_and_round_trip() {
-        let old: Settings = toml::from_str("theme = \"dark\"").expect("old file");
+        let old: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).expect("old file");
         assert_eq!(old.collapsed_folders, None);
-        assert!(!toml::to_string(&old).expect("ser").contains("collapsed"));
+        assert!(
+            !serde_json::to_string(&old)
+                .expect("ser")
+                .contains("collapsed")
+        );
         let s = Settings {
             collapsed_folders: Some(vec![
                 vec!["DC-East".into()],
@@ -879,14 +831,15 @@ mod tests {
             ]),
             ..Settings::default()
         };
-        let back: Settings = toml::from_str(&toml::to_string(&s).expect("ser")).expect("de");
+        let back: Settings =
+            serde_json::from_str(&serde_json::to_string(&s).expect("ser")).expect("de");
         assert_eq!(back, s);
     }
 
     #[test]
     fn files_auto_open_is_on_by_default_and_round_trips() {
-        let old: Settings =
-            toml::from_str("theme = \"dark\"\ncommand_bar_pinned = false").expect("old file");
+        let old: Settings = serde_json::from_str(r#"{"theme":"dark","command_bar_pinned":false}"#)
+            .expect("old file");
         assert!(
             old.files_auto_open,
             "files from before the setting open Files automatically"
@@ -896,15 +849,15 @@ mod tests {
             files_auto_open: false,
             ..Settings::default()
         };
-        let text = toml::to_string(&off).expect("ser");
-        assert!(text.contains("files_auto_open = false"), "{text}");
-        let back: Settings = toml::from_str(&text).expect("de");
+        let text = serde_json::to_string(&off).expect("ser");
+        assert!(text.contains(r#""files_auto_open":false"#), "{text}");
+        let back: Settings = serde_json::from_str(&text).expect("de");
         assert_eq!(back, off);
     }
 
     #[test]
     fn logging_is_off_by_default_and_round_trips() {
-        let old: Settings = toml::from_str("theme = \"dark\"").expect("old file");
+        let old: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).expect("old file");
         assert!(
             !old.logging.enabled,
             "files from before logging never start logging"
@@ -926,12 +879,13 @@ mod tests {
             },
             ..Settings::default()
         };
-        let text = toml::to_string(&on).expect("ser");
-        assert!(text.contains("[logging]"), "{text}");
-        let back: Settings = toml::from_str(&text).expect("de");
+        let text = serde_json::to_string(&on).expect("ser");
+        assert!(text.contains(r#""logging":{"#), "{text}");
+        let back: Settings = serde_json::from_str(&text).expect("de");
         assert_eq!(back, on);
         // A partial table keeps the defaults for the rest.
-        let partial: Settings = toml::from_str("[logging]\nenabled = true").expect("partial");
+        let partial: Settings =
+            serde_json::from_str(r#"{"logging":{"enabled":true}}"#).expect("partial");
         assert!(partial.logging.enabled);
         assert_eq!(
             partial.logging.template,
@@ -993,8 +947,8 @@ mod tests {
                 "{if_exists:?}"
             );
         }
-        let old: Settings =
-            toml::from_str("[logging]\nenabled = true\nheader = false").expect("old file");
+        let old: Settings = serde_json::from_str(r#"{"logging":{"enabled":true,"header":false}}"#)
+            .expect("old file");
         assert!(old.logging.header, "the old default is not carried over");
         let off = Settings {
             logging: LogSettings {
@@ -1003,8 +957,8 @@ mod tests {
             },
             ..Settings::default()
         };
-        let text = toml::to_string(&off).expect("ser");
-        let back: Settings = toml::from_str(&text).expect("de");
+        let text = serde_json::to_string(&off).expect("ser");
+        let back: Settings = serde_json::from_str(&text).expect("de");
         assert!(!back.logging.header, "a choice made now is kept: {text}");
         // Raw logs stay byte-identical: no header there.
         let raw = LogSettings {
@@ -1035,132 +989,143 @@ mod tests {
         }
     }
 
-    fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "myxterm-settings-test-{}-{name}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).expect("mkdir");
-        d
+    #[test]
+    fn legacy_settings_files_are_ignored_and_left_untouched() {
+        let dir = tempfile::tempdir().expect("temp settings directory");
+        let path = dir.path().join(profile_db::FILE_NAME);
+        let old_files = ["settings.toml", "settings.toml.bak"];
+        for name in old_files {
+            std::fs::write(dir.path().join(name), "theme = 'dark'").expect("legacy settings");
+        }
+
+        let (mut file, mut settings, notice) = SettingsFile::open(path.clone());
+        assert_eq!(settings, Settings::default());
+        assert!(notice.is_none());
+        settings.theme = ThemeChoice::Light;
+        file.save(&settings).expect("save");
+        assert_eq!(SettingsFile::open(path).1.theme, ThemeChoice::Light);
+        for name in old_files {
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join(name)).expect("legacy settings"),
+                "theme = 'dark'"
+            );
+        }
     }
 
-    /// F-SEC-2: a damaged file is kept aside, never overwritten; the notice names logging; defaults are used.
+    /// F-SEC-2: an invalid settings record blocks saves and remains in place.
     #[test]
-    fn a_damaged_file_is_kept_and_reported_never_overwritten() {
-        let d = dir("damaged");
-        let p = d.join("settings.toml");
-        let damaged = "theme = \"dark\"\n[logging\nenabled = true\n";
-        std::fs::write(&p, damaged).expect("write");
-        let (mut f, s, notice) = SettingsFile::open(p.clone());
-        assert_eq!(s, Settings::default());
-        let notice = notice.expect("a banner");
-        assert!(
-            notice.contains("damaged") && notice.contains("logging"),
-            "{notice}"
-        );
-        let kept: Vec<_> = std::fs::read_dir(&d)
-            .expect("ls")
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with("settings.toml.damaged-")
-            })
-            .collect();
-        assert_eq!(kept.len(), 1);
-        assert_eq!(
-            std::fs::read_to_string(kept[0].path()).expect("read"),
-            damaged
-        );
-        assert!(
-            notice.contains(&kept[0].path().display().to_string()),
-            "{notice}"
-        );
-        // Saving afterwards writes a fresh file and leaves the damaged copy alone.
-        f.save(&s).expect("save");
-        assert!(p.exists());
-        assert_eq!(
-            std::fs::read_to_string(kept[0].path()).expect("read"),
-            damaged
-        );
+    fn a_damaged_record_is_kept_and_reported_never_overwritten() {
+        use crate::i18n::Language;
+
+        let dir = tempfile::tempdir().expect("temp settings directory");
+        let path = dir.path().join(profile_db::FILE_NAME);
+        for damaged in [b"{".as_slice(), b"null", b"[]"] {
+            write_record(&path, damaged);
+            let (mut file, mut settings, notice) = SettingsFile::open(path.clone());
+            assert_eq!(settings, Settings::default());
+            let notice = notice.expect("a banner");
+            assert!(
+                notice.contains("couldn't be read") && notice.contains("logging"),
+                "{notice}"
+            );
+
+            settings.theme = ThemeChoice::Light;
+            file.save(&settings).expect("blocked save");
+            assert!(file.save_language(Language::SimplifiedChinese).is_err());
+            assert_eq!(
+                profile_db::read(&path, KEY).unwrap().as_deref(),
+                Some(damaged)
+            );
+        }
     }
 
-    /// Group B R1 M1: a damaged file with a good backup loads the backup (logging stays on), still keeping the damaged
-    /// copy; a missing file beside a backup loads the backup too. Group B R1 H2: a file that went away meanwhile is
-    /// rewritten whole, never only the changed keys.
     #[test]
-    fn the_backup_is_used_before_defaults_and_logging_survives() {
-        let d = dir("backup");
-        let p = d.join("settings.toml");
-        let (mut f, mut s, _) = SettingsFile::open(p.clone());
-        s.logging.enabled = true;
-        f.save(&s).expect("first");
-        s.theme = ThemeChoice::Dark;
-        f.save(&s).expect("second: the first is now the backup");
-        std::fs::write(&p, "not = [toml").expect("damage");
-        let (_, loaded, notice) = SettingsFile::open(p.clone());
-        let notice = notice.expect("notice");
-        assert!(
-            notice.contains("settings.toml.bak") && notice.contains("logging"),
-            "{notice}"
+    fn damage_after_open_aborts_the_update_and_keeps_the_pending_change() {
+        let dir = tempfile::tempdir().expect("temp settings directory");
+        let path = dir.path().join(profile_db::FILE_NAME);
+        let (mut file, mut settings, _) = SettingsFile::open(path.clone());
+        settings.theme = ThemeChoice::Dark;
+        write_record(&path, b"not JSON");
+        assert_eq!(
+            file.save(&settings).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
         );
-        assert!(loaded.logging.enabled, "the backup's logging setting");
-        // Missing main file beside the backup.
-        let (mut g, mut s2, notice) = SettingsFile::open(p.clone());
-        assert!(notice.expect("notice").contains("missing"));
-        assert!(s2.logging.enabled);
-        // The file disappears while running; the next save writes everything, logging included.
-        g.save(&s2).expect("save");
-        std::fs::remove_file(&p).expect("rm");
-        s2.highlight_rich = true;
-        g.save(&s2).expect("save after the file went away");
-        let (_, again, _) = SettingsFile::open(p);
+        assert_eq!(profile_db::read(&path, KEY).unwrap().unwrap(), b"not JSON");
+
+        write_record(&path, br#"{"logging":{"enabled":true}}"#);
+        file.save(&settings).expect("retry after repair");
+        let (_, disk, _) = SettingsFile::open(path);
+        assert_eq!(disk.theme, ThemeChoice::Dark);
+        assert!(disk.logging.enabled);
+    }
+
+    /// Group B R1 H2: a record that went away meanwhile is rewritten whole.
+    #[test]
+    fn a_missing_record_is_restored_with_local_preferences_and_unknown_keys() {
+        let dir = tempfile::tempdir().expect("temp settings directory");
+        let path = dir.path().join(profile_db::FILE_NAME);
+        write_record(&path, br#"{"logging":{"enabled":true},"future-key":3}"#);
+        let (mut file, mut settings, _) = SettingsFile::open(path.clone());
+        std::fs::remove_file(&path).expect("remove database");
+        settings.highlight_rich = true;
+        file.save(&settings)
+            .expect("save after the record went away");
+        let (_, again, _) = SettingsFile::open(path.clone());
         assert!(again.logging.enabled && again.highlight_rich);
+        assert_eq!(read_table(&path).unwrap().unwrap()["future-key"], 3);
     }
 
-    /// A value this build can't read (a newer MyXterm's theme) costs that key only, never logging; the file keeps it.
+    /// An unreadable value costs that key only. The database keeps the original value.
     #[test]
     fn an_unreadable_value_costs_only_that_key() {
-        let d = dir("lenient");
-        let p = d.join("settings.toml");
-        std::fs::write(
-            &p,
-            "theme = \"solarized\"\nfuture-key = 3\n[logging]\nenabled = true\nformat = \"xml\"\nrotate_mb = 10\n",
-        )
-        .expect("write");
-        let (mut f, mut s, notice) = SettingsFile::open(p.clone());
+        let dir = tempfile::tempdir().expect("temp settings directory");
+        let path = dir.path().join(profile_db::FILE_NAME);
+        write_record(
+            &path,
+            br#"{"theme":{},"files_auto_open":null,"future-key":3,"logging":{"enabled":true,"format":"xml","rotate_mb":10}}"#,
+        );
+        let (mut file, mut settings, notice) = SettingsFile::open(path.clone());
         let notice = notice.expect("a notice");
         assert!(
-            notice.contains("theme") && notice.contains("logging.format"),
+            notice.contains("theme")
+                && notice.contains("files_auto_open")
+                && notice.contains("logging.format"),
             "{notice}"
         );
-        assert!(s.logging.enabled, "logging stays on");
-        assert_eq!(s.logging.rotate_mb, 10);
-        assert_eq!(s.theme, ThemeChoice::System);
-        s.files_auto_open = false;
-        f.save(&s).expect("save");
-        let text = std::fs::read_to_string(&p).expect("read");
-        assert!(
-            text.contains("solarized") && text.contains("future-key") && text.contains("xml"),
-            "{text}"
-        );
-        assert!(text.contains("files_auto_open = false"), "{text}");
+        assert!(settings.logging.enabled, "logging stays on");
+        assert_eq!(settings.logging.rotate_mb, 10);
+        assert_eq!(settings.theme, ThemeChoice::System);
+        assert!(settings.files_auto_open);
+        settings.files_auto_open = false;
+        file.save(&settings).expect("save");
+
+        let stored = read_table(&path).unwrap().unwrap();
+        assert!(stored["theme"].is_object());
+        assert_eq!(stored["future-key"], 3);
+        assert_eq!(stored["logging"]["format"], "xml");
+        assert_eq!(stored["files_auto_open"], false);
     }
 
     /// F-SEC-1: two windows changing different preferences keep both; the same one: the last change wins.
     #[test]
     fn two_windows_keep_each_others_changes() {
-        let d = dir("two-windows");
-        let p = d.join("settings.toml");
+        let dir = tempfile::tempdir().expect("temp settings directory");
+        let p = dir.path().join(profile_db::FILE_NAME);
         let (mut a, mut sa, _) = SettingsFile::open(p.clone());
         a.save(&sa).expect("first save");
         let (mut b, mut sb, _) = SettingsFile::open(p.clone());
         sa.logging.enabled = true;
         sa.logging.rotate_mb = 100;
-        a.save(&sa).expect("a turns logging on");
         sb.theme = ThemeChoice::Dark;
-        b.save(&sb).expect("b changes the theme");
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                start.wait();
+                a.save(&sa).expect("a turns logging on");
+            });
+            start.wait();
+            b.save(&sb).expect("b changes the theme");
+        });
         let (_, disk, notice) = SettingsFile::open(p.clone());
         assert!(notice.is_none());
         assert!(disk.logging.enabled, "b's save turned a's logging off");
@@ -1168,9 +1133,13 @@ mod tests {
         assert_eq!(disk.theme, ThemeChoice::Dark);
         // b changes another logging key: a's keys in the same table stay.
         sb.logging.lock_input = true;
+        sb.theme = ThemeChoice::Light;
+        sa.theme = ThemeChoice::HighContrast;
+        a.save(&sa).expect("a changes the theme");
         b.save(&sb).expect("b");
         let (_, disk, _) = SettingsFile::open(p);
         assert!(disk.logging.enabled && disk.logging.lock_input);
         assert_eq!(disk.logging.rotate_mb, 100);
+        assert_eq!(disk.theme, ThemeChoice::Light);
     }
 }

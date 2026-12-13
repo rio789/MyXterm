@@ -4,11 +4,10 @@
 //! - **The keychain item is authoritative.** Its value is a small versioned record: kind, user name, host scope and
 //!   the secret ([`Record`] encoding below). Release decisions ([`CredentialStore::allows_host`],
 //!   [`CredentialStore::release_for_host`]) read the scope from there, never from a file.
-//! - **`credentials.toml` is a non-authoritative index**: id, label, kind, the presence flag and display hints
+//! - **The SQLite credential index is non-authoritative**: id, label, kind, the presence flag and display hints
 //!   (provider, "may be sent unencrypted"), so lists and pickers can be drawn without reading the keychain (no access
 //!   prompts on listing). It never holds a secret, and the user name and host scope are never index *fields*; the
-//!   label is free display text (a remembered password's default label is `user@host`, VAULT_R1 §5). Atomic write,
-//!   previous version kept as `.bak`, mode 0600 on Unix, `deny_unknown_fields`.
+//!   label is free display text (a remembered password's default label is `user@host`, VAULT_R1 §5).
 //!
 //! If the index and the record disagree (kind, provider or the unencrypted flag), nothing is released
 //! ([`Error::Inconsistent`]).
@@ -27,6 +26,10 @@ use crate::external::{
     Problem, ProviderKind, Providers, TrustProblem,
 };
 use crate::{Error, Result, Secret, SecretStore, check_id};
+use myxterm_paths::{
+    profile_db::{self, CREDENTIALS_KEY},
+    store::merge_keyed,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -134,7 +137,7 @@ impl Credential {
     }
 }
 
-/// One row of `credentials.toml`: what lists and pickers show. Not authoritative for anything security-relevant.
+/// What lists and pickers show. Never authoritative for secret release.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IndexEntry {
@@ -585,19 +588,19 @@ impl<'a> Reader<'a> {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct File {
+struct Index {
     #[serde(default)]
     version: u32,
-    #[serde(default, rename = "credential")]
+    #[serde(default)]
     credentials: Vec<IndexEntry>,
 }
 
-const FILE_VERSION: u32 = 1;
+const INDEX_VERSION: u32 = 1;
 /// Hard caps (bounded everything): the index is small, so these are generous.
-const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_INDEX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CREDENTIALS: usize = 10_000;
 
-/// Named credentials: index in `credentials.toml`, records (scope + secret) in `S`.
+/// Named credentials: index in the profile database, records (scope + secret) in `S`.
 pub struct CredentialStore<S: SecretStore> {
     path: PathBuf,
     index: Vec<IndexEntry>,
@@ -609,12 +612,10 @@ pub struct CredentialStore<S: SecretStore> {
     trust_loaded: Mutex<[bool; 3]>,
     /// Bumped by every change; a release whose credential changed during the fetch is re-checked.
     generation: u64,
-    /// The index file as last read or written here, and the rows it held: a save merges with another MyXterm's
-    /// changes since then instead of overwriting them (F-SEC-1).
-    disk: myxterm_paths::store::Fingerprint,
+    /// Index as last read or written here, used for a three-way merge (F-SEC-1).
     base: Vec<IndexEntry>,
-    /// After a refused save: the index file as it is now, taken over once the refused change is rolled back.
-    on_disk: Option<(Vec<IndexEntry>, myxterm_paths::store::Fingerprint)>,
+    /// After a refused save: the persisted index, adopted once the refused change is rolled back.
+    on_disk: Option<Vec<IndexEntry>>,
 }
 
 impl<S: SecretStore> std::fmt::Debug for CredentialStore<S> {
@@ -637,12 +638,12 @@ fn new_id() -> Result<String> {
 }
 
 impl<S: SecretStore> CredentialStore<S> {
-    /// Loads the index at `path` (no keychain access); a missing file is an empty store. A damaged file is an error
-    /// and is never overwritten.
+    /// Loads the credential index from the profile database without accessing the keychain.
+    /// A missing index is empty. A damaged index is reported and never overwritten.
     pub fn load(path: impl Into<PathBuf>, secrets: S) -> Result<CredentialStore<S>> {
         let path = path.into();
         let bytes =
-            myxterm_paths::store::read_for_load(&path).map_err(|e| Error::Io(path.clone(), e))?;
+            profile_db::read(&path, CREDENTIALS_KEY).map_err(|e| Error::Io(path.clone(), e))?;
         let index = match &bytes {
             Some(b) => parse_index(&path, b)?,
             None => Vec::new(),
@@ -656,8 +657,7 @@ impl<S: SecretStore> CredentialStore<S> {
             queue: OnceLock::new(),
             trust_loaded: Mutex::new([false; 3]),
             generation: 0,
-            disk: myxterm_paths::store::Fingerprint::of(bytes.as_deref()),
-            base: index.clone(),
+            base: index,
             on_disk: None,
         })
     }
@@ -1190,73 +1190,49 @@ impl<S: SecretStore> CredentialStore<S> {
         Ok(true)
     }
 
-    /// Atomic, durable write (`myxterm_paths::store`: unique 0600 temp file, fsync, rename, folder fsync; the previous
-    /// file is kept as `.bak`). If another MyXterm changed the index since it was read or written here, both are
-    /// merged by credential id (this store then holds the merged rows); the same credential changed on both sides is
-    /// refused and nothing is written.
+    /// Merges independent edits by credential id and commits the index in one SQLite transaction.
+    /// Conflicting edits to the same credential are refused.
     pub fn save(&mut self) -> Result<()> {
         let path = self.path.clone();
         let mut merged = None;
         let mut clash = None;
-        let disk = myxterm_paths::store::save_checked(&self.path, self.disk, true, |on_disk| {
-            use myxterm_paths::store::OnDisk;
-            let index = match on_disk {
-                OnDisk::Unchanged | OnDisk::Changed(None) => self.index.clone(),
-                OnDisk::Changed(Some(b)) => {
-                    let theirs = parse_index(&path, &b).map_err(|e| {
-                        Error::Invalid(format!(
-                            "the credentials index was changed outside this window and can't be read now ({e}); nothing was saved"
-                        ))
-                    })?;
-                    let fp = myxterm_paths::store::Fingerprint::of(Some(&b));
-                    myxterm_paths::store::merge_keyed(&self.base, &self.index, &theirs, |c| {
-                        c.id.as_str()
-                    })
-                    .map_err(|_| {
-                        clash = Some((theirs.clone(), fp));
-                        Error::Invalid(
-                            "this credential was also changed in another MyXterm window at the same time; that version was kept and nothing was saved here"
-                                .into(),
-                        )
-                    })?
-                }
+        let result = profile_db::update(&path, CREDENTIALS_KEY, |current| {
+            let theirs = match current {
+                Some(bytes) => parse_index(&path, bytes)?,
+                None => Vec::new(),
             };
-            let file = File {
-                version: FILE_VERSION,
-                credentials: index.clone(),
-            };
-            let text = toml::to_string_pretty(&file)
-                .map_err(|e| Error::Parse(path.clone(), e.to_string()))?;
+            let index = merge_keyed(&self.base, &self.index, &theirs, |c| c.id.as_str())
+                .map_err(|_| {
+                    clash = Some(theirs);
+                    Error::Invalid(
+                        "this credential was also changed in another MyXterm window at the same time; that version was kept and nothing was saved here"
+                            .into(),
+                    )
+                })?;
+            let bytes = encode_index(&path, &index)?;
             merged = Some(index);
-            let header = "# MyXterm credentials index. Not authoritative: secrets, user names and host scopes are kept in the OS keychain; labels are display text only.\n\n";
-            Ok(format!("{header}{text}").into_bytes())
-        })
-        .map_err(|e| match e {
-            Error::Io(_, e) => Error::Io(path.clone(), e),
-            e => e,
+            Ok(bytes)
         });
-        let disk = match disk {
-            Ok(d) => d,
-            Err(e) => {
-                self.on_disk = clash;
-                return Err(e);
-            }
-        };
-        let index = merged.unwrap_or_default();
+        if let Err(e) = result {
+            self.on_disk = clash;
+            return Err(match e {
+                Error::Io(_, source) => Error::Io(path, source),
+                e => e,
+            });
+        }
+        let index = merged.expect("a committed write has a merged credential index");
         self.index = index.clone();
         self.base = index;
-        self.disk = disk;
         Ok(())
     }
 }
 
 impl<S: SecretStore> CredentialStore<S> {
-    /// After a refused save and its rollback: takes over the index file as it is now.
+    /// After a refused save and its rollback: adopts the current persisted index.
     fn adopt_disk(&mut self) {
-        if let Some((index, disk)) = self.on_disk.take() {
+        if let Some(index) = self.on_disk.take() {
             self.base = index.clone();
             self.index = index;
-            self.disk = disk;
         }
     }
 }
@@ -1267,35 +1243,52 @@ impl From<std::io::Error> for Error {
     }
 }
 
-/// Parses and checks an index file (size cap, version, row count, every row valid, ids unique).
+fn encode_index(path: &Path, credentials: &[IndexEntry]) -> Result<Vec<u8>> {
+    if credentials.len() > MAX_CREDENTIALS {
+        return Err(Error::Invalid(format!(
+            "at most {MAX_CREDENTIALS} credentials"
+        )));
+    }
+    let bytes = serde_json::to_vec(&Index {
+        version: INDEX_VERSION,
+        credentials: credentials.to_vec(),
+    })
+    .map_err(|e| Error::Parse(path.to_path_buf(), e.to_string()))?;
+    if bytes.len() > MAX_INDEX_BYTES {
+        return Err(Error::Invalid(format!(
+            "credential index exceeds {MAX_INDEX_BYTES} bytes"
+        )));
+    }
+    Ok(bytes)
+}
+
+/// Checks the index size, version, credential count, field values and unique ids.
 fn parse_index(path: &Path, bytes: &[u8]) -> Result<Vec<IndexEntry>> {
-    if bytes.len() as u64 > MAX_FILE_BYTES {
+    if bytes.len() > MAX_INDEX_BYTES {
         return Err(Error::Parse(
             path.to_path_buf(),
-            format!("file is larger than {MAX_FILE_BYTES} bytes"),
+            format!("credential index exceeds {MAX_INDEX_BYTES} bytes"),
         ));
     }
-    let text =
-        std::str::from_utf8(bytes).map_err(|e| Error::Parse(path.to_path_buf(), e.to_string()))?;
-    let file: File =
-        toml::from_str(text).map_err(|e| Error::Parse(path.to_path_buf(), e.to_string()))?;
-    if file.version > FILE_VERSION {
+    let index: Index = serde_json::from_slice(bytes)
+        .map_err(|e| Error::Parse(path.to_path_buf(), e.to_string()))?;
+    if index.version > INDEX_VERSION {
         return Err(Error::Parse(
             path.to_path_buf(),
             format!(
-                "file version {} is newer than this MyXterm supports ({FILE_VERSION})",
-                file.version
+                "credential index version {} is newer than this MyXterm supports ({INDEX_VERSION})",
+                index.version
             ),
         ));
     }
-    if file.credentials.len() > MAX_CREDENTIALS {
+    if index.credentials.len() > MAX_CREDENTIALS {
         return Err(Error::Parse(
             path.to_path_buf(),
             format!("more than {MAX_CREDENTIALS} credentials"),
         ));
     }
     let mut seen = HashSet::new();
-    for c in &file.credentials {
+    for c in &index.credentials {
         c.validate()
             .map_err(|e| Error::Parse(path.to_path_buf(), e.to_string()))?;
         if !seen.insert(c.id.as_str()) {
@@ -1305,7 +1298,7 @@ fn parse_index(path: &Path, bytes: &[u8]) -> Result<Vec<IndexEntry>> {
             ));
         }
     }
-    Ok(file.credentials)
+    Ok(index.credentials)
 }
 
 #[cfg(test)]
@@ -1321,7 +1314,16 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("myxterm-vault-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        dir.join("credentials.toml")
+        dir.join(profile_db::FILE_NAME)
+    }
+
+    fn stored_index(path: &Path) -> Vec<u8> {
+        profile_db::read(path, CREDENTIALS_KEY).unwrap().unwrap()
+    }
+
+    fn write_index(path: &Path, bytes: &[u8]) {
+        profile_db::update::<std::io::Error>(path, CREDENTIALS_KEY, |_| Ok(bytes.to_vec()))
+            .unwrap();
     }
 
     fn sample() -> Credential {
@@ -1330,6 +1332,39 @@ mod tests {
         c.hosts = vec!["*.lab.example".into(), "10.0.0.*".into()];
         c.require_presence = true;
         c
+    }
+
+    #[test]
+    fn legacy_index_and_lock_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join(profile_db::FILE_NAME);
+        let legacy = dir.path().join("credentials.toml");
+        let lock = dir.path().join(".credentials.toml.lock");
+        let old = b"[[credential]]\nid = \"c-old\"\nlabel = \"Old login\"\n";
+        std::fs::write(&legacy, old).unwrap();
+        std::fs::write(&lock, b"legacy lock").unwrap();
+        profile_db::update::<std::io::Error>(&db, "settings", |_| Ok(b"settings".to_vec()))
+            .unwrap();
+
+        let mut store = CredentialStore::load(&db, MemoryStore::new()).unwrap();
+        assert!(store.list().is_empty());
+        store
+            .add(sample(), &Secret::from_slice(b"new password"))
+            .unwrap();
+        assert_eq!(
+            CredentialStore::load(&db, MemoryStore::new())
+                .unwrap()
+                .list()
+                .len(),
+            1
+        );
+        assert_eq!(std::fs::read(legacy).unwrap(), old);
+        assert_eq!(std::fs::read(lock).unwrap(), b"legacy lock");
+        assert!(!dir.path().join("credentials.toml.bak").exists());
+        assert_eq!(
+            profile_db::read(&db, "settings").unwrap().unwrap(),
+            b"settings"
+        );
     }
 
     /// A store that counts reads and can fail writes (keychain locked / access denied).
@@ -1401,8 +1436,7 @@ mod tests {
         );
 
         // The file holds the index only: no secret, user name or host.
-        let text = std::fs::read_to_string(&p).expect("read");
-        assert!(text.starts_with("# MyXterm credentials index"));
+        let text = String::from_utf8(stored_index(&p)).expect("JSON");
         for needle in [
             "s3cr3t-value-123",
             "passphrase-xyz",
@@ -1423,32 +1457,31 @@ mod tests {
     #[test]
     fn scope_fields_in_the_file_are_rejected_not_trusted() {
         let p = tmp("forged");
-        std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
-        for forged in [
-            "[[credential]]\nid = \"c-1\"\nlabel = \"x\"\nhosts = [\"*\"]\n",
-            "[[credential]]\nid = \"c-1\"\nlabel = \"x\"\nusername = \"root\"\n",
-            "[[credential]]\nid = \"c-1\"\nlabel = \"x\"\npassword = \"oops\"\n",
+        for extra in [
+            r#""hosts":["*"]"#,
+            r#""username":"root""#,
+            r#""password":"oops""#,
         ] {
-            std::fs::write(&p, forged).expect("write");
+            let forged = format!(r#"{{"credentials":[{{"id":"c-1","label":"x",{extra}}}]}}"#);
+            write_index(&p, forged.as_bytes());
             assert!(matches!(
                 CredentialStore::load(&p, MemoryStore::new()),
                 Err(Error::Parse(..))
             ));
-            assert_eq!(std::fs::read_to_string(&p).expect("read"), forged);
+            assert_eq!(String::from_utf8(stored_index(&p)).expect("JSON"), forged);
         }
     }
 
     #[test]
     fn damaged_and_duplicate_files_are_errors() {
         let p = tmp("damaged");
-        std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
-        std::fs::write(&p, "not [valid").expect("write");
+        write_index(&p, b"not JSON");
         assert!(matches!(
             CredentialStore::load(&p, MemoryStore::new()),
             Err(Error::Parse(..))
         ));
-        let dup = "[[credential]]\nid = \"c-1\"\nlabel = \"a\"\n[[credential]]\nid = \"c-1\"\nlabel = \"b\"\n";
-        std::fs::write(&p, dup).expect("write");
+        let dup = br#"{"credentials":[{"id":"c-1","label":"a"},{"id":"c-1","label":"b"}]}"#;
+        write_index(&p, dup);
         assert!(matches!(
             CredentialStore::load(&p, MemoryStore::new()),
             Err(Error::Parse(..))
@@ -1462,12 +1495,9 @@ mod tests {
         let mut s = CredentialStore::load(&p, &store).expect("load");
         let id = s.add(sample(), &Secret::from_slice(b"pw")).expect("add");
         // Someone edits the index's kind.
-        let text = std::fs::read_to_string(&p).expect("read");
-        std::fs::write(
-            &p,
-            text.replace("kind = \"password\"", "kind = \"key_passphrase\""),
-        )
-        .expect("write");
+        let mut index = parse_index(&p, &stored_index(&p)).unwrap();
+        index[0].kind = Kind::KeyPassphrase;
+        write_index(&p, &encode_index(&p, &index).unwrap());
         let s2 = CredentialStore::load(&p, &store).expect("reload");
         assert!(matches!(
             s2.release_for_host(&id, "fw1.lab.example"),
@@ -1637,7 +1667,6 @@ mod tests {
                 .list()
                 .is_empty()
         );
-        assert!(p.with_extension("toml.bak").exists());
     }
 
     #[test]
@@ -1915,9 +1944,9 @@ mod tests {
         });
         let id_bw = s.add_external(bw).expect("add bw");
 
-        let text = std::fs::read_to_string(&p).expect("read");
-        assert!(text.contains("provider = \"onepassword\""), "{text}");
-        assert!(text.contains("provider = \"bitwarden\""), "{text}");
+        let text = String::from_utf8(stored_index(&p)).expect("JSON");
+        assert!(text.contains(r#""provider":"onepassword""#), "{text}");
+        assert!(text.contains(r#""provider":"bitwarden""#), "{text}");
         for needle in [
             "op://", "core-sw", "Network", "0b2c5f3e", "netops", CANARY, "/fake",
         ] {
@@ -2095,7 +2124,11 @@ mod tests {
         s.confirm_provider(&fake_identity(ProviderKind::OnePassword))
             .expect("confirm");
         assert!(store.get("trust.onepassword").expect("get").is_some());
-        assert!(!std::fs::read_to_string(&p).expect("read").contains("trust"));
+        assert!(
+            !String::from_utf8(stored_index(&p))
+                .expect("JSON")
+                .contains("trust")
+        );
         let f2 = fake_providers(|| Ok(Secret::from_slice(b"x")));
         let s2 = CredentialStore::load(&p, &store)
             .expect("reload")
@@ -2310,16 +2343,14 @@ mod tests {
         let mut s = confirmed_store(&p, &store, &f);
         let id = s.add_external(op_credential()).expect("add");
         let plain = s.add(sample(), &Secret::from_slice(b"pw")).expect("add");
-        let text = std::fs::read_to_string(&p).expect("read");
-        let edited = text
-            .replacen("provider = \"onepassword\"\n", "", 1)
-            .replacen(
-                &format!("id = \"{plain}\"\n"),
-                &format!("id = \"{plain}\"\nprovider = \"bitwarden\"\n"),
-                1,
-            );
-        assert_ne!(edited, text);
-        std::fs::write(&p, edited).expect("write");
+        let mut index = parse_index(&p, &stored_index(&p)).unwrap();
+        index.iter_mut().find(|row| row.id == id).unwrap().provider = None;
+        index
+            .iter_mut()
+            .find(|row| row.id == plain)
+            .unwrap()
+            .provider = Some(ProviderKind::Bitwarden);
+        write_index(&p, &encode_index(&p, &index).unwrap());
         let s2 = CredentialStore::load(&p, &store)
             .expect("reload")
             .with_providers(f.providers.clone());

@@ -1,8 +1,7 @@
 //! Saved sessions and session importers.
 //!
-//! v0.2 storage is a single TOML file in the platform's app-data directory (written atomically). It holds no secrets:
-//! passwords and keys stay in the OS keychain / ssh-agent / key files (ENGINEERING_RULES §5). The SQLite store and linked TOML
-//! folders of UI_SPEC §7 replace this file in M07 without changing the `Entry` model.
+//! Session definitions and folder structure live in the profile SQLite database. Passwords and keys
+//! stay in their existing credential stores.
 
 #![forbid(unsafe_code)]
 
@@ -781,7 +780,7 @@ struct File {
     #[serde(default)]
     version: u32,
     /// Explicit folders (empty ones included); every folder implied by a session path exists as well
-    /// (SESSION_TREE_R1 §1.1). Absent in version-1 files.
+    /// (SESSION_TREE_R1 §1.1).
     #[serde(default, rename = "folder", skip_serializing_if = "Vec::is_empty")]
     folders: Vec<FolderRecord>,
     #[serde(default, rename = "session")]
@@ -791,11 +790,15 @@ struct File {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FolderRecord {
+    id: String,
+    explicit: bool,
     path: Vec<String>,
 }
 
-/// The newest file format this build writes. A file with a higher version opens read-only.
-pub const FILE_VERSION: u32 = 2;
+pub use myxterm_paths::profile_db::FILE_NAME as PROFILE_DB_FILE;
+
+const SESSION_STORE: &str = "sessions";
+const STORE_VERSION: u32 = 1;
 
 /// What [`Store::import_counting`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -819,26 +822,20 @@ pub struct ImportPreview {
 pub struct Store {
     path: PathBuf,
     entries: Vec<Entry>,
-    /// Explicit folder paths (sorted, unique); see [`Store::folders`] for the union with implied ones.
-    folders: Vec<Vec<String>>,
+    /// Saved folder identities, including paths implied by a session.
+    folders: Vec<FolderRecord>,
     /// The file was written by a newer MyXterm: shown, never overwritten.
     read_only: bool,
     /// Every change is refused with this reason (a portable data folder on read-only media, APP-101).
     locked: Option<String>,
     /// Changes on every mutation (process-wide unique), so views can cache what they derive from the store.
     revision: u64,
-    /// The file as this store last read or wrote it (F-SEC-1): a save first checks that nobody changed it since.
-    disk: myxterm_paths::store::Fingerprint,
     /// The sessions and folders as last read or written: the common base when another MyXterm changed the file
     /// meanwhile and the two are merged.
-    base: (Vec<Entry>, Vec<Vec<String>>),
+    base: (Vec<Entry>, Vec<FolderRecord>),
     /// After a refused save ([`Error::Conflict`]): the file as it is now, taken over once the refused change is
     /// rolled back, so the next attempt starts from the other window's version instead of clashing again.
-    on_disk: Option<(
-        Vec<Entry>,
-        Vec<Vec<String>>,
-        myxterm_paths::store::Fingerprint,
-    )>,
+    on_disk: Option<(Vec<Entry>, Vec<FolderRecord>)>,
 }
 
 /// A process-wide unique revision: a reloaded store never reuses the number of the one it replaces.
@@ -921,10 +918,10 @@ pub enum Op {
 #[derive(Debug, Clone)]
 pub struct Undo {
     entries: Vec<Entry>,
-    folders: Vec<Vec<String>>,
+    folders: Vec<FolderRecord>,
     /// The state right after the operation: undoing reverts only what the operation changed, so changes another
     /// MyXterm made meanwhile (merged on save) stay.
-    after: (Vec<Entry>, Vec<Vec<String>>),
+    after: (Vec<Entry>, Vec<FolderRecord>),
 }
 
 /// Why a folder name is refused, in words for the inline editor.
@@ -980,7 +977,7 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The directory of `sessions.toml`, `settings.toml`, `tunnels.toml`, `credentials.toml` and certificate pins:
+/// The directory of the profile database, credential index and certificate pins:
 /// macOS `~/Library/Application Support/MyXterm`, Windows `%APPDATA%\MyXterm`, Linux `$XDG_CONFIG_HOME/myxterm`,
 /// or `<exe dir>/data/config` in portable mode. Resolved by `myxterm-paths` (APP-101), the only place that knows.
 pub fn data_dir() -> Option<PathBuf> {
@@ -1006,8 +1003,8 @@ impl Store {
     /// Loads `path`; a missing file is an empty store. A damaged file is an error (never silently overwritten, REG-013).
     pub fn load(path: impl Into<PathBuf>) -> Result<Store, Error> {
         let path = path.into();
-        let bytes =
-            myxterm_paths::store::read_for_load(&path).map_err(|e| Error::Io(path.clone(), e))?;
+        let bytes = myxterm_paths::profile_db::read(&path, SESSION_STORE)
+            .map_err(|e| Error::Io(path.clone(), e))?;
         let file = match &bytes {
             Some(b) => parse_file(&path, b)?,
             None => File::default(),
@@ -1019,10 +1016,9 @@ impl Store {
             base: (entries.clone(), folders.clone()),
             entries,
             folders,
-            read_only: version > FILE_VERSION,
+            read_only: version > STORE_VERSION,
             locked: None,
             revision: next_revision(),
-            disk: myxterm_paths::store::Fingerprint::of(bytes.as_deref()),
             on_disk: None,
         })
     }
@@ -1199,7 +1195,8 @@ impl Store {
         let paths = self
             .folders
             .iter()
-            .map(Vec::as_slice)
+            .filter(|f| f.explicit)
+            .map(|f| f.path.as_slice())
             .chain(self.entries.iter().map(|e| e.folder.as_slice()));
         for f in paths {
             for n in 1..=f.len() {
@@ -1245,7 +1242,10 @@ impl Store {
 
     fn folder_exists(&self, path: &[String]) -> bool {
         path.is_empty()
-            || self.folders.iter().any(|f| f.starts_with(path))
+            || self
+                .folders
+                .iter()
+                .any(|f| f.explicit && f.path.starts_with(path))
             || self.entries.iter().any(|e| e.folder.starts_with(path))
     }
 
@@ -1269,8 +1269,7 @@ impl Store {
         if !changed {
             return Ok(None);
         }
-        self.folders.sort();
-        self.folders.dedup();
+        reconcile_folders(&self.entries, &mut self.folders);
         self.revision = next_revision();
         undo.after = (self.entries.clone(), self.folders.clone());
         if let Err(e) = self.save() {
@@ -1302,7 +1301,11 @@ impl Store {
                         full.last().map(String::as_str).unwrap_or_default()
                     )));
                 }
-                self.folders.push(full);
+                self.folders.push(FolderRecord {
+                    id: new_id(),
+                    explicit: true,
+                    path: full,
+                });
                 true
             }
             Op::RenameFolder { path, name } => {
@@ -1327,8 +1330,8 @@ impl Store {
                     }
                 }
                 for f in &mut self.folders {
-                    if f.starts_with(&path) {
-                        f[at] = name.clone();
+                    if f.path.starts_with(&path) {
+                        f.path[at] = name.clone();
                     }
                 }
                 true
@@ -1423,10 +1426,11 @@ impl Store {
                     }
                 };
                 self.entries.iter_mut().for_each(|e| rebase(&mut e.folder));
-                self.folders.iter_mut().for_each(rebase);
-                // Keep the moved folder even if it has no sessions.
-                if !self.folders.contains(&target) {
-                    self.folders.push(target.clone());
+                for folder in &mut self.folders {
+                    rebase(&mut folder.path);
+                    if folder.path == target {
+                        folder.explicit = true;
+                    }
                 }
                 true
             }
@@ -1440,6 +1444,8 @@ impl Store {
                 let children: std::collections::BTreeSet<&String> = self
                     .folders
                     .iter()
+                    .filter(|f| f.explicit)
+                    .map(|f| &f.path)
                     .chain(self.entries.iter().map(|e| &e.folder))
                     .filter(|p| p.len() > path.len() && p.starts_with(&path))
                     .map(|p| &p[path.len()])
@@ -1463,10 +1469,10 @@ impl Store {
                         e.folder.remove(at);
                     }
                 }
-                self.folders.retain(|f| f != &path);
+                self.folders.retain(|f| f.path != path);
                 for f in &mut self.folders {
-                    if f.starts_with(&path) {
-                        f.remove(at);
+                    if f.path.starts_with(&path) {
+                        f.path.remove(at);
                     }
                 }
                 true
@@ -1476,7 +1482,7 @@ impl Store {
                     return invalid("That folder no longer exists.");
                 }
                 self.entries.retain(|e| !e.folder.starts_with(&path));
-                self.folders.retain(|f| !f.starts_with(&path));
+                self.folders.retain(|f| !f.path.starts_with(&path));
                 true
             }
             Op::DeleteSessions(ids) => {
@@ -1501,7 +1507,10 @@ impl Store {
             Op::Batch(ops) => {
                 let mut changed = false;
                 for op in ops {
-                    changed |= self.apply_in_memory(op)?;
+                    if self.apply_in_memory(op)? {
+                        reconcile_folders(&self.entries, &mut self.folders);
+                        changed = true;
+                    }
                 }
                 changed
             }
@@ -1523,7 +1532,7 @@ impl Store {
                     self.names(&ids)
                 ))
             })?;
-        let folders = myxterm_paths::store::merge_set(&undo.after.1, &undo.folders, &self.folders);
+        let folders = merge_folders(&undo.after.1, &undo.folders, &self.folders)?;
         let redo = (
             std::mem::replace(&mut self.entries, entries),
             std::mem::replace(&mut self.folders, folders),
@@ -1563,84 +1572,72 @@ impl Store {
         Ok(removed)
     }
 
-    /// Writes the file (atomic, durable, 0600, previous version kept as `.bak`; `myxterm_paths::store`). If another
-    /// MyXterm changed the file since this store read or wrote it, both changes are merged by session id and folder
-    /// path and the store takes the merged state; a clash is refused with [`Error::Conflict`] and nothing is written.
+    /// Saves sessions and folders together, merging independent edits from other windows.
     pub fn save(&mut self) -> Result<(), Error> {
         self.writable()?;
         let path = self.path.clone();
-        let io = |e| Error::Io(path.clone(), e);
-        let mut merged: Option<(Vec<Entry>, Vec<Vec<String>>)> = None;
+        let mut merged = None;
         let mut clash = None;
-        let disk = myxterm_paths::store::save_checked(&self.path, self.disk, true, |on_disk| {
-            use myxterm_paths::store::OnDisk;
-            let theirs = match on_disk {
-                OnDisk::Unchanged | OnDisk::Changed(None) => None,
-                OnDisk::Changed(Some(b)) => {
-                    let fp = myxterm_paths::store::Fingerprint::of(Some(&b));
-                    let file = parse_file(&path, &b).map_err(|e| {
-                        Error::Conflict(format!(
-                            "{} was changed outside this window and can't be read now ({e}); nothing was saved and the file was left as it is.",
-                            path.display()
-                        ))
-                    })?;
-                    if file.version > FILE_VERSION {
-                        return Err(Error::ReadOnly(path.clone()));
-                    }
-                    Some((file_state(file), fp))
+        let mut folders = self.folders.clone();
+        reconcile_folders(&self.entries, &mut folders);
+        let result = myxterm_paths::profile_db::update(&path, SESSION_STORE, |current| {
+            let state = if let Some(bytes) = current {
+                let file = parse_file(&path, bytes).map_err(|e| {
+                    Error::Conflict(format!(
+                        "Saved sessions could not be read ({e}). Nothing was saved."
+                    ))
+                })?;
+                if file.version > STORE_VERSION {
+                    return Err(Error::ReadOnly(path.clone()));
                 }
-            };
-            let (entries, folders) = match theirs {
-                None => (self.entries.clone(), self.folders.clone()),
-                Some(((t_entries, t_folders), fp)) => {
-                    let entries = myxterm_paths::store::merge_keyed(
-                        &self.base.0,
-                        &self.entries,
-                        &t_entries,
-                        |e| e.id.as_str(),
-                    )
-                    .map_err(|ids| {
-                        clash = Some((t_entries.clone(), t_folders.clone(), fp));
-                        Error::Conflict(format!(
-                            "Not saved: {} was also changed in another MyXterm window (or by hand) at the same time. That version was kept; make the change again.",
-                            self.names(&ids)
-                        ))
+                let (theirs, their_folders) = file_state(file);
+                let entries = myxterm_paths::store::merge_keyed(
+                    &self.base.0, &self.entries, &theirs, |e| e.id.as_str(),
+                )
+                .map_err(|ids| {
+                    clash = Some((theirs.clone(), their_folders.clone()));
+                    Error::Conflict(format!(
+                        "Not saved: {} was also changed in another MyXterm window. That version was kept.",
+                        self.names(&ids)
+                    ))
+                })?;
+                let mut folders = merge_folders(&self.base.1, &folders, &their_folders)
+                    .inspect_err(|_| {
+                        clash = Some((theirs.clone(), their_folders.clone()));
                     })?;
-                    let folders =
-                        myxterm_paths::store::merge_set(&self.base.1, &self.folders, &t_folders);
-                    (entries, folders)
-                }
+                reconcile_folders(&entries, &mut folders);
+                (entries, folders)
+            } else {
+                (self.entries.clone(), folders)
             };
-            let text = file_text(&entries, &folders).map_err(|e| Error::Parse(path.clone(), e))?;
-            merged = Some((entries, folders));
-            Ok::<_, Error>(text.into_bytes())
+            let bytes = encode(&state.0, &state.1)
+                .map_err(|e| Error::Parse(path.clone(), e.to_string()))?;
+            merged = Some(state);
+            Ok(bytes)
         });
-        let disk = match disk {
-            Ok(d) => d,
-            Err(Error::Io(_, e)) => return Err(io(e)),
-            Err(e) => {
-                self.on_disk = clash;
-                return Err(e);
-            }
-        };
-        let (entries, folders) = merged.unwrap_or_default();
+        if let Err(e) = result {
+            self.on_disk = clash;
+            return Err(match e {
+                Error::Io(_, source) => Error::Io(path, source),
+                e => e,
+            });
+        }
+        let (entries, folders) = merged.expect("committed session state");
         if entries != self.entries || folders != self.folders {
             self.entries = entries.clone();
             self.folders = folders.clone();
             self.revision = next_revision();
         }
         self.base = (entries, folders);
-        self.disk = disk;
         Ok(())
     }
 
-    /// After a refused save and its rollback: takes over the file as it is now (see `on_disk`).
+    /// After a refused save and its rollback: adopts the other window's state.
     fn adopt_disk(&mut self) {
-        if let Some((entries, folders, disk)) = self.on_disk.take() {
+        if let Some((entries, folders)) = self.on_disk.take() {
             self.base = (entries.clone(), folders.clone());
             self.entries = entries;
             self.folders = folders;
-            self.disk = disk;
             self.revision = next_revision();
         }
     }
@@ -1681,38 +1678,78 @@ impl From<std::io::Error> for Error {
 }
 
 fn parse_file(path: &Path, bytes: &[u8]) -> Result<File, Error> {
-    let text =
-        std::str::from_utf8(bytes).map_err(|e| Error::Parse(path.to_path_buf(), e.to_string()))?;
-    toml::from_str::<File>(text).map_err(|e| Error::Parse(path.to_path_buf(), e.to_string()))
+    serde_json::from_slice(bytes).map_err(|e| Error::Parse(path.to_path_buf(), e.to_string()))
 }
 
-/// Entries and the sorted, unique explicit folders of a parsed file.
-fn file_state(file: File) -> (Vec<Entry>, Vec<Vec<String>>) {
-    let mut folders: Vec<Vec<String>> = file
-        .folders
+fn file_state(mut file: File) -> (Vec<Entry>, Vec<FolderRecord>) {
+    reconcile_folders(&file.sessions, &mut file.folders);
+    (file.sessions, file.folders)
+}
+
+/// Keep identities for real folders and for every parent implied by a session or an explicit folder.
+fn reconcile_folders(entries: &[Entry], folders: &mut Vec<FolderRecord>) {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut live = BTreeSet::new();
+    for path in entries
+        .iter()
+        .map(|e| &e.folder)
+        .chain(folders.iter().filter(|f| f.explicit).map(|f| &f.path))
+    {
+        for n in 1..=path.len() {
+            live.insert(path[..n].to_vec());
+        }
+    }
+    let mut existing: BTreeMap<_, _> = std::mem::take(folders)
         .into_iter()
-        .map(|f| f.path)
-        .filter(|p| !p.is_empty())
+        .map(|f| (f.path.clone(), f))
         .collect();
-    folders.sort();
-    folders.dedup();
-    (file.sessions, folders)
+    folders.extend(live.into_iter().map(|path| {
+        existing.remove(&path).unwrap_or_else(|| FolderRecord {
+            id: new_id(),
+            explicit: false,
+            path,
+        })
+    }));
 }
 
-/// The file text for `entries` and `folders`.
-fn file_text(entries: &[Entry], folders: &[Vec<String>]) -> Result<String, String> {
-    // Version 1 unless explicit folders exist, so files without them stay readable by older builds.
-    let file = File {
-        version: if folders.is_empty() { 1 } else { FILE_VERSION },
-        folders: folders
-            .iter()
-            .map(|p| FolderRecord { path: p.clone() })
-            .collect(),
-        sessions: entries.to_vec(),
+fn merge_folders(
+    base: &[FolderRecord],
+    ours: &[FolderRecord],
+    theirs: &[FolderRecord],
+) -> Result<Vec<FolderRecord>, Error> {
+    let conflict = || {
+        Error::Conflict(
+        "Not saved: the folder arrangement changed in another MyXterm window. That version was kept.".into(),
+    )
     };
-    let text = toml::to_string_pretty(&file).map_err(|e| e.to_string())?;
-    let header = "# MyXterm saved sessions. No passwords or keys are stored here.\n\n";
-    Ok(format!("{header}{text}"))
+    let mut merged =
+        myxterm_paths::store::merge_keyed(base, ours, theirs, |folder| folder.id.as_str())
+            .map_err(|_| conflict())?;
+    // Two windows may independently add sessions to the same previously unseen folder.
+    // Keep a single identity for that path, preferring the one already on disk.
+    let saved_ids: std::collections::HashSet<_> = theirs.iter().map(|folder| &folder.id).collect();
+    merged.sort_by(|a, b| {
+        a.path
+            .cmp(&b.path)
+            .then_with(|| saved_ids.contains(&b.id).cmp(&saved_ids.contains(&a.id)))
+    });
+    merged.dedup_by(|a, b| {
+        if a.path == b.path {
+            b.explicit |= a.explicit;
+            true
+        } else {
+            false
+        }
+    });
+    Ok(merged)
+}
+
+fn encode(entries: &[Entry], folders: &[FolderRecord]) -> serde_json::Result<Vec<u8>> {
+    serde_json::to_vec(&File {
+        version: STORE_VERSION,
+        folders: folders.to_vec(),
+        sessions: entries.to_vec(),
+    })
 }
 
 /// A new saved-session entry (id assigned by [`Store::add`]).
@@ -1730,6 +1767,25 @@ pub fn entry(name: &str, host: &str, user: Option<&str>, port: Option<u16>) -> E
 mod tests {
     use super::*;
 
+    fn payload(path: &Path) -> String {
+        let bytes = myxterm_paths::profile_db::read(path, SESSION_STORE)
+            .expect("read database")
+            .expect("session data");
+        String::from_utf8(bytes).expect("JSON")
+    }
+
+    fn write_payload(path: &Path, bytes: &[u8]) {
+        myxterm_paths::profile_db::update::<std::io::Error>(path, SESSION_STORE, |_| {
+            Ok(bytes.to_vec())
+        })
+        .expect("write database");
+    }
+
+    fn write_fixture(path: &Path, fixture: &str) {
+        let data: toml::Value = toml::from_str(fixture).expect("test fixture");
+        write_payload(path, &serde_json::to_vec(&data).expect("JSON fixture"));
+    }
+
     fn path(p: &[&str]) -> Vec<String> {
         p.iter().map(|s| s.to_string()).collect()
     }
@@ -1746,13 +1802,8 @@ mod tests {
     }
 
     #[test]
-    fn empty_folders_round_trip_and_v1_files_stay_v1() {
+    fn empty_folders_round_trip() {
         let mut s = store_with("folders-rt", &[("a", &["DC"], None)]);
-        let text = std::fs::read_to_string(s.path()).expect("read");
-        assert!(
-            text.contains("version = 1") && !text.contains("[[folder]]"),
-            "{text}"
-        );
         s.apply(Op::CreateFolder(path(&["Empty"]))).expect("create");
         s.apply(Op::CreateFolder(path(&["DC", "Racks"])))
             .expect("nested");
@@ -1760,17 +1811,60 @@ mod tests {
         assert!(again.folders().contains(&path(&["Empty"])));
         assert!(again.folders().contains(&path(&["DC", "Racks"])));
         assert!(!again.read_only());
-        let text = std::fs::read_to_string(s.path()).expect("read");
-        assert!(
-            text.contains("version = 2") && text.contains("[[folder]]"),
-            "{text}"
-        );
+    }
+
+    #[test]
+    fn folder_ids_survive_rename_move_and_reopen() {
+        let mut store = store_with("folder-ids", &[("one", &["Lab", "Nested"], None)]);
+        let id = store
+            .folders
+            .iter()
+            .find(|f| f.path == ["Lab", "Nested"])
+            .unwrap()
+            .id
+            .clone();
+        store
+            .apply(Op::Batch(vec![
+                Op::CreateFolder(path(&["Target"])),
+                Op::RenameFolder {
+                    path: path(&["Lab", "Nested"]),
+                    name: "Renamed".into(),
+                },
+                Op::MoveFolder {
+                    path: path(&["Lab", "Renamed"]),
+                    parent: path(&["Target"]),
+                },
+            ]))
+            .unwrap();
+        let reopened = Store::load(store.path()).unwrap();
+        let moved = reopened
+            .folders
+            .iter()
+            .find(|f| f.path == ["Target", "Renamed"])
+            .unwrap();
+        assert_eq!(moved.id, id);
+        assert_eq!(reopened.entries()[0].folder, moved.path);
+    }
+
+    #[test]
+    fn legacy_sessions_do_not_enter_the_sqlite_profile() {
+        let db = tmp("legacy-is-ignored");
+        std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+        let legacy = db.with_file_name("sessions.toml");
+        let old = b"[[session]]\nid = 'old'\nname = 'old'\nhost = 'old.example'\n";
+        std::fs::write(&legacy, old).unwrap();
+        let mut store = Store::load(&db).unwrap();
+        assert!(store.entries().is_empty());
+        store.add(entry("new", "new.example", None, None)).unwrap();
+        assert_eq!(Store::load(&db).unwrap().entries()[0].name, "new");
+        assert_eq!(std::fs::read(&legacy).unwrap(), old);
+        assert!(!db.with_file_name("sessions.toml.bak").exists());
     }
 
     #[test]
     fn bad_and_clashing_folder_names_are_refused_without_writing() {
         let mut s = store_with("folders-bad", &[("a", &["DC"], None)]);
-        let before = std::fs::read_to_string(s.path()).expect("read");
+        let before = payload(s.path());
         for bad in ["", "  ", "a/b", "..", "x\u{7}"] {
             assert!(
                 matches!(
@@ -1788,7 +1882,7 @@ mod tests {
             s.apply(Op::CreateFolder(path(&["Nope", "Child"]))),
             Err(Error::Invalid(_))
         ));
-        assert_eq!(std::fs::read_to_string(s.path()).expect("read"), before);
+        assert_eq!(payload(s.path()), before);
     }
 
     #[test]
@@ -1812,7 +1906,7 @@ mod tests {
         s.apply(Op::CreateFolder(path(&["B"]))).expect("create");
         let ids: Vec<String> = s.entries().iter().map(|e| e.id.clone()).collect();
         let before: Vec<Entry> = s.entries().to_vec();
-        let pre_file = std::fs::read_to_string(s.path()).expect("read");
+        let pre_file = payload(s.path());
         s.apply(Op::Move {
             ids: ids.clone(),
             folder: path(&["B"]),
@@ -1829,9 +1923,11 @@ mod tests {
                 "only `folder` may change"
             );
         }
-        // One write per operation: the backup holds exactly the state before this move (SESSION_TREE_R1 F5).
-        let bak = std::fs::read_to_string(s.path().with_extension("toml.bak")).expect("bak");
-        assert_eq!(bak, pre_file);
+        assert_ne!(payload(s.path()), pre_file);
+        assert_eq!(
+            Store::load(s.path()).expect("reload").entries(),
+            s.entries()
+        );
     }
 
     #[test]
@@ -2013,7 +2109,7 @@ mod tests {
         assert_eq!(
             reloaded.entries(),
             &original[..],
-            "undo is saved byte for byte"
+            "the reverted state persists"
         );
         assert_eq!(reloaded.folders(), original_folders);
     }
@@ -2030,7 +2126,7 @@ mod tests {
         );
         s.apply(Op::CreateFolder(path(&["T"]))).expect("create");
         let original: Vec<Entry> = s.entries().to_vec();
-        let pre_file = std::fs::read_to_string(s.path()).expect("read");
+        let pre_file = payload(s.path());
         let rev = s.revision();
         let undo = s
             .apply(Op::Batch(vec![
@@ -2050,12 +2146,15 @@ mod tests {
             s.get(&original[1].id).expect("b").folder,
             path(&["T", "Fw"])
         );
-        let bak = std::fs::read_to_string(s.path().with_extension("toml.bak")).expect("bak");
-        assert_eq!(bak, pre_file, "one write for the whole batch");
+        assert_ne!(payload(s.path()), pre_file);
+        assert_eq!(
+            Store::load(s.path()).expect("reload").entries(),
+            s.entries()
+        );
         s.undo(undo).expect("undo");
         assert_eq!(s.entries(), &original[..]);
         // A refused part leaves everything as it was, in memory and on disk.
-        let before = std::fs::read_to_string(s.path()).expect("read");
+        let before = payload(s.path());
         let r = s.apply(Op::Batch(vec![
             Op::Move {
                 ids: vec![original[0].id.clone()],
@@ -2068,7 +2167,7 @@ mod tests {
         ]));
         assert!(matches!(r, Err(Error::Invalid(_))), "{r:?}");
         assert_eq!(s.entries(), &original[..]);
-        assert_eq!(std::fs::read_to_string(s.path()).expect("read"), before);
+        assert_eq!(payload(s.path()), before);
         // Deleting sessions is undoable too.
         let undo = s
             .apply(Op::DeleteSessions(vec![original[2].id.clone()]))
@@ -2121,13 +2220,13 @@ mod tests {
             "folders-ungroup-clash",
             &[("a", &["DC", "Fw"], None), ("b", &["Fw"], None)],
         );
-        let before = std::fs::read_to_string(s.path()).expect("read");
+        let before = payload(s.path());
         let r = s.apply(Op::Ungroup(path(&["DC"])));
         assert!(
             matches!(&r, Err(Error::Invalid(m)) if m.contains("Fw")),
             "{r:?}"
         );
-        assert_eq!(std::fs::read_to_string(s.path()).expect("read"), before);
+        assert_eq!(payload(s.path()), before);
     }
 
     #[test]
@@ -2169,8 +2268,8 @@ mod tests {
     fn a_newer_file_opens_read_only_and_is_never_written() {
         let p = tmp("folders-newer");
         std::fs::create_dir_all(p.parent().expect("dir")).expect("mkdir");
-        let text = "version = 99\n[[session]]\nid = \"s-1\"\nname = \"x\"\nhost = \"h\"\n";
-        std::fs::write(&p, text).expect("write");
+        let text = r#"{"version":99,"session":[{"id":"s-1","name":"x","host":"h"}]}"#;
+        write_payload(&p, text.as_bytes());
         let mut s = Store::load(&p).expect("load");
         assert!(s.read_only());
         assert_eq!(s.entries().len(), 1);
@@ -2183,7 +2282,7 @@ mod tests {
             s.add(entry("y", "h", None, None)),
             Err(Error::ReadOnly(_))
         ));
-        assert_eq!(std::fs::read_to_string(&p).expect("read"), text);
+        assert_eq!(payload(&p), text);
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -2192,7 +2291,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        dir.join("sessions.toml")
+        dir.join(myxterm_paths::profile_db::FILE_NAME)
     }
 
     #[test]
@@ -2269,9 +2368,9 @@ mod tests {
         assert_eq!(s2.entries()[0].label(), "admin@10.20.0.1:2222");
         assert_eq!(s2.entries()[0].folder, vec!["DC-East", "Firewalls"]);
         assert!(
-            std::fs::read_to_string(&p)
+            std::fs::read(&p)
                 .expect("read")
-                .starts_with("# MyXterm saved sessions")
+                .starts_with(b"SQLite format 3\0")
         );
     }
 
@@ -2299,23 +2398,20 @@ mod tests {
     fn damaged_file_is_an_error_not_silently_replaced() {
         let p = tmp("damaged");
         std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
-        std::fs::write(&p, "this is [not valid toml").expect("write");
+        write_payload(&p, b"invalid JSON");
         assert!(matches!(Store::load(&p), Err(Error::Parse(..))));
-        assert_eq!(
-            std::fs::read_to_string(&p).expect("read"),
-            "this is [not valid toml"
-        );
+        assert_eq!(payload(&p), "invalid JSON");
     }
 
     #[test]
-    fn remove_and_backup() {
+    fn remove_persists() {
         let p = tmp("remove");
         let mut s = Store::load(&p).expect("load");
         let a = s.add(entry("a", "host-a", None, None)).expect("add");
         s.add(entry("b", "host-b", None, None)).expect("add");
         assert!(s.remove(&a).expect("remove"));
         assert_eq!(Store::load(&p).expect("reload").entries().len(), 1);
-        assert!(p.with_extension("toml.bak").exists());
+        assert_eq!(std::fs::read_dir(p.parent().unwrap()).unwrap().count(), 1);
     }
 
     #[test]
@@ -2343,7 +2439,7 @@ mod tests {
         let mut old = entry("old", "host-o", None, None);
         old.id = "moba:0".into();
         s.import(vec![old.clone()]).expect("import");
-        let before = std::fs::read_to_string(&p).expect("read");
+        let before = payload(&p);
         let mut a = entry("a", "host-a", None, None);
         a.id = "moba:1".into();
         a.folder = path(&["DC", "Core"]);
@@ -2366,7 +2462,7 @@ mod tests {
             }
         );
         assert_eq!(preview.folders, [path(&["DC", "Core"]), path(&["Lab"])]);
-        assert_eq!(std::fs::read_to_string(&p).expect("read"), before);
+        assert_eq!(payload(&p), before);
         assert_eq!(s.entries().len(), 1);
         let done = s.import_counting(batch).expect("import");
         assert_eq!(
@@ -2405,8 +2501,8 @@ mod tests {
         let r = Store::load(&p).expect("reload");
         assert!(r.get(&b).expect("b").folder.is_empty());
         assert_eq!(r.get(&a).expect("a").credential.as_deref(), Some("cred-1"));
-        let text = std::fs::read_to_string(&p).expect("read");
-        assert!(text.contains("compression = true"));
+        let text = payload(&p);
+        assert!(text.contains("\"compression\":true"));
         assert!(!text.contains("x11"), "defaults are not written");
         assert!(!text.contains("kind"), "ssh is the default kind");
     }
@@ -2415,11 +2511,10 @@ mod tests {
     fn v1_files_without_new_fields_still_load() {
         let p = tmp("v1");
         std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
-        std::fs::write(
+        write_fixture(
             &p,
             "version = 1\n[[session]]\nid = \"s-1\"\nname = \"x\"\nhost = \"h\"\n",
-        )
-        .expect("write");
+        );
         let s = Store::load(&p).expect("load");
         assert_eq!(s.entries()[0].kind, Kind::Ssh);
         assert!(s.entries()[0].ssh.is_default());
@@ -2449,19 +2544,16 @@ mod tests {
         tel.kind = Kind::Telnet;
         let tel_id = s.add(tel).expect("add");
 
-        let text = std::fs::read_to_string(&p).expect("read");
-        assert!(text.contains("kind = \"serial\""));
-        assert!(text.contains("kind = \"telnet\""));
-        assert!(text.contains("port = \"/dev/cu.usbserial-1410\""));
+        let text = payload(&p);
+        assert!(text.contains("\"kind\":\"serial\""));
+        assert!(text.contains("\"kind\":\"telnet\""));
+        assert!(text.contains("\"port\":\"/dev/cu.usbserial-1410\""));
         // Defaults (9600 8N1, no flow) are not written for the first serial session.
-        let first = &text[text.find("core-sw console").expect("first")
-            ..text.find("lab-router").expect("second")];
-        assert!(
-            !first.contains("baud") && !first.contains("parity"),
-            "{first}"
-        );
-        assert!(text.contains("baud = 115200") && text.contains("flow = \"rts_cts\""));
-        assert!(text.contains("parity = \"even\""));
+        let data: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        let serial = &data["session"][0]["serial"];
+        assert!(serial.get("baud").is_none() && serial.get("parity").is_none());
+        assert!(text.contains("\"baud\":115200") && text.contains("\"flow\":\"rts_cts\""));
+        assert!(text.contains("\"parity\":\"even\""));
 
         let r = Store::load(&p).expect("reload");
         let ser = r.get(&ser_id).expect("serial");
@@ -2506,10 +2598,10 @@ mod tests {
         wsl.working_dir = Some("~/src".into());
         let wsl_id = s.add(wsl).expect("add");
 
-        let text = std::fs::read_to_string(&p).expect("read");
-        assert!(text.contains("kind = \"rdp\"") && text.contains("kind = \"vnc\""));
-        assert!(text.contains("kind = \"mosh\""));
-        assert!(text.contains("tunnel_via = \"s-bastion\""));
+        let text = payload(&p);
+        assert!(text.contains("\"kind\":\"rdp\"") && text.contains("\"kind\":\"vnc\""));
+        assert!(text.contains("\"kind\":\"mosh\""));
+        assert!(text.contains("\"tunnel_via\":\"s-bastion\""));
         assert!(!text.contains("cert_tofu"), "defaults are not written");
         assert!(
             !text
@@ -2548,9 +2640,9 @@ mod tests {
         rdp.desktop.nla = RdpNla::Require;
         rdp.desktop.legacy_graphics = true;
         let id = s.add(rdp).expect("add");
-        let text = std::fs::read_to_string(&p).expect("read");
-        assert!(text.contains("embed = false") && text.contains("nla = \"require\""));
-        assert!(text.contains("legacy_graphics = true"));
+        let text = payload(&p);
+        assert!(text.contains("\"embed\":false") && text.contains("\"nla\":\"require\""));
+        assert!(text.contains("\"legacy_graphics\":true"));
         let r = Store::load(&p).expect("reload");
         let d = &r.get(&id).expect("rdp").desktop;
         assert_eq!(d.embed, Some(false));
@@ -2566,18 +2658,10 @@ mod tests {
         let mut vnc = entry("vm", "vm01.lab.example", None, None);
         vnc.kind = Kind::Vnc;
         let plain = s.add(vnc.clone()).expect("add");
-        assert!(
-            !std::fs::read_to_string(&p)
-                .expect("read")
-                .contains("require_tls")
-        );
+        assert!(!payload(&p).contains("require_tls"));
         vnc.desktop.require_tls = true;
         let id = s.add(vnc).expect("add");
-        assert!(
-            std::fs::read_to_string(&p)
-                .expect("read")
-                .contains("require_tls = true")
-        );
+        assert!(payload(&p).contains("\"require_tls\":true"));
         let r = Store::load(&p).expect("reload");
         assert!(r.get(&id).expect("vnc").desktop.require_tls);
         assert!(!r.get(&plain).expect("vnc").desktop.require_tls);
@@ -2589,30 +2673,28 @@ mod tests {
     fn the_old_tls_without_nla_key_migrates() {
         let p = tmp("rdp-legacy-nla");
         std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
-        std::fs::write(
+        write_fixture(
             &p,
             "version = 1\n[[session]]\nid = \"s-1\"\nname = \"x\"\nhost = \"h.example\"\nkind = \"rdp\"\n\
              [session.desktop]\ntls_without_nla = true\n\n\
              [[session]]\nid = \"s-2\"\nname = \"y\"\nhost = \"h.example\"\nkind = \"rdp\"\n\
              [session.desktop]\ntls_without_nla = true\nnla = \"require\"\n",
-        )
-        .expect("write");
+        );
         let mut s = Store::load(&p).expect("load");
         assert_eq!(s.get("s-1").expect("s-1").desktop.nla, RdpNla::Prefer);
         assert!(s.get("s-1").expect("s-1").desktop.is_default());
         assert_eq!(s.get("s-2").expect("s-2").desktop.nla, RdpNla::Require);
         let e = s.get("s-1").cloned().expect("s-1");
         s.update(e).expect("rewrite");
-        let text = std::fs::read_to_string(&p).expect("read");
+        let text = payload(&p);
         assert!(!text.contains("tls_without_nla"), "{text}");
-        assert!(text.contains("nla = \"require\""), "{text}");
+        assert!(text.contains("\"nla\":\"require\""), "{text}");
         // Unknown keys are still refused.
-        std::fs::write(
+        write_fixture(
             &p,
             "version = 1\n[[session]]\nid = \"s-1\"\nname = \"x\"\nhost = \"h\"\nkind = \"rdp\"\n\
              [session.desktop]\nnla_please = true\n",
-        )
-        .expect("write");
+        );
         assert!(Store::load(&p).is_err());
     }
 
@@ -2620,11 +2702,10 @@ mod tests {
     fn a_partial_serial_table_fills_in_defaults() {
         let p = tmp("serial-partial");
         std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
-        std::fs::write(
+        write_fixture(
             &p,
             "version = 1\n[[session]]\nid = \"s-1\"\nname = \"x\"\nhost = \"\"\nkind = \"serial\"\n[session.serial]\nport = \"COM7\"\nbaud = 19200\n",
-        )
-        .expect("write");
+        );
         let s = Store::load(&p).expect("load");
         let e = &s.entries()[0];
         assert_eq!(e.serial.baud, 19200);
@@ -2750,11 +2831,10 @@ mod tests {
     fn log_options_round_trip_and_old_files_follow_the_app() {
         let p = tmp("log-options");
         std::fs::create_dir_all(p.parent().expect("dir")).expect("mkdir");
-        std::fs::write(
+        write_fixture(
             &p,
             "version = 1\n[[session]]\nid = \"s-1\"\nname = \"x\"\nhost = \"h\"\n",
-        )
-        .expect("old file");
+        );
         let mut s = Store::load(&p).expect("old file loads");
         assert_eq!(s.entries()[0].log, LogOptions::default());
         assert_eq!(s.entries()[0].log.mode, LogMode::Follow);
@@ -2768,12 +2848,12 @@ mod tests {
             timestamps: Some(LogStamps::Utc),
         };
         let id = s.add(e.clone()).expect("add");
-        let text = std::fs::read_to_string(&p).expect("read");
-        assert!(text.contains("[session.log]"), "{text}");
-        assert!(text.contains("mode = \"always\"") && text.contains("if_exists = \"append\""));
+        let text = payload(&p);
+        assert!(text.contains("\"log\":"), "{text}");
+        assert!(text.contains("\"mode\":\"always\"") && text.contains("\"if_exists\":\"append\""));
         let first = &text[..text.find("core1").expect("core1")];
         assert!(
-            !first.contains("[session.log]"),
+            !first.contains("\"log\":"),
             "no table for a default entry: {first}"
         );
         let back = Store::load(&p).expect("reload");
@@ -2785,17 +2865,15 @@ mod tests {
     fn an_unknown_log_mode_fails_the_load() {
         let p = tmp("log-unknown");
         std::fs::create_dir_all(p.parent().expect("dir")).expect("mkdir");
-        std::fs::write(
+        write_fixture(
             &p,
             "version = 1\n[[session]]\nid = \"s-1\"\nname = \"x\"\nhost = \"h\"\n[session.log]\nmode = \"sometimes\"\n",
-        )
-        .expect("file");
+        );
         assert!(matches!(Store::load(&p), Err(Error::Parse(..))));
-        std::fs::write(
+        write_fixture(
             &p,
             "version = 1\n[[session]]\nid = \"s-1\"\nname = \"x\"\nhost = \"h\"\n[session.log]\nif_exists = \"overwrite\"\n",
-        )
-        .expect("file");
+        );
         assert!(
             matches!(Store::load(&p), Err(Error::Parse(..))),
             "there is no overwrite"
@@ -2852,7 +2930,7 @@ mod tests {
         );
     }
 
-    // ---------- F-SEC-1: two MyXterm windows (two processes) on one sessions.toml ----------
+    // ---------- F-SEC-1: two MyXterm windows (two processes) on one profile database ----------
 
     fn named(s: &Store, name: &str) -> Entry {
         s.entries()
@@ -2967,25 +3045,21 @@ mod tests {
     #[test]
     fn a_file_damaged_by_hand_while_open_is_not_overwritten() {
         let mut a = store_with("damaged-meanwhile", &[("one", &[], None)]);
-        std::fs::write(a.path(), "[[session]\nbroken").expect("damage");
+        write_payload(a.path(), b"invalid JSON");
         let e = a
             .add(entry("x", "192.0.2.9", None, None))
             .expect_err("refused");
         assert!(matches!(e, Error::Conflict(_)), "{e}");
-        assert_eq!(
-            std::fs::read_to_string(a.path()).expect("read"),
-            "[[session]\nbroken"
-        );
+        assert_eq!(payload(a.path()), "invalid JSON");
     }
 
     #[cfg(unix)]
     #[test]
-    fn the_file_and_its_backup_are_private() {
+    fn the_database_is_private() {
         use std::os::unix::fs::PermissionsExt;
         let s = store_with("private", &[("one", &[], None), ("two", &[], None)]);
         let mode = |p: &Path| std::fs::metadata(p).expect("meta").permissions().mode() & 0o777;
         assert_eq!(mode(s.path()), 0o600);
-        assert_eq!(mode(&s.path().with_extension("toml.bak")), 0o600);
         assert_eq!(mode(s.path().parent().expect("dir")), 0o700);
     }
 
