@@ -147,7 +147,7 @@ impl NoticeSet {
 /// The session's callback posts ([`NoticeInbox::post`], any thread); one UI task loops on [`NoticeInbox::recv`].
 ///
 /// ```
-/// use myxterm_terminal::{Notice, NoticeInbox};
+/// use jettyterm_terminal::{Notice, NoticeInbox};
 /// let inbox = NoticeInbox::default();
 /// inbox.post(Notice::Damage);
 /// inbox.post(Notice::Damage);

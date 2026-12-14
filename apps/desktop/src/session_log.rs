@@ -1,10 +1,10 @@
 //! Session logging in the app (TERM-014): what a pane's log is doing, the names its file template sees, and what
-//! the user is told. The writing itself is `myxterm-sessionlog`; the pane wiring is in `terminal_view.rs`.
+//! the user is told. The writing itself is `jettyterm-sessionlog`; the pane wiring is in `terminal_view.rs`.
 
 use crate::app_settings::LogSettings;
 use crate::terminal_view::Identity;
-use myxterm_sessionlog::{Event, Names};
-use myxterm_sessions::{Entry, LogFormat, LogMode, LogOptions, LogStamps};
+use jettyterm_sessionlog::{Event, Names};
+use jettyterm_sessions::{Entry, LogFormat, LogMode, LogOptions, LogStamps};
 use std::path::PathBuf;
 
 /// A pane's log, as the identity strip shows it.
@@ -122,12 +122,12 @@ pub fn effective(global: &LogSettings, per: Option<&LogOptions>, forced: bool) -
 /// folder rules as a real log; a file that exists gets a number (or is appended to) when the log starts.
 pub fn preview_path(settings: &LogSettings, names: &Names) -> Result<PathBuf, String> {
     let root = settings.root()?;
-    let rel = myxterm_sessionlog::expand(
+    let rel = jettyterm_sessionlog::expand(
         &settings.template,
         names,
         &jiff::ZonedDateTime::now(),
         std::process::id(),
-        myxterm_sessionlog::Os::CURRENT,
+        jettyterm_sessionlog::Os::CURRENT,
     )
     .map_err(|e| format!("file name: {e}"))?;
     Ok(root.join(rel))
@@ -209,7 +209,7 @@ impl LogPolicy {
 mod tests {
     use super::*;
     use crate::connect::SshTarget;
-    use myxterm_sessionlog::{Failure, FailureKind};
+    use jettyterm_sessionlog::{Failure, FailureKind};
 
     fn ssh() -> Identity {
         Identity::Ssh(SshTarget {
@@ -312,7 +312,7 @@ mod tests {
         LogSettings {
             enabled: false,
             folder: std::env::temp_dir()
-                .join("myxterm-logs")
+                .join("jettyterm-logs")
                 .to_string_lossy()
                 .into_owned(),
             ..LogSettings::default()
@@ -332,7 +332,7 @@ mod tests {
             mode: LogMode::Always,
             folder: Some("DC-East/Core".into()),
             template: Some("{host}.log".into()),
-            if_exists: Some(myxterm_sessions::LogIfExists::Append),
+            if_exists: Some(jettyterm_sessions::LogIfExists::Append),
             format: Some(LogFormat::Raw),
             timestamps: Some(LogStamps::Utc),
         };
@@ -344,12 +344,15 @@ mod tests {
         );
         assert_eq!(e.settings.sub_folder.as_deref(), Some("DC-East/Core"));
         assert_eq!(e.settings.template, "{host}.log");
-        assert_eq!(e.settings.if_exists, myxterm_sessions::LogIfExists::Append);
+        assert_eq!(
+            e.settings.if_exists,
+            jettyterm_sessions::LogIfExists::Append
+        );
         assert_eq!(e.settings.format, crate::app_settings::LogFormat::Raw);
         assert_eq!(e.settings.timestamps, crate::app_settings::LogStamps::Utc);
         assert_eq!(e.settings.lock_input, g.lock_input, "not overridable");
         let root = e.settings.root().expect("root");
-        assert!(root.starts_with(std::env::temp_dir().join("myxterm-logs")));
+        assert!(root.starts_with(std::env::temp_dir().join("jettyterm-logs")));
         assert!(root.ends_with("DC-East/Core"));
         // Only the template changes; everything else follows the app.
         let t = LogOptions {
@@ -400,7 +403,7 @@ mod tests {
         assert_eq!(
             p,
             std::env::temp_dir()
-                .join("myxterm-logs")
+                .join("jettyterm-logs")
                 .join("Lab")
                 .join("core1.example.test_22.log"),
             "same folder rules and forced .log as a real log"

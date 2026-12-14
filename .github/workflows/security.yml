@@ -37,7 +37,7 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           source scripts/vendor/russh.env
-          latest=$(curl -sSf --retry 3 -A "myxterm-ci" https://index.crates.io/ru/ss/russh | jq -r 'select(.yanked == false) | .vers' | grep -vE -- '-(alpha|beta|rc)' | sort -V | tail -1 || true)
+          latest=$(curl -sSf --retry 3 -A "jettyterm-ci" https://index.crates.io/ru/ss/russh | jq -r 'select(.yanked == false) | .vers' | grep -vE -- '-(alpha|beta|rc)' | sort -V | tail -1 || true)
           if [ -n "$latest" ] && [ "$latest" != "$RUSSH_VERSION" ]; then
             echo "::warning title=russh $latest is out::third_party/russh is $RUSSH_VERSION. Re-vendor with scripts/vendor/russh.sh update (ADR-0004 point 5: within 14 days of a security release)."
             if [ "$EVENT" = schedule ]; then exit 1; fi

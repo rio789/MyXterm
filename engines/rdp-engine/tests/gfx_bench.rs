@@ -19,8 +19,8 @@
 //! `MYXTERM_RDP_BENCH_SIZES` (default `1920x1080,3840x2160`), `MYXTERM_RDP_BENCH_ROUNDS` (default 2),
 //! `MYXTERM_RDP_TEST_HOST` / `_PORT` (default 127.0.0.1:3389).
 
-use myxterm_rdp::proto::{Command, ConnectRequest, Event, NlaPolicy, SecretText};
-use myxterm_rdp::{Client, Update};
+use jettyterm_rdp::proto::{Command, ConnectRequest, Event, NlaPolicy, SecretText};
+use jettyterm_rdp::{Client, Update};
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-const ENGINE: &str = env!("CARGO_BIN_EXE_myxterm-rdp-engine");
+const ENGINE: &str = env!("CARGO_BIN_EXE_jettyterm-rdp-engine");
 /// `/proc` CPU times are in USER_HZ, which is 100 on every Linux ABI.
 const USER_HZ: f64 = 100.0;
 const IDLE: Duration = Duration::from_secs(10);
@@ -466,7 +466,7 @@ fn request(
         username: user.to_string(),
         domain: String::new(),
         legacy_graphics: legacy,
-        clipboard: myxterm_rdp::proto::ClipboardMode::Off,
+        clipboard: jettyterm_rdp::proto::ClipboardMode::Off,
     }
 }
 

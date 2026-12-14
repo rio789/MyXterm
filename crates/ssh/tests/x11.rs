@@ -4,9 +4,9 @@
 
 mod support;
 
-use myxterm_ssh::x11::setup::{NAME, client_packet};
-use myxterm_ssh::x11::{Os, X11Forwarding, X11Mode, X11Outcome, XDisplay};
-use myxterm_ssh::{
+use jettyterm_ssh::x11::setup::{NAME, client_packet};
+use jettyterm_ssh::x11::{Os, X11Forwarding, X11Mode, X11Outcome, XDisplay};
+use jettyterm_ssh::{
     AgentSource, ChannelEvent, ConnectConfig, Connection, HopConfig, KnownHosts, Pty, connect,
 };
 use russh::MethodKind;
@@ -148,7 +148,7 @@ async fn open_x11(s: &TestServer) -> Result<russh::Channel<russh::server::Msg>, 
     .expect("open answered")
 }
 
-async fn echo_works(shell: &mut myxterm_ssh::Shell) {
+async fn echo_works(shell: &mut jettyterm_ssh::Shell) {
     shell.write(b"still-here").await.unwrap();
     let mut got = Vec::new();
     while !got.windows(10).any(|w| w == b"still-here") {
@@ -627,7 +627,7 @@ async fn authenticated_channel_to_a_stalled_x_server_stalls_the_client() {
     let stalled = sent.load(std::sync::atomic::Ordering::SeqCst);
     // One window plus what the local socket and the copy loop hold.
     assert!(
-        stalled <= myxterm_ssh::CHANNEL_WINDOW as usize + 1024 * 1024,
+        stalled <= jettyterm_ssh::CHANNEL_WINDOW as usize + 1024 * 1024,
         "the X client was not held back by the window ({stalled} bytes in)"
     );
     // Not closed: nothing to read and no end of stream from the client side.

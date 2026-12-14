@@ -1,5 +1,5 @@
 //! Run on N hosts tab (AUTO-002, S5: a tool tab, never a modal, so terminals stay usable and a hung host can't block
-//! the app). The rules live in `myxterm-runon`; this view maps clicks and keys to its calls and draws the state.
+//! the app). The rules live in `jettyterm-runon`; this view maps clicks and keys to its calls and draws the state.
 //!
 //! Keyboard (B4): no run button is focused by default (the command field is); Enter and Space on a focused run button
 //! do nothing; the run chord (⌘↩ / Ctrl+Enter) goes through [`ChordGuard`], which never trusts the platform's
@@ -18,12 +18,12 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
     KeyUpEvent, Subscription, Task, Window, div, prelude::*, px, uniform_list,
 };
-use myxterm_runon::results::{self, Group, GroupKind};
-use myxterm_runon::{
+use jettyterm_runon::results::{self, Group, GroupKind};
+use jettyterm_runon::{
     Activation, AuditLog, AuditWriter, Blocker, ChordGuard, Env, ExecSettings, Flow, Knowledge,
     RunEvent, RunPlan, StageHandle, StageKind, Step,
 };
-use myxterm_sessions::{Entry, Kind};
+use jettyterm_sessions::{Entry, Kind};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -133,7 +133,7 @@ impl RunOnView {
             command: field(
                 "command, e.g. uptime",
                 "",
-                myxterm_runon::command::MAX_COMMAND_BYTES,
+                jettyterm_runon::command::MAX_COMMAND_BYTES,
                 cx,
             ),
             filter: cx.new(|cx| {
@@ -185,7 +185,7 @@ impl RunOnView {
     fn arm_dwell(&mut self, cx: &mut Context<Self>) {
         self._dwell = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(myxterm_runon::flow::DWELL + Duration::from_millis(20))
+                .timer(jettyterm_runon::flow::DWELL + Duration::from_millis(20))
                 .await;
             let _ = this.update(cx, |_, cx| cx.notify());
         }));
@@ -203,11 +203,11 @@ impl RunOnView {
         plan.changed_since(&fresh)
     }
 
-    fn options(&self, cx: &App) -> Result<myxterm_runon::Options, String> {
+    fn options(&self, cx: &App) -> Result<jettyterm_runon::Options, String> {
         let num = |e: &Entity<TextInput>| e.read(cx).text().trim().parse::<u64>();
         let conc = num(&self.concurrency)
             .ok()
-            .filter(|n| (1..=myxterm_runon::flow::MAX_CONCURRENCY as u64).contains(n))
+            .filter(|n| (1..=jettyterm_runon::flow::MAX_CONCURRENCY as u64).contains(n))
             .ok_or("Hosts at a time: 1 to 20.")?;
         let secs = num(&self.timeout)
             .ok()
@@ -244,7 +244,7 @@ impl RunOnView {
             return;
         }
         let cmd = self.command.read(cx).text();
-        if let Some(why) = myxterm_runon::check_command(&cmd).refused {
+        if let Some(why) = jettyterm_runon::check_command(&cmd).refused {
             self.error = Some(why.into());
             return;
         }
@@ -318,7 +318,8 @@ impl RunOnView {
         self.flow.options = options;
         // The audit folder must be usable (and owner-only, S2) before a run with PROD hosts can start (B9).
         let probe = (self.log_root)(cx).and_then(|root| {
-            myxterm_runon::audit::ensure_dir(&root).map_err(|e| format!("{}: {e}", root.display()))
+            jettyterm_runon::audit::ensure_dir(&root)
+                .map_err(|e| format!("{}: {e}", root.display()))
         });
         self.audit_error = probe
             .err()
@@ -356,7 +357,7 @@ impl RunOnView {
             return;
         }
         // C6: the engine must be there before anything moves to Running.
-        let rt = match myxterm_sshterm::runtime() {
+        let rt = match jettyterm_sshterm::runtime() {
             Ok(rt) => rt,
             Err(e) => {
                 self.error = Some(format!("Couldn't start the SSH engine: {e}"));
@@ -411,7 +412,7 @@ impl RunOnView {
             .continue_blocker(now, stale, override_failure)
             .is_none()
         {
-            let rt = match myxterm_sshterm::runtime() {
+            let rt = match jettyterm_sshterm::runtime() {
                 Ok(rt) => rt,
                 Err(e) => {
                     self.error = Some(format!("Couldn't start the SSH engine: {e}"));
@@ -469,7 +470,7 @@ impl RunOnView {
         settings.concurrency = self.flow.options.concurrency;
         settings.exec_timeout = self.flow.options.timeout;
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<RunEvent>();
-        self.stage = Some(myxterm_runon::run_stage(
+        self.stage = Some(jettyterm_runon::run_stage(
             rt.handle(),
             targets,
             command,
@@ -998,7 +999,7 @@ impl RunOnView {
         let Some(plan) = self.flow.plan() else {
             return div().into_any_element();
         };
-        let check = myxterm_runon::check_command(&plan.command);
+        let check = jettyterm_runon::check_command(&plan.command);
         let mut notes = Vec::new();
         if check.trailing_newline {
             notes.push("ends with a newline".to_string());
@@ -1076,7 +1077,7 @@ impl RunOnView {
                     .border_1()
                     .border_color(c(color::SEPARATOR))
                     .font_family(theme::MONO_FONT)
-                    .child(myxterm_runon::command::visible_command(&plan.command)),
+                    .child(jettyterm_runon::command::visible_command(&plan.command)),
             )
             .when(!notes.is_empty(), |d| {
                 d.child(
@@ -1333,7 +1334,7 @@ impl RunOnView {
                 capitalize(&r.text())
             )));
         }
-        if let Step::Done(myxterm_runon::EndReason::LaunchFailed(why)) = self.flow.step() {
+        if let Step::Done(jettyterm_runon::EndReason::LaunchFailed(why)) = self.flow.step() {
             s = s.child(div().text_color(c(color::ERROR)).child(format!(
                 "The next stage couldn't start ({why}); nothing of it was sent."
             )));
@@ -1419,7 +1420,7 @@ impl RunOnView {
                     && blocker == Some(Blocker::StageFailed)
                     && self
                         .flow
-                        .continue_blocker(now + myxterm_runon::flow::DWELL, 0, true)
+                        .continue_blocker(now + jettyterm_runon::flow::DWELL, 0, true)
                         .is_none()
                 {
                     bar = bar.child(
@@ -1540,7 +1541,7 @@ fn capitalize(s: &str) -> String {
 fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     // Private temp file, synced, renamed into place: no truncate-then-write, no link followed (R1 S9).
-    myxterm_sessionlog::save_atomic(path, |w| w.write_all(data))
+    jettyterm_sessionlog::save_atomic(path, |w| w.write_all(data))
 }
 
 impl Render for RunOnView {
@@ -1679,7 +1680,8 @@ mod tests {
 
     #[test]
     fn exports_are_owner_only_even_when_overwriting() {
-        let p = std::env::temp_dir().join(format!("myxterm-run-export-{}.tsv", std::process::id()));
+        let p =
+            std::env::temp_dir().join(format!("jettyterm-run-export-{}.tsv", std::process::id()));
         let _ = std::fs::remove_file(&p);
         std::fs::write(&p, b"old").unwrap();
         #[cfg(unix)]

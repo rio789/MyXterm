@@ -2,7 +2,7 @@
 //! the [`Request`]s this crate sends and answers them.
 //!
 //! ```text
-//!  UI thread (GPUI)                 session reader thread             shared "myxterm-ssh" runtime (2 workers)
+//!  UI thread (GPUI)                 session reader thread             shared "jettyterm-ssh" runtime (2 workers)
 //!  ───────────────                  ─────────────────────             ─────────────────────────────────────────
 //!  TerminalView ── Session::spawn_stream(spec) ──▶ spec.connect():
 //!    AuthPane ◀── mpsc<Request> (16) ── UiBroker ◀── block_on(connect(cfg, broker)) ──▶ russh session tasks,
@@ -46,7 +46,7 @@ use tokio::runtime::Runtime;
 /// Threads in the SSH runtime's blocking pool (tokio's default is 512). Not 8 as PERFORMANCE_BUDGET §7 first said:
 /// this pool also carries waits with no bound of their own (DNS lookups of unreachable names, keychain reads that may
 /// wait for a system dialog), and a few of those must not make a healthy tab wait at its known_hosts load or charge
-/// the queue time to its connect timeout (FLOW_CONTROL_R2 M1). The KDF has its own limit of 4 (myxterm-ssh).
+/// the queue time to its connect timeout (FLOW_CONTROL_R2 M1). The KDF has its own limit of 4 (jettyterm-ssh).
 pub const BLOCKING_THREADS: usize = 32;
 
 /// The process-wide runtime that carries every built-in-engine connection: two worker threads that park when idle, so
@@ -59,7 +59,7 @@ pub fn runtime() -> std::io::Result<&'static Runtime> {
             // Bounded blocking pool: key-file reads, the key-passphrase KDF (F-PERF-4), known_hosts loads, DNS,
             // keychain reads. More work queues.
             .max_blocking_threads(BLOCKING_THREADS)
-            .thread_name("myxterm-ssh")
+            .thread_name("jettyterm-ssh")
             .enable_all()
             .build()
             .map_err(|e| e.to_string())

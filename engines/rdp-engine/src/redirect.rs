@@ -4,7 +4,7 @@
 //! session, each with its own certificate (named in the PDU).
 //!
 //! What is followed (RDP_REDIRECT_R1): only during a connected session that signed in with NLA, at most
-//! `myxterm_rdp::sequence::MAX_HANDOVERS` times, only a redirection of exactly GNOME's shape (load-balance info,
+//! `jettyterm_rdp::sequence::MAX_HANDOVERS` times, only a redirection of exactly GNOME's shape (load-balance info,
 //! user name, one-time password marked for RDSTLS, redirection GUID, target certificate, nothing that names another
 //! computer). The helper reconnects to the address it is already connected to (never re-resolved), asks for RDSTLS,
 //! and accepts only the certificate the PDU named (handshake signature verified as for any pin). Nothing from it
@@ -159,7 +159,7 @@ pub fn handover(mut pdu: ServerRedirectionPdu) -> Result<Handover, Refused> {
         username,
         guid,
         password,
-        certificate_sha256: myxterm_tlstrust::sha256_fingerprint(&element.data),
+        certificate_sha256: jettyterm_tlstrust::sha256_fingerprint(&element.data),
     })
 }
 
@@ -275,7 +275,7 @@ pub fn hex(bytes: &[u8], max: usize) -> String {
     s.join(" ")
 }
 
-/// Debug builds only: appends one line to the RDP debug log (`<temp dir>/myxterm-rdp-debug.log`; the helper's
+/// Debug builds only: appends one line to the RDP debug log (`<temp dir>/jettyterm-rdp-debug.log`; the helper's
 /// environment is allow-listed, so the temp dir is the system default). Called only for frames that carry no secret
 /// (licensing-phase frames that are not a redirection). Failures are ignored.
 pub fn debug_log(line: &str) {
@@ -283,7 +283,7 @@ pub fn debug_log(line: &str) {
         return;
     }
     use std::io::Write as _;
-    let path = std::env::temp_dir().join("myxterm-rdp-debug.log");
+    let path = std::env::temp_dir().join("jettyterm-rdp-debug.log");
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -438,7 +438,7 @@ mod tests {
         assert_eq!(h.username.as_str(), "someone");
         assert_eq!(
             h.certificate_sha256,
-            myxterm_tlstrust::sha256_fingerprint(&der)
+            jettyterm_tlstrust::sha256_fingerprint(&der)
         );
         assert!(!format!("{h:?}").contains("one-time"));
     }

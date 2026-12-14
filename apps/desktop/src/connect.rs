@@ -1,8 +1,8 @@
 //! Quick connect / paste-to-connect parsing (UI_SPEC §15). Turns user text into a validated SSH target and a
 //! structured argument vector for the system `ssh` (v0.1 transport; russh replaces it in M06). Nothing here runs a shell.
 
-use myxterm_sessions::{Entry, ProxyKind, SshOptions, X11Forward};
-use myxterm_terminal::Command;
+use jettyterm_sessions::{Entry, ProxyKind, SshOptions, X11Forward};
+use jettyterm_terminal::Command;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SshTarget {
@@ -116,7 +116,7 @@ impl SshTarget {
             .map_err(|e| format!("can't find JettyTerm's own program for the proxy helper: {e}"))?;
         let exe = quote_program(&exe)?;
         if let Some(p) = &o.proxy {
-            if !myxterm_sessions::valid_proxy_host(&p.host) || p.port == 0 {
+            if !jettyterm_sessions::valid_proxy_host(&p.host) || p.port == 0 {
                 return Err("invalid proxy host or port".into());
             }
             let kind = match p.kind {
@@ -136,14 +136,14 @@ impl SshTarget {
                     .into(),
             );
         }
-        myxterm_sessions::validate_proxy_command(&o.proxy_command)?;
+        jettyterm_sessions::validate_proxy_command(&o.proxy_command)?;
         let user = self
             .user
             .clone()
             .or_else(local_user)
             .ok_or("no user name for %r: set Username in the session")?;
-        let argv = myxterm_ssh::proxy::fill_user(&o.proxy_command, &user)?;
-        let hex = myxterm_ssh::proxy::encode_argv(&argv)?;
+        let argv = jettyterm_ssh::proxy::fill_user(&o.proxy_command, &user)?;
+        let hex = jettyterm_ssh::proxy::encode_argv(&argv)?;
         Ok(Some(format!("{exe} --proxy-exec {hex} %h %p")))
     }
 
@@ -183,7 +183,7 @@ impl SshTarget {
             }
             env.push(("DISPLAY".to_string(), display.clone()));
             // ssh runs xauth for the cookie; without XAUTHORITY xauth reads $HOME/.Xauthority. Name the real home's
-            // file (myxterm_paths), so both engines read the same file even if this process runs with another HOME.
+            // file (jettyterm_paths), so both engines read the same file even if this process runs with another HOME.
             if let Some(f) = xauthority_default() {
                 env.push(("XAUTHORITY".to_string(), f));
             }
@@ -225,7 +225,7 @@ impl SshTarget {
     pub fn system_x11(&self) -> SystemX11 {
         match self.options.x11_mode() {
             X11Forward::Off => SystemX11::off(),
-            m => SystemX11::decide(m, &myxterm_ssh::x11::detect::detect(false)),
+            m => SystemX11::decide(m, &jettyterm_ssh::x11::detect::detect(false)),
         }
     }
 
@@ -234,7 +234,7 @@ impl SshTarget {
     /// data, never quoted into the command line: design review R1 B2) and starts the login shell. The saved session's
     /// own remote command is left out for this pane.
     pub fn command_in_dir(&self, dir: &str) -> Option<Command> {
-        let remote = myxterm_files::terminal_here_command(dir)?;
+        let remote = jettyterm_files::terminal_here_command(dir)?;
         let mut cmd = self.command();
         let mut args = Vec::with_capacity(cmd.args.len() + 4);
         let mut it = cmd.args.drain(..).peekable();
@@ -288,9 +288,9 @@ impl SshTarget {
         Some(args)
     }
 
-    pub fn files_remote(&self) -> Option<myxterm_files::Remote> {
+    pub fn files_remote(&self) -> Option<jettyterm_files::Remote> {
         control_dir()?;
-        Some(myxterm_files::Remote {
+        Some(jettyterm_files::Remote {
             options: self.shared_options(),
             destination: self.destination(),
             label: self.label(),
@@ -303,7 +303,7 @@ fn xauthority_default() -> Option<String> {
     if std::env::var_os("XAUTHORITY").is_some_and(|v| !v.is_empty()) {
         return None; // inherited as is
     }
-    myxterm_ssh::x11::xauth::default_file()?
+    jettyterm_ssh::x11::xauth::default_file()?
         .to_str()
         .map(str::to_string)
 }
@@ -332,7 +332,7 @@ impl SystemX11 {
     }
 
     /// Pure: the session's mode and a detection result.
-    pub fn decide(mode: X11Forward, status: &myxterm_ssh::X11Status) -> SystemX11 {
+    pub fn decide(mode: X11Forward, status: &jettyterm_ssh::X11Status) -> SystemX11 {
         if mode == X11Forward::Off {
             return SystemX11::off();
         }
@@ -342,13 +342,13 @@ impl SystemX11 {
             "untrusted"
         };
         match status {
-            myxterm_ssh::X11Status::Available { display, .. } => SystemX11 {
+            jettyterm_ssh::X11Status::Available { display, .. } => SystemX11 {
                 mode,
                 display: Some(display.raw.clone()),
                 notice: Some(format!("X11 forwarding ({name}) to {}.", status.line())),
                 start_xquartz: false,
             },
-            myxterm_ssh::X11Status::Unavailable {
+            jettyterm_ssh::X11Status::Unavailable {
                 reason,
                 can_start_xquartz,
             } => SystemX11 {
@@ -472,7 +472,7 @@ pub(crate) fn quote_program(exe: &std::path::Path) -> Result<String, String> {
 
 /// Short tag of a proxy route, for the control socket name (R1 B3).
 fn route_tag(route: &str) -> String {
-    myxterm_ssh::proxy::route_tag(route)
+    jettyterm_ssh::proxy::route_tag(route)
 }
 
 /// Private directory for OpenSSH control sockets: owned by the user, mode 0700, short enough for the 104-byte
@@ -483,21 +483,21 @@ pub fn control_dir() -> Option<std::path::PathBuf> {
     use std::sync::OnceLock;
     static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
-        let home = myxterm_paths::home_dir()?;
+        let home = jettyterm_paths::home_dir()?;
         let uid = std::fs::metadata(&home).ok()?.uid();
         // A long home or temp path (macOS $TMPDIR is ~50 bytes) would overflow the socket path: the first candidate
         // short enough wins. /tmp is shared, but the ownership and mode checks below refuse a directory someone else made.
         // Sockets are runtime files: a portable copy keeps them out of its data folder (a FAT/exFAT stick can't hold a
         // socket) and out of the profile, in the temp directory only (APP-101).
-        let layout = myxterm_paths::layout();
+        let layout = jettyterm_paths::layout();
         // A master from an older app version may have connected using a route from ssh_config.
         let cache = layout
             .cache_dir()
             .filter(|_| !layout.is_portable())
             .map(|c| c.join("cm2"));
         let dir = pick_control_dir(cache.into_iter().chain([
-            std::env::temp_dir().join(format!("myxterm-cm2-{uid}")),
-            std::path::PathBuf::from(format!("/tmp/myxterm-cm2-{uid}")),
+            std::env::temp_dir().join(format!("jettyterm-cm2-{uid}")),
+            std::path::PathBuf::from(format!("/tmp/jettyterm-cm2-{uid}")),
         ]))?;
         private_dir(&dir, uid).then_some(dir)
     })
@@ -991,11 +991,11 @@ fn expand_home(p: &str) -> std::path::PathBuf {
 impl SshTarget {
     /// The built-in engine's proxy (SSH-010). The password is fetched from the vault only while connecting, on a
     /// blocking thread, under the credential's host scope for the proxy host.
-    fn builtin_proxy(&self) -> Result<Option<myxterm_ssh::Proxy>, String> {
+    fn builtin_proxy(&self) -> Result<Option<jettyterm_ssh::Proxy>, String> {
         let o = &self.options;
         o.validate_proxy()?;
         if !o.proxy_command.is_empty() {
-            return Ok(Some(myxterm_ssh::Proxy::Command(o.proxy_command.clone())));
+            return Ok(Some(jettyterm_ssh::Proxy::Command(o.proxy_command.clone())));
         }
         let Some(p) = &o.proxy else { return Ok(None) };
         if p.credential.is_none() && p.username.is_some() {
@@ -1007,24 +1007,26 @@ impl SshTarget {
         // enforces the vault's gates (SSH_PROXIES_R1 B6). Without it the proxy gets no credentials (it then refuses
         // the connection; nothing is ever sent elsewhere).
         let auth = None;
-        Ok(Some(myxterm_ssh::Proxy::Server(myxterm_ssh::ProxyServer {
-            kind: match p.kind {
-                ProxyKind::Socks5 => myxterm_ssh::ProxyKind::Socks5,
-                ProxyKind::Http => myxterm_ssh::ProxyKind::Http,
+        Ok(Some(jettyterm_ssh::Proxy::Server(
+            jettyterm_ssh::ProxyServer {
+                kind: match p.kind {
+                    ProxyKind::Socks5 => jettyterm_ssh::ProxyKind::Socks5,
+                    ProxyKind::Http => jettyterm_ssh::ProxyKind::Http,
+                },
+                host: p.host.clone(),
+                port: p.port,
+                auth,
             },
-            host: p.host.clone(),
-            port: p.port,
-            auth,
-        })))
+        )))
     }
 
     pub fn is_builtin(&self) -> bool {
-        self.options.engine == myxterm_sessions::Engine::Builtin
+        self.options.engine == jettyterm_sessions::Engine::Builtin
     }
 
     /// The built-in engine's view of this target: explicit hops, keys and known_hosts; no `~/.ssh/config`.
     /// `default_user` stands in for a missing user name (the local login name, like OpenSSH).
-    pub fn builtin(&self, default_user: Option<&str>) -> Result<myxterm_sshterm::Target, String> {
+    pub fn builtin(&self, default_user: Option<&str>) -> Result<jettyterm_sshterm::Target, String> {
         if let Some(m) = builtin_unsupported(&self.options) {
             return Err(m);
         }
@@ -1037,27 +1039,27 @@ impl SshTarget {
             Some(u) => u.clone(),
             None => need_user()?,
         };
-        let defaults = myxterm_ssh::default_identity_files();
-        let mut hop = myxterm_sshterm::Hop::new(self.host.clone(), self.port.unwrap_or(22), user);
+        let defaults = jettyterm_ssh::default_identity_files();
+        let mut hop = jettyterm_sshterm::Hop::new(self.host.clone(), self.port.unwrap_or(22), user);
         if let Some(i) = &self.identity_file {
             hop.identity_files.push(expand_home(i));
         }
         hop.default_identity_files = defaults.clone();
         // Portable mode: MyXterm's own data/ssh/known_hosts only, never the host computer's (APP-101, ADR-0010).
-        let known = match myxterm_paths::known_hosts_override() {
+        let known = match jettyterm_paths::known_hosts_override() {
             Some(own) => {
                 if let Some(dir) = own.parent()
-                    && myxterm_paths::ensure_writable().is_ok()
+                    && jettyterm_paths::ensure_writable().is_ok()
                 {
                     // "Trust and save" appends to the file, whose folder must exist.
                     let _ = std::fs::create_dir_all(dir);
                 }
                 own
             }
-            None => myxterm_ssh::default_known_hosts()
+            None => jettyterm_ssh::default_known_hosts()
                 .ok_or("no home directory, so there is no known_hosts file to verify host keys")?,
         };
-        let mut t = myxterm_sshterm::Target::new(hop, vec![known]);
+        let mut t = jettyterm_sshterm::Target::new(hop, vec![known]);
         if let Some(j) = &self.jump {
             for spec in j.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                 let (u, h, p) = parse_destination(spec).map_err(|m| format!("jump host: {m}"))?;
@@ -1065,7 +1067,7 @@ impl SshTarget {
                     Some(u) => u,
                     None => need_user()?,
                 };
-                let mut jh = myxterm_sshterm::Hop::new(h, p.unwrap_or(22), u);
+                let mut jh = jettyterm_sshterm::Hop::new(h, p.unwrap_or(22), u);
                 jh.default_identity_files = defaults.clone();
                 t.jumps.push(jh);
             }
@@ -1074,8 +1076,8 @@ impl SshTarget {
         let secs = |v: Option<u32>| v.map(|s| std::time::Duration::from_secs(u64::from(s)));
         t.x11 = match self.options.x11_mode() {
             X11Forward::Off => None,
-            X11Forward::Untrusted => Some(myxterm_ssh::X11Mode::Untrusted),
-            X11Forward::Trusted => Some(myxterm_ssh::X11Mode::Trusted),
+            X11Forward::Untrusted => Some(jettyterm_ssh::X11Mode::Untrusted),
+            X11Forward::Trusted => Some(jettyterm_ssh::X11Mode::Trusted),
         };
         t.keepalive = secs(self.options.keepalive_secs);
         t.timeout = secs(self.options.connect_timeout_secs);
@@ -1115,7 +1117,7 @@ mod tests {
     #[test]
     fn control_dir_never_chmods_through_a_planted_link() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let root = std::env::temp_dir().join(format!("myxterm-fsec5-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("jettyterm-fsec5-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         struct Clean(std::path::PathBuf);
@@ -1132,12 +1134,12 @@ mod tests {
         let victim = t.join("shared-project");
         std::fs::create_dir(&victim).unwrap();
         std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let planted = t.join("myxterm-cm-planted");
+        let planted = t.join("jettyterm-cm-planted");
         std::os::unix::fs::symlink(&victim, &planted).unwrap();
         assert!(!private_dir(&planted, uid));
         assert_eq!(mode(&victim), 0o755, "the link's target keeps its mode");
 
-        let file = t.join("myxterm-cm-file");
+        let file = t.join("jettyterm-cm-file");
         std::fs::write(&file, b"").unwrap();
         assert!(!private_dir(&file, uid));
         assert!(!private_dir(&t.join("other-user"), uid + 1));
@@ -1162,8 +1164,8 @@ mod tests {
             "x".repeat(40)
         ));
         let mac_tmp =
-            PathBuf::from("/var/folders/dj/ybsxrlz11897s1pd_61xtfpc0000gn/T/myxterm-cm-501");
-        let tmp = PathBuf::from("/tmp/myxterm-cm-501");
+            PathBuf::from("/var/folders/dj/ybsxrlz11897s1pd_61xtfpc0000gn/T/jettyterm-cm-501");
+        let tmp = PathBuf::from("/tmp/jettyterm-cm-501");
         assert_eq!(
             pick_control_dir([long_home.clone(), mac_tmp.clone(), tmp.clone()]),
             Some(tmp),
@@ -1187,7 +1189,7 @@ mod tests {
         use std::path::PathBuf;
         // A 50-byte directory passes the old final-name check, but ssh's temporary socket is 108 bytes.
         let long = PathBuf::from(format!("/{}", "x".repeat(49)));
-        let fallback = PathBuf::from("/tmp/myxterm-cm-1000");
+        let fallback = PathBuf::from("/tmp/jettyterm-cm-1000");
         assert_eq!(
             pick_control_dir([long.clone(), fallback.clone()]),
             Some(fallback),
@@ -1225,7 +1227,7 @@ mod tests {
     fn control_socket_temporary_name_binds_in_selected_directory() {
         use std::os::unix::{fs::DirBuilderExt, net::UnixListener};
         use std::path::PathBuf;
-        let root = PathBuf::from(format!("/tmp/myxterm-cm-test-{}", std::process::id()));
+        let root = PathBuf::from(format!("/tmp/jettyterm-cm-test-{}", std::process::id()));
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(&root)
@@ -1283,12 +1285,12 @@ mod tests {
         x.options.x11 = true;
         assert_eq!(
             x.builtin(Some("me")).unwrap().x11,
-            Some(myxterm_ssh::X11Mode::Untrusted)
+            Some(jettyterm_ssh::X11Mode::Untrusted)
         );
         x.options.x11_trusted = true;
         assert_eq!(
             x.builtin(Some("me")).unwrap().x11,
-            Some(myxterm_ssh::X11Mode::Trusted)
+            Some(jettyterm_ssh::X11Mode::Trusted)
         );
     }
 
@@ -1341,7 +1343,7 @@ mod tests {
 
     #[test]
     fn saved_session_options_become_structured_args() {
-        let mut e = myxterm_sessions::entry("db", "db.example", Some("ops"), Some(2222));
+        let mut e = jettyterm_sessions::entry("db", "db.example", Some("ops"), Some(2222));
         e.jump = Some("j1@bastion.example, j2@inner.example:2206".into());
         e.ssh.compression = true;
         e.ssh.keepalive_secs = Some(30);
@@ -1378,8 +1380,8 @@ mod tests {
         );
     }
 
-    fn proxy(kind: myxterm_sessions::ProxyKind) -> myxterm_sessions::Proxy {
-        myxterm_sessions::Proxy {
+    fn proxy(kind: jettyterm_sessions::ProxyKind) -> jettyterm_sessions::Proxy {
+        jettyterm_sessions::Proxy {
             kind,
             host: "proxy.corp".into(),
             port: 1080,
@@ -1390,8 +1392,8 @@ mod tests {
 
     #[test]
     fn system_engine_proxy_is_one_proxycommand_of_safe_words() {
-        use myxterm_sessions::{Engine, ProxyKind};
-        let mut e = myxterm_sessions::entry("db", "db.example", Some("ops"), None);
+        use jettyterm_sessions::{Engine, ProxyKind};
+        let mut e = jettyterm_sessions::entry("db", "db.example", Some("ops"), None);
         e.ssh.engine = Engine::System;
         e.ssh.proxy = Some(proxy(ProxyKind::Socks5));
         let t = from_entry(&e).expect("valid");
@@ -1434,7 +1436,7 @@ mod tests {
         assert!(err.contains("built-in SSH engine"), "{err}");
         // Hostile proxy hosts never reach the command line.
         for bad in ["$(touch x)", "a;b", "a b", "-oX", "h%h", "`id`"] {
-            e.ssh.proxy = Some(myxterm_sessions::Proxy {
+            e.ssh.proxy = Some(jettyterm_sessions::Proxy {
                 host: bad.into(),
                 ..proxy(ProxyKind::Socks5)
             });
@@ -1478,7 +1480,7 @@ mod tests {
     /// zsh, dash, ksh, csh and tcsh is crates/ssh/tests/proxy.rs `proxy_exec_argv_survives_every_shell`.
     #[test]
     fn hostile_proxy_command_arguments_reach_the_program_literally() {
-        use myxterm_sessions::Engine;
+        use jettyterm_sessions::Engine;
         let hostile = [
             "two words",
             "; touch x",
@@ -1489,7 +1491,7 @@ mod tests {
             r"C:\path \back",
             "%h:%p %r 100%%",
         ];
-        let mut e = myxterm_sessions::entry("db", "db.example", Some(r"CORP\ops"), None);
+        let mut e = jettyterm_sessions::entry("db", "db.example", Some(r"CORP\ops"), None);
         e.ssh.engine = Engine::System;
         e.ssh.proxy_command = std::iter::once("/usr/bin/prog")
             .chain(hostile)
@@ -1513,7 +1515,7 @@ mod tests {
         assert_eq!((words[0], words[2], words[3]), ("--proxy-exec", "%h", "%p"));
         assert!(words[1].chars().all(|c| c.is_ascii_hexdigit()), "{rest}");
         let argv =
-            myxterm_ssh::proxy::exec_argv(&[words[1].into(), "db.example".into(), "22".into()])
+            jettyterm_ssh::proxy::exec_argv(&[words[1].into(), "db.example".into(), "22".into()])
                 .unwrap();
         let mut want = vec!["/usr/bin/prog".to_string()];
         want.extend(hostile[..7].iter().map(|s| s.to_string()));
@@ -1552,8 +1554,8 @@ mod tests {
     /// `ssh -G` output, not on the argv.
     #[test]
     fn system_engine_never_lets_a_jump_host_replace_the_proxy() {
-        use myxterm_sessions::{Engine, ProxyKind};
-        let mut e = myxterm_sessions::entry("db", "db.example", Some("ops"), None);
+        use jettyterm_sessions::{Engine, ProxyKind};
+        let mut e = jettyterm_sessions::entry("db", "db.example", Some("ops"), None);
         e.ssh.engine = Engine::System;
         e.ssh.proxy = Some(proxy(ProxyKind::Socks5));
         let t = from_entry(&e).expect("valid");
@@ -1572,7 +1574,7 @@ mod tests {
         e.ssh.proxy_command = vec!["nc".into(), "%h".into(), "%p".into()];
         assert!(from_entry(&e).is_err());
         // Backstop: a target that skipped from_entry.
-        let mut raw = from_entry(&myxterm_sessions::entry(
+        let mut raw = from_entry(&jettyterm_sessions::entry(
             "db",
             "db.example",
             Some("ops"),
@@ -1598,7 +1600,7 @@ mod tests {
             assert!(!g.lines().any(|l| l.starts_with("proxyjump ")), "{g}");
         }
         // The built-in engine carries proxy + jump itself.
-        let mut b = myxterm_sessions::entry("db", "db.example", Some("ops"), None);
+        let mut b = jettyterm_sessions::entry("db", "db.example", Some("ops"), None);
         b.ssh.engine = Engine::Builtin;
         b.jump = Some("ops@bastion.example".into());
         b.ssh.proxy = Some(proxy(ProxyKind::Socks5));
@@ -1617,7 +1619,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn proxied_and_direct_sessions_never_share_a_control_master() {
-        use myxterm_sessions::{Engine, ProxyKind};
+        use jettyterm_sessions::{Engine, ProxyKind};
         if control_dir().is_none() {
             return;
         }
@@ -1628,7 +1630,7 @@ mod tests {
                 .find_map(|a| a.strip_prefix("ControlPath=").map(str::to_string))
                 .expect("control path")
         };
-        let mut e = myxterm_sessions::entry("db", "db.example", Some("ops"), None);
+        let mut e = jettyterm_sessions::entry("db", "db.example", Some("ops"), None);
         e.ssh.engine = Engine::System;
         let direct = path(&from_entry(&e).unwrap());
         assert!(direct.ends_with("/%C"), "{direct}");
@@ -1673,7 +1675,7 @@ mod tests {
         assert_eq!(quote_program(&exe).unwrap(), format!("'{}'", exe.display()));
         assert!(quote_program(std::path::Path::new("myxterm")).is_err());
         assert!(quote_program(std::path::Path::new("/nonexistent/myxterm (deleted)")).is_err());
-        let dir = std::env::temp_dir().join(format!("myxterm-s4-{}!x", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jettyterm-s4-{}!x", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("myxterm");
         std::fs::write(&f, b"").unwrap();
@@ -1683,16 +1685,16 @@ mod tests {
 
     #[test]
     fn builtin_engine_maps_the_proxy() {
-        use myxterm_sessions::{Engine, ProxyKind};
-        let mut e = myxterm_sessions::entry("db", "db.example", Some("ops"), None);
+        use jettyterm_sessions::{Engine, ProxyKind};
+        let mut e = jettyterm_sessions::entry("db", "db.example", Some("ops"), None);
         e.ssh.engine = Engine::Builtin;
         e.ssh.proxy = Some(proxy(ProxyKind::Http));
         let b = from_entry(&e).unwrap().builtin(Some("me")).unwrap();
         match &b.proxy {
-            Some(myxterm_ssh::Proxy::Server(p)) => {
+            Some(jettyterm_ssh::Proxy::Server(p)) => {
                 assert_eq!(
                     (p.kind, p.host.as_str(), p.port),
-                    (myxterm_ssh::ProxyKind::Http, "proxy.corp", 1080)
+                    (jettyterm_ssh::ProxyKind::Http, "proxy.corp", 1080)
                 );
                 assert!(p.auth.is_none());
             }
@@ -1704,7 +1706,7 @@ mod tests {
         let b = from_entry(&e).unwrap().builtin(Some("me")).unwrap();
         match &b.proxy {
             // The sign-in is attached by ssh_tab::prepare through the broker (vault gates), never here.
-            Some(myxterm_ssh::Proxy::Server(p)) => assert!(p.auth.is_none()),
+            Some(jettyterm_ssh::Proxy::Server(p)) => assert!(p.auth.is_none()),
             o => panic!("{o:?}"),
         }
         e.ssh.proxy.as_mut().unwrap().credential = None;
@@ -1716,7 +1718,7 @@ mod tests {
         let b = from_entry(&e).unwrap().builtin(Some("me")).unwrap();
         assert_eq!(
             b.proxy,
-            Some(myxterm_ssh::Proxy::Command(e.ssh.proxy_command.clone()))
+            Some(jettyterm_ssh::Proxy::Command(e.ssh.proxy_command.clone()))
         );
         // Backslashes are fine for the built-in engine (no shell at all).
         e.ssh.proxy_command = [r"C:\Tools\plink.exe", "-nc", "%h:%p"]
@@ -1727,7 +1729,7 @@ mod tests {
 
     #[test]
     fn invalid_saved_sessions_are_refused_with_a_reason() {
-        let base = myxterm_sessions::entry("x", "host.example", None, None);
+        let base = jettyterm_sessions::entry("x", "host.example", None, None);
         let bad = |f: &dyn Fn(&mut Entry)| {
             let mut e = base.clone();
             f(&mut e);
@@ -1744,8 +1746,8 @@ mod tests {
 
     #[test]
     fn mosh_builds_one_ssh_argument_from_validated_fields() {
-        let mut e = myxterm_sessions::entry("roam", "dev.example", Some("me"), Some(2222));
-        e.kind = myxterm_sessions::Kind::Mosh;
+        let mut e = jettyterm_sessions::entry("roam", "dev.example", Some("me"), Some(2222));
+        e.kind = jettyterm_sessions::Kind::Mosh;
         let mosh = std::path::Path::new("/opt/homebrew/bin/mosh");
         let utf8 = [
             ("LC_ALL", None),
@@ -1840,12 +1842,12 @@ mod tests {
         }
     }
 
-    fn xquartz() -> myxterm_ssh::X11Status {
-        myxterm_ssh::X11Status::Available {
-            kind: myxterm_ssh::x11::ServerKind::XQuartz,
-            display: myxterm_ssh::XDisplay::parse(
+    fn xquartz() -> jettyterm_ssh::X11Status {
+        jettyterm_ssh::X11Status::Available {
+            kind: jettyterm_ssh::x11::ServerKind::XQuartz,
+            display: jettyterm_ssh::XDisplay::parse(
                 "/private/tmp/com.apple.launchd.a/org.xquartz:0",
-                myxterm_ssh::x11::Os::MacOs,
+                jettyterm_ssh::x11::Os::MacOs,
             )
             .unwrap(),
             on_demand: true,
@@ -1855,7 +1857,7 @@ mod tests {
 
     #[test]
     fn system_x11_decisions() {
-        let none = myxterm_ssh::X11Status::Unavailable {
+        let none = jettyterm_ssh::X11Status::Unavailable {
             reason: "no X server".into(),
             can_start_xquartz: false,
         };
@@ -1884,7 +1886,7 @@ mod tests {
             "no X11 option, so the plain master"
         );
         assert!(!n.start_xquartz);
-        let stopped = myxterm_ssh::X11Status::Unavailable {
+        let stopped = jettyterm_ssh::X11Status::Unavailable {
             reason: "XQuartz is installed but DISPLAY isn't set".into(),
             can_start_xquartz: true,
         };
@@ -2042,7 +2044,7 @@ mod tests {
                 "-t",
                 "--",
                 "tester@127.0.0.1",
-                &myxterm_files::terminal_here_command("/srv/it's here").expect("cmd"),
+                &jettyterm_files::terminal_here_command("/srv/it's here").expect("cmd"),
             ]
         );
         assert!(

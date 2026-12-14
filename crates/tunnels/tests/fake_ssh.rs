@@ -2,7 +2,7 @@
 //! passing without a shell, readiness, process-group cleanup on stop and on drop, retry/backoff and give-up.
 #![cfg(unix)]
 
-use myxterm_tunnels::{
+use jettyterm_tunnels::{
     Event, Kind, Reconnect, RunOptions, SshVia, StartError, State, Tunnel, Tunnels, Via,
 };
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ impl Fake {
     /// A fake ssh that records its argv (one per line) and runs `body`; `@D@` in `body` is its directory.
     fn new(name: &str, body: &str) -> Fake {
         let dir =
-            std::env::temp_dir().join(format!("myxterm-fake-ssh-{}-{name}", std::process::id()));
+            std::env::temp_dir().join(format!("jettyterm-fake-ssh-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let d = dir.display().to_string();
@@ -355,10 +355,10 @@ fn missing_ssh_program_is_a_clear_permanent_failure() {
 
 #[test]
 fn stale_control_sockets_are_reaped() {
-    let dir = std::env::temp_dir().join(format!("myxterm-tun-reap-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("jettyterm-tun-reap-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
-    let sock = myxterm_tunnels::control_path(&dir, "t-stale");
+    let sock = jettyterm_tunnels::control_path(&dir, "t-stale");
     drop(std::os::unix::net::UnixListener::bind(&sock).expect("bind"));
     std::fs::write(dir.join("notes.txt"), "not a socket").expect("write");
     assert!(sock.exists());
@@ -366,7 +366,7 @@ fn stale_control_sockets_are_reaped() {
         control_dir: Some(dir.clone()),
         ..RunOptions::default()
     };
-    assert_eq!(myxterm_tunnels::reap_orphans(&opts), 1);
+    assert_eq!(jettyterm_tunnels::reap_orphans(&opts), 1);
     assert!(!sock.exists());
     assert!(dir.join("notes.txt").exists(), "other files are left alone");
     let _ = std::fs::remove_dir_all(&dir);

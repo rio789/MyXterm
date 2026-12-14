@@ -1,6 +1,6 @@
 //! In-band ZMODEM transfers in a terminal pane (XFER-101): the offer card, the progress strip and the summary.
 //!
-//! The pane's session output goes through `myxterm_zmodem`'s filter. When a waiting `sz`/`rz` announces itself the
+//! The pane's session output goes through `jettyterm_zmodem`'s filter. When a waiting `sz`/`rz` announces itself the
 //! card appears (after a short quiet period, never taking focus, no Enter default: type-ahead can't accept it). The
 //! accepting button needs a second press on PROD. While a transfer runs, typed input is dropped by the session (the
 //! protocol owns the wire) and Ctrl+C cancels. Everything is an overlay: the grid never resizes, the remote end
@@ -11,7 +11,7 @@ use crate::theme::{c, color, size};
 use gpui::{
     ClipboardItem, Context, FontWeight, IntoElement, PathPromptOptions, Task, div, prelude::*, px,
 };
-use myxterm_zmodem::{Direction, Offer, Outcome, Pane, Status};
+use jettyterm_zmodem::{Direction, Offer, Outcome, Pane, Status};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -88,7 +88,7 @@ impl TerminalView {
             return;
         }
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
-        let (pane, filter) = myxterm_zmodem::pane(move || {
+        let (pane, filter) = jettyterm_zmodem::pane(move || {
             let _ = tx.unbounded_send(());
         });
         if self
@@ -307,7 +307,7 @@ impl TerminalView {
                     format!(
                         "Names are chosen by the remote end and made safe; existing files are never replaced; at most \
                          {} files of up to 4 GiB each.",
-                        myxterm_zmodem::MAX_FILES
+                        jettyterm_zmodem::MAX_FILES
                     ),
                     color::TEXT_SECONDARY,
                 ));

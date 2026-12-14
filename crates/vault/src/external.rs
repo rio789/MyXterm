@@ -1882,7 +1882,7 @@ impl FetchQueue {
             let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(QUEUE_DEPTH);
             let providers = self.providers.clone();
             let name = format!(
-                "myxterm-fetch-{}",
+                "jettyterm-fetch-{}",
                 kind.trust_item().trim_start_matches("trust.")
             );
             // If the thread can't start, the receiver is dropped with the closure: the send below fails and is
@@ -2240,7 +2240,7 @@ mod tests {
     }
 
     pub(crate) fn tmpdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("myxterm-ext-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jettyterm-ext-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("mkdir");
         #[cfg(unix)]

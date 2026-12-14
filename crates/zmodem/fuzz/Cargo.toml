@@ -6,7 +6,7 @@
 # Short run of every target on the stable toolchain, no sanitizer (from the repository root):
 #   scripts/ci/fuzz-smoke.sh crates/zmodem/fuzz 30
 [package]
-name = "myxterm-zmodem-fuzz"
+name = "jettyterm-zmodem-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -17,8 +17,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-myxterm-zmodem = { path = ".." }
-myxterm-terminal = { path = "../../terminal" }
+jettyterm-zmodem = { path = ".." }
+jettyterm-terminal = { path = "../../terminal" }
 
 [[bin]]
 name = "header"

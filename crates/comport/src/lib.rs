@@ -1,4 +1,4 @@
-//! Windows COM ports opened for overlapped I/O (BUG-106, issue #217), for `myxterm-serial`.
+//! Windows COM ports opened for overlapped I/O (BUG-106, issue #217), for `jettyterm-serial`.
 //!
 //! **Why this crate exists.** `serialport` opens a COM port without `FILE_FLAG_OVERLAPPED`. Windows serializes every
 //! I/O request on such a (synchronous) file object, duplicated handles included, so a `WriteFile` from the session's
@@ -34,9 +34,9 @@
 //!   hardware.
 //!
 //! The rest of the app stays `#![forbid(unsafe_code)]`; the `unsafe` these calls need lives in `src/win.rs` (the
-//! same arrangement as `myxterm-kbd-probe` and `myxterm-package-identity`). This file holds the parts that are plain
+//! same arrangement as `jettyterm-kbd-probe` and `jettyterm-package-identity`). This file holds the parts that are plain
 //! arithmetic (DCB flags, timeouts), so their tests run on every OS. On macOS and Linux the crate is empty apart from
-//! them: `myxterm-serial` uses `poll(2)` there.
+//! them: `jettyterm-serial` uses `poll(2)` there.
 
 #![deny(unsafe_code)]
 
@@ -47,7 +47,7 @@ mod win;
 #[cfg(windows)]
 pub use win::{Control, Reader, Writer, open};
 
-/// Parity, as `myxterm-serial` names it.
+/// Parity, as `jettyterm-serial` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Parity {
     None,
@@ -55,7 +55,7 @@ pub enum Parity {
     Even,
 }
 
-/// Flow control, as `myxterm-serial` names it.
+/// Flow control, as `jettyterm-serial` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
     None,
@@ -63,7 +63,7 @@ pub enum Flow {
     XonXoff,
 }
 
-/// Line settings for `open` (validated by `myxterm-serial` before they get here).
+/// Line settings for `open` (validated by `jettyterm-serial` before they get here).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
     pub baud: u32,
@@ -193,7 +193,7 @@ pub fn dcb_stop_bits(stop_bits: u8) -> u8 {
 /// sees it: only an optional `\\.\` prefix followed by a device name of ASCII letters, digits, `_`, `.` and `-` (COM
 /// ports and com0com-style `CNCA0`). That rules out UNC paths (`\\host\share\x` would make Windows connect to that
 /// host and offer the user's credentials), `\\.\UNC\...`, `\\?\` paths, drive paths and anything with a separator.
-/// Platform-neutral so it is tested on every OS; `myxterm-serial` applies it on Windows.
+/// Platform-neutral so it is tested on every OS; `jettyterm-serial` applies it on Windows.
 pub fn device_path(path: &str) -> Result<String, String> {
     let name = path.strip_prefix(r"\\.\").unwrap_or(path);
     let refuse = || {

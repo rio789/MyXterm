@@ -11,7 +11,7 @@ dpkg-query -W xrdp xorgxrdp ffmpeg
 
 # A fresh self-signed certificate (the client pins it on first use, as a user would).
 rm -f /etc/xrdp/cert.pem /etc/xrdp/key.pem
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=myxterm-rdp-bench \
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=jettyterm-rdp-bench \
   -keyout /etc/xrdp/key.pem -out /etc/xrdp/cert.pem 2>/dev/null
 chmod 644 /etc/xrdp/cert.pem
 chmod 640 /etc/xrdp/key.pem

@@ -1,6 +1,6 @@
 //! VNC sessions in a MyXterm tab, app side (PROTO-004, ADR-0014).
 //!
-//! The VNC protocol itself runs in a helper process per tab (`myxterm-vnc-engine`), the only process that parses
+//! The VNC protocol itself runs in a helper process per tab (`jettyterm-vnc-engine`), the only process that parses
 //! server bytes. This crate is what the app needs to talk to it:
 //! - [`proto`]: the pipe message set (version [`proto::VERSION`]), with server text escaped and capped while it is
 //!   decoded and credentials kept in zeroizing storage;
@@ -8,7 +8,7 @@
 //!   UNENCRYPTED plate, PROD, password answers, refresh epochs, the certificate retry);
 //! - [`session`]: the wrapper the view uses, so nothing that must arrive is dropped and every event is checked.
 //!
-//! This crate never links the RFB core (`myxterm-rfb`): CI checks the app's dependency tree. The reader allocates
+//! This crate never links the RFB core (`jettyterm-rfb`): CI checks the app's dependency tree. The reader allocates
 //! the framebuffer for `Connected` and `Resize` (up to the app-wide cap) before `Sequence` checks the session's own
 //! caps a moment later; a violation then ends the session.
 
@@ -21,8 +21,8 @@ pub mod records;
 pub mod sequence;
 pub mod session;
 
-use myxterm_remote_display::pipe::DecodeError;
-use myxterm_remote_display::supervisor::{self, Control, Frame, Protocol};
+use jettyterm_remote_display::pipe::DecodeError;
+use jettyterm_remote_display::supervisor::{self, Control, Frame, Protocol};
 use proto::{Command, Event, Request};
 
 /// The VNC message set for the shared helper supervisor.
@@ -91,9 +91,9 @@ pub const PIN_SCOPE: &str = "vnc";
 
 /// The helper's file name next to the app's executable.
 pub const ENGINE_NAME: &str = if cfg!(windows) {
-    "myxterm-vnc-engine.exe"
+    "jettyterm-vnc-engine.exe"
 } else {
-    "myxterm-vnc-engine"
+    "jettyterm-vnc-engine"
 };
 
 /// Where the helper is: next to the running executable. Debug builds also honour `MYXTERM_VNC_ENGINE`
@@ -112,7 +112,7 @@ pub fn engine_path() -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myxterm_remote_display::supervisor::{Shared, Update, reader};
+    use jettyterm_remote_display::supervisor::{Shared, Update, reader};
     use std::sync::Mutex;
 
     #[test]

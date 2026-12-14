@@ -7,11 +7,11 @@ use crate::Target;
 use crate::broker::{NoteAction, NoteLevel, Step, UiBroker};
 use crate::files::EngineLink;
 use bytes::Bytes;
-use myxterm_ssh::{
+use jettyterm_ssh::{
     ChannelCloseReason, ChannelEvent, ChannelReader, ChannelWriter, Connection, HopLabel, Pty,
     X11Forwarding, X11Mode, X11Outcome, X11Status,
 };
-use myxterm_terminal::{Size, Stream, StreamControl, StreamSpec};
+use jettyterm_terminal::{Size, Stream, StreamControl, StreamSpec};
 use std::io::{self, ErrorKind, Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -55,7 +55,7 @@ pub fn stream_spec_linked(
             let b = broker.clone();
             let opened = rt.block_on(async move {
                 let conn = tokio::select! {
-                    r = myxterm_ssh::connect(config, b.clone()) => r,
+                    r = jettyterm_ssh::connect(config, b.clone()) => r,
                     () = b.pane_closed() => return Err(io::Error::new(ErrorKind::Interrupted, "cancelled: the tab was closed")),
                 };
                 let conn = match conn {
@@ -125,7 +125,7 @@ struct X11Unavailable {
 
 /// What X11 forwarding will use, or why it can't (reported as a note; the session connects anyway).
 fn x11_forwarding(mode: X11Mode, broker: &Arc<UiBroker>) -> Result<X11Forwarding, X11Unavailable> {
-    match myxterm_ssh::x11::detect::detect(true) {
+    match jettyterm_ssh::x11::detect::detect(true) {
         X11Status::Available { display, .. } => {
             let mut f = X11Forwarding::new(mode, display);
             let weak = Arc::downgrade(broker);
@@ -152,7 +152,7 @@ async fn open_shell(
     pty: Pty,
     x11: Option<Result<X11Forwarding, X11Unavailable>>,
     b: &UiBroker,
-) -> myxterm_ssh::Result<myxterm_ssh::Shell> {
+) -> jettyterm_ssh::Result<jettyterm_ssh::Shell> {
     match x11 {
         None => conn.open_shell(pty).await,
         Some(Err(why)) => {
@@ -185,7 +185,7 @@ fn connected_line(conn: &Connection) -> String {
     let Some(t) = conn.hops().last() else {
         return "Connected.".into();
     };
-    let trust = if t.host_key_status == myxterm_ssh::HostKeyStatus::Known {
+    let trust = if t.host_key_status == jettyterm_ssh::HostKeyStatus::Known {
         "known host"
     } else {
         "trusted on this connection"

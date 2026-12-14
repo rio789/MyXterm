@@ -29,7 +29,7 @@ pub const PORTABLE_PASSWORDS: &str = "Saved passwords stay on this computer: the
 
 /// "Installed" / "Microsoft Store" / "Portable" for About and version info.
 pub fn install_kind() -> &'static str {
-    let l = myxterm_paths::layout();
+    let l = jettyterm_paths::layout();
     match (l.is_portable(), l.read_only().is_some()) {
         (false, _) if l.is_store_build() => "Microsoft Store",
         (false, _) => "Installed",
@@ -40,8 +40,8 @@ pub fn install_kind() -> &'static str {
 
 /// The About page's Updates row: the Store build is updated by the Store (ADR-0012).
 pub fn updates_line() -> &'static str {
-    if myxterm_paths::is_store_build() {
-        myxterm_update::target::STORE_UPDATES
+    if jettyterm_paths::is_store_build() {
+        jettyterm_update::target::STORE_UPDATES
     } else {
         "Arrive with the first public release: opt-in, signed, no tracking"
     }
@@ -49,17 +49,17 @@ pub fn updates_line() -> &'static str {
 
 /// Where settings, sessions and logs are kept, for About and Settings › Security.
 pub fn data_location() -> String {
-    let l = myxterm_paths::layout();
+    let l = jettyterm_paths::layout();
     l.portable_root().or(l.config_dir()).map_or_else(
         || "unavailable (no home folder)".into(),
         |p| p.display().to_string(),
     )
 }
 
-/// The colour of [`myxterm_paths::Layout::portable_note`] (macOS, BUG-071): a warning when a marker file was found
+/// The colour of [`jettyterm_paths::Layout::portable_note`] (macOS, BUG-071): a warning when a marker file was found
 /// and ignored (the user asked for portable mode), plain secondary text when it is only information.
 pub fn portable_note_color() -> u32 {
-    if myxterm_paths::layout().marker_ignored() {
+    if jettyterm_paths::layout().marker_ignored() {
         color::WARN
     } else {
         color::TEXT_SECONDARY
@@ -68,7 +68,7 @@ pub fn portable_note_color() -> u32 {
 
 /// The status bar PORTABLE plate's tooltip.
 pub fn portable_tooltip() -> String {
-    let l = myxterm_paths::layout();
+    let l = jettyterm_paths::layout();
     let mut t = format!(
         "Portable mode: settings, sessions, logs and known hosts are kept in {}. Nothing is written to this computer's profile. {PORTABLE_PASSWORDS}",
         data_location()
@@ -269,10 +269,10 @@ impl Render for AboutView {
                                             .items_center()
                                             .gap_2()
                                             .child(install_kind())
-                                            .when(myxterm_paths::is_portable(), |d| {
+                                            .when(jettyterm_paths::is_portable(), |d| {
                                                 d.child(crate::workspace::plate(
                                                     "PORTABLE".into(),
-                                                    if myxterm_paths::layout().read_only().is_some() {
+                                                    if jettyterm_paths::layout().read_only().is_some() {
                                                         color::WARN
                                                     } else {
                                                         color::LOCAL
@@ -288,7 +288,7 @@ impl Render for AboutView {
                                             .text_color(c(color::TEXT_SECONDARY))
                                             .child(data_location()),
                                     )
-                                    .when_some(myxterm_paths::layout().read_only(), |d, why| {
+                                    .when_some(jettyterm_paths::layout().read_only(), |d, why| {
                                         d.child(
                                             div()
                                                 .text_size(px(size::UI_SECONDARY))
@@ -296,7 +296,7 @@ impl Render for AboutView {
                                                 .child(why.to_string()),
                                         )
                                     })
-                                    .when_some(myxterm_paths::layout().portable_note(), |d, note| {
+                                    .when_some(jettyterm_paths::layout().portable_note(), |d, note| {
                                         d.child(
                                             div()
                                                 .text_size(px(size::UI_SECONDARY))

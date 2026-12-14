@@ -2,7 +2,7 @@
 //! sorted per frame, every host scored per call. Kept for saved sessions as the reference the `host_index` tests
 //! compare against and as the "before" side of `benchmarks/host-index`. Not compiled into the app.
 
-use myxterm_sessions::Entry;
+use jettyterm_sessions::Entry;
 
 /// The Hosts page's saved sessions for `filter`, as `Workspace::home` built them on every frame.
 pub fn home_saved(filter: &str, saved: &[Entry]) -> Vec<Entry> {

@@ -5,7 +5,7 @@ mod common;
 
 use chacha20poly1305::{AeadInOut, KeyInit, XChaCha20Poly1305};
 use common::{PASSWORD, SeqRng, fix_crc, header_len, off, small};
-use myxterm_vault_format::{
+use jettyterm_vault_format::{
     self as vf, DeviceKey, Error, KdfParams, Limits, MAX_DEVICE_SLOTS, MAX_FILE_LEN, OsRng, PAD,
 };
 

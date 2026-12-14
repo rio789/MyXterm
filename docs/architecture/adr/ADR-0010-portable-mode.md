@@ -53,7 +53,7 @@ macOS cache path used on Linux for SSH control sockets).
 
 ## Amendment 2026-12-04: macOS app bundles (BUG-071)
 
-Manual QA on RC4/RC5: a marker next to the executable of a Mac app is `MyXterm.app/Contents/MacOS/MyXterm.portable`.
+Manual QA on RC4/RC5: a marker next to the executable of a Mac app is `MyXterm.app/Contents/MacOS/JettyTerm.portable`.
 Adding it invalidates the code signature (`codesign`: "a sealed resource is missing or invalid") and the copy no
 longer opens a usable window; `data/` would have been written into the bundle as well.
 

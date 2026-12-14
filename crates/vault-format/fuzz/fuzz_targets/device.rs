@@ -5,7 +5,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use myxterm_vault_format::{DeviceKey, Unlocked, open, open_with_device_key};
+use jettyterm_vault_format::{DeviceKey, Unlocked, open, open_with_device_key};
 use std::sync::OnceLock;
 
 /// `seeds/small_params.bin`: password "fuzz", one device slot with the key below.

@@ -14,8 +14,8 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, Window, div,
     prelude::*, px,
 };
-use myxterm_sessions::{Entry, Kind as SessionKind};
-use myxterm_tunnels::{
+use jettyterm_sessions::{Entry, Kind as SessionKind};
+use jettyterm_tunnels::{
     Error as StoreError, Event, Field, Kind, RunOptions, SshVia, StartError, State, Tunnel,
     TunnelStore, Tunnels, ValidationError, Via, conflicts,
 };
@@ -291,9 +291,9 @@ fn open_store() -> Result<TunnelStore, LoadError> {
         // Demo sessions recreate their database when a workspace opens.
         Some(
             std::env::temp_dir()
-                .join(format!("myxterm-demo-{}", std::process::id()))
+                .join(format!("jettyterm-demo-{}", std::process::id()))
                 .join("tunnels")
-                .join(myxterm_paths::profile_db::FILE_NAME),
+                .join(jettyterm_paths::profile_db::FILE_NAME),
         )
     } else {
         TunnelStore::default_path()
@@ -334,7 +334,7 @@ impl TunnelsView {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Event>();
         let opts = RunOptions::default();
         // Close ssh masters left behind by a crash before anything starts (ADR-0005).
-        let _ = myxterm_tunnels::reap_orphans(&opts);
+        let _ = jettyterm_tunnels::reap_orphans(&opts);
         let runner = Tunnels::new(opts, move |e| {
             let _ = tx.unbounded_send(e);
         });

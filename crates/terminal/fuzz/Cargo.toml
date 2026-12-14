@@ -8,7 +8,7 @@
 # With cargo-fuzz and a nightly toolchain (from this directory):
 #   cargo +nightly fuzz run osc_filter corpus/osc_filter seeds -- -max_total_time=300 -rss_limit_mb=1024
 [package]
-name = "myxterm-terminal-fuzz"
+name = "jettyterm-terminal-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -19,8 +19,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-myxterm-terminal = { path = ".." }
-# The grid the feeder parses into (same pinned version as myxterm-terminal).
+jettyterm-terminal = { path = ".." }
+# The grid the feeder parses into (same pinned version as jettyterm-terminal).
 alacritty_terminal = "=0.26.0"
 
 [[bin]]

@@ -8,7 +8,7 @@ use std::io::{self, BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 /// Name prefix of the temp files (recognisable if a crash leaves one behind).
-pub const SAVE_TEMP_PREFIX: &str = ".myxterm-save-";
+pub const SAVE_TEMP_PREFIX: &str = ".jettyterm-save-";
 
 /// Writes `path` through `write`: a new 0600 temp file in the same folder (`O_EXCL`), flushed and synced, then
 /// renamed over `path`. The caller has already confirmed replacing an existing file (the system save dialog asks).

@@ -6,8 +6,8 @@
 //! `MYXTERM_LRZSZ_BIG=1` (Linux CI), to keep developer machines light.
 #![cfg(unix)]
 
-use myxterm_terminal::{Command, Notice, Session, Size, Stream, StreamSpec};
-use myxterm_zmodem::{Offer, Outcome, Pane, Status, Summary, pane};
+use jettyterm_terminal::{Command, Notice, Session, Size, Stream, StreamSpec};
+use jettyterm_zmodem::{Offer, Outcome, Pane, Status, Summary, pane};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,7 +42,7 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn tmpdir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!(
-        "myxterm-lrzsz-{tag}-{}-{}",
+        "jettyterm-lrzsz-{tag}-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
@@ -110,7 +110,7 @@ fn session(via: Via, program: &Path, args: &[String], cwd: &Path) -> (Session, P
                         Ok(Stream {
                             reader: Box::new(reader),
                             writer: Box::new(writer),
-                            control: Arc::new(myxterm_terminal::NoControl),
+                            control: Arc::new(jettyterm_terminal::NoControl),
                             banner: None,
                         })
                     }),

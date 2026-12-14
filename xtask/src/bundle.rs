@@ -3,13 +3,13 @@
 //! incremental, ~2 s after a one-file change).
 //! Identity values mirror docs/PROJECT_INFO.md. Unsigned until a Developer ID exists (owner gate).
 
-use myxterm_update::target::MAC_APP_BUNDLE;
+use jettyterm_update::target::MAC_APP_BUNDLE;
 use std::path::Path;
 use std::process::Command;
 
-// Keep the existing bundle identity and executable name for update compatibility.
+// Keep the existing bundle identity while using the renamed executable.
 const BUNDLE_ID: &str = "org.myxterm.MyXterm";
-const EXECUTABLE: &str = "MyXterm";
+const EXECUTABLE: &str = "JettyTerm";
 /// Where the app icon lives in the repo, and the files copied into `Contents/Resources`.
 const ICON_DIR: &str = "packaging/icon/macos";
 const ICON_FILES: [&str; 2] = ["AppIcon.icns", "Assets.car"];
@@ -29,9 +29,9 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
             "--profile",
             profile,
             "-p",
-            "myxterm-desktop",
+            "jettyterm-desktop",
             "-p",
-            "myxterm-vnc-engine",
+            "jettyterm-vnc-engine",
         ])
         .env("MYXTERM_COMMIT", &commit)
         .current_dir(root)
@@ -54,14 +54,14 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
         .map_err(|e| format!("copy binary: {e}"))?;
     // The RDP helper sits next to the app's executable, where the app looks for it (PROTO-003).
     std::fs::copy(
-        out.join("myxterm-rdp-engine"),
-        macos.join("myxterm-rdp-engine"),
+        out.join("jettyterm-rdp-engine"),
+        macos.join("jettyterm-rdp-engine"),
     )
     .map_err(|e| format!("copy RDP engine: {e}"))?;
     // The VNC helper, same place (PROTO-004; a member of the main workspace, built with the app above).
     std::fs::copy(
-        out.join("myxterm-vnc-engine"),
-        macos.join("myxterm-vnc-engine"),
+        out.join("jettyterm-vnc-engine"),
+        macos.join("jettyterm-vnc-engine"),
     )
     .map_err(|e| format!("copy VNC engine: {e}"))?;
     // The app icon (docs/design/APP_ICON.md): macOS 26 draws the layered icon from Assets.car (CFBundleIconName);
@@ -82,8 +82,8 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
     adhoc_sign(
         &app,
         &[
-            macos.join("myxterm-rdp-engine"),
-            macos.join("myxterm-vnc-engine"),
+            macos.join("jettyterm-rdp-engine"),
+            macos.join("jettyterm-vnc-engine"),
         ],
     )?;
     Ok(format!(
@@ -132,7 +132,7 @@ fn adhoc_sign(app: &Path, helpers: &[std::path::PathBuf]) -> Result<(), String> 
     ])
 }
 
-/// Builds `myxterm-rdp-engine` (its own workspace, RDP_EMBED_R1 B1) into the same `target/<profile>`.
+/// Builds `jettyterm-rdp-engine` (its own workspace, RDP_EMBED_R1 B1) into the same `target/<profile>`.
 pub fn build_rdp_engine(root: &Path, profile: &str) -> Result<(), String> {
     let status = Command::new("cargo")
         .args([
@@ -226,7 +226,7 @@ mod tests {
         assert!(
             plist.contains("<key>CFBundleIdentifier</key><string>org.myxterm.MyXterm</string>")
         );
-        assert!(plist.contains("<key>CFBundleExecutable</key><string>MyXterm</string>"));
+        assert!(plist.contains("<key>CFBundleExecutable</key><string>JettyTerm</string>"));
     }
 
     #[test]

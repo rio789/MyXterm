@@ -2,7 +2,7 @@
 //! nothing (the report lives in a fixed stack buffer). The test's own `#[global_allocator]` lives in this test binary
 //! only.
 
-use myxterm_terminal::mouse::{Action, Button, Encoding, Mods, MouseEvent, Tracking, encode};
+use jettyterm_terminal::mouse::{Action, Button, Encoding, Mods, MouseEvent, Tracking, encode};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 

@@ -2,7 +2,7 @@
 //! Opt-in: set MYXTERM_FIXTURES=1. They create a private master connection with the fixture key, never touch
 //! ~/.ssh/known_hosts (a temp file is used), and close the master at the end.
 
-use myxterm_files::{Event, Files, Remote};
+use jettyterm_files::{Event, Files, Remote};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc;

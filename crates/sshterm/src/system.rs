@@ -1,5 +1,5 @@
 //! Sign-in for SSH tabs on the **system OpenSSH** engine (VAULT-101, Unix): the pane's `ssh` asks every question
-//! through MyXterm's askpass helper (`myxterm_vault::askpass`), and this module answers the target's password
+//! through MyXterm's askpass helper (`jettyterm_vault::askpass`), and this module answers the target's password
 //! prompt the way the built-in engine's broker does, with the same rules and the same in-pane card:
 //!
 //! - A saved session's stored password is sent by itself on the first `user@host's password:` prompt of the target,
@@ -22,10 +22,10 @@
 //! other question came after it (the server may have refused it and moved to another method).
 
 use crate::broker::{Ask, Card, Note, NoteLevel, RememberOffer, Reply, Request, SignIn, Vault};
-use myxterm_ssh::{Answer, HopLabel, Secret};
-use myxterm_vault::Destination;
-use myxterm_vault::askpass::{self, Accepted, Canceller, Expected, Incoming, Listener};
-use myxterm_vault::remember::{Held, HeldUpdate};
+use jettyterm_ssh::{Answer, HopLabel, Secret};
+use jettyterm_vault::Destination;
+use jettyterm_vault::askpass::{self, Accepted, Canceller, Expected, Incoming, Listener};
+use jettyterm_vault::remember::{Held, HeldUpdate};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -203,7 +203,7 @@ impl Probe for OpenSsh {
                 // OpenSSH checks the host key itself here; this count only decides whether a stored password may be sent
                 // without asking. A read error counts as "no key known", which fails closed: the password is withheld.
                 let present: Vec<PathBuf> = files.iter().filter(|f| f.is_file()).cloned().collect();
-                myxterm_ssh::KnownHosts::load(&present)
+                jettyterm_ssh::KnownHosts::load(&present)
                     .map_or(0, |kh| kh.known_algorithms(name, port).len())
             },
         )
@@ -509,7 +509,7 @@ impl Core {
         if matches!(offer, RememberOffer::Update { .. })
             && (self.attempts == 1 || (self.attempts == 2 && self.rejected_label.is_some()))
         {
-            note = Some(myxterm_vault::remember::refused_text(&hop.user));
+            note = Some(jettyterm_vault::remember::refused_text(&hop.user));
         }
         let (reply, rx) = oneshot::channel();
         drop(rx);
@@ -525,7 +525,7 @@ impl Core {
             // Cancel: the helper asks in the terminal instead.
             _ => return None,
         };
-        if let Err(e) = askpass::servable(&myxterm_vault::Secret::from_slice(
+        if let Err(e) = askpass::servable(&jettyterm_vault::Secret::from_slice(
             secret.expose().as_bytes(),
         )) {
             self.note(
@@ -534,7 +534,7 @@ impl Core {
             );
             return None;
         }
-        let typed = || myxterm_vault::Secret::from_slice(secret.expose().as_bytes());
+        let typed = || jettyterm_vault::Secret::from_slice(secret.expose().as_bytes());
         match &offer {
             RememberOffer::Offered { label, .. } if remember => {
                 self.held = Some(Keep::New(Held::new(
@@ -655,18 +655,18 @@ impl Core {
                     ),
                 }
             }
-            Err(myxterm_vault::Error::Rejected(_)) => {
+            Err(jettyterm_vault::Error::Rejected(_)) => {
                 let text = crate::broker::rejected_text(&label);
                 self.server_refused = true;
                 refuse(self, text)
             }
-            Err(myxterm_vault::Error::HostNotAllowed { host, .. }) => refuse(
+            Err(jettyterm_vault::Error::HostNotAllowed { host, .. }) => refuse(
                 self,
                 format!(
                     "\"{label}\" isn't allowed for {host} (its host list doesn't include it). Type the password or edit the credential."
                 ),
             ),
-            Err(myxterm_vault::Error::AnyHostToProd(_)) => refuse(
+            Err(jettyterm_vault::Error::AnyHostToProd(_)) => refuse(
                 self,
                 format!(
                     "\"{label}\" allows any host, so it isn't sent to a PROD session. Type the password, or give the credential an explicit host list."
@@ -692,7 +692,7 @@ impl Core {
                 credential: plan.id.clone(),
                 label: plan.label.clone(),
                 store: vault.store_name(),
-                ticked: myxterm_vault::remember::update_ticked(self.plan.prod),
+                ticked: jettyterm_vault::remember::update_ticked(self.plan.prod),
             };
         }
         if self.plan.remember.is_empty() {
@@ -708,7 +708,7 @@ impl Core {
             return RememberOffer::None;
         }
         RememberOffer::Offered {
-            label: myxterm_vault::default_label(
+            label: jettyterm_vault::default_label(
                 Some(&hop.user),
                 &hop.host,
                 (hop.port != 22).then_some(hop.port),
@@ -744,7 +744,7 @@ impl Core {
                     crate::broker::update_blocking(&vault, held, crate::broker::STORE_SLOW, || {
                         self.note(NoteLevel::Warn, crate::broker::store_slow_text(&store))
                     });
-                let (text, error) = myxterm_vault::remember::update_notice(&saved, &store);
+                let (text, error) = jettyterm_vault::remember::update_notice(&saved, &store);
                 self.note(
                     if error {
                         NoteLevel::Warn
@@ -766,7 +766,7 @@ impl Core {
             crate::broker::remember_blocking(&vault, held, crate::broker::STORE_SLOW, || {
                 self.note(NoteLevel::Warn, crate::broker::store_slow_text(&store))
             });
-        let (text, error) = myxterm_vault::remember::notice(&saved, &store);
+        let (text, error) = jettyterm_vault::remember::notice(&saved, &store);
         self.note(
             if error {
                 NoteLevel::Warn
@@ -889,7 +889,7 @@ fn serve(listener: &mut Listener, core: &mut Core, probe: &dyn Probe, ssh_pid: u
         let answer = core.on_prompt(&prompt, trusted, &mut |card| ask_pane(&tx, &incoming, card));
         let sent = match answer {
             Some(s) => {
-                let secret = myxterm_vault::Secret::from_slice(s.expose().as_bytes());
+                let secret = jettyterm_vault::Secret::from_slice(s.expose().as_bytes());
                 incoming.answer(&secret).is_ok()
             }
             None => {
@@ -934,7 +934,7 @@ mod tests {
     use super::*;
 
     use crate::broker::{CredentialPlan, RememberSlot};
-    use myxterm_vault::{Credential, CredentialStore, Kind, MemoryStore, Secret as VaultSecret};
+    use jettyterm_vault::{Credential, CredentialStore, Kind, MemoryStore, Secret as VaultSecret};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -946,13 +946,13 @@ mod tests {
         // One directory per call: `cargo test` runs these tests as threads of one process (same pid).
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "myxterm-system-unit-{}-{}-{}",
+            "jettyterm-system-unit-{}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             hosts.join("_").replace('*', "x")
         ));
         let mut store = CredentialStore::load(
-            dir.join(myxterm_paths::profile_db::FILE_NAME),
+            dir.join(jettyterm_paths::profile_db::FILE_NAME),
             MemoryStore::new(),
         )
         .unwrap();
@@ -1621,7 +1621,7 @@ mod tests {
                 unreachable!()
             }
         }
-        let dir = std::env::temp_dir().join(format!("myxterm-cp-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jettyterm-cp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("cm");
         let _ = std::fs::remove_file(&sock);
@@ -1662,7 +1662,7 @@ mod tests {
                 self.alive.load(Ordering::SeqCst)
             }
         }
-        let dir = std::env::temp_dir().join(format!("myxterm-watch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jettyterm-watch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("cm");
         let _ = std::fs::remove_file(&sock);

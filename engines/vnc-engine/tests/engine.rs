@@ -1,13 +1,13 @@
-//! The real helper binary, driven through `myxterm_vnc::Client`, against small fake RFB servers on loopback (design
+//! The real helper binary, driven through `jettyterm_vnc::Client`, against small fake RFB servers on loopback (design
 //! gate VNC-ENGINE-R3 §7 tests 11-21). No VNC server needed: these run everywhere. The server side asserts the
 //! exact bytes the helper sends, including what it must never send.
 
-use myxterm_remote_display::framebuffer::Framebuffer;
-use myxterm_remote_display::supervisor::Update;
-use myxterm_rfb::PixelFormat;
-use myxterm_rfb::messages::{self, ENCODINGS};
-use myxterm_vnc::Client;
-use myxterm_vnc::proto::{
+use jettyterm_remote_display::framebuffer::Framebuffer;
+use jettyterm_remote_display::supervisor::Update;
+use jettyterm_rfb::PixelFormat;
+use jettyterm_rfb::messages::{self, ENCODINGS};
+use jettyterm_vnc::Client;
+use jettyterm_vnc::proto::{
     Auth, CloseReason, Command, CredentialKind, Event, FailKind, FailPhase, MAX_PIXELS, MAX_SIDE,
     Request, Secret, Transport, allowed, engine_error, timeout_at,
 };
@@ -21,7 +21,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-const ENGINE: &str = env!("CARGO_BIN_EXE_myxterm-vnc-engine");
+const ENGINE: &str = env!("CARGO_BIN_EXE_jettyterm-vnc-engine");
 const NAME: &str = "vnc.example.test";
 
 fn request(port: u16, allowed: u32, pin: Option<[u8; 32]>) -> Request {
@@ -329,7 +329,7 @@ fn vnc_auth_33_answers_the_challenge_and_sends_nothing_before_go() {
         assert!(drain(&mut s, 400).is_empty(), "a byte before Go");
         assert_eq!(
             read_n(&mut s, 16),
-            myxterm_rfb::vncauth::response(b"s3cret", &challenge)
+            jettyterm_rfb::vncauth::response(b"s3cret", &challenge)
         );
         s.write_all(&[0, 0, 0, 0]).unwrap();
         assert_eq!(read_n(&mut s, 1), [1]);
@@ -652,7 +652,7 @@ fn tls_server(cert: &Cert) -> rustls::ServerConnection {
 #[test]
 fn x509vnc_with_the_pinned_certificate_runs_the_challenge_inside_tls() {
     let cert = self_signed();
-    let fp = myxterm_tlstrust::sha256_fingerprint(&cert.der);
+    let fp = jettyterm_tlstrust::sha256_fingerprint(&cert.der);
     let (port, srv) = server(move |mut s| {
         vencrypt(&mut s, 261, &[]);
         let mut conn = tls_server(&cert);
@@ -661,7 +661,7 @@ fn x509vnc_with_the_pinned_certificate_runs_the_challenge_inside_tls() {
         t.write_all(&challenge).unwrap();
         assert_eq!(
             read_n(&mut t, 16),
-            myxterm_rfb::vncauth::response(b"pw", &challenge)
+            jettyterm_rfb::vncauth::response(b"pw", &challenge)
         );
         t.write_all(&[0, 0, 0, 0]).unwrap();
         assert_eq!(read_n(&mut t, 1), [1]);
@@ -705,7 +705,7 @@ fn tls_until_abort(s: &mut TcpStream, cert: &Cert) -> bool {
 #[test]
 fn an_untrusted_certificate_ends_the_attempt_with_no_application_byte() {
     let cert = self_signed();
-    let fp = myxterm_tlstrust::sha256_fingerprint(&cert.der);
+    let fp = jettyterm_tlstrust::sha256_fingerprint(&cert.der);
     let (port, srv) = server(move |mut s| {
         vencrypt(&mut s, 262, &[]);
         tls_until_abort(&mut s, &cert)

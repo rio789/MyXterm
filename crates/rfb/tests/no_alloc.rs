@@ -4,9 +4,9 @@
 
 #![allow(clippy::arithmetic_side_effects)]
 
-use myxterm_rfb::messages::{ENCODINGS, encoding};
-use myxterm_rfb::update::{Canvas, Decoder, Event, Limits};
-use myxterm_rfb::{AllowedSet, Choice, Handshake, Outbound, Policy, Secret, Step};
+use jettyterm_rfb::messages::{ENCODINGS, encoding};
+use jettyterm_rfb::update::{Canvas, Decoder, Event, Limits};
+use jettyterm_rfb::{AllowedSet, Choice, Handshake, Outbound, Policy, Secret, Step};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -52,7 +52,7 @@ fn count(
     policy: Policy,
     turns: &[&[u8]],
     secret: &Secret<'_>,
-) -> (usize, Result<Step, myxterm_rfb::Error>) {
+) -> (usize, Result<Step, jettyterm_rfb::Error>) {
     let mut hs = Handshake::new(policy);
     let mut out = Outbound::new();
     let before = allocs();

@@ -10,7 +10,7 @@
 //! | `nla`           | proceed                   | downgrade card (stronger), explicit accept only     |
 //! | `tls`           | proceed, record `nla`     | proceed                                             |
 
-use myxterm_paths::profile_db::{self, RDP_SECURITY_KEY};
+use jettyterm_paths::profile_db::{self, RDP_SECURITY_KEY};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;

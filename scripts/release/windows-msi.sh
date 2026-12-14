@@ -17,9 +17,9 @@ wixbin="$(cygpath -u "${WIX:-C:\\Program Files (x86)\\WiX Toolset v3.14\\}")/bin
 ls -l "$wixbin/candle.exe" "$wixbin/light.exe" > /dev/null
 test -f "$bin/myxterm.exe" || { echo "::error::no myxterm.exe in $bin"; exit 1; }
 rdp=no
-if [ -f "$bin/myxterm-rdp-engine.exe" ]; then rdp=yes; fi
+if [ -f "$bin/jettyterm-rdp-engine.exe" ]; then rdp=yes; fi
 vnc=no
-if [ -f "$bin/myxterm-vnc-engine.exe" ]; then vnc=yes; fi
+if [ -f "$bin/jettyterm-vnc-engine.exe" ]; then vnc=yes; fi
 echo "MSI $ver from $bin (RDP helper: $rdp, VNC helper: $vnc)"
 obj=$(mktemp -d "$(cygpath -u "${RUNNER_TEMP:-/tmp}")/wix.XXXXXX")
 "$wixbin/candle.exe" -nologo -wx -arch x64 -dVersion="$ver" -dRdpEngine="$rdp" -dVncEngine="$vnc" -dBinDir="$(cygpath -w "$bin")" \

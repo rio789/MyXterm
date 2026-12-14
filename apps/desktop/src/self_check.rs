@@ -6,8 +6,8 @@
 //! - that path is accepted as a system-OpenSSH `ProxyCommand` program (`--proxy-connect` / `--proxy-exec`);
 //! - the app can start itself again (`--version`), and through `--proxy-exec` (decode, then start with no shell);
 //! - the RDP helper next to it starts (run without `--engine` it refuses with exit code 2, which proves the launch);
-//! - the config and cache folders from `myxterm-paths` can be written and read back;
-//! - Windows only: Credential Manager stores, returns and deletes a test entry (`org.myxterm.MyXterm/myxterm-self-check`);
+//! - the config and cache folders from `jettyterm-paths` can be written and read back;
+//! - Windows only: Credential Manager stores, returns and deletes a test entry (`org.myxterm.MyXterm/jettyterm-self-check`);
 //! - Windows only, with `--registry-probe`: a child process (`reg.exe`, the way a shell in a tab would) writes
 //!   `HKCU\Software\MyXtermSelfCheck` (value `probe`), so the job can check from outside the package whether a child's
 //!   registry write reached the real registry (MSIX registry write virtualization), and `cmd.exe` writes the file
@@ -26,7 +26,7 @@ use std::process::{Command, Stdio};
 /// The test file written into the config and cache folders.
 pub const FILE: &str = "self-check.txt";
 /// The Credential Manager entry id (stored as `<service>/<id>`).
-pub const CREDENTIAL_ID: &str = "myxterm-self-check";
+pub const CREDENTIAL_ID: &str = "jettyterm-self-check";
 /// The registry key a child process writes with `--registry-probe` (under HKCU).
 pub const REGISTRY_KEY: &str = r"HKCU\Software\MyXtermSelfCheck";
 /// The file a child process creates in `%APPDATA%` with `--registry-probe` (outside `%APPDATA%\MyXterm`).
@@ -94,7 +94,7 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     println!("exe: {}", exe.display());
-    match myxterm_package_identity::current() {
+    match jettyterm_package_identity::current() {
         Some(p) => {
             println!("package: {}", p.display_name());
             println!(
@@ -123,19 +123,19 @@ pub fn main(args: &[String]) -> i32 {
     }
     println!(
         "store: {}",
-        if myxterm_paths::is_store_build() {
+        if jettyterm_paths::is_store_build() {
             "yes"
         } else {
             "no"
         }
     );
-    println!("data: {}", myxterm_paths::layout().summary());
+    println!("data: {}", jettyterm_paths::layout().summary());
 
     r.check("ProxyCommand program", crate::connect::quote_program(&exe));
     r.check("relaunch (--version)", own_version(&exe, &[]));
     r.check("relaunch through --proxy-exec", proxy_exec(&exe));
     r.check("RDP helper", rdp_engine());
-    let l = myxterm_paths::layout();
+    let l = jettyterm_paths::layout();
     for (what, dir) in [
         ("config folder", l.config_dir()),
         ("cache folder", l.cache_dir()),
@@ -188,7 +188,7 @@ fn proxy_exec(exe: &Path) -> Result<String, String> {
         .to_str()
         .ok_or("the program path isn't valid text")?
         .to_string();
-    let hex = myxterm_ssh::proxy::encode_argv(&[program, "--version".into()])?;
+    let hex = jettyterm_ssh::proxy::encode_argv(&[program, "--version".into()])?;
     let out = Command::new(exe)
         .args(["--proxy-exec", &hex, "localhost", "22"])
         .stdin(Stdio::null())
@@ -210,8 +210,12 @@ fn proxy_exec(exe: &Path) -> Result<String, String> {
 /// The helper refuses to run without `--engine` (exit 2, a one-line message): reaching that refusal proves it was
 /// found and started. It is never given `--engine` here, so it never waits for a connection request.
 fn rdp_engine() -> Result<String, String> {
-    let engine = myxterm_rdp::engine_path()
-        .ok_or_else(|| format!("{} is not next to the executable", myxterm_rdp::ENGINE_NAME))?;
+    let engine = jettyterm_rdp::engine_path().ok_or_else(|| {
+        format!(
+            "{} is not next to the executable",
+            jettyterm_rdp::ENGINE_NAME
+        )
+    })?;
     let out = Command::new(&engine)
         .stdin(Stdio::null())
         .output()
@@ -232,7 +236,7 @@ fn rdp_engine() -> Result<String, String> {
 /// Creates [`FILE`] in `dir` (never over an existing file), reads it back and (unless `keep`) removes it again.
 fn write_read(dir: Option<&Path>, keep: bool) -> Result<String, String> {
     use std::io::Write;
-    myxterm_paths::ensure_writable()?;
+    jettyterm_paths::ensure_writable()?;
     let dir = dir.ok_or("not resolved (no profile folder)")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let file = dir.join(FILE);
@@ -274,9 +278,9 @@ fn keychain(keep: bool) -> Result<String, String> {
     if !cfg!(windows) {
         return Ok("skipped (Windows only)".into());
     }
-    use myxterm_vault::{Secret, SecretStore};
-    let store = myxterm_vault::platform_store();
-    let target = format!("{}/{CREDENTIAL_ID}", myxterm_vault::service_name());
+    use jettyterm_vault::{Secret, SecretStore};
+    let store = jettyterm_vault::platform_store();
+    let target = format!("{}/{CREDENTIAL_ID}", jettyterm_vault::service_name());
     let value = Secret::from_slice(b"MyXterm self-check (not a password)");
     if store
         .get(CREDENTIAL_ID)
@@ -452,7 +456,7 @@ mod tests {
     #[test]
     fn the_test_files_are_written_read_and_removed() {
         let dir =
-            std::env::temp_dir().join(format!("myxterm-self-check-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("jettyterm-self-check-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let ok = write_read(Some(&dir), false).expect("write");
         assert!(ok.ends_with(FILE), "{ok}");

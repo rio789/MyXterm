@@ -258,8 +258,8 @@ mod tests {
 
     /// Spawns `program args` on a real PTY with the app's own session code.
     #[cfg(unix)]
-    fn pty(program: &str, args: &[&str]) -> (myxterm_terminal::Session, u32) {
-        use myxterm_terminal::{Command, Session, Size};
+    fn pty(program: &str, args: &[&str]) -> (jettyterm_terminal::Session, u32) {
+        use jettyterm_terminal::{Command, Session, Size};
         let cmd = Command {
             program: Some(program.into()),
             args: args.iter().map(|a| a.to_string()).collect(),

@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-tunnels"
+name = "jettyterm-tunnels"
 version = "0.1.0"
 publish = false
 description = "MyXterm SSH tunnel manager: tunnel model, profile database store, conflict detection and a system-OpenSSH runner"
@@ -11,8 +11,8 @@ license.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Saved-session carriers (`Via::Session`) and the shared per-user data directory.
-myxterm-sessions = { path = "../sessions" }
-myxterm-paths = { path = "../paths" }
+jettyterm-sessions = { path = "../sessions" }
+jettyterm-paths = { path = "../paths" }
 
 [target.'cfg(unix)'.dependencies]
 # Safe killpg(2) for stopping ssh together with its ProxyJump children. Same version the vault crate uses.

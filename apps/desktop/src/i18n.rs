@@ -84,7 +84,7 @@ fn resolve(overrides: Option<&ArcLoader>, language: Language, key: &str) -> Opti
 }
 
 fn pack_dir() -> Option<PathBuf> {
-    myxterm_paths::config_dir().map(|root| root.join("locales"))
+    jettyterm_paths::config_dir().map(|root| root.join("locales"))
 }
 
 pub(crate) fn install_initial_language(language: Language, cx: &mut App) {
@@ -247,7 +247,7 @@ fn start_watcher(
     let root = dir
         .parent()
         .ok_or("Missing language pack config directory")?;
-    if myxterm_paths::ensure_writable().is_ok() {
+    if jettyterm_paths::ensure_writable().is_ok() {
         fs::create_dir_all(root).map_err(|error| format!("{}: {error}", root.display()))?;
     }
     let (tx, rx) = tokio::sync::mpsc::channel(1);

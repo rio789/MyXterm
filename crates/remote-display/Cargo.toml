@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-remote-display"
+name = "jettyterm-remote-display"
 version = "0.1.0"
 publish = false
 description = "MyXterm remote desktops in a tab, protocol-neutral app side: helper-process supervisor, pipe framing, bounded framebuffer with damage, pane fit. Shared by RDP (PROTO-003) and VNC (PROTO-004)"

@@ -2,7 +2,7 @@
 //! queue buffers have grown, `Tap::observe` allocates nothing on the observing thread. The test's own
 //! `#[global_allocator]` lives in this test binary only.
 
-use myxterm_sessionlog::{Config, Event, Format, Names, Timestamps};
+use jettyterm_sessionlog::{Config, Event, Format, Names, Timestamps};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::mpsc;
@@ -55,14 +55,14 @@ fn observing_allocates_nothing_in_steady_state() {
         input_lock: Some(Arc::default()),
         // Header lines are written when the file opens, never per chunk: the steady state stays allocation-free.
         header: true,
-        if_exists: myxterm_sessionlog::IfExists::New,
+        if_exists: jettyterm_sessionlog::IfExists::New,
         resume: None,
     };
     let names = Names {
         session: "alloc".into(),
         ..Names::default()
     };
-    let logger = myxterm_sessionlog::start(cfg, names, move |e| {
+    let logger = jettyterm_sessionlog::start(cfg, names, move |e| {
         let _ = tx.lock().map(|t| t.send(e));
     })
     .expect("start");
@@ -96,7 +96,7 @@ fn observing_allocates_nothing_in_steady_state() {
 /// readline wraps and redraws, double-width, combining and tab characters, long wrapped lines) allocates nothing.
 #[test]
 fn the_plain_converter_allocates_nothing_in_steady_state() {
-    use myxterm_sessionlog::PlainText;
+    use jettyterm_sessionlog::PlainText;
     use std::time::SystemTime;
     let mut stream = Vec::new();
     stream.extend_from_slice(b"\x1b[01;34mprojects\x1b[0m  \x1b[32mrun.sh\x1b[0m\tnotes.txt\r\n");

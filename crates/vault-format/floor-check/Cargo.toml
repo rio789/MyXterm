@@ -1,11 +1,11 @@
 [package]
-name = "myxterm-vault-format-floor-check"
+name = "jettyterm-vault-format-floor-check"
 version = "0.1.0"
 publish = false
-description = "Proves the vault KDF creation floor through the public API of myxterm-vault-format built WITHOUT its test hooks (run on its own: cargo nextest run -p myxterm-vault-format-floor-check)"
+description = "Proves the vault KDF creation floor through the public API of jettyterm-vault-format built WITHOUT its test hooks (run on its own: cargo nextest run -p jettyterm-vault-format-floor-check)"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dev-dependencies]
-myxterm-vault-format = { path = ".." }
+jettyterm-vault-format = { path = ".." }

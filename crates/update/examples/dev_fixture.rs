@@ -2,17 +2,17 @@
 //! a signed `latest.json` for a newer version, and a `profile.sqlite3` that already holds that verified offer.
 //!
 //! ```text
-//! cargo run -p myxterm-update --example dev_fixture -- <out-dir> [version] [severity]
+//! cargo run -p jettyterm-update --example dev_fixture -- <out-dir> [version] [severity]
 //! ```
 //! Then (local build only, never committed): copy `<out-dir>/root.pub` and `release.pub` over
 //! `crates/update/keys/*.pub`, build the app, and start it with `HOME=<fresh dir>` after copying `profile.sqlite3` to
 //! `<fresh dir>/Library/Application Support/MyXterm/` (macOS; `~/.config/myxterm/` on Linux).
 //! The keys are generated here and exist nowhere else.
 
-use myxterm_update::boot::Layout;
-use myxterm_update::metadata::rfc3339;
-use myxterm_update::schedule::Consent;
-use myxterm_update::state::{LastResult, SavedOffer, State};
+use jettyterm_update::boot::Layout;
+use jettyterm_update::metadata::rfc3339;
+use jettyterm_update::schedule::Consent;
+use jettyterm_update::state::{LastResult, SavedOffer, State};
 use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let release = minisign::KeyPair::generate_unencrypted_keypair()?;
     std::fs::write(out.join("root.pub"), root.pk.to_box()?.into_string())?;
     std::fs::write(out.join("release.pub"), release.pk.to_box()?.into_string())?;
-    let now = myxterm_update::now_secs();
+    let now = jettyterm_update::now_secs();
     let h = "ab".repeat(32);
     let meta = format!(
         r#"{{
@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   "security": {{ "severity": "{severity}", "advisories": [] }},
   "targets": {{
     "macos-arm64-app": {{ "url": "https://github.com/adramelech/MyXterm/releases/download/v{version}/myxterm-macos-arm64-v{version}.zip", "sha256": "{h}", "size": 31457280 }},
-    "linux-x86_64-deb": {{ "url": "https://github.com/adramelech/MyXterm/releases/download/v{version}/myxterm_{version}_amd64.deb", "sha256": "{h}", "size": 30000000 }}
+    "linux-x86_64-deb": {{ "url": "https://github.com/adramelech/MyXterm/releases/download/v{version}/jettyterm_{version}_amd64.deb", "sha256": "{h}", "size": 30000000 }}
   }}
 }}"#,
         date = rfc3339(now - 3600),
@@ -77,7 +77,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }),
         ..State::default()
     };
-    myxterm_update::state::save(&Layout::new(out.join("updates")), &mut state)?;
+    jettyterm_update::state::save(&Layout::new(out.join("updates")), &mut state)?;
     println!("wrote fixture to {}", out.display());
     Ok(())
 }

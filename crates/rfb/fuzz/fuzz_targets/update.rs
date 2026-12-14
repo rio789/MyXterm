@@ -5,8 +5,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use myxterm_rfb::messages::ENCODINGS;
-use myxterm_rfb::update::{Canvas, DecodeError, Decoder, Event, Limits};
+use jettyterm_rfb::messages::ENCODINGS;
+use jettyterm_rfb::update::{Canvas, DecodeError, Decoder, Event, Limits};
 
 const LIMITS: Limits = Limits {
     max_width: 256,

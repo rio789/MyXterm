@@ -3,7 +3,7 @@
 
 mod support;
 
-use myxterm_ssh::{
+use jettyterm_ssh::{
     AgentSource, Answer, AuthOutcome, ChannelEvent, ConnectConfig, Error, HopConfig, HostKeyStatus,
     KnownHosts, LegacyAlgorithms, LocalForward, Notice, PromptKind, PromptKindTag, Pty, Secret,
     connect,
@@ -47,7 +47,7 @@ async fn eventually(what: &str, mut f: impl FnMut() -> bool) {
 async fn key_conn(
     seed: u8,
     cap: Option<usize>,
-) -> (TestServer, myxterm_ssh::Connection, tempfile::TempDir) {
+) -> (TestServer, jettyterm_ssh::Connection, tempfile::TempDir) {
     let key = ed25519(seed + 100);
     let server = TestServer::start(
         seed,
@@ -69,7 +69,7 @@ async fn key_conn(
     (server, conn, d)
 }
 
-async fn echo_round_trip(shell: &mut myxterm_ssh::Shell, msg: &[u8]) -> Duration {
+async fn echo_round_trip(shell: &mut jettyterm_ssh::Shell, msg: &[u8]) -> Duration {
     let t = Instant::now();
     shell.write(msg).await.unwrap();
     let mut got = Vec::new();
@@ -109,7 +109,7 @@ async fn b1_stalled_consumer_does_not_stall_the_transport() {
     assert_eq!(flood.reader.close_reason(), None, "the flood was cut");
     let buffered = flood.reader.buffered();
     assert!(
-        buffered <= myxterm_ssh::CHANNEL_WINDOW as usize + 64 * 1024,
+        buffered <= jettyterm_ssh::CHANNEL_WINDOW as usize + 64 * 1024,
         "{buffered} bytes buffered for a paused reader"
     );
 
@@ -425,7 +425,7 @@ async fn m4_kbd_prompt_cap_and_sanitising() {
         ServerOpts {
             methods: vec![MethodKind::KeyboardInteractive],
             kbd_rounds: vec![("Q: ".into(), "a".into())],
-            kbd_prompts_per_round: myxterm_ssh::MAX_KBD_PROMPTS + 1,
+            kbd_prompts_per_round: jettyterm_ssh::MAX_KBD_PROMPTS + 1,
             ..Default::default()
         },
     );
@@ -667,7 +667,7 @@ async fn f23_jump_secrets_stay_on_their_hop() {
 async fn f13_keepalive_zero_rejected() {
     let (_d, kh) = tmp();
     let mut c = ConnectConfig::new(HopConfig::new("127.0.0.1", 22, "u"), vec![kh]);
-    c.keepalive = Some(myxterm_ssh::Keepalive {
+    c.keepalive = Some(jettyterm_ssh::Keepalive {
         interval: Duration::from_secs(1),
         max_missed: 0,
     });

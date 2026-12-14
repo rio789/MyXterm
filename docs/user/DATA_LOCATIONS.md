@@ -138,7 +138,7 @@ MyXterm Portable/            any folder of your own, on the Mac or on a stick
 2. In Finder, drag `MyXterm.app` into it. Dragging the app itself matters, see "temporary place" below.
 3. Create the switch in that folder: in Terminal, `touch "/path/to/MyXterm Portable/MyXterm.portable"`.
 4. Open MyXterm. The status bar shows **PORTABLE**, and About, Settings › Security and
-   `MyXterm.app/Contents/MacOS/MyXterm --paths` show the `MyXterm Data` folder.
+   `MyXterm.app/Contents/MacOS/JettyTerm --paths` show the `MyXterm Data` folder.
 
 Everything in the Windows and Linux section above applies (saved passwords stay in this Mac's Keychain; a portable
 copy trusts only its own `MyXterm Data/ssh/known_hosts`; a folder that can't be written gives **PORTABLE · READ-ONLY**;

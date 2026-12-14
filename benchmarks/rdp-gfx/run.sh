@@ -11,7 +11,7 @@ set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 OUT="${1:-$ROOT/target/rdp-gfx-bench}"
 IMAGE="${RDP_BENCH_IMAGE:-debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2}"
-NAME=myxterm-rdp-bench
+NAME=jettyterm-rdp-bench
 export MYXTERM_RDP_BENCH_ROUNDS="${MYXTERM_RDP_BENCH_ROUNDS:-3}"
 export MYXTERM_RDP_BENCH_SIZES="${MYXTERM_RDP_BENCH_SIZES:-1920x1080,3840x2160}"
 sizes=$(echo "$MYXTERM_RDP_BENCH_SIZES" | tr ',' '\n' | wc -l)

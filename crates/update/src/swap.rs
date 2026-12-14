@@ -427,10 +427,10 @@ pub(crate) mod tests {
 
     /// A fake install: an `.app`-like folder with an executable and a resource.
     pub(crate) fn fake_install(root: &Path, version: &str) -> PathBuf {
-        let app = root.join("MyXterm.app");
+        let app = root.join("JettyTerm.app");
         std::fs::create_dir_all(app.join("Contents/MacOS")).expect("dirs");
         std::fs::write(
-            app.join("Contents/MacOS/MyXterm"),
+            app.join("Contents/MacOS/JettyTerm"),
             format!("binary {version}"),
         )
         .expect("w");
@@ -440,7 +440,7 @@ pub(crate) mod tests {
 
     /// "Launchable" = both files present and from the same version.
     pub(crate) fn version_of(app: &Path) -> Option<String> {
-        let a = std::fs::read_to_string(app.join("Contents/MacOS/MyXterm")).ok()?;
+        let a = std::fs::read_to_string(app.join("Contents/MacOS/JettyTerm")).ok()?;
         let b = std::fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
         let (va, vb) = (a.strip_prefix("binary ")?, b.strip_prefix("plist ")?);
         (va == vb).then(|| va.to_string())
@@ -458,11 +458,11 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().expect("dir");
         let root = dir.path().join("Applications");
         let app = fake_install(&root, "1.2.4");
-        let stage = root.join(".myxterm-update");
+        let stage = root.join(".jettyterm-update");
         let new_app = fake_install(&stage.join("new"), "1.3.0");
-        let tool = root.join("myxterm-helper");
+        let tool = root.join("jettyterm-helper");
         std::fs::write(&tool, "helper 1.2.4").expect("w");
-        let new_tool = stage.join("new/myxterm-helper");
+        let new_tool = stage.join("new/jettyterm-helper");
         std::fs::write(&new_tool, "helper 1.3.0").expect("w");
         let added = stage.join("new/NOTICE");
         std::fs::write(&added, "notice 1.3.0").expect("w");
@@ -476,8 +476,8 @@ pub(crate) mod tests {
         let plan = Plan {
             id: "1.2.4-1.3.0".into(),
             items: vec![
-                item(app.clone(), new_app, "MyXterm.app", true),
-                item(tool.clone(), new_tool, "myxterm-helper", true),
+                item(app.clone(), new_app, "JettyTerm.app", true),
+                item(tool.clone(), new_tool, "jettyterm-helper", true),
                 item(root.join("NOTICE"), added, "NOTICE", false),
             ],
             phase: Phase::Ready,
@@ -606,11 +606,11 @@ pub(crate) mod tests {
     fn move_and_copy_trees_keep_contents() {
         let dir = tempfile::tempdir().expect("d");
         let app = fake_install(&dir.path().join("a"), "9.9.9");
-        let copy = dir.path().join("b/MyXterm.app");
+        let copy = dir.path().join("b/JettyTerm.app");
         std::fs::create_dir_all(copy.parent().expect("p")).expect("mk");
         copy_tree(&app, &copy).expect("copy");
         assert_eq!(version_of(&copy).as_deref(), Some("9.9.9"));
-        let moved = dir.path().join("c/MyXterm.app");
+        let moved = dir.path().join("c/JettyTerm.app");
         move_path(&copy, &moved).expect("move");
         assert!(!copy.exists());
         assert_eq!(version_of(&moved).as_deref(), Some("9.9.9"));
@@ -630,7 +630,7 @@ pub(crate) mod tests {
         let victim = d.path().join("victim");
         std::fs::create_dir(&victim).expect("mk");
         std::fs::write(victim.join("keep"), "keep").expect("w");
-        let area = d.path().join(".myxterm-update-1.3.0");
+        let area = d.path().join(".jettyterm-update-1.3.0");
         std::os::unix::fs::symlink(&victim, &area).expect("ln");
         assert!(fresh_area(&area, &ours).is_err(), "a link is refused");
         assert!(victim.join("keep").exists(), "and not followed");

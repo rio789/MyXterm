@@ -4,7 +4,7 @@
 #
 #   linux-smoke.sh tar      <myxterm-linux-x86_64-….tar.gz>
 #   linux-smoke.sh appimage <MyXterm-….AppImage>
-#   linux-smoke.sh deb      <myxterm_…_amd64.deb>
+#   linux-smoke.sh deb      <jettyterm_…_amd64.deb>
 #
 # Meant for a throw-away Debian/Ubuntu container run as root (the release workflow starts it with `docker run`): it
 # installs what a desktop has (X server, Mesa software drivers, the libraries the package documents as needed) with
@@ -47,7 +47,7 @@ stock_desktop() {
 }
 
 id smoke >/dev/null 2>&1 || useradd -m smoke
-work=$(mktemp -d /tmp/myxterm-smoke.XXXXXX)
+work=$(mktemp -d /tmp/jettyterm-smoke.XXXXXX)
 chmod 755 "$work"
 
 case "$kind" in

@@ -9,14 +9,14 @@
 //! autologon); a wrong pin is a hard stop; a session requiring NLA is refused by xrdp instead of falling back.
 //! The graphics pipeline is advertised throughout (the runner's xrdp 0.9 has none and sends bitmaps).
 
-use myxterm_rdp::proto::{Command, ConnectRequest, Event, FailKind, NlaPolicy, SecretText};
-use myxterm_rdp::{Client, Update};
+use jettyterm_rdp::proto::{Command, ConnectRequest, Event, FailKind, NlaPolicy, SecretText};
+use jettyterm_rdp::{Client, Update};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-const ENGINE: &str = env!("CARGO_BIN_EXE_myxterm-rdp-engine");
+const ENGINE: &str = env!("CARGO_BIN_EXE_jettyterm-rdp-engine");
 
 struct Env {
     host: String,
@@ -56,7 +56,7 @@ fn request(e: &Env, policy: NlaPolicy, pin: Option<[u8; 32]>) -> ConnectRequest 
         username: e.user.clone(),
         domain: String::new(),
         legacy_graphics: false,
-        clipboard: myxterm_rdp::proto::ClipboardMode::Text,
+        clipboard: jettyterm_rdp::proto::ClipboardMode::Text,
     }
 }
 
@@ -116,7 +116,7 @@ fn first_use_pin(e: &Env) -> [u8; 32] {
     eprintln!(
         "xrdp certificate: subject {:?}, sha256 {}",
         info.subject,
-        myxterm_tlstrust::fingerprint_hex(&info.sha256)
+        jettyterm_tlstrust::fingerprint_hex(&info.sha256)
     );
     info.sha256
 }
@@ -356,7 +356,7 @@ fn probe_without_password() {
         Some(pin) => {
             eprintln!(
                 "probe: certificate not trusted by the OS, sha256 {}; pinned for this run",
-                myxterm_tlstrust::fingerprint_hex(&pin)
+                jettyterm_tlstrust::fingerprint_hex(&pin)
             );
             drop(c);
             let (c, rx) = start(with(Some(pin)));
@@ -379,11 +379,11 @@ fn probe_without_password() {
             message,
         }) = u
         {
-            let card = myxterm_rdp::failure_card(
+            let card = jettyterm_rdp::failure_card(
                 *kind,
                 *phase,
                 message,
-                myxterm_rdp::CardContext {
+                jettyterm_rdp::CardContext {
                     policy,
                     legacy_graphics: legacy,
                 },

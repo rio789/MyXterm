@@ -191,7 +191,7 @@ fn shorten(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myxterm_update::metadata;
+    use jettyterm_update::metadata;
 
     const LOG: &str = "# Changelog\n\nIntro.\n\n## [Unreleased]\n\n### Fixed\n- **Update checks say what happened (BUG-059)**: long text with `code` and [a link](https://example.com/x).\n- Plain entry with a first sentence. And a second one.\n  continuation line\n\n### Added\n- New *thing* <b>here</b>.\n\n## [0.1.0-rc.5] - 2026-12-04\n\n### Fixed\n- **RDP sign-in card**: Tab moves.\n\n## [0.1.0-rc.4] - 2026-12-04\n\n### Fixed\n- Older.\n";
 

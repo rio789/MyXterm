@@ -572,7 +572,7 @@ mod tests {
     fn pair_with(write_timeout: Duration) -> (std::fs::File, Reader, Writer, Control) {
         static N: AtomicU32 = AtomicU32::new(0);
         let name = format!(
-            r"\\.\pipe\myxterm-comport-test-{}-{}",
+            r"\\.\pipe\jettyterm-comport-test-{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         );

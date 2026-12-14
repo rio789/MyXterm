@@ -1,5 +1,5 @@
 # Shipping builds (`release` profile: fat LTO, 1 CGU) of the desktop app on Linux, macOS and Windows, packaged as
-#   Linux:   myxterm-linux-x86_64-<tag>.tar.gz, myxterm_<ver>_amd64.deb, myxterm-<ver>-1.x86_64.rpm, MyXterm-<ver>-x86_64.AppImage
+#   Linux:   myxterm-linux-x86_64-<tag>.tar.gz, jettyterm_<ver>_amd64.deb, myxterm-<ver>-1.x86_64.rpm, MyXterm-<ver>-x86_64.AppImage
 #   macOS:   myxterm-macos-arm64-<tag>.zip, myxterm-macos-arm64-<tag>.dmg (Apple silicon)
 #            myxterm-macos-x86_64-<tag>.zip, myxterm-macos-x86_64-<tag>.dmg (Intel; built natively on an Intel runner,
 #            ADR-0013: one package per architecture, never a universal binary)
@@ -124,7 +124,7 @@ jobs:
             echo "build=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # THIRD_PARTY_LICENSES.md for this commit: every crate linked into myxterm, myxterm-vnc-engine and myxterm-rdp-engine with its licence
+  # THIRD_PARTY_LICENSES.md for this commit: every crate linked into myxterm, jettyterm-vnc-engine and jettyterm-rdp-engine with its licence
   # text (cargo-about over both Cargo.lock files), the font, the libraries bundled on Linux. Generated once, so
   # every package of a run carries the same file. A failure here stops the run before anything is built.
   notices:
@@ -288,7 +288,7 @@ jobs:
           # clean Windows (0xC0000135, found on the lab Windows Server 2022 on 2026-11-30); the runners have the
           # redistributable, so only the import check below sees it. Control Flow Guard (/guard:cf) is checked there too.
           export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static -C control-flow-guard=yes"
-          cargo build --release -p myxterm-desktop -p myxterm-vnc-engine --locked
+          cargo build --release -p jettyterm-desktop -p jettyterm-vnc-engine --locked
           # The RDP helper (PROTO-003, its own workspace). zip, tar.gz, deb, rpm and AppImage carry it beside the app
           # binary (checked below); the MSI does not yet, so "RDP in a tab" falls back to "engine not installed" there.
           # The VNC helper (PROTO-004) is a member of this workspace: the command above builds it with the app.
@@ -316,7 +316,7 @@ jobs:
                 fontconfig-devel freetype-devel
               git config --global --add safe.directory /src
               export PATH=/root/.cargo/bin:$PATH
-              cargo build --release -p myxterm-desktop -p myxterm-vnc-engine --locked
+              cargo build --release -p jettyterm-desktop -p jettyterm-vnc-engine --locked
               cargo build --release --manifest-path engines/rdp-engine/Cargo.toml --target-dir target --locked
               # The portable archive and the AppImage carry the X11 keyboard libraries a stock Ubuntu desktop lacks
               # (libxkbcommon-x11-0, libxcb-xkb1) AND the libxkbcommon they were built with: libxkbcommon-x11 is
@@ -340,7 +340,7 @@ jobs:
       - name: Linux binaries need at most glibc 2.34
         if: runner.os == 'Linux'
         run: |
-          for b in target/release/myxterm target/release/myxterm-rdp-engine target/release/myxterm-vnc-engine; do
+          for b in target/release/myxterm target/release/jettyterm-rdp-engine target/release/jettyterm-vnc-engine; do
             need=$(objdump -T "$b" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -n1)
             echo "$b needs glibc $need"
             if [ "$(printf '%s\n' "$need" 2.34 | sort -V | tail -n1)" != 2.34 ]; then
@@ -350,7 +350,7 @@ jobs:
       - name: Build JettyTerm.app (release profile)
         if: runner.os == 'macOS'
         run: |
-          cargo build --release -p myxterm-desktop -p myxterm-vnc-engine --locked
+          cargo build --release -p jettyterm-desktop -p jettyterm-vnc-engine --locked
           cargo xtask bundle-macos
       # Each macOS package holds its own architecture only (ADR-0013): an Intel Mac must never get an Apple silicon
       # binary and the other way round. Both programs, and the size of each, in the log and the run summary.
@@ -361,7 +361,7 @@ jobs:
         run: |
           echo "runner: $(uname -m)"
           [[ "$(uname -m)" == "$WANT_ARCH" ]] || { echo "::error::the $WANT_ARCH package is built on a $(uname -m) runner"; exit 1; }
-          for b in target/release/JettyTerm.app/Contents/MacOS/MyXterm target/release/JettyTerm.app/Contents/MacOS/myxterm-rdp-engine target/release/JettyTerm.app/Contents/MacOS/myxterm-vnc-engine; do
+          for b in target/release/JettyTerm.app/Contents/MacOS/JettyTerm target/release/JettyTerm.app/Contents/MacOS/jettyterm-rdp-engine target/release/JettyTerm.app/Contents/MacOS/jettyterm-vnc-engine; do
             lipo -info "$b"
             [[ "$(lipo -archs "$b")" == "$WANT_ARCH" ]] || { echo "::error::$b is '$(lipo -archs "$b")', expected only $WANT_ARCH"; exit 1; }
             echo "$(basename "$b") ($WANT_ARCH): $(stat -f %z "$b") bytes"
@@ -378,7 +378,7 @@ jobs:
       - name: Control Flow Guard is on (Windows)
         if: runner.os == 'Windows'
         run: |
-          python - target/release/myxterm.exe target/release/myxterm-rdp-engine.exe target/release/myxterm-vnc-engine.exe <<'PY'
+          python - target/release/myxterm.exe target/release/jettyterm-rdp-engine.exe target/release/jettyterm-vnc-engine.exe <<'PY'
           import struct, sys
           for path in sys.argv[1:]:
               head = open(path, "rb").read(4096)
@@ -393,7 +393,7 @@ jobs:
       - name: Signing hook self-test (Windows, throw-away certificate, copies only)
         if: runner.os == 'Windows'
         shell: powershell
-        run: ./scripts/release/windows-sign.ps1 -SelfTest -Files target/release/myxterm.exe,target/release/myxterm-rdp-engine.exe,target/release/myxterm-vnc-engine.exe
+        run: ./scripts/release/windows-sign.ps1 -SelfTest -Files target/release/myxterm.exe,target/release/jettyterm-rdp-engine.exe,target/release/jettyterm-vnc-engine.exe
       - name: Launch smoke check and archive
         run: |
           mkdir "$PKG_DIR"
@@ -404,7 +404,7 @@ jobs:
           echo "NOTE_FILE=$note_file" >> "$GITHUB_ENV"
           case "$RUNNER_OS" in
             macOS)
-              target/release/JettyTerm.app/Contents/MacOS/MyXterm --version
+              target/release/JettyTerm.app/Contents/MacOS/JettyTerm --version
               scripts/release/check-notices.sh target/release/JettyTerm.app/Contents/Resources/THIRD_PARTY_LICENSES.md "$NOTICES"
               ditto target/release/JettyTerm.app "$PKG_DIR/JettyTerm.app"
               note="JettyTerm ${note#MyXterm }"
@@ -415,16 +415,16 @@ jobs:
             Windows)
               target/release/myxterm.exe --version
               # The runner has the VC++ redistributable, so the launch above can't catch a dynamic CRT; check the imports.
-              for exe in target/release/myxterm.exe target/release/myxterm-rdp-engine.exe target/release/myxterm-vnc-engine.exe; do
+              for exe in target/release/myxterm.exe target/release/jettyterm-rdp-engine.exe target/release/jettyterm-vnc-engine.exe; do
                 if [ -f "$exe" ] && grep -a -i -q 'vcruntime140\.dll' "$exe"; then
                   echo "::error::$exe imports VCRUNTIME140.dll: it would not start on a clean Windows"; exit 1
                 fi
               done
               cp target/release/myxterm.exe LICENSE NOTICE THIRD_PARTY_LICENSES.md packaging/portable/MyXterm.portable "$PKG_DIR/"
               # RDP helper (PROTO-003): shipped beside myxterm.exe once the build produces it.
-              if [ -f target/release/myxterm-rdp-engine.exe ]; then cp target/release/myxterm-rdp-engine.exe "$PKG_DIR/"; fi
+              if [ -f target/release/jettyterm-rdp-engine.exe ]; then cp target/release/jettyterm-rdp-engine.exe "$PKG_DIR/"; fi
               # VNC helper (PROTO-004): built with the app, so it must exist.
-              cp target/release/myxterm-vnc-engine.exe "$PKG_DIR/"
+              cp target/release/jettyterm-vnc-engine.exe "$PKG_DIR/"
               if [[ "$note_file" == UNSIGNED.txt ]]; then note="$note SmartScreen: More info > Run anyway."; fi
               echo "$note" > "$PKG_DIR/$note_file"
               scripts/release/check-notices.sh "$PKG_DIR/THIRD_PARTY_LICENSES.md" "$NOTICES"
@@ -433,9 +433,9 @@ jobs:
             Linux)
               target/release/myxterm --version
               cp target/release/myxterm LICENSE NOTICE THIRD_PARTY_LICENSES.md packaging/portable/MyXterm.portable "$PKG_DIR/"
-              if [ -f target/release/myxterm-rdp-engine ]; then cp target/release/myxterm-rdp-engine "$PKG_DIR/"; fi
+              if [ -f target/release/jettyterm-rdp-engine ]; then cp target/release/jettyterm-rdp-engine "$PKG_DIR/"; fi
               # VNC helper (PROTO-004): built with the app, so it must exist.
-              cp target/release/myxterm-vnc-engine "$PKG_DIR/"
+              cp target/release/jettyterm-vnc-engine "$PKG_DIR/"
               # lib/: libxkbcommon, libxkbcommon-x11 and libxcb-xkb from one build (BUG-018). The program looks there
               # first (RUNPATH $ORIGIN/lib) and the bundled libxkbcommon-x11 finds the other two beside it.
               cp -r target/bundle-libs "$PKG_DIR/lib"
@@ -501,16 +501,16 @@ jobs:
       - name: .deb (unsigned)
         if: runner.os == 'Linux'
         run: |
-          deb="myxterm_${MYXTERM_VERSION}_amd64.deb"
-          cargo deb -p myxterm-desktop --no-build --no-strip --deb-version "$PKG_VER" --output "$deb"
+          deb="jettyterm_${MYXTERM_VERSION}_amd64.deb"
+          cargo deb -p jettyterm-desktop --no-build --no-strip --deb-version "$PKG_VER" --output "$deb"
           echo "--- dpkg-deb -I"; dpkg-deb -I "$deb"
           echo "--- dpkg-deb -c"; dpkg-deb -c "$deb"
           if dpkg-deb -c "$deb" | grep -c 'MyXterm.portable' > /dev/null; then echo "::error::the .deb must not carry the portable marker"; exit 1; fi
           # grep -c reads the whole listing: grep -q would close the pipe early, tar would fail with SIGPIPE and,
           # under pipefail, the check would report a missing icon that is there.
           if ! dpkg-deb -c "$deb" | grep -c 'hicolor/256x256/apps/org.myxterm.MyXterm.png' > /dev/null; then echo "::error::the .deb has no app icon"; exit 1; fi
-          if ! dpkg-deb -c "$deb" | grep -c '\./usr/bin/myxterm-rdp-engine$' > /dev/null; then echo "::error::the .deb must carry the RDP helper"; exit 1; fi
-          if ! dpkg-deb -c "$deb" | grep -c '\./usr/bin/myxterm-vnc-engine$' > /dev/null; then echo "::error::the .deb must carry the VNC helper"; exit 1; fi
+          if ! dpkg-deb -c "$deb" | grep -c '\./usr/bin/jettyterm-rdp-engine$' > /dev/null; then echo "::error::the .deb must carry the RDP helper"; exit 1; fi
+          if ! dpkg-deb -c "$deb" | grep -c '\./usr/bin/jettyterm-vnc-engine$' > /dev/null; then echo "::error::the .deb must carry the VNC helper"; exit 1; fi
           echo "PKG_DEB=$deb" >> "$GITHUB_ENV"
       - name: .rpm (unsigned)
         if: runner.os == 'Linux'
@@ -521,8 +521,8 @@ jobs:
           echo "--- rpm -qlp"; rpm -qlp "$rpm"
           if rpm -qlp "$rpm" | grep -c 'MyXterm.portable' > /dev/null; then echo "::error::the .rpm must not carry the portable marker"; exit 1; fi
           if ! rpm -qlp "$rpm" | grep -c 'hicolor/256x256/apps/org.myxterm.MyXterm.png' > /dev/null; then echo "::error::the .rpm has no app icon"; exit 1; fi
-          if ! rpm -qlp "$rpm" | grep -cx '/usr/bin/myxterm-rdp-engine' > /dev/null; then echo "::error::the .rpm must carry the RDP helper"; exit 1; fi
-          if ! rpm -qlp "$rpm" | grep -cx '/usr/bin/myxterm-vnc-engine' > /dev/null; then echo "::error::the .rpm must carry the VNC helper"; exit 1; fi
+          if ! rpm -qlp "$rpm" | grep -cx '/usr/bin/jettyterm-rdp-engine' > /dev/null; then echo "::error::the .rpm must carry the RDP helper"; exit 1; fi
+          if ! rpm -qlp "$rpm" | grep -cx '/usr/bin/jettyterm-vnc-engine' > /dev/null; then echo "::error::the .rpm must carry the VNC helper"; exit 1; fi
           echo "--- rpm -qp --requires"; rpm -qp --requires "$rpm"
           echo "PKG_RPM=$rpm" >> "$GITHUB_ENV"
       - name: AppImage (unsigned)
@@ -540,8 +540,8 @@ jobs:
 
           appdir="$RUNNER_TEMP/MyXterm.AppDir"
           install -Dm755 target/release/myxterm "$appdir/usr/bin/myxterm"
-          install -Dm755 target/release/myxterm-rdp-engine "$appdir/usr/bin/myxterm-rdp-engine"
-          install -Dm755 target/release/myxterm-vnc-engine "$appdir/usr/bin/myxterm-vnc-engine"
+          install -Dm755 target/release/jettyterm-rdp-engine "$appdir/usr/bin/jettyterm-rdp-engine"
+          install -Dm755 target/release/jettyterm-vnc-engine "$appdir/usr/bin/jettyterm-vnc-engine"
           # Same three libraries as the portable archive (one matching set, BUG-018), found through RUNPATH.
           mkdir -p "$appdir/usr/lib"
           cp -r target/bundle-libs/. "$appdir/usr/lib/"
@@ -575,8 +575,8 @@ jobs:
           # Inside the image too (what users run), and it resolves installed (XDG) paths.
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$appimage" --appimage-extract > /dev/null)
           if find "$RUNNER_TEMP/squashfs-root" -iname 'MyXterm.portable' | grep -c . > /dev/null; then echo "::error::the AppImage must not carry the portable marker"; exit 1; fi
-          test -x "$RUNNER_TEMP/squashfs-root/usr/bin/myxterm-rdp-engine" || { echo "::error::the AppImage must carry the RDP helper"; exit 1; }
-          test -x "$RUNNER_TEMP/squashfs-root/usr/bin/myxterm-vnc-engine" || { echo "::error::the AppImage must carry the VNC helper"; exit 1; }
+          test -x "$RUNNER_TEMP/squashfs-root/usr/bin/jettyterm-rdp-engine" || { echo "::error::the AppImage must carry the RDP helper"; exit 1; }
+          test -x "$RUNNER_TEMP/squashfs-root/usr/bin/jettyterm-vnc-engine" || { echo "::error::the AppImage must carry the VNC helper"; exit 1; }
           "$RUNNER_TEMP/squashfs-root/AppRun" --paths | tee /dev/stderr | grep -cx 'mode: installed' > /dev/null
           echo "PKG_APPIMAGE=$appimage" >> "$GITHUB_ENV"
       # The file each Linux package really carries, taken back out of the package, is the generated one, byte for byte.
@@ -619,7 +619,7 @@ jobs:
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
               libxkbcommon0 libxcb1 libx11-xcb1 libfontconfig1 libfreetype6 libwayland-client0 libvulkan1 > /dev/null
             if dpkg -s libxkbcommon-x11-0 >/dev/null 2>&1; then echo "::error::the check needs a desktop without libxkbcommon-x11-0"; exit 1; fi
-            for b in /c/tar/*/myxterm /c/tar/*/myxterm-rdp-engine /c/tar/*/myxterm-vnc-engine /c/appimage/usr/bin/myxterm /c/appimage/usr/bin/myxterm-rdp-engine /c/appimage/usr/bin/myxterm-vnc-engine; do
+            for b in /c/tar/*/myxterm /c/tar/*/jettyterm-rdp-engine /c/tar/*/jettyterm-vnc-engine /c/appimage/usr/bin/myxterm /c/appimage/usr/bin/jettyterm-rdp-engine /c/appimage/usr/bin/jettyterm-vnc-engine; do
               if ldd "$b" | grep "not found"; then echo "::error::$b has unresolved libraries on a stock desktop"; exit 1; fi
               echo "$b: all libraries found"
             done
@@ -896,7 +896,7 @@ jobs:
             ls -la "$work/$dir"; echo "::error::the unsigned zip holds more than JettyTerm.app and UNSIGNED.txt"; exit 1
           fi
           codesign --verify --deep --strict --verbose=2 "$app"
-          for b in "$app/Contents/MacOS/MyXterm" "$app/Contents/MacOS/myxterm-rdp-engine" "$app/Contents/MacOS/myxterm-vnc-engine"; do
+          for b in "$app/Contents/MacOS/JettyTerm" "$app/Contents/MacOS/jettyterm-rdp-engine" "$app/Contents/MacOS/jettyterm-vnc-engine"; do
             [[ "$(lipo -archs "$b")" == "$ARCH" ]] || { echo "::error::$b is '$(lipo -archs "$b")', expected only $ARCH"; exit 1; }
           done
           scripts/release/check-notices.sh "$app/Contents/Resources/THIRD_PARTY_LICENSES.md" "$RUNNER_TEMP/notices/THIRD_PARTY_LICENSES.md"
@@ -972,7 +972,7 @@ jobs:
         run: |
           scripts/release/macos-dmg.sh check "$RUNNER_TEMP/out/$PKG_DMG" "$NOTICES"
           codesign --verify --deep --strict --verbose=2 "$APP"
-          for b in "$APP/Contents/MacOS/MyXterm" "$APP/Contents/MacOS/myxterm-rdp-engine" "$APP/Contents/MacOS/myxterm-vnc-engine"; do
+          for b in "$APP/Contents/MacOS/JettyTerm" "$APP/Contents/MacOS/jettyterm-rdp-engine" "$APP/Contents/MacOS/jettyterm-vnc-engine"; do
             lipo -info "$b"
             [[ "$(lipo -archs "$b")" == "$ARCH" ]] || { echo "::error::$b is '$(lipo -archs "$b")', expected only $ARCH"; exit 1; }
           done
@@ -1079,8 +1079,8 @@ jobs:
           WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
         run: |
           $files = @("work/$env:PKG_DIR/myxterm.exe")
-          if (Test-Path "work/$env:PKG_DIR/myxterm-rdp-engine.exe") { $files += "work/$env:PKG_DIR/myxterm-rdp-engine.exe" }
-          if (Test-Path "work/$env:PKG_DIR/myxterm-vnc-engine.exe") { $files += "work/$env:PKG_DIR/myxterm-vnc-engine.exe" }
+          if (Test-Path "work/$env:PKG_DIR/jettyterm-rdp-engine.exe") { $files += "work/$env:PKG_DIR/jettyterm-rdp-engine.exe" }
+          if (Test-Path "work/$env:PKG_DIR/jettyterm-vnc-engine.exe") { $files += "work/$env:PKG_DIR/jettyterm-vnc-engine.exe" }
           ./scripts/release/windows-sign.ps1 -Files ($files -join ',')
       - name: Windows signing skipped (no certificate secrets)
         if: env.SIGN_WINDOWS != 'true'
@@ -1131,7 +1131,7 @@ jobs:
           $tested.Keys | Sort-Object | ForEach-Object { Write-Output "in the tested .msi: $_" }
           if ($tested.Count -lt 4) { throw "only $($tested.Count) files extracted from the tested .msi" }
           if (@(Compare-Object @($tested.Keys) @($rebuilt.Keys)).Count -ne 0) { throw 'the rebuilt .msi does not carry the same files as the tested one' }
-          $programs = @('myxterm.exe', 'myxterm-rdp-engine.exe', 'myxterm-vnc-engine.exe')
+          $programs = @('myxterm.exe', 'jettyterm-rdp-engine.exe', 'jettyterm-vnc-engine.exe')
           foreach ($k in $tested.Keys) {
             $leaf = Split-Path $k -Leaf
             if ($programs -contains $leaf) {
@@ -1171,7 +1171,7 @@ jobs:
           if-no-files-found: error
 
   # ---------- Windows: Microsoft Store package (.msix), ADR-0012, docs/release/MICROSOFT_STORE.md ----------
-  # Packs the exact myxterm.exe, myxterm-rdp-engine.exe and myxterm-vnc-engine.exe of the final Windows zip (job sign-windows: Authenticode-signed
+  # Packs the exact myxterm.exe, jettyterm-rdp-engine.exe and jettyterm-vnc-engine.exe of the final Windows zip (job sign-windows: Authenticode-signed
   # once a certificate exists; no second build) into an UNSIGNED
   # .msix for Store upload (the Store signs it), then installs a test-signed COPY on this runner and checks it
   # (scripts/release/msix-test.ps1). The test certificate is made in the job and never leaves it; the signed copy is
@@ -1280,7 +1280,7 @@ jobs:
           - kind: appimage
             pattern: MyXterm-*-x86_64.AppImage
           - kind: deb
-            pattern: myxterm_*_amd64.deb
+            pattern: jettyterm_*_amd64.deb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

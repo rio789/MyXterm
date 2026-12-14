@@ -6,10 +6,10 @@
 #[path = "../../ssh/tests/support/mod.rs"]
 mod support;
 
-use myxterm_files::{Event, Files, Verified};
-use myxterm_ssh::{AgentSource, Answer, PromptKind, Secret};
-use myxterm_sshterm::{Ask, EngineLink, Hop, Reply, Request, Target, UiBroker};
-use myxterm_terminal::{Palette, Session, Size};
+use jettyterm_files::{Event, Files, Verified};
+use jettyterm_ssh::{AgentSource, Answer, PromptKind, Secret};
+use jettyterm_sshterm::{Ask, EngineLink, Hop, Reply, Request, Target, UiBroker};
+use jettyterm_terminal::{Palette, Session, Size};
 use russh::MethodKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -118,7 +118,7 @@ fn open_tab(server: &TestServer) -> Tab {
     let (broker, rx) = UiBroker::new(&t, None, None);
     pane(rx);
     let link = EngineLink::default();
-    let spec = myxterm_sshterm::stream_spec_linked(&t, broker, (100, 30), link.clone());
+    let spec = jettyterm_sshterm::stream_spec_linked(&t, broker, (100, 30), link.clone());
     let session = Session::spawn_stream(spec, SIZE, |_| {}).unwrap();
     Tab {
         session,
@@ -382,7 +382,7 @@ fn without_sftp_files_fall_back_to_scp_and_the_shell_never_notices() {
             commit,
             ..
         } => {
-            assert_eq!(commit, myxterm_files::Commit::Direct);
+            assert_eq!(commit, jettyterm_files::Commit::Direct);
             assert_eq!(
                 verified,
                 Verified::ByName {

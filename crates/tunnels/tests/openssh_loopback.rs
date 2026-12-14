@@ -3,7 +3,7 @@
 //! No network: nothing listens on the port. Skipped when the system has no ssh client.
 #![cfg(unix)]
 
-use myxterm_tunnels::{Event, Kind, Reconnect, RunOptions, SshVia, State, Tunnel, Tunnels, Via};
+use jettyterm_tunnels::{Event, Kind, Reconnect, RunOptions, SshVia, State, Tunnel, Tunnels, Via};
 use std::sync::Mutex;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
@@ -36,7 +36,7 @@ fn real_ssh_accepts_our_arguments_and_a_refused_connection_is_transient() {
     t.target_host = Some("127.0.0.1".into());
     t.target_port = Some(22);
     let via = SshVia {
-        destination: format!("myxterm-test@127.0.0.1:{closed}"),
+        destination: format!("jettyterm-test@127.0.0.1:{closed}"),
         jump: None,
         identity_file: None,
     };

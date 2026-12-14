@@ -21,7 +21,7 @@
 //! test ever holds a large file in memory. Peak RSS of this process (the engine runs on a thread in it) is sampled
 //! with `ps` while each transfer runs and must stay far below the file size.
 
-use myxterm_files::{
+use jettyterm_files::{
     BoxFuture, Channels, CommandOutput, ConflictPolicy, Event, Files, OpenError, Remote, SftpIo,
     Verified, is_temp_name,
 };
@@ -613,8 +613,8 @@ impl Target {
 
     fn ssh(name: &'static str, dest: String, extra: Vec<String>) -> Target {
         let master = Master::start(dest, &extra, name);
-        let remote = master.run(&["mktemp", "-d", "/tmp/myxterm-scale.XXXXXXXX"]);
-        assert!(remote.starts_with("/tmp/myxterm-scale."));
+        let remote = master.run(&["mktemp", "-d", "/tmp/jettyterm-scale.XXXXXXXX"]);
+        assert!(remote.starts_with("/tmp/jettyterm-scale."));
         let local = master.dir.join("work");
         std::fs::create_dir_all(&local).expect("mkdir");
         Target {
@@ -826,7 +826,7 @@ fn done(rx: &mpsc::Receiver<Event>, id: u64, secs: u64) -> (String, Verified) {
     }
 }
 
-fn folder_done(rx: &mpsc::Receiver<Event>, id: u64, secs: u64) -> myxterm_files::FolderSummary {
+fn folder_done(rx: &mpsc::Receiver<Event>, id: u64, secs: u64) -> jettyterm_files::FolderSummary {
     loop {
         match next(rx, secs) {
             Event::FolderDone {
@@ -1276,7 +1276,7 @@ fn queue_cap(t: &Target) {
     let (files, rx) = t.files();
     files.set_checksum(false);
     files.set_conflict_policy(ConflictPolicy::Overwrite);
-    let n = myxterm_files::MAX_QUEUED_TRANSFERS + 300;
+    let n = jettyterm_files::MAX_QUEUED_TRANSFERS + 300;
     let ids = files.upload_batch(vec![one; n], t.remote_path("cap"));
     let mut ok = 0usize;
     let mut refused = 0usize;
@@ -1297,7 +1297,7 @@ fn queue_cap(t: &Target) {
     }
     assert_eq!(seen.len(), ids.len());
     assert!(
-        refused > 0 && ok >= myxterm_files::MAX_QUEUED_TRANSFERS,
+        refused > 0 && ok >= jettyterm_files::MAX_QUEUED_TRANSFERS,
         "{ok} ok, {refused} refused"
     );
     eprintln!("queue cap: {n} submitted, {ok} done, {refused} refused with a message");

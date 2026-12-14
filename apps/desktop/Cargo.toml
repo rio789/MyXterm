@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-desktop"
+name = "jettyterm-desktop"
 version = "0.1.0"
 publish = false
 description = "Remote infrastructure workstation: terminals, SSH, SFTP and tunnels"
@@ -17,40 +17,40 @@ path = "src/main.rs"
 default = ["update-checker"]
 # The network update checker (UPD-001). Flatpak builds use --no-default-features: Flatpak delivers updates and the
 # checker is compiled out (no network code for it in the binary).
-update-checker = ["myxterm-update/checker"]
+update-checker = ["jettyterm-update/checker"]
 
 [dependencies]
-myxterm-terminal = { path = "../../crates/terminal" }
-myxterm-zmodem = { path = "../../crates/zmodem" }
-myxterm-sessions = { path = "../../crates/sessions" }
-myxterm-paths = { path = "../../crates/paths" }
+jettyterm-terminal = { path = "../../crates/terminal" }
+jettyterm-zmodem = { path = "../../crates/zmodem" }
+jettyterm-sessions = { path = "../../crates/sessions" }
+jettyterm-paths = { path = "../../crates/paths" }
 # Microsoft Store package identity (ADR-0012): the self-check's package folder. The OS calls live in that crate.
-myxterm-package-identity = { path = "../../crates/package-identity" }
-myxterm-files = { path = "../../crates/files" }
-myxterm-vault = { path = "../../crates/vault" }
-myxterm-tunnels = { path = "../../crates/tunnels" }
-myxterm-serial = { path = "../../crates/serial" }
-myxterm-telnet = { path = "../../crates/telnet" }
-myxterm-nettools = { path = "../../crates/nettools" }
-myxterm-ssh = { path = "../../crates/ssh" }
-myxterm-sshterm = { path = "../../crates/sshterm" }
+jettyterm-package-identity = { path = "../../crates/package-identity" }
+jettyterm-files = { path = "../../crates/files" }
+jettyterm-vault = { path = "../../crates/vault" }
+jettyterm-tunnels = { path = "../../crates/tunnels" }
+jettyterm-serial = { path = "../../crates/serial" }
+jettyterm-telnet = { path = "../../crates/telnet" }
+jettyterm-nettools = { path = "../../crates/nettools" }
+jettyterm-ssh = { path = "../../crates/ssh" }
+jettyterm-sshterm = { path = "../../crates/sshterm" }
 # Run on N hosts (AUTO-002): plan, flow, runner, audit.
-myxterm-runon = { path = "../../crates/runon" }
-myxterm-sessionlog = { path = "../../crates/sessionlog" }
-myxterm-highlight = { path = "../../crates/highlight" }
+jettyterm-runon = { path = "../../crates/runon" }
+jettyterm-sessionlog = { path = "../../crates/sessionlog" }
+jettyterm-highlight = { path = "../../crates/highlight" }
 # RDP in a tab (PROTO-003): the helper-process client and the shared certificate pins. IronRDP itself is in the
-# separate myxterm-rdp-engine executable, never linked here (RDP_EMBED_R1 B1).
-myxterm-rdp = { path = "../../crates/rdp" }
-# VNC in a tab (PROTO-004): the app side only. The RFB parser runs in the separate myxterm-vnc-engine executable,
+# separate jettyterm-rdp-engine executable, never linked here (RDP_EMBED_R1 B1).
+jettyterm-rdp = { path = "../../crates/rdp" }
+# VNC in a tab (PROTO-004): the app side only. The RFB parser runs in the separate jettyterm-vnc-engine executable,
 # never linked here (ADR-0014 point 2; CI checks the graph).
-myxterm-vnc = { path = "../../crates/vnc" }
-myxterm-remote-display = { path = "../../crates/remote-display" }
-myxterm-tlstrust = { path = "../../crates/tlstrust" }
+jettyterm-vnc = { path = "../../crates/vnc" }
+jettyterm-remote-display = { path = "../../crates/remote-display" }
+jettyterm-tlstrust = { path = "../../crates/tlstrust" }
 # The keyboard input source for the password-field hint (the OS calls and their unsafe live in that crate).
-myxterm-kbd-probe = { path = "../../crates/kbd-probe" }
+jettyterm-kbd-probe = { path = "../../crates/kbd-probe" }
 # Only to wrap BGRA tiles of a remote desktop as GPUI images (already in the graph through GPUI; no codecs).
 image = { version = "0.25", default-features = false }
-myxterm-update = { path = "../../crates/update", default-features = false }
+jettyterm-update = { path = "../../crates/update", default-features = false }
 serde_json = "1"
 # Only the queue types between the auth broker and the pane (runtime-agnostic channels).
 tokio = { version = "1.47", features = ["sync"] }
@@ -80,9 +80,9 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "46375fbf
 embed-resource = "3"
 
 # Windows: the native title bar follows the app's theme, not only the Windows app mode (BUG-058). The OS call and its
-# unsafe live in myxterm-title-bar; the window's HWND comes from GPUI through raw-window-handle (already in the graph).
+# unsafe live in jettyterm-title-bar; the window's HWND comes from GPUI through raw-window-handle (already in the graph).
 [target.'cfg(windows)'.dependencies]
-myxterm-title-bar = { path = "../../crates/title-bar" }
+jettyterm-title-bar = { path = "../../crates/title-bar" }
 raw-window-handle = "0.6"
 
 # Linux needs a display backend: without these GPUI's Linux platform is headless-only (Zed itself enables both).
@@ -91,7 +91,7 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 # Behavioural UI tests (BUG-066): GPUI's test platform (fake clock, simulated keys and clicks), and cards built by the
 # test with the receiving end of the pane's answer.
 gpui = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377", features = ["test-support"] }
-myxterm-sshterm = { path = "../../crates/sshterm", features = ["test-cards"] }
+jettyterm-sshterm = { path = "../../crates/sshterm", features = ["test-cards"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377", features = ["wayland", "x11"] }
@@ -121,9 +121,9 @@ recommends = "mesa-vulkan-drivers | vulkan-icd"
 assets = [
     ["target/release/myxterm", "usr/bin/", "755"],
     # The RDP helper (PROTO-003): the app looks for it beside its own executable (crates/rdp/src/client.rs).
-    ["target/release/myxterm-rdp-engine", "usr/bin/", "755"],
+    ["target/release/jettyterm-rdp-engine", "usr/bin/", "755"],
     # The VNC helper (PROTO-004), found the same way (crates/vnc/src/lib.rs).
-    ["target/release/myxterm-vnc-engine", "usr/bin/", "755"],
+    ["target/release/jettyterm-vnc-engine", "usr/bin/", "755"],
     ["../../packaging/linux/org.myxterm.MyXterm.desktop", "usr/share/applications/", "644"],
     ["../../packaging/linux/org.myxterm.MyXterm.metainfo.xml", "usr/share/metainfo/", "644"],
     # The app icon the desktop file names (docs/design/APP_ICON.md).
@@ -146,8 +146,8 @@ release = "1"
 # Paths are relative to the workspace root (the workflow runs `cargo generate-rpm -p apps/desktop` there).
 assets = [
     { source = "target/release/myxterm", dest = "/usr/bin/myxterm", mode = "755" },
-    { source = "target/release/myxterm-rdp-engine", dest = "/usr/bin/myxterm-rdp-engine", mode = "755" },
-    { source = "target/release/myxterm-vnc-engine", dest = "/usr/bin/myxterm-vnc-engine", mode = "755" },
+    { source = "target/release/jettyterm-rdp-engine", dest = "/usr/bin/jettyterm-rdp-engine", mode = "755" },
+    { source = "target/release/jettyterm-vnc-engine", dest = "/usr/bin/jettyterm-vnc-engine", mode = "755" },
     { source = "packaging/linux/org.myxterm.MyXterm.desktop", dest = "/usr/share/applications/org.myxterm.MyXterm.desktop", mode = "644" },
     { source = "packaging/linux/org.myxterm.MyXterm.metainfo.xml", dest = "/usr/share/metainfo/org.myxterm.MyXterm.metainfo.xml", mode = "644" },
     { source = "packaging/icon/png/tile-16.png", dest = "/usr/share/icons/hicolor/16x16/apps/org.myxterm.MyXterm.png", mode = "644" },

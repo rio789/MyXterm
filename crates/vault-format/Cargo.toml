@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-vault-format"
+name = "jettyterm-vault-format"
 version = "0.1.0"
 publish = false
 description = "MyXterm encrypted vault file, format v1: Argon2id + XChaCha20-Poly1305 container (pure: no file IO, no clock)"
@@ -27,5 +27,5 @@ unicode-normalization = "0.1.25"
 zeroize = { version = "1.9", features = ["alloc"] }
 
 [dev-dependencies]
-myxterm-vault-format = { path = ".", features = ["insecure-test-hooks"] }
+jettyterm-vault-format = { path = ".", features = ["insecure-test-hooks"] }
 proptest = { version = "1", default-features = false, features = ["std"] }

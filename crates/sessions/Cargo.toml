@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-sessions"
+name = "jettyterm-sessions"
 version = "0.1.0"
 publish = false
 description = "MyXterm saved sessions (SQLite store) and third-party session import"
@@ -8,7 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-myxterm-paths = { path = "../paths" }
+jettyterm-paths = { path = "../paths" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
 serde_json = "1"

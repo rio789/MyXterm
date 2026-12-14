@@ -11,7 +11,7 @@
 //! - **Offering local files** ([`Offer`]): regular files only (no folders, no symlinks), opened once when offered
 //!   and read through that handle afterwards, with size and modification time re-checked on every read (R1 B11).
 
-use myxterm_rdp::proto::{
+use jettyterm_rdp::proto::{
     LocalFile, MAX_CHUNK, MAX_FILE_NAME, MAX_OFFER_FILES, RemoteFile, ServeRefusal,
 };
 use std::fs::{File, OpenOptions};
@@ -94,7 +94,7 @@ fn random_hex() -> String {
 /// Creates a new, exclusive, hidden `.part` file in `dir` (never opens an existing one).
 pub fn create_part(dir: &Path) -> std::io::Result<(File, PathBuf)> {
     for _ in 0..8 {
-        let path = dir.join(format!(".myxterm-{}.part", random_hex()));
+        let path = dir.join(format!(".jettyterm-{}.part", random_hex()));
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(f) => return Ok((f, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -159,11 +159,11 @@ pub const AUTO_COPY_MAX_FILES: usize = 200;
 /// The most a "Copy to clipboard" click may stage.
 pub const CLICK_COPY_MAX_BYTES: u64 = 2 << 30;
 /// Marker file in every staging folder: only folders carrying it are ever deleted (RDP_CLIPBOARD_R2 B4).
-const STAGING_MARKER: &str = ".myxterm-staging";
+const STAGING_MARKER: &str = ".jettyterm-staging";
 
 /// Where files copied from a remote wait to be pasted locally: `<cache>/rdp-clipboard`, private to the user.
 pub fn staging_root() -> Option<PathBuf> {
-    myxterm_paths::cache_dir().map(|c| c.join("rdp-clipboard"))
+    jettyterm_paths::cache_dir().map(|c| c.join("rdp-clipboard"))
 }
 
 /// Whether `p` is a staged copy (so a paste back into the remote never re-offers what came from it).
@@ -175,7 +175,7 @@ pub fn is_staged(p: &Path) -> bool {
 /// same user as the cache folder. `None` when that can't be ensured: staging is then refused (R2 B4).
 fn checked_root() -> std::io::Result<PathBuf> {
     let cache =
-        myxterm_paths::cache_dir().ok_or_else(|| std::io::Error::other("no cache folder"))?;
+        jettyterm_paths::cache_dir().ok_or_else(|| std::io::Error::other("no cache folder"))?;
     std::fs::create_dir_all(&cache)?;
     let root = cache.join("rdp-clipboard");
     match std::fs::create_dir(&root) {
@@ -942,7 +942,7 @@ mod tests {
     use super::*;
 
     fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("myxterm-rdpfiles-{tag}-{}", random_hex()));
+        let d = std::env::temp_dir().join(format!("jettyterm-rdpfiles-{tag}-{}", random_hex()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }

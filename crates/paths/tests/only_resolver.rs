@@ -1,4 +1,4 @@
-//! APP-101: every file MyXterm writes goes through `myxterm-paths`, so portable mode can't be bypassed by a new
+//! APP-101: every file MyXterm writes goes through `jettyterm-paths`, so portable mode can't be bypassed by a new
 //! writer. This scans the workspace sources and fails on a direct look-up of a profile directory outside this crate.
 //! Comment lines are skipped (docs may name `%APPDATA%`); the few legitimate readers are listed with their reason.
 
@@ -90,7 +90,7 @@ fn hits(pattern: &str, line: &str) -> bool {
 }
 
 #[test]
-fn profile_directories_are_resolved_only_by_myxterm_paths() {
+fn profile_directories_are_resolved_only_by_jettyterm_paths() {
     let root = workspace();
     let mut files = Vec::new();
     for top in ["crates", "apps", "engines", "xtask"] {
@@ -146,7 +146,7 @@ fn profile_directories_are_resolved_only_by_myxterm_paths() {
     }
     assert!(
         bad.is_empty(),
-        "profile directories must come from myxterm_paths (portable mode, APP-101):\n{}",
+        "profile directories must come from jettyterm_paths (portable mode, APP-101):\n{}",
         bad.join("\n")
     );
 }

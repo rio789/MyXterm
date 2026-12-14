@@ -1,15 +1,15 @@
 //! The Files panel over a built-in-engine tab's own connection (SFTP-001 on SSH-013): [`EngineLink`] is the tab's
-//! seat for its [`Connection`], filled once the shell is open, and implements [`myxterm_files::Channels`] so the
+//! seat for its [`Connection`], filled once the shell is open, and implements [`jettyterm_files::Channels`] so the
 //! Files engine opens its SFTP subsystem and helper commands as new channels on that connection. No second login, no
 //! second host-key prompt.
 //!
 //! Ownership: the tab's stream control holds the only strong reference to the connection. The link holds a `Weak`,
 //! upgraded only while a channel is being opened, so closing the tab (or the shell ending) drops the connection,
 //! which closes every channel the Files panel opened. A failing SFTP channel closes only itself: the shell channel
-//! and the transport keep running (the pump design of `myxterm_ssh::channel`).
+//! and the transport keep running (the pump design of `jettyterm_ssh::channel`).
 
-use myxterm_files::{BoxFuture, Channels, CommandOutput, OpenError, SftpIo};
-use myxterm_ssh::{ChannelEvent, Connection, Error};
+use jettyterm_files::{BoxFuture, Channels, CommandOutput, OpenError, SftpIo};
+use jettyterm_ssh::{ChannelEvent, Connection, Error};
 use std::sync::{Arc, Weak};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -105,7 +105,7 @@ impl EngineLink {
     }
 
     fn account(conn: &Connection) -> Result<String, String> {
-        let target = myxterm_ssh::deploy::deploy_target(conn)
+        let target = jettyterm_ssh::deploy::deploy_target(conn)
             .ok_or_else(|| "the connection has no target hop".to_string())?;
         let fp = conn
             .hops()
@@ -122,11 +122,11 @@ impl EngineLink {
     /// elsewhere (a reconnect to another host), nothing is sent (KEY_MANAGER_R3 S1).
     pub fn deploy_key(
         &self,
-        key: myxterm_ssh::keys::KeyInfo,
+        key: jettyterm_ssh::keys::KeyInfo,
         expected: String,
         timeout: std::time::Duration,
     ) -> impl std::future::Future<
-        Output = Result<(myxterm_ssh::deploy::DeployOutcome, String), String>,
+        Output = Result<(jettyterm_ssh::deploy::DeployOutcome, String), String>,
     > + Send
     + 'static {
         let got = self.conn();
@@ -139,7 +139,7 @@ impl EngineLink {
                         "the tab's connection changed (now {target}); nothing was sent"
                     ));
                 }
-                myxterm_ssh::deploy::deploy_public_key(&conn, &key, timeout)
+                jettyterm_ssh::deploy::deploy_public_key(&conn, &key, timeout)
                     .await
                     .map(|o| (o, target))
             }))

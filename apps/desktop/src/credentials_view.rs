@@ -2,7 +2,7 @@
 //!
 //! Named credentials (a login name plus a password or key passphrase) are shared by many sessions; rotating one
 //! updates every session that uses it. Secrets live only in the OS store (macOS Keychain, Windows Credential Manager,
-//! Linux Secret Service) through `myxterm-vault`. This view never shows a secret: it can add, rotate, rename and
+//! Linux Secret Service) through `jettyterm-vault`. This view never shows a secret: it can add, rotate, rename and
 //! delete. DES-005: no reveal, the scope (which hosts may receive the secret) is stored with the secret, and
 //! listing never reads the keychain.
 //!
@@ -20,12 +20,12 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, Task,
     Window, div, prelude::*, px,
 };
-use myxterm_vault::credentials::{Credential, CredentialStore, Kind};
-use myxterm_vault::external::{
+use jettyterm_vault::credentials::{Credential, CredentialStore, Kind};
+use jettyterm_vault::external::{
     self, BitwardenField, Cancel, ExecIdentity, ExternalRef, FetchOptions, OwnedUnlockPrompt,
     ProviderKind, TrustProblem,
 };
-use myxterm_vault::{Error as VaultError, Secret, SecretStore};
+use jettyterm_vault::{Error as VaultError, Secret, SecretStore};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -702,20 +702,20 @@ pub fn open_store() -> Result<Store, String> {
     // keychain is never touched. The memory store lives for the whole process.
     if std::env::var_os("MYXTERM_DEMO").is_some() {
         use std::sync::{Arc, OnceLock};
-        static DEMO: OnceLock<Arc<myxterm_vault::MemoryStore>> = OnceLock::new();
+        static DEMO: OnceLock<Arc<jettyterm_vault::MemoryStore>> = OnceLock::new();
         let mem = DEMO
-            .get_or_init(|| Arc::new(myxterm_vault::MemoryStore::default()))
+            .get_or_init(|| Arc::new(jettyterm_vault::MemoryStore::default()))
             .clone();
         let path = std::env::temp_dir()
-            .join(format!("myxterm-demo-{}", std::process::id()))
-            .join(myxterm_sessions::PROFILE_DB_FILE);
+            .join(format!("jettyterm-demo-{}", std::process::id()))
+            .join(jettyterm_sessions::PROFILE_DB_FILE);
         return CredentialStore::load(path, Box::new(mem) as Box<dyn SecretStore>)
             .map_err(|e| e.to_string());
     }
-    let dir = myxterm_sessions::data_dir().ok_or("no home directory")?;
+    let dir = jettyterm_sessions::data_dir().ok_or("no home directory")?;
     CredentialStore::load(
-        dir.join(myxterm_sessions::PROFILE_DB_FILE),
-        myxterm_vault::platform_store(),
+        dir.join(jettyterm_sessions::PROFILE_DB_FILE),
+        jettyterm_vault::platform_store(),
     )
     .map_err(|e| e.to_string())
 }
@@ -740,7 +740,7 @@ impl CredentialsView {
             (cfg!(target_os = "linux") && std::env::var_os("MYXTERM_DEMO").is_none()).then(|| {
                 let work = cx
                     .background_executor()
-                    .spawn(async { myxterm_vault::probe_platform_store() });
+                    .spawn(async { jettyterm_vault::probe_platform_store() });
                 cx.spawn(async move |this, cx| {
                     let r = work.await;
                     let _ = this.update(cx, |v, cx| {
@@ -2159,7 +2159,7 @@ fn index_writable() -> Result<(), String> {
     if std::env::var_os("MYXTERM_DEMO").is_some() {
         return Ok(());
     }
-    myxterm_sessions::data_writable()
+    jettyterm_sessions::data_writable()
 }
 
 pub(crate) fn store_name() -> &'static str {
@@ -2279,7 +2279,7 @@ impl Render for CredentialsView {
                             .child(message!("intro", "Named logins shared by many sessions. Secrets are kept only in %store% or in your password manager (1Password, Bitwarden, KeePassXC); JettyTerm never shows them.", "%store%" => localized_store()).render(cx)),
                     )
                     // APP-101: the list travels with a portable folder, the keychain secrets don't.
-                    .when(myxterm_paths::is_portable(), |d| {
+                    .when(jettyterm_paths::is_portable(), |d| {
                         d.child(
                             div()
                                 .id("cred-portable-note")

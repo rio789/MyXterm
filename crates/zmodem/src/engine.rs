@@ -17,7 +17,7 @@
 use crate::detect::{Detector, Offer, ZDLE};
 use crate::guard::EscapeGuard;
 use crate::sink::{Download, Upload};
-use myxterm_terminal::OutputFilter;
+use jettyterm_terminal::OutputFilter;
 use std::collections::VecDeque;
 use std::io;
 use std::path::PathBuf;
@@ -59,9 +59,9 @@ pub trait Wire: Send + Sync + 'static {
     fn own(&self, owned: bool);
 }
 
-impl Wire for myxterm_terminal::RawWriter {
+impl Wire for jettyterm_terminal::RawWriter {
     fn send(&self, bytes: Vec<u8>) -> io::Result<()> {
-        myxterm_terminal::RawWriter::send(self, bytes)
+        jettyterm_terminal::RawWriter::send(self, bytes)
     }
     fn own(&self, owned: bool) {
         self.own_wire(owned);
@@ -299,7 +299,7 @@ impl Pane {
         drop(st);
         self.link.engine_pending.store(true, Ordering::Release);
         let spawned = std::thread::Builder::new()
-            .name("myxterm-zmodem".into())
+            .name("jettyterm-zmodem".into())
             .spawn({
                 let engine = engine.clone();
                 move || engine.run()

@@ -2,8 +2,8 @@
 //! can corrupt or cut the stream. Exercises the filter, both engines, the worker threads and the hand-back to the
 //! terminal without any external program (the lrzsz tests in `lrzsz.rs` cover interoperability).
 
-use myxterm_terminal::OutputFilter;
-use myxterm_zmodem::{Direction, Outcome, Pane, Status, Summary, Wire, pane};
+use jettyterm_terminal::OutputFilter;
+use jettyterm_zmodem::{Direction, Outcome, Pane, Status, Summary, Wire, pane};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -84,7 +84,7 @@ fn side(out: mpsc::Sender<Vec<u8>>, corrupt_at: Option<u64>, cut_after: Option<u
 
 fn tmpdir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!(
-        "myxterm-zm-loop-{tag}-{}-{}",
+        "jettyterm-zm-loop-{tag}-{}-{}",
         std::process::id(),
         Instant::now().elapsed().as_nanos()
     ));
@@ -199,7 +199,7 @@ fn transfer(
     }
 }
 
-fn saved(r: &myxterm_zmodem::FileResult) -> &Path {
+fn saved(r: &jettyterm_zmodem::FileResult) -> &Path {
     match &r.outcome {
         Outcome::Saved(p) => p,
         o => panic!("{}: {o:?}", r.name),
@@ -371,7 +371,7 @@ fn declining_a_live_offer_cancels_the_remote_program() {
     s.pane.decline(&*s.wire);
     assert_eq!(
         rx.recv_timeout(Duration::from_secs(1)).unwrap(),
-        myxterm_zmodem::ABORT.to_vec()
+        jettyterm_zmodem::ABORT.to_vec()
     );
     assert!(matches!(s.pane.status(), Status::Idle));
 }

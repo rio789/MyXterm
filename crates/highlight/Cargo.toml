@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-highlight"
+name = "jettyterm-highlight"
 version = "0.1.0"
 publish = false
 description = "MyXterm keyword highlighting (TERM-015): rule sets and a rules file, matched per terminal line as a decoration only"

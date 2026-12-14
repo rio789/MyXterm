@@ -126,7 +126,7 @@ pub struct Probe {
     pub appimage: Option<PathBuf>,
     /// `/.flatpak-info` exists.
     pub flatpak: bool,
-    /// This is the Microsoft Store copy: `myxterm_paths::is_store_build()`, the one predicate every caller uses
+    /// This is the Microsoft Store copy: `jettyterm_paths::is_store_build()`, the one predicate every caller uses
     /// (package identity, or the exe exactly under `%ProgramFiles%\WindowsApps\<package>\`; ADR-0012).
     pub store_build: bool,
     /// The Scoop app name when this executable is inside a Scoop app folder ([`scoop_app`]).
@@ -173,7 +173,7 @@ pub const SCOOP_FILES: [&str; 2] = ["install.json", "manifest.json"];
 /// `%SCOOP_GLOBAL%`, `%ProgramData%\scoop`), or the version folder holds one of [`SCOOP_FILES`] (`has_file` answers
 /// for a full path; this covers a root set in Scoop's own config, or a process started without the variable). A zip
 /// unpacked by hand into some folder that merely has `apps` in its path is not Scoop's. The app name is the
-/// manifest's name (`myxterm-rc`), used in the command shown to the user, so anything but letters, digits, `.`, `_`,
+/// manifest's name (`jettyterm-rc`), used in the command shown to the user, so anything but letters, digits, `.`, `_`,
 /// `-` and `+` is refused.
 ///
 /// Text-based (both separators, case-insensitive, an optional `\\?\` prefix) so it is tested on every OS.
@@ -225,7 +225,7 @@ pub fn scoop_app(
 pub fn detect(os: Os, marker: Option<&str>, p: &Probe) -> InstallKind {
     let exe = p.exe.to_string_lossy().replace('\\', "/");
     // First, whatever else is true: the Store copy must never download an MSI or replace files (ADR-0012). Whether
-    // this is the Store copy is decided in one place (`myxterm_paths::is_store_build`), never here from the path.
+    // this is the Store copy is decided in one place (`jettyterm_paths::is_store_build`), never here from the path.
     if os == Os::Windows && p.store_build {
         return InstallKind::MicrosoftStore;
     }
@@ -307,7 +307,7 @@ pub fn trusted_appimage(
     (inside && is_file && !image.starts_with(dir)).then(|| image.to_path_buf())
 }
 
-/// `/Applications/MyXterm.app` for `/Applications/MyXterm.app/Contents/MacOS/MyXterm`.
+/// `/Applications/JettyTerm.app` for `/Applications/JettyTerm.app/Contents/MacOS/JettyTerm`.
 pub fn mac_bundle(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
     let contents = macos.parent()?;
@@ -488,29 +488,29 @@ mod tests {
 
     #[test]
     fn macos_bundles_self_replace_unless_translocated_or_read_only() {
-        let p = probe("/Applications/MyXterm.app/Contents/MacOS/MyXterm");
+        let p = probe("/Applications/JettyTerm.app/Contents/MacOS/JettyTerm");
         assert_eq!(
             detect(Os::Macos, None, &p),
             InstallKind::MacApp {
-                bundle: "/Applications/MyXterm.app".into()
+                bundle: "/Applications/JettyTerm.app".into()
             }
         );
         let t = probe(
-            "/private/var/folders/x/T/AppTranslocation/1234/d/MyXterm.app/Contents/MacOS/MyXterm",
+            "/private/var/folders/x/T/AppTranslocation/1234/d/JettyTerm.app/Contents/MacOS/JettyTerm",
         );
         assert_eq!(detect(Os::Macos, None, &t), InstallKind::MacNotMovable);
-        let dmg = probe("/Volumes/MyXterm/MyXterm.app/Contents/MacOS/MyXterm");
+        let dmg = probe("/Volumes/MyXterm/JettyTerm.app/Contents/MacOS/JettyTerm");
         assert_eq!(detect(Os::Macos, None, &dmg), InstallKind::MacNotMovable);
         let ro = Probe {
             writable: false,
-            ..probe("/Applications/MyXterm.app/Contents/MacOS/MyXterm")
+            ..probe("/Applications/JettyTerm.app/Contents/MacOS/JettyTerm")
         };
         assert_eq!(detect(Os::Macos, None, &ro), InstallKind::MacNotMovable);
         assert!(matches!(
             method(&InstallKind::MacNotMovable, None),
             Method::Blocked(m) if m.contains("Move MyXterm to Applications")
         ));
-        let dev = probe("/Users/me/MyXterm/target/fast/MyXterm.app/Contents/MacOS/MyXterm");
+        let dev = probe("/Users/me/MyXterm/target/fast/JettyTerm.app/Contents/MacOS/JettyTerm");
         assert_eq!(detect(Os::Macos, None, &dev), InstallKind::Development);
     }
 
@@ -532,7 +532,7 @@ mod tests {
             InstallKind::WindowsZip { dir: "D:/x".into() },
             InstallKind::WindowsPortable { dir: "D:/x".into() },
             InstallKind::MacApp {
-                bundle: "/Applications/MyXterm.app".into(),
+                bundle: "/Applications/JettyTerm.app".into(),
             },
         ] {
             assert_eq!(
@@ -652,20 +652,20 @@ mod tests {
         let roots = scoop_roots();
         // Per-user install: the version folder, the `current` junction, either separator, any letter case.
         for exe in [
-            r"C:\Users\me\scoop\apps\myxterm-rc\0.1.0-rc.5\myxterm.exe",
-            r"C:\Users\me\scoop\apps\myxterm-rc\current\myxterm.exe",
-            "C:/Users/me/scoop/apps/myxterm-rc/current/myxterm.exe",
-            r"c:\users\ME\Scoop\Apps\myxterm-rc\current\myxterm.exe",
-            r"\\?\C:\Users\me\scoop\apps\myxterm-rc\0.1.0-rc.5\myxterm.exe",
+            r"C:\Users\me\scoop\apps\jettyterm-rc\0.1.0-rc.5\myxterm.exe",
+            r"C:\Users\me\scoop\apps\jettyterm-rc\current\myxterm.exe",
+            "C:/Users/me/scoop/apps/jettyterm-rc/current/myxterm.exe",
+            r"c:\users\ME\Scoop\Apps\jettyterm-rc\current\myxterm.exe",
+            r"\\?\C:\Users\me\scoop\apps\jettyterm-rc\0.1.0-rc.5\myxterm.exe",
             // Global install (`scoop install -g`).
-            r"C:\ProgramData\scoop\apps\myxterm-rc\0.1.0-rc.5\myxterm.exe",
-            r"C:\ProgramData\scoop\apps\myxterm-rc\current\myxterm.exe",
+            r"C:\ProgramData\scoop\apps\jettyterm-rc\0.1.0-rc.5\myxterm.exe",
+            r"C:\ProgramData\scoop\apps\jettyterm-rc\current\myxterm.exe",
             // Deeper than the version folder.
-            r"C:\Users\me\scoop\apps\myxterm-rc\current\bin\myxterm.exe",
+            r"C:\Users\me\scoop\apps\jettyterm-rc\current\bin\myxterm.exe",
         ] {
             assert_eq!(
                 scoop_app(Path::new(exe), &roots, none).as_deref(),
-                Some("myxterm-rc"),
+                Some("jettyterm-rc"),
                 "{exe}"
             );
         }
@@ -681,20 +681,23 @@ mod tests {
         );
         // A root set with %SCOOP%: known, so no file is needed.
         let custom = vec![PathBuf::from(r"D:\Tools\pkg\")];
-        let exe = Path::new(r"D:\Tools\pkg\apps\myxterm-rc\current\myxterm.exe");
-        assert_eq!(scoop_app(exe, &custom, none).as_deref(), Some("myxterm-rc"));
+        let exe = Path::new(r"D:\Tools\pkg\apps\jettyterm-rc\current\myxterm.exe");
+        assert_eq!(
+            scoop_app(exe, &custom, none).as_deref(),
+            Some("jettyterm-rc")
+        );
         assert_eq!(scoop_app(exe, &roots, none), None, "an unknown root");
         // A root that is not known (set in Scoop's config, or the environment was not passed on): Scoop's own files
         // in the version folder decide, and only there.
-        assert_eq!(scoop_app(exe, &roots, all).as_deref(), Some("myxterm-rc"));
-        let moved = Path::new(r"E:\scoop\apps\myxterm-rc\0.1.0-rc.5\myxterm.exe");
+        assert_eq!(scoop_app(exe, &roots, all).as_deref(), Some("jettyterm-rc"));
+        let moved = Path::new(r"E:\scoop\apps\jettyterm-rc\0.1.0-rc.5\myxterm.exe");
         assert_eq!(scoop_app(moved, &roots, none), None);
         for file in SCOOP_FILES {
-            let want = format!("E:/scoop/apps/myxterm-rc/0.1.0-rc.5/{file}");
+            let want = format!("E:/scoop/apps/jettyterm-rc/0.1.0-rc.5/{file}");
             let has = |p: &Path| p == Path::new(&want);
             assert_eq!(
                 scoop_app(moved, &roots, has).as_deref(),
-                Some("myxterm-rc"),
+                Some("jettyterm-rc"),
                 "{file}"
             );
         }
@@ -706,9 +709,9 @@ mod tests {
         let roots = scoop_roots();
         // "apps" in the path, but not under a known root and without Scoop's files: a zip unpacked by hand.
         for exe in [
-            r"D:\Tools\apps\myxterm-rc\current\myxterm.exe",
-            r"C:\Users\me\scoop-backup\apps\myxterm-rc\current\myxterm.exe",
-            r"E:\scoop\apps\myxterm-rc\0.1.0-rc.5\myxterm.exe",
+            r"D:\Tools\apps\jettyterm-rc\current\myxterm.exe",
+            r"C:\Users\me\scoop-backup\apps\jettyterm-rc\current\myxterm.exe",
+            r"E:\scoop\apps\jettyterm-rc\0.1.0-rc.5\myxterm.exe",
         ] {
             assert_eq!(scoop_app(Path::new(exe), &roots, |_| false), None, "{exe}");
         }
@@ -720,24 +723,24 @@ mod tests {
             r"C:\src\MyXterm\target\release\myxterm.exe",
             // Other parts of a Scoop root: shims, the persist folder, a bucket checkout.
             r"C:\Users\me\scoop\shims\myxterm.exe",
-            r"C:\Users\me\scoop\persist\myxterm-rc\data\myxterm.exe",
+            r"C:\Users\me\scoop\persist\jettyterm-rc\data\myxterm.exe",
             r"C:\Users\me\scoop\buckets\myxterm\bucket\myxterm.exe",
             // Too shallow: directly in apps, or directly in the app folder.
             r"C:\Users\me\scoop\apps\myxterm.exe",
-            r"C:\Users\me\scoop\apps\myxterm-rc\myxterm.exe",
+            r"C:\Users\me\scoop\apps\jettyterm-rc\myxterm.exe",
             // A name no Scoop manifest has: never put into a command.
             r"C:\Users\me\scoop\apps\my xterm & calc\current\myxterm.exe",
             r"C:\Users\me\scoop\apps\\current\myxterm.exe",
             // Not Windows paths at all.
             "/home/me/scoop/myxterm",
-            "/Applications/MyXterm.app/Contents/MacOS/MyXterm",
+            "/Applications/JettyTerm.app/Contents/MacOS/JettyTerm",
             "",
         ] {
             assert_eq!(scoop_app(Path::new(exe), &roots, all), None, "{exe}");
         }
         assert_eq!(
             scoop_app(
-                Path::new(r"C:\Users\me\scoop\apps\myxterm-rc\current\myxterm.exe"),
+                Path::new(r"C:\Users\me\scoop\apps\jettyterm-rc\current\myxterm.exe"),
                 &[PathBuf::new()],
                 |_| false
             ),
@@ -750,15 +753,15 @@ mod tests {
     #[test]
     fn a_scoop_install_is_told_how_to_update_and_never_downloads() {
         let pf = vec![PathBuf::from("C:/Program Files")];
-        let exe = "C:/Users/me/scoop/apps/myxterm-rc/current/myxterm.exe";
+        let exe = "C:/Users/me/scoop/apps/jettyterm-rc/current/myxterm.exe";
         let scoop = Probe {
-            scoop: Some("myxterm-rc".into()),
+            scoop: Some("jettyterm-rc".into()),
             portable_marker: true,
             program_files: pf.clone(),
             ..probe(exe)
         };
         let kind = InstallKind::Scoop {
-            app: "myxterm-rc".into(),
+            app: "jettyterm-rc".into(),
         };
         assert_eq!(detect(Os::Windows, None, &scoop), kind);
         assert_eq!(
@@ -797,14 +800,15 @@ mod tests {
             assert!(!m.downloads());
             assert!(matches!(m, Method::NotifyOnly { .. }));
             assert!(
-                m.describe()
-                    .starts_with("Installed with Scoop. To update, run: scoop update myxterm-rc."),
+                m.describe().starts_with(
+                    "Installed with Scoop. To update, run: scoop update jettyterm-rc."
+                ),
                 "{}",
                 m.describe()
             );
             assert_eq!(
                 notify_command(&kind, t).as_deref(),
-                Some("scoop update myxterm-rc")
+                Some("scoop update jettyterm-rc")
             );
         }
         assert!(!offers_browser_download(&kind));
@@ -852,7 +856,7 @@ mod tests {
 
     #[test]
     fn only_the_executable_the_deb_installed_counts_as_the_deb() {
-        let list = "/.\n/usr\n/usr/bin\n/usr/lib/myxterm/myxterm\n/usr/lib/myxterm/myxterm-rdp-engine\n/usr/bin/myxterm\n/usr/share/doc/myxterm/copyright\n";
+        let list = "/.\n/usr\n/usr/bin\n/usr/lib/myxterm/myxterm\n/usr/lib/myxterm/jettyterm-rdp-engine\n/usr/bin/myxterm\n/usr/share/doc/myxterm/copyright\n";
         let none = |_: &Path| None;
         assert!(dpkg_lists(
             list,
@@ -947,7 +951,7 @@ mod tests {
     #[test]
     fn target_ids_follow_the_release_artifacts() {
         let app = InstallKind::MacApp {
-            bundle: "/Applications/MyXterm.app".into(),
+            bundle: "/Applications/JettyTerm.app".into(),
         };
         assert_eq!(
             target_id(Os::Macos, Arch::Arm64, &app).as_deref(),

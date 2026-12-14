@@ -18,7 +18,7 @@
 //!   secret, a `Zeroizing<String>`) and wipe the buffer; "type it again" fields are compared in place
 //!   ([`SecureInput::check_again`]) and never leave at all;
 //! - on macOS, Secure Keyboard Entry is on while the field has the keyboard focus and its window is the active one
-//!   ([`myxterm_kbd_probe::SecureEntry`]: one paired enable/disable per field, released on blur, when the window or
+//!   ([`jettyterm_kbd_probe::SecureEntry`]: one paired enable/disable per field, released on blur, when the window or
 //!   application loses the keyboard, and on drop). Windows and Linux have no equivalent call; nothing is done there.
 //!
 //! - while focused, a hint under the field says when the keyboard input source is not a Latin layout or Caps Lock
@@ -41,8 +41,8 @@ use gpui::{
     Focusable, KeyDownEvent, Modifiers, ModifiersChangedEvent, Pixels, Point, Subscription,
     UTF16Selection, Window, div, prelude::*, px,
 };
-use myxterm_kbd_probe::{InputSource, SecureEntry};
-use myxterm_ssh::Secret;
+use jettyterm_kbd_probe::{InputSource, SecureEntry};
+use jettyterm_ssh::Secret;
 use std::cell::Cell;
 use std::rc::Rc;
 use zeroize::{Zeroize, Zeroizing};
@@ -208,7 +208,7 @@ pub trait KeyboardProbe {
     fn input_source(&self) -> Option<InputSource>;
 }
 
-/// The OS input source (`myxterm-kbd-probe`; `None` on Linux).
+/// The OS input source (`jettyterm-kbd-probe`; `None` on Linux).
 pub struct SystemKeyboard;
 
 impl KeyboardProbe for SystemKeyboard {
@@ -218,7 +218,7 @@ impl KeyboardProbe for SystemKeyboard {
         if cfg!(test) {
             return None;
         }
-        myxterm_kbd_probe::current()
+        jettyterm_kbd_probe::current()
     }
 }
 
@@ -839,7 +839,7 @@ mod tests {
     fn take_with_lends_the_value_once_and_wipes_the_buffer() {
         // The vault's secret type (credentials, the session editor's Change password).
         let mut b = filled();
-        let v = b.take_with(|s| myxterm_vault::Secret::from_slice(s.as_bytes()));
+        let v = b.take_with(|s| jettyterm_vault::Secret::from_slice(s.as_bytes()));
         assert_eq!(v.expose(), CANARY.as_bytes());
         assert!(b.is_empty());
         assert!(b.raw().iter().all(|x| *x == 0), "wiped after take_with");
@@ -942,7 +942,7 @@ mod tests {
 
     #[test]
     fn secure_keyboard_entry_follows_focus_and_the_window() {
-        // The pairing itself is tested in myxterm-kbd-probe; here: the field owns one and feeds it from the frame,
+        // The pairing itself is tested in jettyterm-kbd-probe; here: the field owns one and feeds it from the frame,
         // the focus and blur listeners and the window's activation.
         let src = include_str!("secure_input.rs");
         let body = &src[..src.find("mod tests {").unwrap_or(src.len())];

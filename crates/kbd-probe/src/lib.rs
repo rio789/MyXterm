@@ -15,7 +15,7 @@
 //! typed.
 //!
 //! This crate exists so that the `unsafe` these OS calls need lives in one small reviewed file and the app stays
-//! `#![forbid(unsafe_code)]` (the same arrangement as `myxterm-pty-tap`). Call [`current`] on the UI thread (macOS
+//! `#![forbid(unsafe_code)]` (the same arrangement as `jettyterm-pty-tap`). Call [`current`] on the UI thread (macOS
 //! requires the main thread for Text Input Sources). It never changes the input source; the only state it changes
 //! is the process's secure-event-input count, always paired.
 

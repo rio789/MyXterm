@@ -5,8 +5,8 @@
 //! `APPMODEL_ERROR_NO_PACKAGE` for every other process. The answer comes from the OS, not from a file the user (or
 //! anyone who can write next to the executable) could add or remove, so the same `myxterm.exe` behaves as the Store
 //! build inside the package and as the zip/MSI build outside it. What changes inside a package: the portable marker
-//! is ignored (`myxterm-paths`), and the built-in updater stands down because the Store delivers updates
-//! (`myxterm-update`, the desktop app).
+//! is ignored (`jettyterm-paths`), and the built-in updater stands down because the Store delivers updates
+//! (`jettyterm-update`, the desktop app).
 //!
 //! macOS, Linux and an unpackaged Windows process: [`current`] is `None`.
 //!
@@ -17,7 +17,7 @@
 //! the shared data folder.
 //!
 //! This crate exists so that the `unsafe` these OS calls need lives in one small reviewed file and the rest of the
-//! app stays `#![forbid(unsafe_code)]` (the same arrangement as `myxterm-kbd-probe`). It reads state only.
+//! app stays `#![forbid(unsafe_code)]` (the same arrangement as `jettyterm-kbd-probe`). It reads state only.
 
 #![deny(unsafe_code)]
 

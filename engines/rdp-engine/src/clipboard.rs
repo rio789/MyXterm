@@ -29,7 +29,7 @@ use ironrdp_cliprdr::pdu::{
     FileContentsFlags, FileContentsRequest, FileContentsResponse, FileDescriptor,
     FormatDataRequest, FormatDataResponse, LockDataId, OwnedFormatDataResponse,
 };
-use myxterm_rdp::proto::{
+use jettyterm_rdp::proto::{
     Event, LocalFile, MAX_CHUNK, MAX_CLIPBOARD_TEXT, MAX_FILE_NAME, MAX_REMOTE_FILES, RemoteFile,
     ServeRefusal, clipboard_text_fits,
 };

@@ -7,7 +7,7 @@
 
 #![cfg(unix)]
 
-use myxterm_serial::{Connection, attach};
+use jettyterm_serial::{Connection, attach};
 use serialport::{SerialPort, TTYPort};
 use std::io::{Read, Write};
 use std::sync::mpsc;
@@ -90,7 +90,7 @@ fn the_other_end_going_away_is_a_disconnect_not_a_hang() {
 
 #[cfg(target_os = "linux")]
 mod by_path {
-    use myxterm_serial::{LineSettings, OpenError, PRESETS, open};
+    use jettyterm_serial::{LineSettings, OpenError, PRESETS, open};
     use serialport::{SerialPort, TTYPort};
 
     fn slave_path() -> (TTYPort, TTYPort, String) {

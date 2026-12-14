@@ -2,7 +2,7 @@
 //! ends its file with what was received and the footer. Its own test binary: `flush_all` stops every logger of the
 //! process.
 
-use myxterm_sessionlog::{Config, Event, Format, IfExists, Names, Timestamps, flush_all, start};
+use jettyterm_sessionlog::{Config, Event, Format, IfExists, Names, Timestamps, flush_all, start};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 

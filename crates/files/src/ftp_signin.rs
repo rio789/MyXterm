@@ -1,6 +1,6 @@
 //! FTP / FTPS sign-in with stored and remembered passwords (PROTO-006 with VAULT_R1 §5).
 //!
-//! The rules, on top of [`myxterm_vault::remember`]:
+//! The rules, on top of [`jettyterm_vault::remember`]:
 //! - **FTPS** ([`Security::ExplicitTls`]): a connection only exists after the certificate was verified by the OS (or
 //!   the configured roots) or matched the user's pin for exactly this host:port, so "Remember this password" is
 //!   offered freely (unticked), and a stored credential is released as for SSH.
@@ -14,21 +14,26 @@
 //!   gets [`SignInError::StoredRejected`] and asks the user.
 //! - The keychain is read and written on the blocking pool, never on the caller's (UI) thread.
 
-use myxterm_ftp::{Config, Credentials, Error as FtpError, Password, Security, Session};
-use myxterm_vault::remember::{Channel, Held, Offer};
-use myxterm_vault::{CredentialStore, Destination, Release, SecretStore};
+use jettyterm_ftp::{Config, Credentials, Error as FtpError, Password, Security, Session};
+use jettyterm_vault::remember::{Channel, Held, Offer};
+use jettyterm_vault::{CredentialStore, Destination, Release, SecretStore};
 use std::sync::{Arc, Mutex};
 
 /// The credential store as FTP sign-in uses it. Implemented for a locked [`CredentialStore`]; the app adds its
 /// process-wide rejected marks.
 pub trait FtpVault: Send + Sync + 'static {
-    fn release_to(&self, id: &str, to: &Destination<'_>) -> Result<Release, myxterm_vault::Error>;
+    fn release_to(&self, id: &str, to: &Destination<'_>)
+    -> Result<Release, jettyterm_vault::Error>;
     fn mark_rejected(&self, id: &str);
-    fn remember(&self, held: Held) -> Result<(String, String), myxterm_vault::Error>;
+    fn remember(&self, held: Held) -> Result<(String, String), jettyterm_vault::Error>;
 }
 
 impl<S: SecretStore + 'static> FtpVault for Mutex<CredentialStore<S>> {
-    fn release_to(&self, id: &str, to: &Destination<'_>) -> Result<Release, myxterm_vault::Error> {
+    fn release_to(
+        &self,
+        id: &str,
+        to: &Destination<'_>,
+    ) -> Result<Release, jettyterm_vault::Error> {
         self.lock()
             .unwrap_or_else(|p| p.into_inner())
             .release_to(id, to)
@@ -40,7 +45,7 @@ impl<S: SecretStore + 'static> FtpVault for Mutex<CredentialStore<S>> {
             .mark_rejected(id);
     }
 
-    fn remember(&self, held: Held) -> Result<(String, String), myxterm_vault::Error> {
+    fn remember(&self, held: Held) -> Result<(String, String), jettyterm_vault::Error> {
         held.store(&mut self.lock().unwrap_or_else(|p| p.into_inner()))
     }
 }
@@ -57,7 +62,7 @@ pub fn channel(config: &Config) -> Channel {
 /// Whether the FTP sign-in card offers "Remember this password" (and whether it must also ask "may be sent
 /// unencrypted").
 pub fn remember_offer(config: &Config, saved_session: bool, prod: bool) -> Offer {
-    myxterm_vault::remember::offer(channel(config), saved_session, prod)
+    jettyterm_vault::remember::offer(channel(config), saved_session, prod)
 }
 
 /// "Remember this password" ticked on the card.
@@ -73,7 +78,7 @@ pub struct Remember {
 pub enum FtpPassword {
     /// Typed into the card (zeroized on drop). `remember`: the box was ticked.
     Typed {
-        password: myxterm_vault::Secret,
+        password: jettyterm_vault::Secret,
         remember: Option<Remember>,
     },
     /// The saved session's credential.
@@ -104,7 +109,7 @@ impl std::fmt::Debug for SignedIn {
 pub enum SignInError {
     /// The stored credential can't be used here (scope, rejected mark, unencrypted flag, PROD, keychain error).
     /// Nothing was sent; ask for the password.
-    Vault(myxterm_vault::Error),
+    Vault(jettyterm_vault::Error),
     /// The server refused the stored password. It is marked rejected and won't be sent again until it is rotated.
     StoredRejected { credential: String, reason: String },
     /// Connecting or the login failed (a typed password: nothing was stored).
@@ -205,13 +210,13 @@ pub async fn sign_in<V: FtpVault + ?Sized>(
                         None
                     } else {
                         Some(Held::new(
-                            myxterm_vault::Secret::from_slice(password.expose()),
+                            jettyterm_vault::Secret::from_slice(password.expose()),
                             Some(user),
                             &config.host,
-                            &myxterm_vault::default_label(
+                            &jettyterm_vault::default_label(
                                 Some(user),
                                 &config.host,
-                                (config.port != myxterm_ftp::DEFAULT_PORT).then_some(config.port),
+                                (config.port != jettyterm_ftp::DEFAULT_PORT).then_some(config.port),
                             ),
                             needs_unencrypted_consent,
                         ))
@@ -276,6 +281,6 @@ mod tests {
             !remember_offer(&ftps, false, false).is_offered(),
             "no saved session"
         );
-        const { assert!(!myxterm_vault::remember::DEFAULT_TICKED) };
+        const { assert!(!jettyterm_vault::remember::DEFAULT_TICKED) };
     }
 }

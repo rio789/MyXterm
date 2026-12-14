@@ -4,9 +4,9 @@
 
 use std::time::{Duration, Instant};
 
-use myxterm_rfb::update::{DecodeError, Rect};
-use myxterm_rfb::{Error, Stage as CoreStage, Version};
-use myxterm_vnc::proto::{FailKind, FailPhase, timeout_at};
+use jettyterm_rfb::update::{DecodeError, Rect};
+use jettyterm_rfb::{Error, Stage as CoreStage, Version};
+use jettyterm_vnc::proto::{FailKind, FailPhase, timeout_at};
 
 /// A shown tab's full update must bring its first byte within this time.
 pub const REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -891,7 +891,7 @@ mod tests {
 
     #[test]
     fn handshake_errors_map_to_phases_the_app_accepts() {
-        use myxterm_rfb::Stage as S;
+        use jettyterm_rfb::Stage as S;
         let f = handshake_fail(Error::UnexpectedData { stage: S::Security }, S::Done);
         assert_eq!(
             (f.phase, f.kind, f.numbers[0]),

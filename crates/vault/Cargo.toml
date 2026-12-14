@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-vault"
+name = "jettyterm-vault"
 version = "0.1.0"
 publish = false
 description = "MyXterm secrets: OS keychain store, named credentials metadata, SSH_ASKPASS broker, external password-manager sources"
@@ -14,7 +14,7 @@ toml = "0.9"
 zeroize = "1.9"
 getrandom = "0.3"
 # Transactional writes to the shared profile database and three-way merges (F-SEC-1).
-myxterm-paths = { path = "../paths" }
+jettyterm-paths = { path = "../paths" }
 
 [target.'cfg(unix)'.dependencies]
 subtle = "2.6"

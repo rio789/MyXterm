@@ -2,46 +2,46 @@
 //! [`StreamSpec`] a serial or telnet tab runs on. Connecting happens on the terminal session's own I/O thread,
 //! never on the UI thread.
 
-use myxterm_sessions::{Flow, Parity, SerialOptions};
-use myxterm_terminal::{Size, Stream, StreamControl, StreamSpec};
+use jettyterm_sessions::{Flow, Parity, SerialOptions};
+use jettyterm_terminal::{Size, Stream, StreamControl, StreamSpec};
 use std::sync::Arc;
 use std::time::Duration;
 
 /// The serial crate's line settings for a saved session's options.
-pub fn line_settings(o: &SerialOptions) -> myxterm_serial::LineSettings {
-    myxterm_serial::LineSettings {
+pub fn line_settings(o: &SerialOptions) -> jettyterm_serial::LineSettings {
+    jettyterm_serial::LineSettings {
         baud: o.baud,
         data_bits: o.data_bits,
         parity: match o.parity {
-            Parity::None => myxterm_serial::Parity::None,
-            Parity::Odd => myxterm_serial::Parity::Odd,
-            Parity::Even => myxterm_serial::Parity::Even,
+            Parity::None => jettyterm_serial::Parity::None,
+            Parity::Odd => jettyterm_serial::Parity::Odd,
+            Parity::Even => jettyterm_serial::Parity::Even,
         },
         stop_bits: o.stop_bits,
         flow: match o.flow {
-            Flow::None => myxterm_serial::FlowControl::None,
-            Flow::RtsCts => myxterm_serial::FlowControl::RtsCts,
-            Flow::XonXoff => myxterm_serial::FlowControl::XonXoff,
+            Flow::None => jettyterm_serial::FlowControl::None,
+            Flow::RtsCts => jettyterm_serial::FlowControl::RtsCts,
+            Flow::XonXoff => jettyterm_serial::FlowControl::XonXoff,
         },
     }
 }
 
 /// The reverse mapping, for applying a vendor preset in the editor.
-pub fn from_line_settings(port: String, s: &myxterm_serial::LineSettings) -> SerialOptions {
+pub fn from_line_settings(port: String, s: &jettyterm_serial::LineSettings) -> SerialOptions {
     SerialOptions {
         port,
         baud: s.baud,
         data_bits: s.data_bits,
         parity: match s.parity {
-            myxterm_serial::Parity::None => Parity::None,
-            myxterm_serial::Parity::Odd => Parity::Odd,
-            myxterm_serial::Parity::Even => Parity::Even,
+            jettyterm_serial::Parity::None => Parity::None,
+            jettyterm_serial::Parity::Odd => Parity::Odd,
+            jettyterm_serial::Parity::Even => Parity::Even,
         },
         stop_bits: s.stop_bits,
         flow: match s.flow {
-            myxterm_serial::FlowControl::None => Flow::None,
-            myxterm_serial::FlowControl::RtsCts => Flow::RtsCts,
-            myxterm_serial::FlowControl::XonXoff => Flow::XonXoff,
+            jettyterm_serial::FlowControl::None => Flow::None,
+            jettyterm_serial::FlowControl::RtsCts => Flow::RtsCts,
+            jettyterm_serial::FlowControl::XonXoff => Flow::XonXoff,
         },
         break_ms: None,
     }
@@ -51,11 +51,11 @@ pub fn from_line_settings(port: String, s: &myxterm_serial::LineSettings) -> Ser
 pub fn break_duration(o: &SerialOptions) -> Duration {
     o.break_ms
         .map(|ms| Duration::from_millis(u64::from(ms)))
-        .unwrap_or(myxterm_serial::DEFAULT_BREAK)
-        .min(myxterm_serial::MAX_BREAK)
+        .unwrap_or(jettyterm_serial::DEFAULT_BREAK)
+        .min(jettyterm_serial::MAX_BREAK)
 }
 
-struct SerialCtl(myxterm_serial::Control);
+struct SerialCtl(jettyterm_serial::Control);
 
 impl StreamControl for SerialCtl {
     fn send_break(&self, duration: Duration) -> std::io::Result<()> {
@@ -72,7 +72,7 @@ pub fn serial_spec(o: &SerialOptions) -> StreamSpec {
     StreamSpec {
         connecting: Some(format!("Opening {path} at {}…", settings.summary())),
         connect: Box::new(move || {
-            let conn = myxterm_serial::open(&path, &settings)?;
+            let conn = jettyterm_serial::open(&path, &settings)?;
             Ok(Stream {
                 banner: Some(format!(
                     "Opened {} at {}. Press Enter if the device shows no prompt.",
@@ -87,7 +87,7 @@ pub fn serial_spec(o: &SerialOptions) -> StreamSpec {
     }
 }
 
-struct TelnetCtl(myxterm_telnet::Control);
+struct TelnetCtl(jettyterm_telnet::Control);
 
 impl StreamControl for TelnetCtl {
     fn resize(&self, size: Size) {
@@ -103,12 +103,12 @@ impl StreamControl for TelnetCtl {
 }
 
 pub fn telnet_spec(host: &str, port: u16, size: (u16, u16)) -> StreamSpec {
-    let mut cfg = myxterm_telnet::Config::new(host.trim(), port);
+    let mut cfg = jettyterm_telnet::Config::new(host.trim(), port);
     (cfg.cols, cfg.rows) = size;
     StreamSpec {
         connecting: Some(format!("Connecting to {}:{port} (telnet)…", cfg.host)),
         connect: Box::new(move || {
-            let conn = myxterm_telnet::connect(&cfg)?;
+            let conn = jettyterm_telnet::connect(&cfg)?;
             Ok(Stream {
                 banner: Some(format!(
                     "Connected to {}. Telnet is unencrypted: everything you type, passwords included, is sent in clear text.",
@@ -153,7 +153,7 @@ mod tests {
         assert_eq!(line_settings(&x).summary(), "9600 8O1 XON/XOFF");
         assert_eq!(
             line_settings(&SerialOptions::default()),
-            myxterm_serial::LineSettings::default()
+            jettyterm_serial::LineSettings::default()
         );
     }
 
@@ -162,6 +162,6 @@ mod tests {
         let mut o = SerialOptions::default();
         assert_eq!(break_duration(&o), Duration::from_millis(250));
         o.break_ms = Some(600_000);
-        assert_eq!(break_duration(&o), myxterm_serial::MAX_BREAK);
+        assert_eq!(break_duration(&o), jettyterm_serial::MAX_BREAK);
     }
 }

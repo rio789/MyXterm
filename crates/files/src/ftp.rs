@@ -1,4 +1,4 @@
-//! The FTP/FTPS back end of [`RemoteFs`] (PROTO-006, FTP_COMMANDER_R1 §3 Q1), over `myxterm-ftp`.
+//! The FTP/FTPS back end of [`RemoteFs`] (PROTO-006, FTP_COMMANDER_R1 §3 Q1), over `jettyterm-ftp`.
 //!
 //! Its [`Caps`] are honest about what FTP can't do, and the integrity layer degrades by them:
 //! - **No exclusive create**: the temporary name is 128 random bits and is probed free (a "not found" answer, never
@@ -24,7 +24,7 @@ use crate::remote::{
     Caps, DirEntry, ErrorKind, FsError, HashCap, Kind, Meta, NoHash, NoclobberCommit, RemoteFs,
     Seal,
 };
-use myxterm_ftp::{Config, Credentials, EntryKind, Error, Modified, Session};
+use jettyterm_ftp::{Config, Credentials, EntryKind, Error, Modified, Session};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -85,7 +85,7 @@ fn maybe_missing(e: &Error) -> bool {
     matches!(e, Error::Rejected { reply, .. } if matches!(reply.code, 450 | 550))
 }
 
-fn meta_of(e: &myxterm_ftp::Entry) -> Meta {
+fn meta_of(e: &jettyterm_ftp::Entry) -> Meta {
     Meta {
         kind: match e.kind {
             EntryKind::File => Kind::File,
@@ -155,8 +155,8 @@ impl FtpFs {
             // RNTO over an existing file differs per server (and may be refused): never claimed atomic.
             atomic_replace: false,
             hash: match f.hash {
-                myxterm_ftp::HashCap::Sha256 => HashCap::Sha256,
-                myxterm_ftp::HashCap::None => HashCap::None,
+                jettyterm_ftp::HashCap::Sha256 => HashCap::Sha256,
+                jettyterm_ftp::HashCap::None => HashCap::None,
             },
             exact_mtime: f.exact_mtime,
             set_mtime: f.set_mtime,

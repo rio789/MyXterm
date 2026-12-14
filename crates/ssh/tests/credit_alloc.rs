@@ -4,7 +4,7 @@
 
 mod support;
 
-use myxterm_ssh::{
+use jettyterm_ssh::{
     AgentSource, CHANNEL_WINDOW, ChannelEvent, ConnectConfig, HopConfig, KnownHosts, connect,
 };
 use russh::MethodKind;

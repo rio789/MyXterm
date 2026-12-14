@@ -63,7 +63,7 @@ want=(
   "myxterm-linux-x86_64-${tag}.tar.gz"
 )
 for f in "${want[@]}"; do test -f "$f" || { echo "::error::missing $f"; exit 1; }; done
-for g in 'myxterm_*_amd64.deb' 'myxterm-*-1.x86_64.rpm' 'MyXterm-*-x86_64.AppImage'; do
+for g in 'jettyterm_*_amd64.deb' 'jettyterm-*-1.x86_64.rpm' 'MyXterm-*-x86_64.AppImage'; do
   # shellcheck disable=SC2086
   [[ $(compgen -G "$g" | wc -l) -eq 1 ]] || { echo "::error::expected exactly one $g"; exit 1; }
 done

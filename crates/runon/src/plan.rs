@@ -30,7 +30,7 @@ impl Env {
     pub fn from_tag(tag: Option<&str>) -> Env {
         match tag.map(str::trim).filter(|t| !t.is_empty()) {
             None => Env::Unset,
-            // The same words as myxterm_sessions::PROD_ALIASES (this crate doesn't depend on it).
+            // The same words as jettyterm_sessions::PROD_ALIASES (this crate doesn't depend on it).
             Some(t)
                 if ["prod", "production", "prd", "live"]
                     .iter()

@@ -3,9 +3,9 @@
 //! output notice per frame; nothing on the path grows with the flood (counting allocator); the exit is never lost.
 //!
 //! `measure` (ignored) prints the numbers quoted in the changelog:
-//! `cargo test --profile fast -p myxterm-terminal --test notice_flood -- --ignored --nocapture`.
+//! `cargo test --profile fast -p jettyterm-terminal --test notice_flood -- --ignored --nocapture`.
 
-use myxterm_terminal::{
+use jettyterm_terminal::{
     MAX_TITLE_CHARS, NoControl, Notice, NoticeInbox, Palette, Session, Size, Stream, StreamSpec,
 };
 use std::alloc::{GlobalAlloc, Layout, System};

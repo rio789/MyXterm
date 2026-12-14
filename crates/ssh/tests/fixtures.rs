@@ -8,7 +8,7 @@
 mod support;
 
 use hmac::{Hmac, KeyInit, Mac};
-use myxterm_ssh::{
+use jettyterm_ssh::{
     AgentSource, Answer, AuthMethods, ChannelEvent, ConnectConfig, Connection, Error, HopConfig,
     KnownHosts, LocalForward, PromptKindTag, Pty, Secret, connect,
 };
@@ -89,7 +89,7 @@ async fn key_auth_exec_and_shell_echo() {
         .await
         .unwrap();
     shell
-        .write(b"stty size; echo myxterm-$((6*7))\n")
+        .write(b"stty size; echo jettyterm-$((6*7))\n")
         .await
         .unwrap();
     let mut seen = Vec::new();
@@ -99,7 +99,7 @@ async fn key_auth_exec_and_shell_echo() {
                 seen.extend_from_slice(&d);
                 let text = String::from_utf8_lossy(&seen);
                 // The echoed command line contains "$((6*7))"; only the output has the computed value.
-                if text.contains("myxterm-42") && text.contains("30 100") {
+                if text.contains("jettyterm-42") && text.contains("30 100") {
                     return true;
                 }
             }
@@ -303,11 +303,11 @@ struct KbdBroker {
     rounds: std::sync::Mutex<Vec<String>>,
 }
 
-impl myxterm_ssh::Broker for KbdBroker {
-    async fn prompt(&self, p: myxterm_ssh::Prompt) -> Answer {
+impl jettyterm_ssh::Broker for KbdBroker {
+    async fn prompt(&self, p: jettyterm_ssh::Prompt) -> Answer {
         match p.kind {
-            myxterm_ssh::PromptKind::HostKey { .. } => Answer::AcceptHostKey,
-            myxterm_ssh::PromptKind::KeyboardInteractive { prompts, .. } => {
+            jettyterm_ssh::PromptKind::HostKey { .. } => Answer::AcceptHostKey,
+            jettyterm_ssh::PromptKind::KeyboardInteractive { prompts, .. } => {
                 let answers = prompts
                     .iter()
                     .map(|q| {
@@ -410,7 +410,7 @@ async fn agent_auth_with_private_agent() {
         broker
             .notices()
             .iter()
-            .any(|(_, n)| matches!(n, myxterm_ssh::Notice::AgentSigning { .. }))
+            .any(|(_, n)| matches!(n, jettyterm_ssh::Notice::AgentSigning { .. }))
     );
     conn.disconnect().await;
 
@@ -477,7 +477,7 @@ async fn stalled_channel_does_not_freeze_the_shell() {
     );
     let buffered = flood.reader.buffered();
     assert!(
-        buffered <= myxterm_ssh::CHANNEL_WINDOW as usize + 64 * 1024,
+        buffered <= jettyterm_ssh::CHANNEL_WINDOW as usize + 64 * 1024,
         "{buffered} bytes buffered for a paused reader"
     );
     let mut received = 0usize;
@@ -492,7 +492,7 @@ async fn stalled_channel_does_not_freeze_the_shell() {
     assert_eq!(received, 268435456);
     assert_eq!(
         flood.reader.close_reason(),
-        Some(myxterm_ssh::ChannelCloseReason::Closed)
+        Some(jettyterm_ssh::ChannelCloseReason::Closed)
     );
     let t = std::time::Instant::now();
     conn.disconnect().await;

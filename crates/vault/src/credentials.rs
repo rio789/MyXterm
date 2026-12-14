@@ -26,7 +26,7 @@ use crate::external::{
     Problem, ProviderKind, Providers, TrustProblem,
 };
 use crate::{Error, Result, Secret, SecretStore, check_id};
-use myxterm_paths::{
+use jettyterm_paths::{
     profile_db::{self, CREDENTIALS_KEY},
     store::merge_keyed,
 };
@@ -1311,8 +1311,10 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     fn tmp(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("myxterm-vault-test-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "jettyterm-vault-test-{}-{name}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join(profile_db::FILE_NAME)
     }
@@ -2293,7 +2295,7 @@ mod tests {
         assert!(matches!(s.add_external(bad), Err(Error::Invalid(_))));
         let mut missing_db = op_credential();
         missing_db.source = Some(ExternalRef::KeePassXc {
-            database_path: std::env::temp_dir().join("myxterm-no-such-db.kdbx"),
+            database_path: std::env::temp_dir().join("jettyterm-no-such-db.kdbx"),
             entry_path: "e".into(),
         });
         assert!(matches!(s.add_external(missing_db), Err(Error::Invalid(_))));

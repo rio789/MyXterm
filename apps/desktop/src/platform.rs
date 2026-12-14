@@ -139,11 +139,11 @@ pub fn local_shell() -> (String, Vec<String>, String) {
 }
 
 /// Raises the process's open-file limit at startup (BUG-045): a macOS app started from Finder or the Dock gets a soft
-/// limit of 256, and every terminal tab holds ~4 descriptors (see `myxterm_terminal::fd_limit`). macOS and Linux
+/// limit of 256, and every terminal tab holds ~4 descriptors (see `jettyterm_terminal::fd_limit`). macOS and Linux
 /// raise the soft limit to min(hard, 10 240); Windows has no such limit. Never fails startup. `MYXTERM_DEBUG_FDS=1`
 /// prints the before/after values (opt-in diagnostics, like `MYXTERM_DEBUG_KEYS`).
 pub fn raise_open_file_limit() {
-    let limits = myxterm_terminal::fd_limit::raise();
+    let limits = jettyterm_terminal::fd_limit::raise();
     if std::env::var_os("MYXTERM_DEBUG_FDS").is_some() {
         let show = |v: Option<u64>| v.map_or_else(|| "unlimited".to_string(), |n| n.to_string());
         eprintln!(
@@ -158,10 +158,10 @@ pub fn raise_open_file_limit() {
 /// The banner for a session that couldn't start. Running out of file descriptors is explained (the system's limit,
 /// how many terminals are open, what to do) instead of a bare "Too many open files (os error 24)" (BUG-045).
 pub fn start_failed_message(e: &std::io::Error, open_terminals: usize) -> String {
-    if !myxterm_terminal::fd_limit::is_exhausted(e) {
+    if !jettyterm_terminal::fd_limit::is_exhausted(e) {
         return format!("Couldn't start the session: {e}");
     }
-    let limit = myxterm_terminal::fd_limit::soft_limit()
+    let limit = jettyterm_terminal::fd_limit::soft_limit()
         .map_or_else(String::new, |n| format!(" ({n} open files)"));
     let open = match open_terminals {
         1 => "1 terminal".to_string(),
@@ -185,7 +185,7 @@ pub fn match_title_bar(window: &gpui::Window, dark: bool) {
         if let Ok(handle) = HasWindowHandle::window_handle(window)
             && let RawWindowHandle::Win32(h) = handle.as_raw()
         {
-            myxterm_title_bar::set_dark(h.hwnd.get(), dark);
+            jettyterm_title_bar::set_dark(h.hwnd.get(), dark);
         }
     }
     #[cfg(not(windows))]
@@ -194,7 +194,7 @@ pub fn match_title_bar(window: &gpui::Window, dark: bool) {
 
 /// The user's home directory (`HOME`, or `USERPROFILE` on Windows).
 pub fn home_dir() -> Option<std::path::PathBuf> {
-    myxterm_paths::home_dir()
+    jettyterm_paths::home_dir()
 }
 
 /// macOS: starts XQuartz in the background (`/usr/bin/open -g …`, a fixed argv; the app by its install path when it is
@@ -346,7 +346,7 @@ pub fn scoop_roots() -> Vec<std::path::PathBuf> {
     };
     [
         var("SCOOP"),
-        myxterm_paths::home_dir().map(|p| p.join("scoop")),
+        jettyterm_paths::home_dir().map(|p| p.join("scoop")),
         var("SCOOP_GLOBAL"),
         var("ProgramData").map(|p| p.join("scoop")),
     ]
@@ -363,14 +363,14 @@ pub fn system32() -> Option<std::path::PathBuf> {
 /// Per-user cache directory: macOS `~/Library/Caches/MyXterm`, Windows `%LOCALAPPDATA%\MyXterm`, Linux
 /// `$XDG_CACHE_HOME/myxterm` (default `~/.cache/myxterm`); `<exe dir>/data/cache` in portable mode (APP-101).
 pub fn cache_dir() -> Option<std::path::PathBuf> {
-    myxterm_paths::cache_dir()
+    jettyterm_paths::cache_dir()
 }
 
 /// A private sub-directory of [`cache_dir`] (mode 0700 on Unix, owned by this user), created on demand. `None` if
 /// it can't be made private, or the portable data folder is read-only: callers then refuse to write, never fall
 /// back to a shared location or the profile.
 pub fn private_cache_dir(name: &str) -> Option<std::path::PathBuf> {
-    myxterm_paths::ensure_writable().ok()?;
+    jettyterm_paths::ensure_writable().ok()?;
     let dir = cache_dir()?.join(name);
     std::fs::create_dir_all(&dir).ok()?;
     #[cfg(unix)]

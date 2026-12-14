@@ -55,7 +55,7 @@ pub struct Session {
 
 /// A name that is never created: `RNFR` of it tells "rename not implemented" from "implemented" without renaming
 /// anything (R1 B6).
-const RENAME_PROBE: &[u8] = b"/.myxterm-rename-probe-not-a-file";
+const RENAME_PROBE: &[u8] = b"/.jettyterm-rename-probe-not-a-file";
 
 impl fmt::Debug for Session {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -31,7 +31,7 @@ mod host_index_reference;
 
 use host_index::{HomeOrder, PaletteHosts};
 use host_index_reference as old;
-use myxterm_sessions::Entry;
+use jettyterm_sessions::Entry;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -67,7 +67,7 @@ fn inventory() -> Vec<Entry> {
                         ["192.0.2", "198.51.100", "203.0.113"][n % 3],
                         n % 250 + 1
                     );
-                    let mut e = myxterm_sessions::entry(
+                    let mut e = jettyterm_sessions::entry(
                         &format!("{prefix}-{}", rack * PER_RACK + i + 1),
                         &host,
                         Some("ops"),

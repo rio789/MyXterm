@@ -6,7 +6,7 @@
 use super::*;
 use crate::session_tree::{self as st, Group, Index, Key, Row};
 use gpui::{ScrollStrategy, UniformListScrollHandle};
-use myxterm_sessions::Op;
+use jettyterm_sessions::Op;
 use std::collections::HashSet;
 
 /// "Open all" never opens more than this at once.
@@ -1534,7 +1534,7 @@ pub(super) struct TreeEdit {
 pub(super) struct UndoItem {
     seq: u64,
     label: String,
-    undo: myxterm_sessions::Undo,
+    undo: jettyterm_sessions::Undo,
     /// The store revision right after the operation: undo only applies while nothing else changed since.
     after: u64,
     collapsed: HashSet<Vec<String>>,
@@ -1827,7 +1827,7 @@ impl Workspace {
                 if name.is_empty() {
                     return self.end_edit(from_blur, window, cx);
                 }
-                if let Err(why) = myxterm_sessions::validate_folder_name(&name) {
+                if let Err(why) = jettyterm_sessions::validate_folder_name(&name) {
                     return fail(self, why, window, cx);
                 }
                 let mut path = parent.clone();
@@ -1846,7 +1846,7 @@ impl Workspace {
                 if name.is_empty() || path.last() == Some(&name) {
                     return self.end_edit(from_blur, window, cx);
                 }
-                if let Err(why) = myxterm_sessions::validate_folder_name(&name) {
+                if let Err(why) = jettyterm_sessions::validate_folder_name(&name) {
                     return fail(self, why, window, cx);
                 }
                 let done = format!(
@@ -2021,7 +2021,7 @@ impl Workspace {
                 by_id
                     .get(id.as_str())
                     .and_then(|e| e.environment.as_deref())
-                    .is_some_and(myxterm_sessions::is_prod_env)
+                    .is_some_and(jettyterm_sessions::is_prod_env)
             })
             .count();
         let open = ids.iter().filter(|id| self.is_open(id)).count();
@@ -3056,7 +3056,7 @@ impl Workspace {
             && !exact
             && typed
                 .iter()
-                .all(|n| myxterm_sessions::validate_folder_name(n).is_ok())
+                .all(|n| jettyterm_sessions::validate_folder_name(n).is_ok())
             && items.iter().all(|i| !matches!(i, PickItem::Folder(_)))
         {
             items.push(PickItem::Create(typed));
@@ -3319,7 +3319,7 @@ fn chip(v: &DraggedNodes, ws: &gpui::WeakEntity<Workspace>, cx: &mut App) -> Ent
 mod tests {
     /// RC1 S12.02: F2 on a session goes through the tree's undo history (one `Op::RenameSession`), so ⌘Z right after
     /// it restores the old name instead of "Can't undo: the saved sessions changed since". Fails while the rename
-    /// wrote with `Store::update`. The store side: myxterm-sessions `renaming_a_session_is_one_undoable_operation`.
+    /// wrote with `Store::update`. The store side: jettyterm-sessions `renaming_a_session_is_one_undoable_operation`.
     #[test]
     fn renaming_a_session_in_the_tree_is_undoable() {
         let src = include_str!("sidebar_tree.rs");

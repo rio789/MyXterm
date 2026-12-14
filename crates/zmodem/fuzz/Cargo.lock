@@ -291,7 +291,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "myxterm-pty-tap"
+name = "jettyterm-pty-tap"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
@@ -299,33 +299,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "myxterm-terminal"
+name = "jettyterm-terminal"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "memchr",
- "myxterm-pty-tap",
+ "jettyterm-pty-tap",
  "rustix",
 ]
 
 [[package]]
-name = "myxterm-zmodem"
+name = "jettyterm-zmodem"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
  "memchr",
- "myxterm-terminal",
+ "jettyterm-terminal",
  "sha2",
  "zmodem2",
 ]
 
 [[package]]
-name = "myxterm-zmodem-fuzz"
+name = "jettyterm-zmodem-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
- "myxterm-terminal",
- "myxterm-zmodem",
+ "jettyterm-terminal",
+ "jettyterm-zmodem",
 ]
 
 [[package]]

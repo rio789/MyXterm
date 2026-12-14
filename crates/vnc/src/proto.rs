@@ -9,8 +9,8 @@
 //! - credentials are decoded straight into zeroizing storage and encoded with their exact capacity, so no copy of a
 //!   password is left in a grown buffer.
 
-use myxterm_remote_display::pipe::{DecodeError, MAX_STRING, Reader, Writer};
-use myxterm_tlstrust::CertInfo;
+use jettyterm_remote_display::pipe::{DecodeError, MAX_STRING, Reader, Writer};
+use jettyterm_tlstrust::CertInfo;
 use zeroize::Zeroizing;
 
 /// Pipe version both sides must agree on.
@@ -365,7 +365,7 @@ pub enum FailKind {
     /// n0: width, n1: height.
     DesktopTooLarge,
     DesktopEmpty,
-    /// n0: the core's error code (crate `myxterm-rfb`, mapped by the engine; every core error has one).
+    /// n0: the core's error code (crate `jettyterm-rfb`, mapped by the engine; every core error has one).
     Protocol,
     /// A shown tab's full update brought no byte in time.
     RefreshTimeout,
@@ -458,7 +458,7 @@ impl std::fmt::Display for ServerText {
 
 /// Escaped and capped.
 fn clean(b: &[u8]) -> String {
-    let mut out = myxterm_tlstrust::escape(b);
+    let mut out = jettyterm_tlstrust::escape(b);
     if out.chars().count() > SERVER_TEXT_CAP {
         out = out.chars().take(SERVER_TEXT_CAP).collect::<String>() + "…";
     }

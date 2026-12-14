@@ -99,7 +99,7 @@ jobs:
         if: runner.os == 'Windows'
         env:
           MYXTERM_TEST_KEYCHAIN: "1"
-        run: cargo nextest run -p myxterm-vault --locked --no-fail-fast -E 'test(real_)'
+        run: cargo nextest run -p jettyterm-vault --locked --no-fail-fast -E 'test(real_)'
       - name: Status page is current
         run: cargo xtask status --check
       # The RDP engine helper is its own workspace (IronRDP's lockfile can't share the app's). Its tests drive the
@@ -117,13 +117,13 @@ jobs:
       - name: Build JettyTerm.app (fast profile)
         if: runner.os == 'macOS'
         run: |
-          cargo build --profile fast -p myxterm-desktop -p myxterm-vnc-engine --locked
+          cargo build --profile fast -p jettyterm-desktop -p jettyterm-vnc-engine --locked
           cargo xtask bundle-macos --fast
       - name: Launch smoke check (macOS)
         if: runner.os == 'macOS'
         run: |
-          target/fast/JettyTerm.app/Contents/MacOS/MyXterm --version
-          ls -l target/fast/JettyTerm.app/Contents/MacOS/MyXterm target/fast/JettyTerm.app/Contents/MacOS/myxterm-rdp-engine target/fast/JettyTerm.app/Contents/MacOS/myxterm-vnc-engine
+          target/fast/JettyTerm.app/Contents/MacOS/JettyTerm --version
+          ls -l target/fast/JettyTerm.app/Contents/MacOS/JettyTerm target/fast/JettyTerm.app/Contents/MacOS/jettyterm-rdp-engine target/fast/JettyTerm.app/Contents/MacOS/jettyterm-vnc-engine
       - name: Package (macOS, unsigned)
         if: runner.os == 'macOS' && env.PACKAGE == 'true'
         run: |
@@ -143,15 +143,15 @@ jobs:
       - name: Build myxterm.exe (fast profile)
         if: runner.os == 'Windows'
         run: |
-          cargo build --profile fast -p myxterm-desktop -p myxterm-vnc-engine --locked
+          cargo build --profile fast -p jettyterm-desktop -p jettyterm-vnc-engine --locked
           cargo build --profile fast --manifest-path engines/rdp-engine/Cargo.toml --target-dir target --locked
       - name: Launch smoke check (Windows)
         if: runner.os == 'Windows'
         run: |
           target/fast/myxterm.exe --version
-          ls -l target/fast/myxterm.exe target/fast/myxterm-rdp-engine.exe target/fast/myxterm-vnc-engine.exe
+          ls -l target/fast/myxterm.exe target/fast/jettyterm-rdp-engine.exe target/fast/jettyterm-vnc-engine.exe
           # The runner has the VC++ redistributable, so a launch here can't catch a dynamic CRT; check the imports.
-          for exe in target/fast/myxterm.exe target/fast/myxterm-rdp-engine.exe target/fast/myxterm-vnc-engine.exe; do
+          for exe in target/fast/myxterm.exe target/fast/jettyterm-rdp-engine.exe target/fast/jettyterm-vnc-engine.exe; do
             if grep -a -i -q 'vcruntime140\.dll' "$exe"; then
               echo "::error::$exe imports VCRUNTIME140.dll: it would not start on a clean Windows"; exit 1
             fi
@@ -161,7 +161,7 @@ jobs:
         run: |
           dir="myxterm-windows-x86_64-${MYXTERM_COMMIT}"
           mkdir "$dir"
-          cp target/fast/myxterm.exe target/fast/myxterm-rdp-engine.exe target/fast/myxterm-vnc-engine.exe LICENSE NOTICE THIRD_PARTY_LICENSES.md "$dir/"
+          cp target/fast/myxterm.exe target/fast/jettyterm-rdp-engine.exe target/fast/jettyterm-vnc-engine.exe LICENSE NOTICE THIRD_PARTY_LICENSES.md "$dir/"
           cat > "$dir/UNSIGNED.txt" <<EOF
           JettyTerm CI preview build ${MYXTERM_COMMIT} (Windows x86_64; fast profile, not a release build).
           Not code-signed (no certificate yet), untested beyond a launch smoke check, kept for 7 days.

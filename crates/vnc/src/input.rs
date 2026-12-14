@@ -1,6 +1,6 @@
 //! Local keyboard and mouse → VNC input (pure, unit-tested; the VNC pane calls it). ADR-0014 points 11 and 15.
 //!
-//! The pane-facing calls are the RDP tab's (`myxterm_rdp::input`), so one pane drives both protocols the same way:
+//! The pane-facing calls are the RDP tab's (`jettyterm_rdp::input`), so one pane drives both protocols the same way:
 //! GPUI gives a key *name* and the typed text, not a physical key code. What differs is the output: VNC sends X11
 //! **keysyms**, which name the character or key rather than a key position, so no keyboard layout is assumed:
 //!
@@ -22,9 +22,9 @@
 //! 6/7 (horizontal), one pair per notch.
 
 use crate::proto::Command;
-pub use myxterm_remote_display::fit::Fit;
+pub use jettyterm_remote_display::fit::Fit;
 
-pub use myxterm_remote_display::input::Mods;
+pub use jettyterm_remote_display::input::Mods;
 
 /// X11 keysyms MyXterm sends (`X11/keysymdef.h`).
 pub mod keysym {

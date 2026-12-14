@@ -190,7 +190,7 @@ pub(crate) fn start(
     });
     let reader_shared = shared.clone();
     std::thread::Builder::new()
-        .name("myxterm-stream-read".into())
+        .name("jettyterm-stream-read".into())
         .spawn(move || {
             // The task boundary of this session: a panic anywhere on its reader (the backend's connect or read, the
             // output tee, a status line) ends this session with a reason. No other session shares anything with
@@ -297,7 +297,7 @@ fn reader(
     {
         let (s, c, l) = (shared.clone(), control.clone(), listener.clone());
         let spawned = std::thread::Builder::new()
-            .name("myxterm-stream-write".into())
+            .name("jettyterm-stream-write".into())
             .spawn(move || {
                 // Same boundary for the writer: a panic in the backend's write closes this stream, and the reader
                 // reports the disconnect with this reason.

@@ -6,12 +6,12 @@
 //! is checked by a second implementation.
 //!
 //! Regenerate (only when the format changes on purpose): `MYXTERM_WRITE_VAULT_VECTORS=1 cargo nextest run -p
-//! myxterm-vault-format --test vector`.
+//! jettyterm-vault-format --test vector`.
 
 mod common;
 
 use common::{SeqRng, header_len, off};
-use myxterm_vault_format::{self as vf, DeviceKey, KdfParams};
+use jettyterm_vault_format::{self as vf, DeviceKey, KdfParams};
 use std::path::PathBuf;
 
 /// Decomposed "é" on purpose: the KDF input is the NFC form.

@@ -1,11 +1,11 @@
 //! F-COR-1 before/after numbers (FLOW_CONTROL_R1 M7), in-process russh server on loopback. Ignored by default:
-//! `cargo test -p myxterm-ssh --test flow_bench -- --ignored --nocapture --test-threads=1`. "receipt" is russh's
+//! `cargo test -p jettyterm-ssh --test flow_bench -- --ignored --nocapture --test-threads=1`. "receipt" is russh's
 //! upstream behaviour (window re-opened on arrival; the engine's 16 MiB cap is then the only bound), "consumer" is the
 //! shipped consumer-driven window. Same build, same machine. Results: benchmarks/results/2026-12-02-ssh-flow-control.
 
 mod support;
 
-use myxterm_ssh::{
+use jettyterm_ssh::{
     AgentSource, ChannelEvent, ConnectConfig, Connection, HopConfig, KnownHosts, Pty, connect,
 };
 use russh::MethodKind;

@@ -10,7 +10,7 @@
 //!
 //! A rotation statement is a minisign-signed text:
 //! ```text
-//! myxterm-release-key-rotation-v1
+//! jettyterm-release-key-rotation-v1
 //! seq: 2
 //! key: RWQ…base64 public key…
 //! ```
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// First line of a rotation statement.
-pub const ROTATION_HEADER: &str = "myxterm-release-key-rotation-v1";
+pub const ROTATION_HEADER: &str = "jettyterm-release-key-rotation-v1";
 /// Allowed clock skew before a signing date counts as "in the future".
 pub const CLOCK_SKEW: Secs = 10 * 60;
 
@@ -488,7 +488,7 @@ pub(crate) mod tests {
             Err(VerifyError::UnknownKey)
         );
         // Malformed statements are errors, not silently skipped.
-        let bad = "myxterm-release-key-rotation-v1\nseq: x\n".to_string();
+        let bad = "jettyterm-release-key-rotation-v1\nseq: x\n".to_string();
         let m = with_rotations(&[(bad.clone(), w.root.sign(bad.as_bytes()))]);
         assert!(matches!(
             verify(

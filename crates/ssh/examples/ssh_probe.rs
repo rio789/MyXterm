@@ -1,7 +1,7 @@
 //! Read-only interop probe for public SSH servers (docs/testing/PUBLIC_INTEROP_2026-11-28.md).
 //!
 //! ```text
-//! cargo run -p myxterm-ssh --example ssh_probe -- <host> <port> <user> --key <throwaway private key>
+//! cargo run -p jettyterm-ssh --example ssh_probe -- <host> <port> <user> --key <throwaway private key>
 //!     [--keys <ssh-keyscan output>] [--modes first-use,pinned,pinned-hashed,wrong-pin]
 //! ```
 //!
@@ -20,7 +20,7 @@
 //! - `wrong-pin`: known_hosts pins a different ed25519 key (the throwaway key's public half) for the host; the engine
 //!   must refuse with "host key changed" before any authentication.
 
-use myxterm_ssh::{
+use jettyterm_ssh::{
     AgentSource, Answer, AuthMethods, Broker, ConnectConfig, HopConfig, HopLabel, HostKey,
     KnownHosts, Notice, Prompt, PromptKind, connect, lookup_name,
 };

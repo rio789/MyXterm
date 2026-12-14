@@ -2,7 +2,7 @@
 //! (the same checks the tab runs), saves an early full frame and the last one as PPM, and prints what happened.
 //! Direct route, non-PROD.
 //!
-//! `cargo run -p myxterm-vnc --example vnc_snapshot -- <engine> <host> <port> <out-dir> [seconds]`
+//! `cargo run -p jettyterm-vnc --example vnc_snapshot -- <engine> <host> <port> <out-dir> [seconds]`
 //!
 //! Environment:
 //! - `VNC_SNAPSHOT_ALLOWED=tls`: allow TLS only (as "Require TLS"); default: everything.
@@ -13,12 +13,12 @@
 //! - `VNC_SNAPSHOT_TYPE=<text>`: once connected, types the text and Enter (key down and up per character), after
 //!   moving the pointer to `VNC_SNAPSHOT_POINT=x,y` if given.
 
-use myxterm_vnc::policy::Path;
-use myxterm_vnc::proto::{
+use jettyterm_vnc::policy::Path;
+use jettyterm_vnc::proto::{
     DEFAULT_MAX_PIXELS, Event, MAX_SIDE, Request, Secret, Transport, allowed,
 };
-use myxterm_vnc::sequence::{Route, Sequence};
-use myxterm_vnc::session::{Session, Update};
+use jettyterm_vnc::sequence::{Route, Sequence};
+use jettyterm_vnc::session::{Session, Update};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -60,7 +60,7 @@ fn counting_proxy(host: String, port: u16) -> (u16, Arc<AtomicU64>, Arc<AtomicU6
     (local, down, up)
 }
 
-fn save_ppm(fb: &myxterm_remote_display::Framebuffer, path: &std::path::Path) {
+fn save_ppm(fb: &jettyterm_remote_display::Framebuffer, path: &std::path::Path) {
     let (w, h) = (usize::from(fb.width()), usize::from(fb.height()));
     let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
     let data = fb.data();
@@ -106,7 +106,7 @@ impl Run {
             prod: false,
             path: Path::Direct,
         };
-        let client = myxterm_vnc::Client::spawn(&self.engine, request.clone(), Box::new(|| {}))
+        let client = jettyterm_vnc::Client::spawn(&self.engine, request.clone(), Box::new(|| {}))
             .expect("start the engine");
         let mut s = Session::new(client, Sequence::new(request, route));
         let mut connected_at = None;

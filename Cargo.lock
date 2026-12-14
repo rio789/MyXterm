@@ -3147,7 +3147,7 @@ dependencies = [
 name = "host-index"
 version = "0.1.0"
 dependencies = [
- "myxterm-sessions",
+ "jettyterm-sessions",
 ]
 
 [[package]]
@@ -3562,6 +3562,395 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "jettyterm-alloc-cap"
+version = "0.1.0"
+
+[[package]]
+name = "jettyterm-comport"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "jettyterm-desktop"
+version = "0.1.0"
+dependencies = [
+ "embed-resource",
+ "fluent-templates",
+ "futures",
+ "gethostname",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "jettyterm-files",
+ "jettyterm-highlight",
+ "jettyterm-kbd-probe",
+ "jettyterm-nettools",
+ "jettyterm-package-identity",
+ "jettyterm-paths",
+ "jettyterm-rdp",
+ "jettyterm-remote-display",
+ "jettyterm-runon",
+ "jettyterm-serial",
+ "jettyterm-sessionlog",
+ "jettyterm-sessions",
+ "jettyterm-ssh",
+ "jettyterm-sshterm",
+ "jettyterm-telnet",
+ "jettyterm-terminal",
+ "jettyterm-title-bar",
+ "jettyterm-tlstrust",
+ "jettyterm-tunnels",
+ "jettyterm-update",
+ "jettyterm-vault",
+ "jettyterm-vnc",
+ "jettyterm-zmodem",
+ "jiff",
+ "notify",
+ "proptest",
+ "raw-window-handle",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 0.9.12+spec-1.1.0",
+ "unicode-segmentation",
+ "unicode-width",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-files"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "jettyterm-ftp",
+ "jettyterm-paths",
+ "jettyterm-vault",
+ "russh-sftp",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
+name = "jettyterm-ftp"
+version = "0.1.0"
+dependencies = [
+ "jettyterm-tlstrust",
+ "rcgen",
+ "rustls",
+ "socket2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-helper"
+version = "0.1.0"
+dependencies = [
+ "jettyterm-remote-display",
+ "nix 0.31.4",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-highlight"
+version = "0.1.0"
+dependencies = [
+ "regex",
+]
+
+[[package]]
+name = "jettyterm-kbd-probe"
+version = "0.1.0"
+
+[[package]]
+name = "jettyterm-nettools"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
+name = "jettyterm-package-identity"
+version = "0.1.0"
+
+[[package]]
+name = "jettyterm-paths"
+version = "0.1.0"
+dependencies = [
+ "jettyterm-package-identity",
+ "rusqlite",
+ "tempfile",
+]
+
+[[package]]
+name = "jettyterm-pty-tap"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "polling",
+]
+
+[[package]]
+name = "jettyterm-rdp"
+version = "0.1.0"
+dependencies = [
+ "jettyterm-remote-display",
+ "jettyterm-tlstrust",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-remote-display"
+version = "0.1.0"
+dependencies = [
+ "win32job",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-rfb"
+version = "0.1.0"
+dependencies = [
+ "des",
+ "flate2",
+ "miniz_oxide 0.9.1",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-runon"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "jettyterm-ssh",
+ "jiff",
+ "russh",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "jettyterm-serial"
+version = "0.1.0"
+dependencies = [
+ "jettyterm-comport",
+ "nix 0.26.4",
+ "serialport",
+]
+
+[[package]]
+name = "jettyterm-sessionlog"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "jiff",
+ "memchr",
+ "rustix",
+ "tempfile",
+ "unicode-width",
+]
+
+[[package]]
+name = "jettyterm-sessions"
+version = "0.1.0"
+dependencies = [
+ "jettyterm-paths",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "jettyterm-ssh"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "gethostname",
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
+ "jettyterm-paths",
+ "jettyterm-ssh",
+ "libc",
+ "md5",
+ "russh",
+ "russh-sftp",
+ "rustix",
+ "sha1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-sshterm"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "jettyterm-files",
+ "jettyterm-paths",
+ "jettyterm-ssh",
+ "jettyterm-terminal",
+ "jettyterm-vault",
+ "russh",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-telnet"
+version = "0.1.0"
+
+[[package]]
+name = "jettyterm-terminal"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "jettyterm-pty-tap",
+ "memchr",
+ "rustix",
+]
+
+[[package]]
+name = "jettyterm-title-bar"
+version = "0.1.0"
+
+[[package]]
+name = "jettyterm-tlstrust"
+version = "0.1.0"
+dependencies = [
+ "rcgen",
+ "rustls",
+ "rustls-platform-verifier",
+ "sha2 0.10.9",
+ "x509-parser",
+]
+
+[[package]]
+name = "jettyterm-tunnels"
+version = "0.1.0"
+dependencies = [
+ "jettyterm-paths",
+ "jettyterm-sessions",
+ "nix 0.31.4",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "jettyterm-update"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "jettyterm-paths",
+ "jiff",
+ "minisign",
+ "minisign-verify",
+ "rcgen",
+ "rustix",
+ "rustls",
+ "rustls-platform-verifier",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "windows-registry",
+]
+
+[[package]]
+name = "jettyterm-vault"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "jettyterm-paths",
+ "keyring-core",
+ "nix 0.31.4",
+ "secret-service",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "windows-native-keyring-store",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-vault-format"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "blake2",
+ "chacha20poly1305",
+ "crc32fast",
+ "getrandom 0.3.4",
+ "jettyterm-vault-format",
+ "poly1305",
+ "proptest",
+ "unicode-normalization",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-vault-format-floor-check"
+version = "0.1.0"
+dependencies = [
+ "jettyterm-vault-format",
+]
+
+[[package]]
+name = "jettyterm-vnc"
+version = "0.1.0"
+dependencies = [
+ "jettyterm-remote-display",
+ "jettyterm-tlstrust",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-vnc-engine"
+version = "0.1.0"
+dependencies = [
+ "jettyterm-alloc-cap",
+ "jettyterm-helper",
+ "jettyterm-remote-display",
+ "jettyterm-rfb",
+ "jettyterm-tlstrust",
+ "jettyterm-vnc",
+ "rcgen",
+ "rustls",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-zmodem"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "getrandom 0.3.4",
+ "jettyterm-terminal",
+ "memchr",
+ "sha2 0.10.9",
+ "zmodem2",
+]
 
 [[package]]
 name = "jiff"
@@ -4154,395 +4543,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sysinfo 0.40.4",
-]
-
-[[package]]
-name = "myxterm-alloc-cap"
-version = "0.1.0"
-
-[[package]]
-name = "myxterm-comport"
-version = "0.1.0"
-dependencies = [
- "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "myxterm-desktop"
-version = "0.1.0"
-dependencies = [
- "embed-resource",
- "fluent-templates",
- "futures",
- "gethostname",
- "gpui",
- "gpui_platform",
- "image",
- "jiff",
- "myxterm-files",
- "myxterm-highlight",
- "myxterm-kbd-probe",
- "myxterm-nettools",
- "myxterm-package-identity",
- "myxterm-paths",
- "myxterm-rdp",
- "myxterm-remote-display",
- "myxterm-runon",
- "myxterm-serial",
- "myxterm-sessionlog",
- "myxterm-sessions",
- "myxterm-ssh",
- "myxterm-sshterm",
- "myxterm-telnet",
- "myxterm-terminal",
- "myxterm-title-bar",
- "myxterm-tlstrust",
- "myxterm-tunnels",
- "myxterm-update",
- "myxterm-vault",
- "myxterm-vnc",
- "myxterm-zmodem",
- "notify",
- "proptest",
- "raw-window-handle",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "toml 0.9.12+spec-1.1.0",
- "unicode-segmentation",
- "unicode-width",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-files"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.3.4",
- "myxterm-ftp",
- "myxterm-paths",
- "myxterm-vault",
- "russh-sftp",
- "sha2 0.10.9",
- "tokio",
-]
-
-[[package]]
-name = "myxterm-ftp"
-version = "0.1.0"
-dependencies = [
- "myxterm-tlstrust",
- "rcgen",
- "rustls",
- "socket2",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-helper"
-version = "0.1.0"
-dependencies = [
- "myxterm-remote-display",
- "nix 0.31.4",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-highlight"
-version = "0.1.0"
-dependencies = [
- "regex",
-]
-
-[[package]]
-name = "myxterm-kbd-probe"
-version = "0.1.0"
-
-[[package]]
-name = "myxterm-nettools"
-version = "0.1.0"
-dependencies = [
- "tokio",
-]
-
-[[package]]
-name = "myxterm-package-identity"
-version = "0.1.0"
-
-[[package]]
-name = "myxterm-paths"
-version = "0.1.0"
-dependencies = [
- "myxterm-package-identity",
- "rusqlite",
- "tempfile",
-]
-
-[[package]]
-name = "myxterm-pty-tap"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "polling",
-]
-
-[[package]]
-name = "myxterm-rdp"
-version = "0.1.0"
-dependencies = [
- "myxterm-remote-display",
- "myxterm-tlstrust",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-remote-display"
-version = "0.1.0"
-dependencies = [
- "win32job",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-rfb"
-version = "0.1.0"
-dependencies = [
- "des",
- "flate2",
- "miniz_oxide 0.9.1",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-runon"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "jiff",
- "myxterm-ssh",
- "russh",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "myxterm-serial"
-version = "0.1.0"
-dependencies = [
- "myxterm-comport",
- "nix 0.26.4",
- "serialport",
-]
-
-[[package]]
-name = "myxterm-sessionlog"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "jiff",
- "memchr",
- "rustix",
- "tempfile",
- "unicode-width",
-]
-
-[[package]]
-name = "myxterm-sessions"
-version = "0.1.0"
-dependencies = [
- "myxterm-paths",
- "quick-xml",
- "serde",
- "serde_json",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "myxterm-ssh"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "data-encoding",
- "gethostname",
- "getrandom 0.4.3",
- "hmac 0.13.0",
- "libc",
- "md5",
- "myxterm-paths",
- "myxterm-ssh",
- "russh",
- "russh-sftp",
- "rustix",
- "sha1",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-sshterm"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "myxterm-files",
- "myxterm-paths",
- "myxterm-ssh",
- "myxterm-terminal",
- "myxterm-vault",
- "russh",
- "tempfile",
- "tokio",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-telnet"
-version = "0.1.0"
-
-[[package]]
-name = "myxterm-terminal"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "memchr",
- "myxterm-pty-tap",
- "rustix",
-]
-
-[[package]]
-name = "myxterm-title-bar"
-version = "0.1.0"
-
-[[package]]
-name = "myxterm-tlstrust"
-version = "0.1.0"
-dependencies = [
- "rcgen",
- "rustls",
- "rustls-platform-verifier",
- "sha2 0.10.9",
- "x509-parser",
-]
-
-[[package]]
-name = "myxterm-tunnels"
-version = "0.1.0"
-dependencies = [
- "myxterm-paths",
- "myxterm-sessions",
- "nix 0.31.4",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "myxterm-update"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "jiff",
- "minisign",
- "minisign-verify",
- "myxterm-paths",
- "rcgen",
- "rustix",
- "rustls",
- "rustls-platform-verifier",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "windows-registry",
-]
-
-[[package]]
-name = "myxterm-vault"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.3.4",
- "keyring-core",
- "myxterm-paths",
- "nix 0.31.4",
- "secret-service",
- "security-framework",
- "serde",
- "serde_json",
- "subtle",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "windows-native-keyring-store",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-vault-format"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "blake2",
- "chacha20poly1305",
- "crc32fast",
- "getrandom 0.3.4",
- "myxterm-vault-format",
- "poly1305",
- "proptest",
- "unicode-normalization",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-vault-format-floor-check"
-version = "0.1.0"
-dependencies = [
- "myxterm-vault-format",
-]
-
-[[package]]
-name = "myxterm-vnc"
-version = "0.1.0"
-dependencies = [
- "myxterm-remote-display",
- "myxterm-tlstrust",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-vnc-engine"
-version = "0.1.0"
-dependencies = [
- "myxterm-alloc-cap",
- "myxterm-helper",
- "myxterm-remote-display",
- "myxterm-rfb",
- "myxterm-tlstrust",
- "myxterm-vnc",
- "rcgen",
- "rustls",
- "socket2",
- "tokio",
- "tokio-rustls",
- "zeroize",
-]
-
-[[package]]
-name = "myxterm-zmodem"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "getrandom 0.3.4",
- "memchr",
- "myxterm-terminal",
- "sha2 0.10.9",
- "zmodem2",
 ]
 
 [[package]]
@@ -7844,7 +7844,7 @@ dependencies = [
 name = "tree-index"
 version = "0.1.0"
 dependencies = [
- "myxterm-sessions",
+ "jettyterm-sessions",
 ]
 
 [[package]]
@@ -8102,7 +8102,7 @@ dependencies = [
 name = "vault-kdf"
 version = "0.1.0"
 dependencies = [
- "myxterm-vault-format",
+ "jettyterm-vault-format",
 ]
 
 [[package]]
@@ -9273,7 +9273,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 name = "xtask"
 version = "0.0.0"
 dependencies = [
- "myxterm-update",
+ "jettyterm-update",
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",

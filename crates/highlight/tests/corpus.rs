@@ -1,5 +1,5 @@
 //! Span density on a synthetic corpus (ENV_COLOUR_R1 §4.6, acceptance 8): how much of normal output gets coloured.
-use myxterm_highlight::{Highlighter, Profile, Role, RuleSet};
+use jettyterm_highlight::{Highlighter, Profile, Role, RuleSet};
 
 const CORPUS: [(&str, &str); 3] = [
     ("cisco_show", include_str!("corpus/cisco_show.txt")),

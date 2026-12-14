@@ -1,4 +1,4 @@
-//! The real helper binary, driven through `myxterm_rdp::Client`, against small fake servers on loopback.
+//! The real helper binary, driven through `jettyterm_rdp::Client`, against small fake servers on loopback.
 //! No RDP server and no password needed: these run everywhere.
 //!
 //! - P-4: a session that requires NLA refuses a server that selects TLS without it (no TLS handshake, no password
@@ -9,10 +9,10 @@
 //!   the TLS handshake attempt: no CredSSP message leaves the client.
 //! - A pinned certificate is accepted and the client proceeds to CredSSP.
 
-use myxterm_rdp::proto::{
+use jettyterm_rdp::proto::{
     Command, ConnectRequest, Event, FailKind, FailPhase, NlaPolicy, SecretText,
 };
-use myxterm_rdp::{Client, Update};
+use jettyterm_rdp::{Client, Update};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -22,7 +22,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-const ENGINE: &str = env!("CARGO_BIN_EXE_myxterm-rdp-engine");
+const ENGINE: &str = env!("CARGO_BIN_EXE_jettyterm-rdp-engine");
 
 fn request(port: u16, policy: NlaPolicy, pin: Option<[u8; 32]>) -> ConnectRequest {
     ConnectRequest {
@@ -37,7 +37,7 @@ fn request(port: u16, policy: NlaPolicy, pin: Option<[u8; 32]>) -> ConnectReques
         username: "tester".into(),
         domain: String::new(),
         legacy_graphics: false,
-        clipboard: myxterm_rdp::proto::ClipboardMode::Text,
+        clipboard: jettyterm_rdp::proto::ClipboardMode::Text,
     }
 }
 
@@ -309,7 +309,7 @@ fn fake_tls_with(
 #[test]
 fn unknown_certificate_stops_before_credssp_and_shows_its_fingerprint() {
     let cert = self_signed();
-    let fp = myxterm_tlstrust::sha256_fingerprint(&cert.der);
+    let fp = jettyterm_tlstrust::sha256_fingerprint(&cert.der);
     let (port, server) = fake_tls(cert);
     let (client, rx) = start(request(port, NlaPolicy::Require, None));
     let seen = collect(&client, &rx, is_final);
@@ -334,7 +334,7 @@ fn unknown_certificate_stops_before_credssp_and_shows_its_fingerprint() {
 #[test]
 fn changed_certificate_on_a_pinned_host_is_a_hard_stop() {
     let cert = self_signed();
-    let presented = myxterm_tlstrust::sha256_fingerprint(&cert.der);
+    let presented = jettyterm_tlstrust::sha256_fingerprint(&cert.der);
     let (port, server) = fake_tls(cert);
     let (client, rx) = start(request(port, NlaPolicy::Require, Some([0x11; 32])));
     let seen = collect(&client, &rx, is_final);
@@ -358,7 +358,7 @@ fn changed_certificate_on_a_pinned_host_is_a_hard_stop() {
 #[test]
 fn pinned_certificate_is_accepted_and_credssp_starts() {
     let cert = self_signed();
-    let pin = myxterm_tlstrust::sha256_fingerprint(&cert.der);
+    let pin = jettyterm_tlstrust::sha256_fingerprint(&cert.der);
     let (port, server) = fake_tls(cert);
     let (client, rx) = start(request(port, NlaPolicy::Prefer, Some(pin)));
     // The certificate is verified, so the helper asks; the answer goes out only now.
@@ -391,7 +391,7 @@ fn pinned_certificate_is_accepted_and_credssp_starts() {
 fn tls_without_nla_asks_after_the_certificate_and_waits_for_the_answer() {
     for typed in ["not-a-real-password", ""] {
         let cert = self_signed();
-        let pin = myxterm_tlstrust::sha256_fingerprint(&cert.der);
+        let pin = jettyterm_tlstrust::sha256_fingerprint(&cert.der);
         let (port, server) = fake_tls_with(cert, PROTOCOL_SSL, &[]);
         let (client, rx) = start(request(port, NlaPolicy::Prefer, Some(pin)));
         let seen = collect(&client, &rx, |u| {
@@ -438,7 +438,7 @@ fn plaintext_before_tls_is_refused_on_both_paths() {
         (NlaPolicy::Prefer, PROTOCOL_SSL),
     ] {
         let cert = self_signed();
-        let pin = myxterm_tlstrust::sha256_fingerprint(&cert.der);
+        let pin = jettyterm_tlstrust::sha256_fingerprint(&cert.der);
         let (port, server) = fake_tls_with(cert, protocol, b"\x30\x82\x01\x00injected");
         let (client, rx) = start(request(port, security, Some(pin)));
         let seen = collect(&client, &rx, |u| {
@@ -465,7 +465,7 @@ fn plaintext_before_tls_is_refused_on_both_paths() {
 #[test]
 fn a_password_sent_before_the_helper_asked_is_discarded() {
     let cert = self_signed();
-    let pin = myxterm_tlstrust::sha256_fingerprint(&cert.der);
+    let pin = jettyterm_tlstrust::sha256_fingerprint(&cert.der);
     let (port, server) = fake_tls(cert);
     let (client, rx) = start(request(port, NlaPolicy::Require, Some(pin)));
     // A stale answer (an earlier connection's keychain read) arrives before the certificate check.
@@ -488,7 +488,7 @@ fn a_password_sent_before_the_helper_asked_is_discarded() {
 #[test]
 fn a_password_for_another_request_is_refused() {
     let cert = self_signed();
-    let pin = myxterm_tlstrust::sha256_fingerprint(&cert.der);
+    let pin = jettyterm_tlstrust::sha256_fingerprint(&cert.der);
     let (port, server) = fake_tls(cert);
     let (client, rx) = start(request(port, NlaPolicy::Require, Some(pin)));
     let seen = collect(&client, &rx, |u| {
@@ -504,7 +504,7 @@ fn a_password_for_another_request_is_refused() {
 
 /// Starts the helper directly (not through `Client`, whose reaper would kill it): Hello + Connect on stdin.
 fn spawn_raw(req: ConnectRequest) -> (std::process::Child, std::process::ChildStdin) {
-    use myxterm_rdp::proto::VERSION;
+    use jettyterm_rdp::proto::VERSION;
     let mut child = std::process::Command::new(ENGINE)
         .arg("--engine")
         .stdin(std::process::Stdio::piped())
@@ -583,7 +583,7 @@ fn engine_exits_when_the_app_goes_away_at_every_connect_stage() {
 
     // 3. Waiting for the password (certificate verified, nobody answers).
     let cert = self_signed();
-    let pin = myxterm_tlstrust::sha256_fingerprint(&cert.der);
+    let pin = jettyterm_tlstrust::sha256_fingerprint(&cert.der);
     let (port, server) = fake_tls(cert);
     let (mut child, stdin) = spawn_raw(request(port, NlaPolicy::Require, Some(pin)));
     std::thread::sleep(Duration::from_millis(1000));

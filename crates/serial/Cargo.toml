@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-serial"
+name = "jettyterm-serial"
 version = "0.1.0"
 publish = false
 description = "MyXterm serial console: port discovery, line settings, BREAK, vendor presets"
@@ -16,7 +16,7 @@ nix = { version = "0.26", default-features = false, features = ["poll"] }
 
 [target.'cfg(windows)'.dependencies]
 # Overlapped COM I/O, so typing never waits for a pending read (BUG-106, issue #217). `serialport` still lists ports.
-myxterm-comport = { path = "../comport" }
+jettyterm-comport = { path = "../comport" }
 
 [dev-dependencies]
 serialport = { version = "4.10.1", default-features = false }

@@ -565,7 +565,7 @@ mod tests {
             os: Os::Macos,
             arch: Arch::Arm64,
             kind: InstallKind::MacApp {
-                bundle: "/Applications/MyXterm.app".into(),
+                bundle: "/Applications/JettyTerm.app".into(),
             },
             anchors: w.anchors.clone(),
             policy,

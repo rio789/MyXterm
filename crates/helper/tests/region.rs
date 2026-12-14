@@ -1,7 +1,7 @@
 //! Strips of an image region: clamped to the image, cut to fit one message, never a panic on server-derived numbers.
 
-use myxterm_helper::{Region, nonce_from, write_region};
-use myxterm_remote_display::pipe::{MAX_MESSAGE, strip_rows};
+use jettyterm_helper::{Region, nonce_from, write_region};
+use jettyterm_remote_display::pipe::{MAX_MESSAGE, strip_rows};
 
 const TAG: u8 = 0x42;
 

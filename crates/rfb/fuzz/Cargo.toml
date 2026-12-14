@@ -6,7 +6,7 @@
 # Short run of every target on the stable toolchain, no sanitizer (from the repository root):
 #   scripts/ci/fuzz-smoke.sh crates/rfb/fuzz 30
 [package]
-name = "myxterm-rfb-fuzz"
+name = "jettyterm-rfb-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -17,7 +17,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-myxterm-rfb = { path = ".." }
+jettyterm-rfb = { path = ".." }
 
 [[bin]]
 name = "update"

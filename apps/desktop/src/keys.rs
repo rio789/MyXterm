@@ -235,7 +235,7 @@ fn ctrl_byte(key: &str) -> Option<u8> {
 /// OS says are held (macOS); where it can't tell (`None`), Left and Right count as Both.
 pub fn meta_applies(
     setting: crate::app_settings::OptionAsMeta,
-    sides: Option<myxterm_kbd_probe::OptionKeys>,
+    sides: Option<jettyterm_kbd_probe::OptionKeys>,
 ) -> bool {
     use crate::app_settings::OptionAsMeta as O;
     match (setting, sides) {
@@ -361,7 +361,7 @@ mod tests {
     #[test]
     fn option_as_meta_follows_the_setting_and_the_side() {
         use crate::app_settings::OptionAsMeta as O;
-        use myxterm_kbd_probe::OptionKeys;
+        use jettyterm_kbd_probe::OptionKeys;
         let left = Some(OptionKeys {
             left: true,
             right: false,

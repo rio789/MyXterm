@@ -88,7 +88,7 @@ $sessions = Join-Path $appData 'sessions.toml'
 Set-Content -Path $sessions -Value "# user data fixture`n[[session]]`nid = `"s-1`"`nname = `"kept`"`nhost = `"192.0.2.1`"`n"
 $before = (Get-FileHash $sessions).Hash
 cmdkey /generic:MyXterm-msix-test /user:fixture /pass:not-a-real-secret | Out-Null
-$credTarget = 'org.myxterm.MyXterm/myxterm-self-check'
+$credTarget = 'org.myxterm.MyXterm/jettyterm-self-check'
 
 $cert = $null
 $pkg = $null
@@ -100,7 +100,7 @@ try {
   $cer = Join-Path $Work 'test-signing.cer'
   Export-Certificate -Cert $cert -FilePath $cer | Out-Null
   Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
-  $signed = Join-Path $Work 'myxterm-test-signed.msix'
+  $signed = Join-Path $Work 'jettyterm-test-signed.msix'
   Copy-Item $Msix $signed
   & $signtool sign /fd SHA256 /sha1 $cert.Thumbprint /s My $signed
   if ($LASTEXITCODE -ne 0) { Fail "signtool failed: $LASTEXITCODE" }
@@ -128,7 +128,7 @@ try {
   foreach ($c in @('runFullTrust', 'unvirtualizedResources')) { if ($caps -notcontains $c) { Fail "capability $c missing" } }
   $dir = $pkg.InstallLocation
   Get-ChildItem $dir | Format-Table Name, Length | Out-String | Write-Output
-  foreach ($f in @('myxterm.exe', 'myxterm-rdp-engine.exe', 'myxterm-vnc-engine.exe', 'LICENSE.txt', 'NOTICE.txt', 'THIRD_PARTY_LICENSES.md', 'resources.pri')) {
+  foreach ($f in @('myxterm.exe', 'jettyterm-rdp-engine.exe', 'jettyterm-vnc-engine.exe', 'LICENSE.txt', 'NOTICE.txt', 'THIRD_PARTY_LICENSES.md', 'resources.pri')) {
     if (-not (Test-Path (Join-Path $dir $f))) { Fail "missing $f in $dir" }
   }
   if (Test-Path (Join-Path $dir 'MyXterm.portable')) { Fail 'the package carries the portable marker' }
@@ -194,7 +194,7 @@ try {
   } else {
     Write-Output 'started by its full path: no package identity; the WindowsApps path fallback decided'
   }
-  $engine = Join-Path $dir 'myxterm-rdp-engine.exe'
+  $engine = Join-Path $dir 'jettyterm-rdp-engine.exe'
   # CreateProcess, as OpenSSH and the app do (Start-Process asks for more access to the process than it needs).
   $psi = New-Object System.Diagnostics.ProcessStartInfo $engine
   $psi.UseShellExecute = $false
@@ -207,9 +207,9 @@ try {
     $p = [System.Diagnostics.Process]::Start($psi)
     $engineErr = $p.StandardError.ReadToEnd()
     $p.WaitForExit()
-    Write-Output "myxterm-rdp-engine.exe started from outside the package: exit $($p.ExitCode) ($($engineErr.Trim()))"
+    Write-Output "jettyterm-rdp-engine.exe started from outside the package: exit $($p.ExitCode) ($($engineErr.Trim()))"
   } catch {
-    Write-Output "myxterm-rdp-engine.exe started from outside the package: refused ($($_.Exception.InnerException.Message)); not needed, the app starts it from inside"
+    Write-Output "jettyterm-rdp-engine.exe started from outside the package: refused ($($_.Exception.InnerException.Message)); not needed, the app starts it from inside"
   }
 
   Step 'GUI start through the Start menu entry (informational: a headless runner may have no usable GPU)'

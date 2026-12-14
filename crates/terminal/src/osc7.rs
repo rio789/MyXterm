@@ -527,7 +527,7 @@ mod tests {
     }
 
     /// Throughput probe for the PTY hot path (ENGINEERING_RULES §4: measure first). Run with
-    /// `cargo test --profile fast -p myxterm-terminal osc7_scanner_throughput -- --ignored --nocapture`.
+    /// `cargo test --profile fast -p jettyterm-terminal osc7_scanner_throughput -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn osc7_scanner_throughput() {

@@ -865,7 +865,7 @@ mod tests {
 }
 
 /// Throughput probe for the writer thread's converter (not run by default):
-/// `cargo test --profile fast -p myxterm-sessionlog --lib plain_throughput -- --ignored --nocapture`.
+/// `cargo test --profile fast -p jettyterm-sessionlog --lib plain_throughput -- --ignored --nocapture`.
 #[cfg(test)]
 mod throughput {
     use super::*;

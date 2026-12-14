@@ -23,7 +23,7 @@ use gpui::{
     AnyElement, Context, ExternalPaths, FontWeight, Modifiers, MouseButton, MouseDownEvent,
     ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
-use myxterm_files::FileEntry;
+use jettyterm_files::FileEntry;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashSet;

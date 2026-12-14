@@ -6,7 +6,7 @@
 //! That boundary lets the interim engine (`alacritty_terminal`, ADR-0002) be replaced by our compact grid (ADR-0001)
 //! without touching the UI.
 
-// The PTY tap's one unsafe forwarding lives in its own crate (`myxterm-pty-tap`), so this crate forbids unsafe.
+// The PTY tap's one unsafe forwarding lives in its own crate (`jettyterm-pty-tap`), so this crate forbids unsafe.
 #![forbid(unsafe_code)]
 
 pub mod export;
@@ -306,9 +306,9 @@ struct PtyFeed {
 }
 
 #[cfg(unix)]
-impl myxterm_pty_tap::Observer for PtyObserver {
-    fn observe(&mut self, bytes: &mut [u8]) -> myxterm_pty_tap::Verdict {
-        use myxterm_pty_tap::Verdict;
+impl jettyterm_pty_tap::Observer for PtyObserver {
+    fn observe(&mut self, bytes: &mut [u8]) -> jettyterm_pty_tap::Verdict {
+        use jettyterm_pty_tap::Verdict;
         let keep = self.filter.filter(bytes);
         if keep == 0 {
             return Verdict::Taken;
@@ -336,7 +336,7 @@ impl myxterm_pty_tap::Observer for PtyObserver {
         };
         let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut feeder = f.feeder.lock().unwrap_or_else(|e| e.into_inner());
-            // Data lock only: alacritty holds this thread's lease (see myxterm-pty-tap).
+            // Data lock only: alacritty holds this thread's lease (see jettyterm-pty-tap).
             let mut t = f.term.lock_unfair();
             // A synchronized update left open past its deadline is applied before more output goes in. The UI's
             // timer does this for a pane it draws; a pane nobody draws gets one output notice and no timer, and
@@ -367,9 +367,9 @@ fn own_pty_parser() -> bool {
 }
 
 /// The PTY as the event loop sees it: on Unix wrapped so OSC 7 reports and the output tee see every chunk
-/// (`myxterm-pty-tap`).
+/// (`jettyterm-pty-tap`).
 #[cfg(unix)]
-type LoopPty = myxterm_pty_tap::TapPty<PtyObserver>;
+type LoopPty = jettyterm_pty_tap::TapPty<PtyObserver>;
 #[cfg(not(unix))]
 type LoopPty = tty::Pty;
 
@@ -468,7 +468,7 @@ impl Session {
         env.entry("TERM_PROGRAM_VERSION".into())
             .or_insert_with(|| env!("CARGO_PKG_VERSION").into());
         // A Bitwarden session key in MyXterm's launch environment is never inherited by shells or ssh (VAULT-102
-        // F10; the PTY layer can only override, so it is blanked). Same list as myxterm_vault::external::CHILD_ENV_BLANK.
+        // F10; the PTY layer can only override, so it is blanked). Same list as jettyterm_vault::external::CHILD_ENV_BLANK.
         env.insert("BW_SESSION".into(), String::new());
         let options = tty::Options {
             shell: cmd
@@ -527,9 +527,9 @@ impl Session {
                 listener: listener.clone(),
                 dead: false,
             };
-            myxterm_pty_tap::TapPty::new(pty, observer)?
+            jettyterm_pty_tap::TapPty::new(pty, observer)?
         };
-        // Windows: the ConPTY reader can't be wrapped (see myxterm-pty-tap), so its output can't be observed yet.
+        // Windows: the ConPTY reader can't be wrapped (see jettyterm-pty-tap), so its output can't be observed yet.
         #[cfg(unix)]
         let (tee, filter_slot) = (Some(tee), Some(filter_slot));
         #[cfg(not(unix))]

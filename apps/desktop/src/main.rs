@@ -1,4 +1,4 @@
-//! MyXterm desktop app (v0.1, macOS first). GPUI shell around `myxterm-terminal` sessions.
+//! MyXterm desktop app (v0.1, macOS first). GPUI shell around `jettyterm-terminal` sessions.
 
 #![forbid(unsafe_code)]
 // Windows: a GUI program, so no console window opens beside the app (seen on a lab Windows Server). Debug builds
@@ -441,25 +441,25 @@ fn parse_window_size(v: Option<&str>) -> Option<(f32, f32)> {
 pub static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 /// The update notice of this start ("Updated to …", a rollback, a failed swap), handed to the window.
-pub static EARLY_NOTICE: std::sync::Mutex<Option<myxterm_update::boot::Notice>> =
+pub static EARLY_NOTICE: std::sync::Mutex<Option<jettyterm_update::boot::Notice>> =
     std::sync::Mutex::new(None);
 
 /// The report of the last run, if that run ended with a panic on its main thread: handed to the window, which
-/// says so once (no network, nothing sent; see `myxterm_paths::crash`).
+/// says so once (no network, nothing sent; see `jettyterm_paths::crash`).
 pub static CRASH_NOTICE: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
 /// Crash reports stay on this computer (`<logs>/crash-reports`). Takes the last run's note first, then installs the
 /// panic hook for this run.
 fn crash_reports() {
-    let Some(dir) = myxterm_paths::crash::dir() else {
+    let Some(dir) = jettyterm_paths::crash::dir() else {
         return;
     };
     if let Ok(mut n) = CRASH_NOTICE.lock() {
-        *n = myxterm_paths::crash::take_pending(&dir);
+        *n = jettyterm_paths::crash::take_pending(&dir);
     }
-    myxterm_paths::crash::install(
+    jettyterm_paths::crash::install(
         dir,
-        myxterm_paths::crash::Build {
+        jettyterm_paths::crash::Build {
             app: about::NAME,
             version: about::version().to_string(),
             commit: about::commit().to_string(),
@@ -471,20 +471,20 @@ fn main() {
     // The system-OpenSSH engine's askpass helper (VAULT-101): ssh runs `myxterm "<prompt>"` with MYXTERM_ASKPASS_*
     // set. It asks the pane over its private socket, or reads ssh's own terminal; no window, no store, no logging.
     #[cfg(unix)]
-    if let Some(code) = myxterm_vault::askpass::helper_main() {
+    if let Some(code) = jettyterm_vault::askpass::helper_main() {
         std::process::exit(code);
     }
     // The system-OpenSSH engine's ProxyCommand helper (SSH-010): `myxterm --proxy-connect <socks5|http> <proxy-host>
     // <proxy-port> <host> <port>` relays stdio through the proxy. No window, no session store, no secrets.
     if std::env::args().nth(1).as_deref() == Some("--proxy-connect") {
         let args: Vec<String> = std::env::args().skip(2).collect();
-        std::process::exit(myxterm_ssh::proxy::stdio_main(&args));
+        std::process::exit(jettyterm_ssh::proxy::stdio_main(&args));
     }
     // ... and its ProxyCommand runner: `myxterm --proxy-exec <hex argv> <host> <port>` starts the decoded argv with
     // no shell (SSH_PROXIES_R1 B5).
     if std::env::args().nth(1).as_deref() == Some("--proxy-exec") {
         let args: Vec<String> = std::env::args().skip(2).collect();
-        std::process::exit(myxterm_ssh::proxy::exec_main(&args));
+        std::process::exit(jettyterm_ssh::proxy::exec_main(&args));
     }
     STARTED.get_or_init(std::time::Instant::now);
     // Before any session or thread: lift the inherited open-file limit (macOS apps from Finder get 256, BUG-045).
@@ -493,8 +493,8 @@ fn main() {
     #[cfg(unix)]
     ssh_tab::note_startup_exe();
     // Read a Bitwarden session key from the launch environment once into a wiped buffer (VAULT-102 F10); children
-    // never inherit it (see myxterm_vault::external::CHILD_ENV_BLANK).
-    myxterm_vault::external::capture_launch_session();
+    // never inherit it (see jettyterm_vault::external::CHILD_ENV_BLANK).
+    jettyterm_vault::external::capture_launch_session();
     // Prints and exits before any window or GPU work: CI's launch smoke check (the binary loads and links) on every OS.
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("{} {} ({})", about::NAME, about::version(), about::commit());
@@ -502,7 +502,7 @@ fn main() {
     }
     // Where this copy keeps its files (APP-101): CI checks the portable zip and tarball with it on every OS.
     if std::env::args().nth(1).as_deref() == Some("--paths") {
-        let l = myxterm_paths::layout();
+        let l = jettyterm_paths::layout();
         let show =
             |p: Option<&std::path::Path>| p.map_or_else(|| "-".into(), |p| p.display().to_string());
         println!(
@@ -532,7 +532,7 @@ fn main() {
         println!(
             "known_hosts: {}",
             l.known_hosts().map_or_else(
-                || show(myxterm_ssh::default_known_hosts().as_deref()),
+                || show(jettyterm_ssh::default_known_hosts().as_deref()),
                 |p| p.display().to_string()
             )
         );

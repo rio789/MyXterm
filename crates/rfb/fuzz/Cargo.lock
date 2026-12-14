@@ -144,7 +144,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "myxterm-rfb"
+name = "jettyterm-rfb"
 version = "0.1.0"
 dependencies = [
  "des",
@@ -153,11 +153,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "myxterm-rfb-fuzz"
+name = "jettyterm-rfb-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
- "myxterm-rfb",
+ "jettyterm-rfb",
 ]
 
 [[package]]

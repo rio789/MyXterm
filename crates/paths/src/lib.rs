@@ -16,7 +16,7 @@
 //! read from or written to the profile directories above. The marker's contents are ignored. A `data/` folder on its
 //! own does **not** turn portable mode on: a stray folder next to an installed binary must never redirect its data.
 //!
-//! **Portable on macOS** (BUG-071): the executable of an app is inside its bundle (`MyXterm.app/Contents/MacOS/`),
+//! **Portable on macOS** (BUG-071): the executable of an app is inside its bundle (`JettyTerm.app/Contents/MacOS/`),
 //! and a file added to a signed bundle breaks its signature, so nothing of MyXterm's is ever looked for as a switch
 //! or written in there. For an executable inside a bundle the marker is looked for **next to the bundle** and the
 //! data folder is [`MAC_DATA`] (`MyXterm Data`) beside it, with the same `config/`, `logs/`, `cache/`, `ssh/` and
@@ -24,7 +24,7 @@
 //!
 //! ```text
 //! Some Folder/
-//!   MyXterm.app
+//!   JettyTerm.app
 //!   MyXterm.portable
 //!   MyXterm Data/
 //! ```
@@ -127,7 +127,7 @@ impl Probe<'static> {
             os: Os::current(),
             exe: std::env::current_exe().ok(),
             var: &|k| std::env::var_os(k),
-            package: myxterm_package_identity::current().map(|p| p.display_name().to_owned()),
+            package: jettyterm_package_identity::current().map(|p| p.display_name().to_owned()),
         }
     }
 }
@@ -479,7 +479,7 @@ pub fn in_store_folder(exe: &Path, program_files: &Path) -> bool {
 fn check_writable(dir: &Path) -> std::io::Result<()> {
     use std::io::Write;
     std::fs::create_dir_all(dir)?;
-    let probe = dir.join(format!(".myxterm-write-test-{}", std::process::id()));
+    let probe = dir.join(format!(".jettyterm-write-test-{}", std::process::id()));
     let _ = std::fs::remove_file(&probe); // a leftover of a crashed run with the same pid
     let written = std::fs::OpenOptions::new()
         .write(true)
@@ -883,11 +883,11 @@ mod tests {
         assert!(!resolve(Os::Linux, Some(&exe2), &vars2).is_store_build());
     }
 
-    /// `<tmp>/<folder>/MyXterm.app/Contents/MacOS/MyXterm`, as a signed app is laid out. Returns the executable.
+    /// `<tmp>/<folder>/JettyTerm.app/Contents/MacOS/JettyTerm`, as a signed app is laid out. Returns the executable.
     fn bundle(root: &Path, folder: &str) -> PathBuf {
-        let macos = root.join(folder).join("MyXterm.app/Contents/MacOS");
+        let macos = root.join(folder).join("JettyTerm.app/Contents/MacOS");
         std::fs::create_dir_all(&macos).expect("mkdir");
-        let exe = macos.join("MyXterm");
+        let exe = macos.join("JettyTerm");
         std::fs::write(&exe, b"").expect("exe");
         exe
     }
@@ -913,17 +913,18 @@ mod tests {
     fn mac_bundle_is_found_from_the_path() {
         let b = |s: &str| mac_bundle(Path::new(s)).map(|p| p.to_string_lossy().into_owned());
         assert_eq!(
-            b("/Applications/MyXterm.app/Contents/MacOS/MyXterm").as_deref(),
-            Some("/Applications/MyXterm.app")
+            b("/Applications/JettyTerm.app/Contents/MacOS/JettyTerm").as_deref(),
+            Some("/Applications/JettyTerm.app")
         );
         assert_eq!(
-            b("/Volumes/Stick/My Tools/Renamed ü.APP/Contents/MacOS/myxterm-rdp-engine").as_deref(),
+            b("/Volumes/Stick/My Tools/Renamed ü.APP/Contents/MacOS/jettyterm-rdp-engine")
+                .as_deref(),
             Some("/Volumes/Stick/My Tools/Renamed ü.APP")
         );
         // A helper elsewhere under Contents, and a bundle nested in another: always the outer bundle.
         assert_eq!(
-            b("/a/MyXterm.app/Contents/Helpers/helper").as_deref(),
-            Some("/a/MyXterm.app")
+            b("/a/JettyTerm.app/Contents/Helpers/helper").as_deref(),
+            Some("/a/JettyTerm.app")
         );
         assert_eq!(
             b("/a/Outer.app/Contents/Helpers/Inner.app/Contents/MacOS/x").as_deref(),
@@ -932,10 +933,10 @@ mod tests {
         for bare in [
             "/Users/u/MyXterm/target/fast/myxterm",
             "/usr/local/bin/myxterm",
-            "/a/MyXterm.app/MyXterm",
-            "/a/MyXterm.app/Resources/MacOS/MyXterm",
-            "/a/.app/Contents/MacOS/MyXterm",
-            "/a/Contents/MacOS/MyXterm",
+            "/a/JettyTerm.app/MyXterm",
+            "/a/JettyTerm.app/Resources/MacOS/MyXterm",
+            "/a/.app/Contents/MacOS/JettyTerm",
+            "/a/Contents/MacOS/JettyTerm",
             "myxterm",
         ] {
             assert_eq!(b(bare), None, "{bare}");
@@ -949,7 +950,7 @@ mod tests {
         let t = tempfile::tempdir().expect("tempdir");
         let exe = bundle(t.path(), "USB Stick ü/tools");
         let folder = t.path().join("USB Stick ü/tools");
-        let app = folder.join("MyXterm.app");
+        let app = folder.join("JettyTerm.app");
         std::fs::write(folder.join(MARKER), b"").expect("marker");
         let before = tree(&app);
         let vars = env(&[("HOME", "/Users/u")]);
@@ -975,7 +976,7 @@ mod tests {
         assert!(!folder.join(DATA).exists(), "not the plain data/ name");
 
         // A helper executable of the same bundle resolves the same folders.
-        let helper = exe.with_file_name("myxterm-rdp-engine");
+        let helper = exe.with_file_name("jettyterm-rdp-engine");
         std::fs::write(&helper, b"").expect("helper");
         assert_eq!(
             resolve(Os::Mac, Some(&helper), &vars).portable_root(),
@@ -1015,7 +1016,7 @@ mod tests {
         let t = tempfile::tempdir().expect("tempdir");
         let exe = bundle(t.path(), "apps");
         let folder = t.path().join("apps");
-        let app = folder.join("MyXterm.app");
+        let app = folder.join("JettyTerm.app");
         std::fs::write(exe.with_file_name(MARKER), b"").expect("inner marker");
         let before = tree(&app);
         let vars = env(&[("HOME", "/Users/u")]);
@@ -1023,8 +1024,8 @@ mod tests {
         assert_eq!(l.mode(), &Mode::Installed);
         assert!(l.marker_ignored());
         let note = l.portable_note().expect("note");
-        assert!(note.contains("inside MyXterm.app is ignored"), "{note}");
-        assert!(note.contains("next to MyXterm.app"), "{note}");
+        assert!(note.contains("inside JettyTerm.app is ignored"), "{note}");
+        assert!(note.contains("next to JettyTerm.app"), "{note}");
         assert!(note.contains(&folder.display().to_string()), "{note}");
         assert_eq!(l.read_only(), None, "installed copies are never read-only");
         assert_eq!(
@@ -1054,7 +1055,7 @@ mod tests {
         assert_eq!(l.mode(), &Mode::Installed);
         let note = l.portable_note().expect("note");
         assert!(note.contains("App Translocation"), "{note}");
-        assert!(note.contains("move MyXterm.app"), "{note}");
+        assert!(note.contains("move JettyTerm.app"), "{note}");
         assert!(!l.marker_ignored(), "no marker was seen");
         assert_eq!(
             l.config_dir(),

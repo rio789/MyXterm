@@ -8,7 +8,7 @@
 
 #![cfg(target_os = "linux")]
 
-use myxterm_vault::{
+use jettyterm_vault::{
     Credential, CredentialStore, DEV_SERVICE, Destination, Error, Kind, Secret, SecretStore,
     platform_store, probe_platform_store, service_name,
 };
@@ -41,10 +41,10 @@ fn secret_service_stores_reads_and_deletes_a_named_credential() {
     );
     probe_platform_store().expect("a Secret Service provider answers on the session bus");
 
-    let dir = std::env::temp_dir().join(format!("myxterm-ss-it-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("jettyterm-ss-it-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut store = CredentialStore::load(
-        dir.join(myxterm_paths::profile_db::FILE_NAME),
+        dir.join(jettyterm_paths::profile_db::FILE_NAME),
         platform_store(),
     )
     .expect("load index");
@@ -59,7 +59,7 @@ fn secret_service_stores_reads_and_deletes_a_named_credential() {
 
     // Read back through a fresh store and the scope check.
     let reloaded = CredentialStore::load(
-        dir.join(myxterm_paths::profile_db::FILE_NAME),
+        dir.join(jettyterm_paths::profile_db::FILE_NAME),
         platform_store(),
     )
     .expect("reload index");
@@ -86,7 +86,7 @@ fn secret_service_stores_reads_and_deletes_a_named_credential() {
     ));
 
     // The index never holds the secret, the user or the host.
-    let db = std::fs::read(dir.join(myxterm_paths::profile_db::FILE_NAME)).expect("index");
+    let db = std::fs::read(dir.join(jettyterm_paths::profile_db::FILE_NAME)).expect("index");
     for needle in ["ci-secret-service-canary", "ss-test.invalid", r#""ci""#] {
         assert!(
             !db.windows(needle.len())
@@ -121,10 +121,10 @@ fn no_secret_service_is_a_clear_error_never_a_file() {
     ] {
         assert!(text.contains(needle), "{text}");
     }
-    let dir = std::env::temp_dir().join(format!("myxterm-ss-none-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("jettyterm-ss-none-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut store = CredentialStore::load(
-        dir.join(myxterm_paths::profile_db::FILE_NAME),
+        dir.join(jettyterm_paths::profile_db::FILE_NAME),
         platform_store(),
     )
     .expect("load");
@@ -136,5 +136,5 @@ fn no_secret_service_is_a_clear_error_never_a_file() {
     ));
     assert!(store.list().is_empty());
     // Nothing was written anywhere instead: not even the index.
-    assert!(!dir.join(myxterm_paths::profile_db::FILE_NAME).exists());
+    assert!(!dir.join(jettyterm_paths::profile_db::FILE_NAME).exists());
 }

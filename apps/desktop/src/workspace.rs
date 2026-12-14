@@ -22,8 +22,8 @@ use gpui::{
     AnyView, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
     MouseButton, MouseDownEvent, Subscription, Window, div, prelude::*, px,
 };
-use myxterm_sessions::{Entry, Kind, Store};
-use myxterm_terminal::{Command, StreamSpec};
+use jettyterm_sessions::{Entry, Kind, Store};
+use jettyterm_terminal::{Command, StreamSpec};
 
 /// How long quitting waits for session logs to reach the disk (F-SEC-3).
 const LOG_FLUSH_AT_QUIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -134,7 +134,7 @@ struct Pane {
     /// from it (FTP_COMMANDER_R1 M2).
     conn: Option<Entity<FileConn>>,
     /// Built-in-engine panes: the seat of the pane's connection, for Files over the same connection.
-    link: Option<myxterm_sshterm::EngineLink>,
+    link: Option<jettyterm_sshterm::EngineLink>,
     /// The user toggled the Files dock on this pane ("Open Files automatically" mode only).
     dock: Option<bool>,
     /// What the automatic Files rule said when this pane opened or the user last acted on it (files_auto::decide).
@@ -707,7 +707,7 @@ fn saved_password_of(e: &Entry) -> Option<crate::terminal_view::SavedPassword> {
     let host = crate::terminal_view::saved_password_host(e)?;
     let store = crate::credentials_view::open_store().ok()?;
     let row = store.get(id)?;
-    (row.unencrypted && row.provider.is_none() && row.kind == myxterm_vault::Kind::Password).then(
+    (row.unencrypted && row.provider.is_none() && row.kind == jettyterm_vault::Kind::Password).then(
         || crate::terminal_view::SavedPassword {
             id: row.id.clone(),
             label: row.label.clone(),
@@ -782,8 +782,8 @@ impl Workspace {
                 .first_line_paste()
                 .max_len(256)
         });
-        let (store, banner) = match myxterm_sessions::data_dir()
-            .map(|d| Store::load(d.join(myxterm_sessions::PROFILE_DB_FILE)))
+        let (store, banner) = match jettyterm_sessions::data_dir()
+            .map(|d| Store::load(d.join(jettyterm_sessions::PROFILE_DB_FILE)))
         {
             Some(Ok(mut s)) => {
                 // SESSION_TREE_R1 §1.1: a newer file is shown, never written.
@@ -792,12 +792,12 @@ impl Workspace {
                             .to_string()
                     });
                 // APP-101: a portable folder on read-only media is loaded, never written, never swapped for the profile.
-                if let Err(why) = myxterm_sessions::data_writable() {
+                if let Err(why) = jettyterm_sessions::data_writable() {
                     s.lock(why.clone());
                     note = Some(why);
                 }
                 // BUG-071 (macOS): a portable marker that doesn't count is said at start, not quietly ignored.
-                let layout = myxterm_paths::layout();
+                let layout = jettyterm_paths::layout();
                 if note.is_none() && layout.marker_ignored() {
                     note = layout.portable_note().map(str::to_string);
                 }
@@ -1242,7 +1242,7 @@ impl Workspace {
                     return;
                 }
                 let identity = Identity::Serial {
-                    port: myxterm_serial::preferred_path(entry.serial.port.trim()),
+                    port: jettyterm_serial::preferred_path(entry.serial.port.trim()),
                     settings: entry.serial.summary(),
                     break_len: crate::backends::break_duration(&entry.serial),
                 };
@@ -1251,7 +1251,7 @@ impl Workspace {
                 return;
             }
             Kind::Telnet => {
-                let port = entry.port.unwrap_or(myxterm_sessions::TELNET_PORT);
+                let port = entry.port.unwrap_or(jettyterm_sessions::TELNET_PORT);
                 let spec = crate::backends::telnet_spec(&entry.host, port, (100, 30));
                 let identity = Identity::Telnet {
                     host: entry.host.trim().to_string(),
@@ -1310,7 +1310,7 @@ impl Workspace {
         let prod = entry
             .as_ref()
             .and_then(|e| e.environment.as_deref())
-            .is_some_and(myxterm_sessions::is_prod_env);
+            .is_some_and(jettyterm_sessions::is_prod_env);
         if entry.as_ref().is_some_and(|e| e.credential.is_some()) {
             // For "used by N sessions" when the card offers to update a refused saved password.
             self.credential_usage();
@@ -1335,7 +1335,7 @@ impl Workspace {
                 Err(why) => {
                     if let Some(text) = crate::ssh_tab::unavailable_note(entry.as_ref(), &why) {
                         view.update(cx, |v, cx| {
-                            v.add_note(myxterm_sshterm::NoteLevel::Info, text, cx)
+                            v.add_note(jettyterm_sshterm::NoteLevel::Info, text, cx)
                         });
                     }
                 }
@@ -1359,7 +1359,7 @@ impl Workspace {
         rdp_opens_in_tab(
             entry.desktop.embed,
             self.rdp_client,
-            myxterm_rdp::engine_path().is_some(),
+            jettyterm_rdp::engine_path().is_some(),
             || {
                 crate::remote_desktop::rdp_client_available(
                     crate::remote_desktop::Os::current(),
@@ -1401,7 +1401,7 @@ impl Workspace {
             match vnc_opens_in_tab(
                 entry.desktop.embed,
                 self.vnc_client,
-                myxterm_vnc::engine_path().is_some(),
+                jettyterm_vnc::engine_path().is_some(),
                 entry.desktop.tunnel_via.is_none(),
             ) {
                 VncOpen::Tab => self.open_vnc_tab(entry, window, cx),
@@ -1572,7 +1572,7 @@ impl Workspace {
             return vnc_opens_in_tab(
                 entry.desktop.embed,
                 self.vnc_client,
-                myxterm_vnc::engine_path().is_some(),
+                jettyterm_vnc::engine_path().is_some(),
                 entry.desktop.tunnel_via.is_none(),
             ) != VncOpen::Tab;
         }
@@ -1581,7 +1581,7 @@ impl Workspace {
                 entry.kind == Kind::Rdp,
                 entry.desktop.embed,
                 self.rdp_client,
-                myxterm_rdp::engine_path().is_some(),
+                jettyterm_rdp::engine_path().is_some(),
                 crate::rdp_view::tab_supported(entry).is_ok(),
             )
     }
@@ -1642,7 +1642,7 @@ impl Workspace {
         let entry = self.entry_by_id(&n.session).cloned();
         match no_client_fallback(
             entry.is_some(),
-            myxterm_rdp::engine_path().is_some(),
+            jettyterm_rdp::engine_path().is_some(),
             entry.as_ref().map(crate::rdp_view::tab_supported),
         ) {
             Ok(()) => {
@@ -1893,7 +1893,7 @@ impl Workspace {
     fn auto_files(
         &mut self,
         view: &Entity<TerminalView>,
-        link: Option<myxterm_sshterm::EngineLink>,
+        link: Option<jettyterm_sshterm::EngineLink>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1933,7 +1933,7 @@ impl Workspace {
             .as_deref()
             .and_then(|id| self.entry_by_id(id))
             .and_then(|e| e.environment.as_deref())
-            .is_some_and(myxterm_sessions::is_prod_env)
+            .is_some_and(jettyterm_sessions::is_prod_env)
     }
 
     /// Whether pane `p` of tab `t` takes part in multi-input right now (PROD only when included).
@@ -2149,7 +2149,7 @@ impl Workspace {
             }),
             Identity::Telnet { host, port } => Some(Remote {
                 name: saved.unwrap_or_else(|| host.clone()),
-                address: if *port == myxterm_sessions::TELNET_PORT {
+                address: if *port == jettyterm_sessions::TELNET_PORT {
                     format!("{host} (Telnet)")
                 } else {
                     format!("{host}:{port} (Telnet)")
@@ -2930,7 +2930,7 @@ impl Workspace {
                         .as_deref()
                         .and_then(|id| self.entry_by_id(id))
                         .and_then(|e| e.environment.as_deref())
-                        .is_some_and(myxterm_sessions::is_prod_env)
+                        .is_some_and(jettyterm_sessions::is_prod_env)
                 });
                 (live.len(), prod)
             }
@@ -3332,7 +3332,7 @@ impl Workspace {
             .store
             .as_mut()
             .ok_or("saved sessions are unavailable")?;
-        let mut e = myxterm_sessions::entry(&t.label(), &t.host, t.user.as_deref(), t.port);
+        let mut e = jettyterm_sessions::entry(&t.label(), &t.host, t.user.as_deref(), t.port);
         e.jump = t.jump.clone();
         e.identity_file = t.identity_file.clone();
         store.add(e).map_err(|e| e.to_string())
@@ -4320,8 +4320,8 @@ impl Workspace {
                 )
             })
             // APP-101: portable mode is always visible; hover says where the data is. Never takes focus.
-            .when(myxterm_paths::is_portable(), |d| {
-                let read_only = myxterm_paths::layout().read_only().is_some();
+            .when(jettyterm_paths::is_portable(), |d| {
+                let read_only = jettyterm_paths::layout().read_only().is_some();
                 d.child(
                     div()
                         .id("portable-plate")
@@ -4665,13 +4665,13 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &ToggleMultiInput, _, cx| ws.toggle_broadcast(cx)))
             .on_action(cx.listener(|ws, _: &ToggleLogging, _, cx| ws.toggle_logging(cx)))
             .on_action(cx.listener(|ws, _: &SaveOutput, _, cx| {
-                ws.save_output(myxterm_terminal::export::Scope::Scrollback, false, cx)
+                ws.save_output(jettyterm_terminal::export::Scope::Scrollback, false, cx)
             }))
             .on_action(cx.listener(|ws, _: &SaveOutputHtml, _, cx| {
-                ws.save_output(myxterm_terminal::export::Scope::Scrollback, true, cx)
+                ws.save_output(jettyterm_terminal::export::Scope::Scrollback, true, cx)
             }))
             .on_action(cx.listener(|ws, _: &SaveScreen, _, cx| {
-                ws.save_output(myxterm_terminal::export::Scope::Screen, false, cx)
+                ws.save_output(jettyterm_terminal::export::Scope::Screen, false, cx)
             }))
             .on_action(cx.listener(|ws, _: &ReconnectDropped, _, cx| ws.reconnect_dropped(cx)))
             .on_action(
@@ -4760,7 +4760,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &OpenUpdates, window, cx| ws.open_updates(window, cx)))
             .on_action(cx.listener(|ws, _: &CheckForUpdates, window, cx| {
                 ws.open_updates(window, cx);
-                ws.updates_run(myxterm_update::schedule::Trigger::Manual, cx)
+                ws.updates_run(jettyterm_update::schedule::Trigger::Manual, cx)
             }))
             .on_action(
                 cx.listener(|ws, _: &OpenCommander, window, cx| ws.open_commander(window, cx)),
@@ -4942,12 +4942,12 @@ impl Render for Workspace {
 }
 
 fn demo_store() -> (Option<Store>, Option<String>) {
-    let dir = std::env::temp_dir().join(format!("myxterm-demo-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("jettyterm-demo-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::remove_file(dir.join(myxterm_sessions::PROFILE_DB_FILE));
-    match Store::load(dir.join(myxterm_sessions::PROFILE_DB_FILE)) {
+    let _ = std::fs::remove_file(dir.join(jettyterm_sessions::PROFILE_DB_FILE));
+    match Store::load(dir.join(jettyterm_sessions::PROFILE_DB_FILE)) {
         Ok(mut s) => {
-            let _ = s.import(myxterm_sessions::demo::inventory());
+            let _ = s.import(jettyterm_sessions::demo::inventory());
             (Some(s), Some("Demo mode: invented hosts on documentation networks. Your saved sessions are not loaded.".into()))
         }
         Err(e) => (None, Some(format!("Demo store unavailable: {e}"))),
@@ -4957,7 +4957,7 @@ fn demo_store() -> (Option<Store>, Option<String>) {
 /// Loads and installs the custom environment labels. A file that can't be read leaves every custom-labelled session
 /// treated as PROD (fail closed) and says so; returns that notice.
 pub(crate) fn load_env_labels() -> Option<String> {
-    use myxterm_sessions::env_labels;
+    use jettyterm_sessions::env_labels;
     let path = env_labels::path()?;
     match env_labels::EnvLabels::load(&path) {
         Ok(l) => {
@@ -4981,8 +4981,8 @@ pub(crate) enum Pattern {
 }
 
 /// The theme role of a custom label's colour (discussion #86).
-pub(crate) fn label_role(colour: myxterm_sessions::env_labels::EnvColour) -> u32 {
-    use myxterm_sessions::env_labels::EnvColour;
+pub(crate) fn label_role(colour: jettyterm_sessions::env_labels::EnvColour) -> u32 {
+    use jettyterm_sessions::env_labels::EnvColour;
     match colour {
         EnvColour::Blue => color::ENV_BLUE,
         EnvColour::Violet => color::ENV_VIOLET,
@@ -5008,10 +5008,10 @@ fn is_label_role(role: u32) -> bool {
 /// production-like custom label is PROD here, as for every guard: red means "production" and nothing else.
 pub(crate) fn env_style(env: Option<&str>) -> Option<(u32, Pattern)> {
     let env = env?;
-    if myxterm_sessions::is_prod_env(env) {
+    if jettyterm_sessions::is_prod_env(env) {
         return Some((color::PROD, Pattern::Solid));
     }
-    if let Some(l) = myxterm_sessions::env_labels::installed().get(env) {
+    if let Some(l) = jettyterm_sessions::env_labels::installed().get(env) {
         return Some((label_role(l.colour), Pattern::Dotted));
     }
     Some(match env.trim().to_lowercase().as_str() {
@@ -5090,11 +5090,11 @@ pub(crate) fn mark_of(col: u32) -> u32 {
 
 pub(crate) fn env_label(env: &str) -> String {
     // A custom label is shown as its owner wrote it ("Acme DR").
-    if let Some(l) = myxterm_sessions::env_labels::installed().get(env) {
+    if let Some(l) = jettyterm_sessions::env_labels::installed().get(env) {
         return l.name.clone();
     }
     // Every other name of production is PROD on the tag too ("live", "prd"): one word for one meaning.
-    if myxterm_sessions::is_prod_alias(env) {
+    if jettyterm_sessions::is_prod_alias(env) {
         return "PROD".into();
     }
     // Anything else (a custom environment typed in the editor, an imported "qa") in capitals, as typed.
@@ -5291,7 +5291,13 @@ pub(crate) fn env_summary<'a>(
         }
         let (col, _) = env_style(Some(env)).unwrap_or((color::TEXT_TERTIARY, Pattern::Dotted));
         let word = match env_label(env) {
-            label if myxterm_sessions::env_labels::installed().get(env).is_some() => label,
+            label
+                if jettyterm_sessions::env_labels::installed()
+                    .get(env)
+                    .is_some() =>
+            {
+                label
+            }
             label if label == "PROD" => "prod".to_string(),
             label if label == "STG" => "staging".to_string(),
             label => label.to_lowercase(),
@@ -6156,7 +6162,7 @@ impl Workspace {
         let done =
             text(cx, "hosts-moved-to-group", "Moved to $group.").replace("$group", &destination);
         self.tree_apply_or_say(
-            myxterm_sessions::Op::PlaceSession {
+            jettyterm_sessions::Op::PlaceSession {
                 id: dragged.id.clone(),
                 folder,
                 before,
@@ -6494,12 +6500,12 @@ impl Workspace {
             .map(|e| crate::session_editor::TunnelHost {
                 id: e.id.clone(),
                 name: e.name.clone(),
-                via: myxterm_vnc::records::via_addr(&e.host, e.port.unwrap_or(22)),
+                via: jettyterm_vnc::records::via_addr(&e.host, e.port.unwrap_or(22)),
             })
             .collect();
         let log_settings = self.log_settings.clone();
         let vnc_tab_possible = self.vnc_client == crate::app_settings::VncClient::Builtin
-            && myxterm_vnc::engine_path().is_some();
+            && jettyterm_vnc::engine_path().is_some();
         let editor = cx.new(|cx| {
             let creds = crate::credentials_view::labels();
             let mut ed = SessionEditor::new(entry.as_ref(), folder, folders, creds, window, cx);
@@ -6698,7 +6704,7 @@ impl Workspace {
         // F-SEC-3: every session log gets what was received before the quit, its footer, and a flush, before the
         // process ends (bounded: a stalled disk can't hold the quit for more than LOG_FLUSH_AT_QUIT). Before the
         // update swap, which may replace the executable.
-        let pending = myxterm_sessionlog::flush_all(LOG_FLUSH_AT_QUIT);
+        let pending = jettyterm_sessionlog::flush_all(LOG_FLUSH_AT_QUIT);
         if pending > 0 {
             eprintln!(
                 "myxterm: {pending} session log(s) still writing after {LOG_FLUSH_AT_QUIT:?} at quit; their end may be missing"
@@ -6713,7 +6719,7 @@ impl Workspace {
         // Remote files staged for the clipboard don't outlive the app (RDP_LAND_R1 C-1).
         crate::rdp_files::sweep_staging();
         // A normal end: a crash note left by a panic that was caught after all is withdrawn.
-        myxterm_paths::crash::clean_exit();
+        jettyterm_paths::crash::clean_exit();
     }
 
     /// Asks before quitting when sessions are live (same guard as closing tabs), or when tunnels, transfers or file
@@ -6823,7 +6829,7 @@ impl Workspace {
     /// Edit → Save output to file… / as HTML…, palette → Save visible screen…: the focused pane of the active tab.
     fn save_output(
         &mut self,
-        scope: myxterm_terminal::export::Scope,
+        scope: jettyterm_terminal::export::Scope,
         html: bool,
         cx: &mut Context<Self>,
     ) {
@@ -8355,7 +8361,7 @@ impl Workspace {
 /// environment labels (held, so a later set can never sit at the same address).
 struct SafetySeen {
     store: u64,
-    labels: std::sync::Arc<myxterm_sessions::env_labels::EnvLabels>,
+    labels: std::sync::Arc<jettyterm_sessions::env_labels::EnvLabels>,
 }
 
 impl SafetySeen {
@@ -8364,7 +8370,7 @@ impl SafetySeen {
     fn is(
         &self,
         store: u64,
-        labels: &std::sync::Arc<myxterm_sessions::env_labels::EnvLabels>,
+        labels: &std::sync::Arc<jettyterm_sessions::env_labels::EnvLabels>,
     ) -> bool {
         self.store == store && std::sync::Arc::ptr_eq(&self.labels, labels)
     }
@@ -8395,7 +8401,7 @@ impl Safety {
         let next = match entry {
             Some(e) => Safety::of(e),
             None => Safety {
-                prod: self.prod || myxterm_sessions::is_prod_tag(self.env.as_deref()),
+                prod: self.prod || jettyterm_sessions::is_prod_tag(self.env.as_deref()),
                 env: self.env.clone(),
             },
         };
@@ -8409,7 +8415,7 @@ impl Workspace {
         session
             .and_then(|id| self.entry_by_id(id))
             .and_then(|e| e.environment.as_deref())
-            .is_some_and(myxterm_sessions::is_prod_env)
+            .is_some_and(jettyterm_sessions::is_prod_env)
     }
 
     /// Telnet / serial: the credential "Send saved password" offers in a pane of `session`. Never on PROD.
@@ -8433,7 +8439,7 @@ impl Workspace {
     pub(crate) fn sync_safety(&mut self, cx: &mut Context<Self>) {
         self.sync_credential_usage(cx);
         let store = self.store.as_ref().map_or(0, |s| s.revision());
-        let labels = myxterm_sessions::env_labels::installed();
+        let labels = jettyterm_sessions::env_labels::installed();
         if self
             .safety_seen
             .as_ref()
@@ -8596,7 +8602,7 @@ impl Workspace {
     fn rebind_files(
         &mut self,
         view: &Entity<TerminalView>,
-        link: myxterm_sshterm::EngineLink,
+        link: jettyterm_sshterm::EngineLink,
         cx: &mut Context<Self>,
     ) {
         let pane = self.tabs.iter_mut().find_map(|t| match t {
@@ -8775,7 +8781,7 @@ fn no_client_fallback(
     if !helper {
         return Err(Some(format!(
             "JettyTerm's own RDP engine ({}) isn't installed next to the app either.",
-            myxterm_rdp::ENGINE_NAME
+            jettyterm_rdp::ENGINE_NAME
         )));
     }
     match tab_supported {
@@ -8804,8 +8810,8 @@ mod tests {
                 credential: cred.map(str::to_string),
                 ..Entry::default()
             };
-            e.ssh.proxy = proxy.map(|p| myxterm_sessions::Proxy {
-                kind: myxterm_sessions::ProxyKind::Socks5,
+            e.ssh.proxy = proxy.map(|p| jettyterm_sessions::Proxy {
+                kind: jettyterm_sessions::ProxyKind::Socks5,
                 host: "proxy.lab.example".into(),
                 port: 1080,
                 username: None,
@@ -8845,7 +8851,7 @@ mod tests {
     /// RDP tabs.
     #[test]
     fn open_panes_are_rebound_when_sessions_or_labels_change() {
-        use myxterm_sessions::env_labels::{self, EnvLabels};
+        use jettyterm_sessions::env_labels::{self, EnvLabels};
         let _labels = super::labels_test_lock();
         let seen = super::SafetySeen {
             store: 7,
@@ -8903,7 +8909,7 @@ mod tests {
     #[test]
     fn safety_is_the_sessions_state_now() {
         use super::Safety;
-        use myxterm_sessions::Entry;
+        use jettyterm_sessions::Entry;
         let _labels = super::labels_test_lock();
         let mut e = Entry {
             id: "s-1".into(),
@@ -8999,7 +9005,7 @@ mod tests {
     /// is PROD everywhere (red plate, red edge, the PROD test), and its own name is shown, never upper-cased.
     #[test]
     fn custom_labels_take_their_colour_and_production_like_ones_are_prod() {
-        use myxterm_sessions::env_labels::{self, EnvColour, EnvLabel, EnvLabels};
+        use jettyterm_sessions::env_labels::{self, EnvColour, EnvLabel, EnvLabels};
         let _labels = super::labels_test_lock();
         // Names no other test uses (the installed labels are process-wide).
         let (calm, prodlike) = ("Zz Calm Label", "Zz Prod Label");
@@ -9035,7 +9041,7 @@ mod tests {
         ));
         assert_eq!(super::list_mark(Some(prodlike)), super::ListMark::Plate);
         assert_eq!(super::card_edge(Some(prodlike)), Some(color::PROD_MARK));
-        assert!(myxterm_sessions::is_prod_env(prodlike));
+        assert!(jettyterm_sessions::is_prod_env(prodlike));
         assert_eq!(
             super::most_severe_env(
                 [Some(calm.to_string()), Some(prodlike.to_string())].into_iter()
@@ -9044,7 +9050,7 @@ mod tests {
         );
         env_labels::install(EnvLabels::default());
         assert_eq!(super::list_mark(Some(calm)), super::ListMark::Label);
-        assert!(!myxterm_sessions::is_prod_env(prodlike));
+        assert!(!jettyterm_sessions::is_prod_env(prodlike));
     }
 
     /// RC1 S7.04: Tab / Shift+Tab are workspace bindings (FocusNextControl / FocusPrevControl) that run before key
@@ -9121,7 +9127,7 @@ mod tests {
     fn a_missing_system_rdp_client_falls_back_to_the_tab() {
         assert_eq!(no_client_fallback(true, true, Some(Ok(()))), Ok(()));
         let no_engine = no_client_fallback(true, false, Some(Ok(()))).unwrap_err();
-        assert!(no_engine.is_some_and(|m| m.contains(myxterm_rdp::ENGINE_NAME)));
+        assert!(no_engine.is_some_and(|m| m.contains(jettyterm_rdp::ENGINE_NAME)));
         // A tunnelled session can't use the tab yet: its reason is shown.
         assert_eq!(
             no_client_fallback(true, true, Some(Err("tunnel".into()))),
@@ -9139,11 +9145,11 @@ mod tests {
     fn a_remembered_password_is_assigned_by_id_and_never_written_to_a_file() {
         const CANARY: &str = "CANARY-remember-7f3a-never-on-disk";
         let dir =
-            std::env::temp_dir().join(format!("myxterm-remember-scan-{}", std::process::id()));
+            std::env::temp_dir().join(format!("jettyterm-remember-scan-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("mkdir");
         let mut sessions =
-            Store::load(dir.join(myxterm_sessions::PROFILE_DB_FILE)).expect("sessions");
+            Store::load(dir.join(jettyterm_sessions::PROFILE_DB_FILE)).expect("sessions");
         let id = sessions
             .add(Entry {
                 name: "db1".into(),
@@ -9152,13 +9158,13 @@ mod tests {
                 ..Entry::default()
             })
             .expect("add");
-        let mut creds = myxterm_vault::CredentialStore::load(
-            dir.join(myxterm_sessions::PROFILE_DB_FILE),
-            myxterm_vault::MemoryStore::new(),
+        let mut creds = jettyterm_vault::CredentialStore::load(
+            dir.join(jettyterm_sessions::PROFILE_DB_FILE),
+            jettyterm_vault::MemoryStore::new(),
         )
         .expect("creds");
-        let held = myxterm_vault::remember::Held::new(
-            myxterm_vault::Secret::from_slice(CANARY.as_bytes()),
+        let held = jettyterm_vault::remember::Held::new(
+            jettyterm_vault::Secret::from_slice(CANARY.as_bytes()),
             Some("ops"),
             "db1.lab.example",
             "ops@db1.lab.example",
@@ -9166,7 +9172,7 @@ mod tests {
         );
         let (cred, _) = held.store(&mut creds).expect("store");
         assign_credential(&mut sessions, &id, &cred).expect("assign");
-        let reloaded = Store::load(dir.join(myxterm_sessions::PROFILE_DB_FILE)).expect("reload");
+        let reloaded = Store::load(dir.join(jettyterm_sessions::PROFILE_DB_FILE)).expect("reload");
         assert_eq!(
             reloaded.get(&id).and_then(|e| e.credential.clone()),
             Some(cred.clone())
@@ -9237,11 +9243,11 @@ mod tests {
     /// keep the old display fallback.
     #[test]
     fn an_invalid_proxy_session_never_opens_directly() {
-        let mut e = myxterm_sessions::entry("db", "db.example", Some("ops"), None);
-        e.ssh.engine = myxterm_sessions::Engine::System;
+        let mut e = jettyterm_sessions::entry("db", "db.example", Some("ops"), None);
+        e.ssh.engine = jettyterm_sessions::Engine::System;
         let bad_proxy = |e: &mut Entry| {
-            e.ssh.proxy = Some(myxterm_sessions::Proxy {
-                kind: myxterm_sessions::ProxyKind::Socks5,
+            e.ssh.proxy = Some(jettyterm_sessions::Proxy {
+                kind: jettyterm_sessions::ProxyKind::Socks5,
                 host: "$(bad)".into(),
                 port: 1080,
                 username: None,
@@ -9285,7 +9291,7 @@ mod tests {
     #[test]
     fn every_kind_has_its_own_embedded_glyph() {
         use gpui::AssetSource;
-        use myxterm_sessions::Kind::*;
+        use jettyterm_sessions::Kind::*;
         // Listing every variant through a match keeps this test exhaustive when a kind is added.
         let all = [Ssh, Local, Serial, Telnet, Rdp, Vnc, Mosh];
         for k in all {
@@ -9565,7 +9571,7 @@ mod tests {
             assert_eq!(card_edge(v), None, "{v:?}");
         }
         let host = |name: &str, env: Option<&str>| {
-            let mut e = myxterm_sessions::entry(name, "192.0.2.1", None, None);
+            let mut e = jettyterm_sessions::entry(name, "192.0.2.1", None, None);
             e.environment = env.map(str::to_string);
             e
         };
@@ -9613,7 +9619,7 @@ mod hosts_ui_tests {
     pub(super) fn in_profile(name: &str) {
         let leaf = name.rsplit("::").next().unwrap_or(name);
         let dir =
-            std::env::temp_dir().join(format!("myxterm-hosts-ui-{}-{leaf}", std::process::id()));
+            std::env::temp_dir().join(format!("jettyterm-hosts-ui-{}-{leaf}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp profile");
         let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
@@ -9651,13 +9657,13 @@ mod hosts_ui_tests {
         let dir = std::path::PathBuf::from(
             std::env::var_os(PROFILE).expect("run by in_profile, never on its own"),
         );
-        let data = myxterm_sessions::data_dir().expect("data dir");
+        let data = jettyterm_sessions::data_dir().expect("data dir");
         assert!(
             data.starts_with(&dir),
             "not the throw-away profile: {data:?}"
         );
         std::fs::create_dir_all(&data).expect("data dir");
-        let mut store = Store::load(data.join(myxterm_sessions::PROFILE_DB_FILE)).expect("store");
+        let mut store = Store::load(data.join(jettyterm_sessions::PROFILE_DB_FILE)).expect("store");
         for i in 0..sessions {
             store
                 .add(Entry {
@@ -10038,10 +10044,10 @@ mod hosts_ui_tests {
     #[ignore = "runs in a throw-away profile, started by the_hosts_cards_reorder_and_move_between_groups_by_drag"]
     fn cards_reorder_and_move_between_groups_by_drag(cx: &mut TestAppContext) {
         profile(0);
-        let data = myxterm_sessions::data_dir().expect("data dir");
-        let mut store = Store::load(data.join(myxterm_sessions::PROFILE_DB_FILE)).expect("store");
+        let data = jettyterm_sessions::data_dir().expect("data dir");
+        let mut store = Store::load(data.join(jettyterm_sessions::PROFILE_DB_FILE)).expect("store");
         store
-            .apply(myxterm_sessions::Op::CreateFolder(vec!["222".into()]))
+            .apply(jettyterm_sessions::Op::CreateFolder(vec!["222".into()]))
             .expect("create destination group");
         for (name, host, folder) in [
             ("Alpha", "192.0.2.10", "111"),
@@ -10101,7 +10107,7 @@ mod hosts_ui_tests {
             assert_eq!(moved.folder, ["222"]);
         });
         let persisted =
-            Store::load(data.join(myxterm_sessions::PROFILE_DB_FILE)).expect("reloaded store");
+            Store::load(data.join(jettyterm_sessions::PROFILE_DB_FILE)).expect("reloaded store");
         let moved = persisted
             .entries()
             .iter()
@@ -10135,7 +10141,7 @@ mod hosts_ui_tests {
     #[gpui::test]
     #[ignore = "runs in a throw-away profile, started by the_hosts_page_only_lists_saved_sessions"]
     fn user_ssh_config_does_not_add_hosts(cx: &mut TestAppContext) {
-        let home = myxterm_paths::home_dir().expect("test home");
+        let home = jettyterm_paths::home_dir().expect("test home");
         let profile = std::path::PathBuf::from(std::env::var_os(PROFILE).expect("test profile"));
         assert!(home.starts_with(&profile), "not the throw-away home");
         let ssh = home.join(".ssh");
@@ -11046,9 +11052,9 @@ mod window_geometry_ui_tests {
         let dir = std::path::PathBuf::from(
             std::env::var_os("MYXTERM_TEST_PROFILE").expect("run by in_profile"),
         );
-        let path = myxterm_paths::config_dir()
+        let path = jettyterm_paths::config_dir()
             .expect("config dir")
-            .join(myxterm_paths::profile_db::FILE_NAME);
+            .join(jettyterm_paths::profile_db::FILE_NAME);
         assert!(
             path.starts_with(&dir),
             "not the throw-away profile: {path:?}"
@@ -11119,8 +11125,8 @@ pub(crate) mod quit_tests {
 
     /// A session log, as a pane would write it, kept open (the pane is still there when the app ends), holding
     /// 20,000 lines and a last line without its newline. Returns the logger (alive) and the file.
-    fn session_log() -> (myxterm_sessionlog::Logger, std::path::PathBuf) {
-        use myxterm_sessionlog::{Config, Event, Format, IfExists, Names, Timestamps, start};
+    fn session_log() -> (jettyterm_sessionlog::Logger, std::path::PathBuf) {
+        use jettyterm_sessionlog::{Config, Event, Format, IfExists, Names, Timestamps, start};
         let root = std::path::PathBuf::from(
             std::env::var_os("MYXTERM_TEST_PROFILE").expect("run by in_profile"),
         )

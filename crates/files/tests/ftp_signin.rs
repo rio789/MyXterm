@@ -6,9 +6,9 @@
 mod ftp_mock;
 
 use ftp_mock::{Mock, Opts};
-use myxterm_files::ftp_signin::{FtpPassword, Remember, SignInError, sign_in};
-use myxterm_ftp::{Config, Security};
-use myxterm_vault::{CredentialStore, Destination, Error, MemoryStore, Secret};
+use jettyterm_files::ftp_signin::{FtpPassword, Remember, SignInError, sign_in};
+use jettyterm_ftp::{Config, Security};
+use jettyterm_vault::{CredentialStore, Destination, Error, MemoryStore, Secret};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,7 +31,7 @@ fn setup(tag: &str) -> (Mock, Config, Arc<Store>, PathBuf) {
     let mut config = Config::new("127.0.0.1", Security::Unencrypted);
     config.port = mock.addr.port();
     config.reply_timeout = Duration::from_secs(5);
-    let index = dir.join(myxterm_paths::profile_db::FILE_NAME);
+    let index = dir.join(jettyterm_paths::profile_db::FILE_NAME);
     let store = Arc::new(Mutex::new(
         CredentialStore::load(&index, MemoryStore::new()).unwrap(),
     ));
@@ -116,7 +116,7 @@ fn a_wrong_password_is_never_remembered() {
         ))
         .expect_err("530");
     assert!(
-        matches!(err, SignInError::Ftp(myxterm_ftp::Error::LoginFailed(_))),
+        matches!(err, SignInError::Ftp(jettyterm_ftp::Error::LoginFailed(_))),
         "{err:?}"
     );
     assert!(store.lock().unwrap().list().is_empty(), "nothing stored");
@@ -170,7 +170,7 @@ fn prod_never_remembers_or_releases_over_plain_ftp() {
     let id = {
         let mut s = store.lock().unwrap();
         s.remember(
-            &myxterm_vault::Remember {
+            &jettyterm_vault::Remember {
                 label: "x",
                 username: Some("tester"),
                 host: "127.0.0.1",
@@ -208,7 +208,7 @@ fn a_credential_without_the_flag_is_never_sent_over_plain_ftp() {
         .lock()
         .unwrap()
         .remember(
-            &myxterm_vault::Remember {
+            &jettyterm_vault::Remember {
                 label: "ssh only",
                 username: Some("tester"),
                 host: "127.0.0.1",
@@ -241,7 +241,7 @@ fn a_rejected_stored_password_is_marked_and_never_retried() {
         .lock()
         .unwrap()
         .remember(
-            &myxterm_vault::Remember {
+            &jettyterm_vault::Remember {
                 label: "stale",
                 username: Some("tester"),
                 host: "127.0.0.1",

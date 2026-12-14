@@ -6,19 +6,19 @@
 //!   literally (REG-033) and that the process is gone after the session closes (REG-057). `--linger` keeps it running
 //!   after the stream ends, like a helper that ignores EOF, so only an explicit kill ends it.
 //! - `connect <socks5|http> <proxy-host> <proxy-port> <host> <port>`: exactly what `myxterm --proxy-connect` runs
-//!   ([`myxterm_ssh::proxy::stdio_main`]).
+//!   ([`jettyterm_ssh::proxy::stdio_main`]).
 
 use std::io::Write;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("connect") => std::process::exit(myxterm_ssh::proxy::stdio_main(&args[1..])),
-        Some("exec") => std::process::exit(myxterm_ssh::proxy::exec_main(&args[1..])),
+        Some("connect") => std::process::exit(jettyterm_ssh::proxy::stdio_main(&args[1..])),
+        Some("exec") => std::process::exit(jettyterm_ssh::proxy::exec_main(&args[1..])),
         Some("relay") if args.len() >= 3 => std::process::exit(relay(&args[1..])),
         _ => {
             eprintln!(
-                "usage: myxterm-proxy-fixture relay <host> <port> [--record f] [--linger] | connect ..."
+                "usage: jettyterm-proxy-fixture relay <host> <port> [--record f] [--linger] | connect ..."
             );
             std::process::exit(2)
         }
@@ -47,7 +47,7 @@ fn relay(args: &[String]) -> i32 {
         return 2;
     };
     let code = match std::net::TcpStream::connect((host.as_str(), port)) {
-        Ok(s) => match myxterm_ssh::proxy::relay_stdio(s) {
+        Ok(s) => match jettyterm_ssh::proxy::relay_stdio(s) {
             Ok(()) => 0,
             Err(_) => 1,
         },

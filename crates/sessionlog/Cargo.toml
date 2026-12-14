@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-sessionlog"
+name = "jettyterm-sessionlog"
 version = "0.1.0"
 publish = false
 description = "MyXterm session logging: plain/raw formats, timestamps, safe filename templates, size rotation, loud failure (TERM-014)"

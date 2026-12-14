@@ -341,7 +341,7 @@ fn remove_tree(p: &Path, depth: usize, removed: &mut u64) -> Result<(), String> 
 
 /// The user's home folder (where the local panel starts).
 pub fn home() -> Option<PathBuf> {
-    myxterm_paths::home_dir()
+    jettyterm_paths::home_dir()
 }
 
 #[cfg(test)]

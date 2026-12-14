@@ -30,7 +30,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// A download may take long; no single read may stall longer than this.
 pub const DOWNLOAD_IDLE: Duration = Duration::from_secs(30);
 /// Generic: no version, OS or anything else that tells one client from another.
-pub const USER_AGENT: &str = "MyXterm-Update";
+pub const USER_AGENT: &str = "JettyTerm-Update";
 pub const MAX_REDIRECTS: usize = 3;
 const HEAD_MAX: usize = 16 * 1024;
 const HEADERS_MAX: usize = 64;
@@ -54,7 +54,7 @@ impl Resolver for SystemResolver {
         let (tx, rx) = std::sync::mpsc::channel();
         let name = (host.to_string(), port);
         std::thread::Builder::new()
-            .name("myxterm-update-dns".into())
+            .name("jettyterm-update-dns".into())
             .spawn(move || {
                 let _ = tx.send(name.to_socket_addrs().map(|a| a.collect::<Vec<_>>()));
             })?;
@@ -714,7 +714,7 @@ pub(crate) mod tests {
         let req = s.requests().pop().expect("one request");
         let lower = req.to_ascii_lowercase();
         assert!(req.starts_with("GET /a/latest.json HTTP/1.1\r\n"), "{req}");
-        assert!(lower.contains("user-agent: myxterm-update\r\n"), "{req}");
+        assert!(lower.contains("user-agent: jettyterm-update\r\n"), "{req}");
         for banned in [
             "cookie",
             "referer",

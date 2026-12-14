@@ -9,7 +9,7 @@
 use crate::connect::SshTarget;
 use futures::StreamExt;
 use gpui::{Context, EventEmitter, Task};
-use myxterm_files::{
+use jettyterm_files::{
     Channels, ConflictChoice, Event, FileEntry, Files, Mode, Remote, SourceAfter, Verified,
 };
 use std::collections::VecDeque;
@@ -374,7 +374,7 @@ pub(crate) enum ConnEvent {
     /// The server said its own host name (for OSC 7 matching).
     RemoteHost(String),
     /// Where the terminal on this connection is, read from the server's `/proc` (shells without OSC 7).
-    TermFolder(myxterm_files::TermFolder),
+    TermFolder(jettyterm_files::TermFolder),
     Listing {
         generation: u64,
         path: String,
@@ -439,7 +439,7 @@ impl FileConn {
     /// connection); system ssh tabs pass `None` and share the control master.
     pub(crate) fn new(
         target: &SshTarget,
-        link: Option<myxterm_sshterm::EngineLink>,
+        link: Option<jettyterm_sshterm::EngineLink>,
         environment: Option<String>,
         cx: &mut Context<Self>,
     ) -> FileConn {
@@ -471,7 +471,7 @@ impl FileConn {
     }
 
     /// The pane's built-in-engine connection was replaced (reconnect): SFTP moves to the new one.
-    pub(crate) fn rebind(&mut self, link: myxterm_sshterm::EngineLink, cx: &mut Context<Self>) {
+    pub(crate) fn rebind(&mut self, link: jettyterm_sshterm::EngineLink, cx: &mut Context<Self>) {
         self.source = Some(Source::Engine(std::sync::Arc::new(link)));
         self.connect(cx);
     }
@@ -506,7 +506,7 @@ impl FileConn {
     pub(crate) fn is_prod(&self) -> bool {
         self.environment
             .as_deref()
-            .is_some_and(myxterm_sessions::is_prod_env)
+            .is_some_and(jettyterm_sessions::is_prod_env)
     }
 
     /// The pane's saved session has another environment now (BUG-072): the Files dock and any Commander on this
@@ -707,7 +707,7 @@ impl FileConn {
         }
     }
 
-    pub(crate) fn operate(&mut self, dir: String, op: myxterm_files::Op, generation: u64) {
+    pub(crate) fn operate(&mut self, dir: String, op: jettyterm_files::Op, generation: u64) {
         if let Some(f) = self.files() {
             f.operate(dir, op, generation);
             self.ops.push_back(generation);
@@ -839,7 +839,7 @@ impl FileConn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use myxterm_files::FolderSummary;
+    use jettyterm_files::FolderSummary;
 
     fn conflict(id: u64, folder: Option<u64>) -> Event {
         Event::Conflict {
@@ -1037,7 +1037,7 @@ mod tests {
             local_or_remote: "/tmp/x".into(),
             bytes: 1,
             verified: Verified::Sha256("ab".into()),
-            commit: myxterm_files::Commit::Local,
+            commit: jettyterm_files::Commit::Local,
             source,
         };
         m.on_event(&done(1, SourceAfter::Removed));

@@ -1,6 +1,6 @@
 //! A VNC session in a MyXterm tab (PROTO-004, ADR-0014 step 5, design review VNC-UI-R4). The RFB bytes are parsed
-//! by the separate `myxterm-vnc-engine` process; this view only shows what `myxterm_vnc::Session` let through and
-//! asks the user what `myxterm_vnc::policy` says to ask. The pane's drawing, capture and strip pieces are shared with
+//! by the separate `jettyterm-vnc-engine` process; this view only shows what `jettyterm_vnc::Session` let through and
+//! asks the user what `jettyterm_vnc::policy` says to ask. The pane's drawing, capture and strip pieces are shared with
 //! the RDP tab (`remote_view`).
 //!
 //! The order of a connection, as the user sees it: (PROD only: a start card that needs two presses) → connecting →
@@ -25,20 +25,20 @@ use gpui::{
     RenderImage, Role, ScrollDelta, ScrollEvent, Subscription, Task, Toggled, UTF16Selection,
     Window, canvas, div, prelude::*, px, size as gsize,
 };
-use myxterm_remote_display::fit::Fit;
-use myxterm_remote_display::framebuffer::Rect;
-use myxterm_remote_display::supervisor::Update;
-use myxterm_sessions::{Entry, VNC_PORT};
-use myxterm_tlstrust::{CertInfo, CertPin};
-use myxterm_vnc::input::{Keyboard, Mouse, button as mouse_button, is_text_key};
-use myxterm_vnc::policy::{self, Button, Card, CardKind, Narrowed, Question};
-use myxterm_vnc::proto::{
+use jettyterm_remote_display::fit::Fit;
+use jettyterm_remote_display::framebuffer::Rect;
+use jettyterm_remote_display::supervisor::Update;
+use jettyterm_sessions::{Entry, VNC_PORT};
+use jettyterm_tlstrust::{CertInfo, CertPin};
+use jettyterm_vnc::input::{Keyboard, Mouse, button as mouse_button, is_text_key};
+use jettyterm_vnc::policy::{self, Button, Card, CardKind, Narrowed, Question};
+use jettyterm_vnc::proto::{
     Auth, CredentialKind, DEFAULT_MAX_PIXELS, Event, FailKind, MAX_PIXELS, MAX_SIDE, Request,
     Secret, Stage, Transport, security,
 };
-use myxterm_vnc::records::{Records, Word, pin_scope, via_host};
-use myxterm_vnc::sequence::{Route, Sequence};
-use myxterm_vnc::session::{Pipe, Session};
+use jettyterm_vnc::records::{Records, Word, pin_scope, via_host};
+use jettyterm_vnc::sequence::{Route, Sequence};
+use jettyterm_vnc::session::{Pipe, Session};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -63,14 +63,14 @@ pub(crate) fn records_path() -> Option<PathBuf> {
     if std::env::var_os("MYXTERM_DEMO").is_some() {
         return None;
     }
-    myxterm_sessions::data_dir().map(|d| d.join("vnc_security.txt"))
+    jettyterm_sessions::data_dir().map(|d| d.join("vnc_security.txt"))
 }
 
 fn pins_path() -> Option<PathBuf> {
     if std::env::var_os("MYXTERM_DEMO").is_some() {
         return None;
     }
-    myxterm_sessions::data_dir().map(|d| d.join("cert_pins.txt"))
+    jettyterm_sessions::data_dir().map(|d| d.join("cert_pins.txt"))
 }
 
 /// What MyXterm remembers about a VNC identity's TLS, for the session editor (VNC-UI-R4 B2, M2).
@@ -94,7 +94,7 @@ impl TlsKnown {
 }
 
 /// What is recorded for the identity `(via, host, port)`; `via` is the tunnel's SSH `host:port`
-/// ([`myxterm_vnc::records::via_addr`]), `None` for a direct route (review VNC-TUNNEL-R1 B2).
+/// ([`jettyterm_vnc::records::via_addr`]), `None` for a direct route (review VNC-TUNNEL-R1 B2).
 pub(crate) fn tls_known(via: Option<&str>, host: &str, port: u16) -> TlsKnown {
     tls_known_in(
         records_path().as_deref(),
@@ -162,7 +162,7 @@ fn forget_tls_in(
             .map_err(|e| format!("the TLS record couldn't be changed: {e}"))?;
     }
     if let Some(p) = pins {
-        myxterm_tlstrust::pins::PinStore::open(p)
+        jettyterm_tlstrust::pins::PinStore::open(p)
             .and_then(|mut s| s.remove(&scope, host, port))
             .map_err(|e| format!("the trusted certificate couldn't be removed: {e}"))?;
     }
@@ -476,7 +476,7 @@ impl VncView {
         let prod = entry
             .environment
             .as_deref()
-            .is_some_and(myxterm_sessions::is_prod_env);
+            .is_some_and(jettyterm_sessions::is_prod_env);
         let user =
             cx.new(|cx| TextInput::new("User name", entry.user.as_deref().unwrap_or_default(), cx));
         let password = cx.new(|cx| SecureInput::new("Password", cx));
@@ -633,7 +633,7 @@ impl VncView {
     /// card that would connect without it, ends it with the policy card (VNC-UI-R4 M1); PROD also turns view-only
     /// on.
     pub fn set_environment(&mut self, environment: Option<String>, cx: &mut Context<Self>) {
-        let prod = myxterm_sessions::is_prod_tag(environment.as_deref());
+        let prod = jettyterm_sessions::is_prod_tag(environment.as_deref());
         if self.prod == prod && self.entry.environment == environment {
             return;
         }
@@ -806,16 +806,16 @@ impl VncView {
                 "VNC engine missing",
                 format!(
                     "JettyTerm's VNC engine ({}) isn't installed next to the app.",
-                    myxterm_vnc::ENGINE_NAME
+                    jettyterm_vnc::ENGINE_NAME
                 ),
                 &[Button::SystemClient, Button::Close],
             )
         };
         match &self.dial {
             Dial::Engine => {
-                let engine = myxterm_vnc::engine_path().ok_or_else(missing)?;
+                let engine = jettyterm_vnc::engine_path().ok_or_else(missing)?;
                 let wake = self.wake.clone();
-                myxterm_vnc::Client::spawn(
+                jettyterm_vnc::Client::spawn(
                     &engine,
                     request.clone(),
                     Box::new(move || {
@@ -1440,7 +1440,7 @@ impl VncView {
             .ok_or_else(|| "no data folder".to_string())
             .and_then(|p| Ok((p, self.scope()?)))
             .and_then(|(p, scope)| {
-                myxterm_tlstrust::pins::PinStore::open(&p)
+                jettyterm_tlstrust::pins::PinStore::open(&p)
                     .and_then(|mut s| s.insert_new(&scope, &self.host, self.port, CertPin(sha)))
                     .map_err(|e| e.to_string())
             });
@@ -1602,7 +1602,7 @@ impl VncView {
 
     /// Sends input commands. A refused command resets the keyboard (VNC-UI-R4 M3): a modifier the view believes
     /// held may never have reached the server.
-    fn send(&mut self, cmds: &[myxterm_vnc::proto::Command]) {
+    fn send(&mut self, cmds: &[jettyterm_vnc::proto::Command]) {
         if cmds.is_empty() {
             return;
         }
@@ -1678,7 +1678,7 @@ impl VncView {
         self.mouse.release_all();
         if matches!(self.phase, Phase::Connected) {
             self.send(&out);
-            self.send(&[myxterm_vnc::proto::Command::ReleaseAll]);
+            self.send(&[jettyterm_vnc::proto::Command::ReleaseAll]);
         }
         if self.captured {
             self.captured = false;
@@ -1938,7 +1938,7 @@ impl VncView {
     #[cfg(test)]
     pub(crate) fn add_tile_for_test(
         &mut self,
-        fb: &myxterm_remote_display::Framebuffer,
+        fb: &jettyterm_remote_display::Framebuffer,
         rect: Rect,
     ) {
         let image = tile_image(fb, rect).expect("tile");
@@ -2432,7 +2432,7 @@ impl VncView {
             ))
             .child(
                 chrome::note(
-                    format!("Trusted: {}", myxterm_tlstrust::fingerprint_hex(pinned)),
+                    format!("Trusted: {}", jettyterm_tlstrust::fingerprint_hex(pinned)),
                     color::TEXT_TERTIARY,
                 )
                 .font_family(theme::MONO_FONT),
@@ -3037,8 +3037,10 @@ impl EntityInputHandler for VncView {
 mod tests {
     use super::*;
     use gpui::{Entity, TestAppContext, VisualTestContext};
-    use myxterm_remote_display::supervisor::{Frame, TrySend};
-    use myxterm_vnc::proto::{Command, FailPhase, Offered, allowed, connected_frame, failed_frame};
+    use jettyterm_remote_display::supervisor::{Frame, TrySend};
+    use jettyterm_vnc::proto::{
+        Command, FailPhase, Offered, allowed, connected_frame, failed_frame,
+    };
     use std::cell::RefCell;
 
     #[test]
@@ -3092,7 +3094,7 @@ mod tests {
         events: RefCell<Vec<Update<Event>>>,
         sent: RefCell<Vec<Command>>,
         stopped: Cell<bool>,
-        fb: RefCell<myxterm_remote_display::Framebuffer>,
+        fb: RefCell<jettyterm_remote_display::Framebuffer>,
     }
 
     impl Helper {
@@ -3118,7 +3120,7 @@ mod tests {
         fn poll(&self, out: &mut Vec<Update<Event>>) {
             out.append(&mut self.0.events.borrow_mut());
         }
-        fn framebuffer(&self, f: &mut dyn FnMut(&mut myxterm_remote_display::Framebuffer)) {
+        fn framebuffer(&self, f: &mut dyn FnMut(&mut jettyterm_remote_display::Framebuffer)) {
             f(&mut self.0.fb.borrow_mut())
         }
     }
@@ -3137,7 +3139,7 @@ mod tests {
     impl Lab {
         fn new(name: &str) -> Lab {
             let dir = std::env::temp_dir()
-                .join(format!("myxterm-vnc-view-{}-{name}", std::process::id()));
+                .join(format!("jettyterm-vnc-view-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Lab {
@@ -3200,7 +3202,7 @@ mod tests {
         Entry {
             id: "s-vnc".into(),
             name: "vnc lab".into(),
-            kind: myxterm_sessions::Kind::Vnc,
+            kind: jettyterm_sessions::Kind::Vnc,
             host: "192.0.2.20".into(),
             environment: prod.then(|| "prod".into()),
             ..Default::default()
@@ -3689,10 +3691,10 @@ mod tests {
     #[gpui::test]
     fn a_changed_certificate_focuses_disconnect_and_escape_leaves(cx: &mut TestAppContext) {
         let lab = Lab::new("changed");
-        myxterm_tlstrust::pins::PinStore::open(&lab.pins())
+        jettyterm_tlstrust::pins::PinStore::open(&lab.pins())
             .and_then(|mut s| {
                 s.insert_new(
-                    myxterm_vnc::PIN_SCOPE,
+                    jettyterm_vnc::PIN_SCOPE,
                     "192.0.2.20",
                     VNC_PORT,
                     CertPin([1; 32]),
@@ -4044,7 +4046,7 @@ mod tests {
         assert!(!cx.update(|_, cx| vnc.read(cx).captured));
         assert!(sent(&vnc, cx).iter().any(|c| c.contains("ReleaseAll")));
         click(&vnc, cx);
-        let mut fb = myxterm_remote_display::Framebuffer::default();
+        let mut fb = jettyterm_remote_display::Framebuffer::default();
         fb.resize(256, 256).expect("size");
         cx.update(|window, cx| {
             vnc.update(cx, |v, cx| {
@@ -4068,14 +4070,14 @@ mod tests {
     /// identities, the direct one is a third, and forgetting one leaves the others.
     #[test]
     fn tls_known_and_forget_are_per_via() {
-        use myxterm_vnc::records::via_addr;
+        use jettyterm_vnc::records::via_addr;
         let lab = Lab::new("per-via");
         let (recs, pins) = (lab.records(), lab.pins());
         let (a, b) = (via_addr("kvm-a.lab", 22), via_addr("kvm-b.lab", 2222));
         let known =
             |via: Option<&str>| tls_known_in(Some(&recs), Some(&pins), via, "127.0.0.1", 5900);
         for (via, sha) in [(&a, 1u8), (&b, 2)] {
-            myxterm_tlstrust::pins::PinStore::open(&pins)
+            jettyterm_tlstrust::pins::PinStore::open(&pins)
                 .and_then(|mut s| {
                     s.insert_new(
                         &pin_scope(Some(via)).unwrap(),
@@ -4117,8 +4119,8 @@ mod tests {
     #[gpui::test]
     fn a_tunnel_identity_never_applies_to_the_direct_tab(cx: &mut TestAppContext) {
         let lab = Lab::new("via-not-direct");
-        let via = myxterm_vnc::records::via_addr("jump.lab", 22);
-        myxterm_tlstrust::pins::PinStore::open(&lab.pins())
+        let via = jettyterm_vnc::records::via_addr("jump.lab", 22);
+        jettyterm_tlstrust::pins::PinStore::open(&lab.pins())
             .and_then(|mut s| {
                 s.insert_new(
                     &pin_scope(Some(&via)).unwrap(),

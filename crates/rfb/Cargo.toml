@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-rfb"
+name = "jettyterm-rfb"
 version = "0.1.0"
 publish = false
 description = "MyXterm's sans-IO RFB (VNC) client core: handshake and security policy, VNC authentication, VeNCrypt negotiation. Runs only in the VNC helper process, never in the app (ADR-0014)"

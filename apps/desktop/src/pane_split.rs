@@ -741,7 +741,7 @@ mod hit_tests {
     }
 
     fn term(cx: &mut App) -> Entity<TerminalView> {
-        let spec = myxterm_terminal::StreamSpec {
+        let spec = jettyterm_terminal::StreamSpec {
             connecting: None,
             // Never opens: the session's reader thread parks in `connect`, so it never posts a notice. A failure or
             // exit notice would wake the view's task from a thread GPUI's test scheduler doesn't own, which it rejects

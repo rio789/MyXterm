@@ -5,7 +5,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use myxterm_vault_format::{Limits, open_with_limits};
+use jettyterm_vault_format::{Limits, open_with_limits};
 
 /// The password of the seed `seeds/small_params.bin`.
 const PASSWORD: &str = "fuzz";

@@ -1,5 +1,5 @@
 # MyXterm SSH fixtures (T2.4). Ports bind to 127.0.0.1 only.
-name: myxterm-ssh-fixtures
+name: jettyterm-ssh-fixtures
 x-fixture: &fixture
   build: .
   image: myxterm/ssh-fixture:dev

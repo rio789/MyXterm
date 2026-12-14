@@ -8,7 +8,7 @@
 //!
 //! Pure data: no GPUI, so the 10k-session benchmark (`benchmarks/tree-index`) compiles this file as is.
 
-use myxterm_sessions::Entry;
+use jettyterm_sessions::Entry;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -67,7 +67,7 @@ pub fn haystack(e: &Entry) -> String {
 fn is_prod(e: &Entry) -> bool {
     e.environment
         .as_deref()
-        .is_some_and(myxterm_sessions::is_prod_env)
+        .is_some_and(jettyterm_sessions::is_prod_env)
 }
 
 /// One folder of the saved sessions.
@@ -509,7 +509,7 @@ mod tests {
     }
 
     fn e(name: &str, folder: &[&str]) -> Entry {
-        let mut e = myxterm_sessions::entry(name, "192.0.2.1", None, None);
+        let mut e = jettyterm_sessions::entry(name, "192.0.2.1", None, None);
         e.id = format!("id-{name}");
         e.folder = path(folder);
         e

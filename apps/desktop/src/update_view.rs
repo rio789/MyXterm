@@ -11,9 +11,9 @@
 
 use super::*;
 use crate::updates::{Indicator, Phase, Prepared, SheetAction, SheetButton};
-use myxterm_update::decision::Snooze;
-use myxterm_update::schedule::{Consent, Frequency, Trigger};
-use myxterm_update::target::Method;
+use jettyterm_update::decision::Snooze;
+use jettyterm_update::schedule::{Consent, Frequency, Trigger};
+use jettyterm_update::target::Method;
 use std::time::Duration;
 
 /// What the restart sheet is for.
@@ -38,7 +38,7 @@ const WHAT_IS_SENT: &str = "GET /adramelech/MyXterm/releases/latest/download/lat
 /// Under "Include preview builds" (BUG-051: a pre-release copy follows pre-releases until the user decides).
 const PREVIEWS_HELP: &str = "Release candidates and other pre-release builds, checked against the same JettyTerm signature. On by default while this copy is itself a pre-release; a stable copy gets stable releases only unless you turn this on.";
 
-fn local_time(t: myxterm_update::Secs) -> String {
+fn local_time(t: jettyterm_update::Secs) -> String {
     jiff::Timestamp::from_second(t)
         .map(|ts| {
             ts.to_zoned_datetime(jiff::tz::TimeZone::system())
@@ -66,14 +66,14 @@ impl Workspace {
         if let Some(l) = self.upd.layout().cloned() {
             cx.spawn(async move |_, cx| {
                 cx.background_executor()
-                    .timer(Duration::from_secs(myxterm_update::boot::ALIVE_SECS))
+                    .timer(Duration::from_secs(jettyterm_update::boot::ALIVE_SECS))
                     .await;
-                myxterm_update::boot::mark_started(&l);
+                jettyterm_update::boot::mark_started(&l);
             })
             .detach();
         }
-        let seed = std::process::id() as u64 ^ myxterm_update::now_secs() as u64;
-        let delay = myxterm_update::schedule::launch_delay(seed);
+        let seed = std::process::id() as u64 ^ jettyterm_update::now_secs() as u64;
+        let delay = jettyterm_update::schedule::launch_delay(seed);
         self.upd_timer = Some(cx.spawn(async move |ws, cx| {
             cx.background_executor().timer(delay).await;
             let _ = ws.update(cx, |ws, cx| ws.updates_run(Trigger::Launch, cx));
@@ -86,7 +86,7 @@ impl Workspace {
             self.upd_timer = None;
             return;
         };
-        let wait = (due - myxterm_update::now_secs()).clamp(60, 7 * 24 * 3600) as u64;
+        let wait = (due - jettyterm_update::now_secs()).clamp(60, 7 * 24 * 3600) as u64;
         self.upd_timer = Some(cx.spawn(async move |ws, cx| {
             cx.background_executor()
                 .timer(Duration::from_secs(wait))
@@ -161,7 +161,7 @@ impl Workspace {
                 return; // "Try again" first
             }
             let policy = self.upd.policy.clone();
-            let Some(permit) = myxterm_update::schedule::download_permit(self.upd.env()) else {
+            let Some(permit) = jettyterm_update::schedule::download_permit(self.upd.env()) else {
                 return;
             };
             let Some(staging) = self.upd.staging(&found.version().to_string()) else {
@@ -186,11 +186,11 @@ impl Workspace {
                 futures::channel::oneshot::channel::<Result<Prepared, String>>();
             let version = found.version().to_string();
             let spawned = std::thread::Builder::new()
-                .name("myxterm-update-download".into())
+                .name("jettyterm-update-download".into())
                 .spawn(move || {
                     let result = (|| {
                         let client =
-                            myxterm_update::net::Client::system().map_err(|e| e.to_string())?;
+                            jettyterm_update::net::Client::system().map_err(|e| e.to_string())?;
                         let mut last = std::time::Instant::now();
                         let mut progress = |n: u64| {
                             // At most once a second (DES-002 §5.3).
@@ -199,7 +199,7 @@ impl Workspace {
                                 let _ = tx.unbounded_send(Ok(Some(n)));
                             }
                         };
-                        let file = myxterm_update::check::download(
+                        let file = jettyterm_update::check::download(
                             &client,
                             &permit,
                             &found,
@@ -563,7 +563,7 @@ impl Workspace {
 
         // Status.
         let mut status: Vec<gpui::AnyElement> = Vec::new();
-        if let myxterm_update::policy::Loaded::Untrusted(why) = &u.policy_load {
+        if let jettyterm_update::policy::Loaded::Untrusted(why) = &u.policy_load {
             status.push(Self::upd_fact("Policy", why.clone()));
         }
         if let Some(why) = &u.unavailable {
@@ -592,7 +592,7 @@ impl Workspace {
             status.push(Self::upd_fact(
                 "Next check",
                 match u.next_due() {
-                    Some(t) => local_time(t.max(myxterm_update::now_secs())),
+                    Some(t) => local_time(t.max(jettyterm_update::now_secs())),
                     None => "Only when you ask".into(),
                 },
             ));
@@ -609,7 +609,7 @@ impl Workspace {
                 Phase::Idle => None,
                 Phase::Checking { since } => Some(format!(
                     "Checking… {} s",
-                    (myxterm_update::now_secs() - since).max(0)
+                    (jettyterm_update::now_secs() - since).max(0)
                 )),
                 Phase::Downloading { bytes, total } => Some(format!(
                     "Downloading {} of {}",
@@ -753,10 +753,10 @@ impl Workspace {
 
         // Previous version (revert, 14 days).
         if let Some(l) = u.layout()
-            && let Some(rec) = myxterm_update::boot::read_installed(l)
-            && myxterm_update::boot::can_revert(&rec, myxterm_update::now_secs())
+            && let Some(rec) = jettyterm_update::boot::read_installed(l)
+            && jettyterm_update::boot::can_revert(&rec, jettyterm_update::now_secs())
         {
-            let until = local_time(rec.at + myxterm_update::boot::KEEP);
+            let until = local_time(rec.at + jettyterm_update::boot::KEEP);
             let armed = u.revert_on_quit;
             page = page.child(Self::upd_section(
                 "Previous version",
@@ -798,7 +798,7 @@ impl Workspace {
                 ]),
             ));
         } else if u.unavailable.is_none()
-            && let Some(why) = myxterm_update::target::revert_unavailable(&u.kind)
+            && let Some(why) = jettyterm_update::target::revert_unavailable(&u.kind)
         {
             // BUG-062: an MSI update is Windows Installer's; say why there is no Revert instead of showing nothing.
             page = page.child(Self::upd_section(
@@ -857,7 +857,7 @@ impl Workspace {
         }
 
         // What is sent, and the keys.
-        let keys = match myxterm_update::keys::compiled() {
+        let keys = match jettyterm_update::keys::compiled() {
             Ok(a) => format!(
                 "Release key {} · root key {} (published in docs/release/UPDATE_KEYS.md)",
                 a.release.fingerprint(),
@@ -907,7 +907,7 @@ impl Workspace {
     #[cfg(feature = "update-checker")]
     fn updates_offer_rows(
         &self,
-        f: &myxterm_update::check::Found,
+        f: &jettyterm_update::check::Found,
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let r = &f.verified.release;
@@ -928,7 +928,7 @@ impl Workspace {
                 )
                 .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
                     "Released {} · you have {}{}",
-                    myxterm_update::metadata::rfc3339(r.date)
+                    jettyterm_update::metadata::rfc3339(r.date)
                         .get(..10)
                         .unwrap_or_default(),
                     about::version(),
@@ -1058,7 +1058,7 @@ impl Workspace {
                     });
             }
             Method::NotifyOnly { .. } => {
-                if let Some(cmd) = myxterm_update::target::notify_command(&u.kind, f.target()) {
+                if let Some(cmd) = jettyterm_update::target::notify_command(&u.kind, f.target()) {
                     let copy = cmd.clone();
                     actions = actions
                         .child(
@@ -1086,7 +1086,7 @@ impl Workspace {
                             )),
                         );
                 }
-                if myxterm_update::target::offers_browser_download(&u.kind)
+                if jettyterm_update::target::offers_browser_download(&u.kind)
                     && let Ok((url, _)) = f.download_url(&u.policy)
                 {
                     let s = url.to_string();
@@ -1157,7 +1157,11 @@ impl Workspace {
         let n = live.len();
         let prod_n = live
             .iter()
-            .filter(|p| p.env.as_deref().is_some_and(myxterm_sessions::is_prod_env))
+            .filter(|p| {
+                p.env
+                    .as_deref()
+                    .is_some_and(jettyterm_sessions::is_prod_env)
+            })
             .count();
         let text = crate::close_sheet::sheet(&crate::close_sheet::Scope::Quit, &live);
         // BUG-064: tunnels, transfers and file operations stop too; the sheet says so.

@@ -478,7 +478,7 @@ mod tests {
     use super::*;
     use crate::proto::tests::request;
     use crate::proto::{CloseReason, FailKind, Offered, VERSION, connected_frame};
-    use myxterm_tlstrust::CertInfo;
+    use jettyterm_tlstrust::CertInfo;
     use zeroize::Zeroizing;
 
     const DIRECT: Route = Route {

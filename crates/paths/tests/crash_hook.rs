@@ -1,6 +1,6 @@
 //! The panic hook end to end, in its own process (it is process-wide): one test, in order.
 
-use myxterm_paths::crash::{self, Build, FOLDER, KEEP, MAX_PER_RUN};
+use jettyterm_paths::crash::{self, Build, FOLDER, KEEP, MAX_PER_RUN};
 use std::fs;
 use std::path::Path;
 

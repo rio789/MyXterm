@@ -1,6 +1,6 @@
 //! The main window's size, position and maximized / full-screen state across runs (issue #212, BUG-102).
 //!
-//! - Kept in the profile database (`myxterm-paths`, so portable copies keep it beside the program and the
+//! - Kept in the profile database (`jettyterm-paths`, so portable copies keep it beside the program and the
 //!   Store build in its own folder). View state only: no hosts, no secrets. Demo mode and `MYXTERM_WINDOW` (layout
 //!   checks) neither read nor write it.
 //! - Written about a second after the window stops moving or resizing (each change restarts the wait; nothing runs
@@ -15,7 +15,7 @@
 //!   bar ended up above its top edge, so the window could not be moved, resized or closed). On Windows the title bar
 //!   and frame lie outside the bounds GPUI reports, so room is kept for them ([`Chrome`]); Linux gets the same room.
 
-use myxterm_paths::profile_db;
+use jettyterm_paths::profile_db;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -418,11 +418,11 @@ fn path() -> Option<PathBuf> {
     if std::env::var_os("MYXTERM_DEMO").is_some() || std::env::var_os("MYXTERM_WINDOW").is_some() {
         return None;
     }
-    path_in(myxterm_paths::layout())
+    path_in(jettyterm_paths::layout())
 }
 
 /// The database in the installed or portable config folder.
-fn path_in(layout: &myxterm_paths::Layout) -> Option<PathBuf> {
+fn path_in(layout: &jettyterm_paths::Layout) -> Option<PathBuf> {
     layout.config_dir().map(|d| d.join(profile_db::FILE_NAME))
 }
 
@@ -460,7 +460,7 @@ pub fn defer(mode: Option<Mode>) {
 }
 
 fn write(path: &std::path::Path, s: &Saved) -> std::io::Result<()> {
-    myxterm_paths::ensure_writable().map_err(std::io::Error::other)?;
+    jettyterm_paths::ensure_writable().map_err(std::io::Error::other)?;
     let bytes = serde_json::to_vec(s).map_err(std::io::Error::other)?;
     profile_db::update(path, KEY, |_| Ok(bytes))
 }
@@ -1192,8 +1192,9 @@ mod tests {
     /// room for the title bar), and a maximized one maximized.
     #[test]
     fn a_portable_copy_writes_geometry_beside_the_program_and_reads_it_back() {
-        use myxterm_paths::{Layout, MARKER, Os, Probe};
-        let root = std::env::temp_dir().join(format!("myxterm-wg-portable-{}", std::process::id()));
+        use jettyterm_paths::{Layout, MARKER, Os, Probe};
+        let root =
+            std::env::temp_dir().join(format!("jettyterm-wg-portable-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let bin = root.join("MyXterm");
         std::fs::create_dir_all(&bin).unwrap();

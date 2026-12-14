@@ -43,7 +43,7 @@ pub fn path_for(via_host: Option<&str>, target_host: &str) -> Path {
     if loopback_literal(target_host) {
         return Path::TunnelLoopback;
     }
-    let canonical = |h: &str| myxterm_tlstrust::pins::canonical_host(h.trim());
+    let canonical = |h: &str| jettyterm_tlstrust::pins::canonical_host(h.trim());
     match (canonical(via), canonical(target_host)) {
         (Some(v), Some(t)) if v == t => Path::TunnelSameHost,
         _ => Path::TunnelOnward,

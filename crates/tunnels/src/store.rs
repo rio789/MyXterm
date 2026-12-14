@@ -1,9 +1,9 @@
-//! Saved tunnels in the profile database (`myxterm_paths::profile_db`). Damaged data is an error. A second MyXterm
+//! Saved tunnels in the profile database (`jettyterm_paths::profile_db`). Damaged data is an error. A second MyXterm
 //! window's changes are merged by tunnel id on save, and a clash is refused with a message (F-SEC-1). No secret is
 //! ever written here.
 
 use crate::{Carrier, Tunnel, ValidationError};
-use myxterm_paths::{
+use jettyterm_paths::{
     profile_db,
     store::{Fingerprint, merge_keyed},
 };
@@ -68,7 +68,7 @@ fn new_id() -> String {
 impl TunnelStore {
     /// The shared profile database in the per-user data directory.
     pub fn default_path() -> Option<PathBuf> {
-        myxterm_sessions::data_dir().map(|d| d.join(profile_db::FILE_NAME))
+        jettyterm_sessions::data_dir().map(|d| d.join(profile_db::FILE_NAME))
     }
 
     /// Loads tunnels from the profile database at `path`. A missing record is an empty store.
@@ -188,7 +188,7 @@ impl TunnelStore {
     /// A PROD carrier is never connected automatically (UI_SPEC §5); the user starts it by hand.
     pub fn autostart_plan(
         &self,
-        sessions: &[myxterm_sessions::Entry],
+        sessions: &[jettyterm_sessions::Entry],
     ) -> Vec<(String, Result<Carrier, String>)> {
         self.tunnels
             .iter()
@@ -292,7 +292,7 @@ mod tests {
 
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "myxterm-tunnels-test-{}-{name}",
+            "jettyterm-tunnels-test-{}-{name}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -438,10 +438,10 @@ mod tests {
         let id_prod = s.add(a.clone()).expect("add");
         a.via = Via::Session("s-1".into());
         let id_lab = s.add(a).expect("add");
-        let mut prod = myxterm_sessions::entry("p", "prod.example", None, None);
+        let mut prod = jettyterm_sessions::entry("p", "prod.example", None, None);
         prod.id = "s-2".into();
         prod.environment = Some("PROD".into());
-        let mut lab = myxterm_sessions::entry("l", "lab.example", None, None);
+        let mut lab = jettyterm_sessions::entry("l", "lab.example", None, None);
         lab.id = "s-1".into();
         let plan = s.autostart_plan(&[prod, lab]);
         assert_eq!(plan.len(), 2);

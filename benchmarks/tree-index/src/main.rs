@@ -15,7 +15,7 @@
 #[allow(dead_code)]
 mod session_tree;
 
-use myxterm_sessions::Entry;
+use jettyterm_sessions::Entry;
 use session_tree::{Index, ViewOpts, rows};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -48,7 +48,7 @@ fn inventory() -> (Vec<Entry>, Vec<Vec<String>>) {
                         ["192.0.2", "198.51.100", "203.0.113"][n % 3],
                         n % 250 + 1
                     );
-                    let mut e = myxterm_sessions::entry(
+                    let mut e = jettyterm_sessions::entry(
                         &format!("{prefix}-{}", rack * PER_RACK + i + 1),
                         &host,
                         Some("ops"),
@@ -98,10 +98,10 @@ fn main() {
         RUNS
     );
     // `Store::folders` (the folder set the index is built from), on a real store in a temp directory.
-    let dir = std::env::temp_dir().join(format!("myxterm-tree-index-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("jettyterm-tree-index-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let mut store =
-        myxterm_sessions::Store::load(dir.join(myxterm_sessions::PROFILE_DB_FILE)).expect("store");
+    let mut store = jettyterm_sessions::Store::load(dir.join(jettyterm_sessions::PROFILE_DB_FILE))
+        .expect("store");
     store.import(entries.clone()).expect("import");
     let mut set = Vec::new();
     for _ in 0..RUNS {

@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::cold::{self, Exclusion, PaneFacts, Slot};
-use myxterm_sessions::workspaces::{
+use jettyterm_sessions::workspaces::{
     self as wsf, PaneKind, SavedPane, SavedTab, SavedWorkspace, SplitLayout, Workspaces,
 };
 
@@ -175,21 +175,21 @@ impl Workspace {
     // ---------------------------------------------------------------- files
 
     fn workspaces_path() -> Option<std::path::PathBuf> {
-        myxterm_sessions::data_dir().map(|d| d.join("workspaces.toml"))
+        jettyterm_sessions::data_dir().map(|d| d.join("workspaces.toml"))
     }
 
     fn last_path(&self) -> Option<std::path::PathBuf> {
         if self.demo {
             return None;
         }
-        myxterm_sessions::data_dir().map(|d| d.join("last-session.toml"))
+        jettyterm_sessions::data_dir().map(|d| d.join("last-session.toml"))
     }
 
     /// The saved workspaces, loaded on first use (lazy: nothing is read at start unless restore is on).
     pub(super) fn saved_workspaces(&mut self) -> Result<&mut Workspaces, String> {
         if self.wsp.saved.is_none() {
             let loaded = if self.demo {
-                let mut w = Workspaces::empty(std::env::temp_dir().join("myxterm-demo-ws.toml"));
+                let mut w = Workspaces::empty(std::env::temp_dir().join("jettyterm-demo-ws.toml"));
                 w.lock("Demo mode: workspaces aren't saved");
                 Ok(w)
             } else {
@@ -202,7 +202,7 @@ impl Workspace {
             };
             match loaded {
                 Ok(mut w) => {
-                    if let Err(why) = myxterm_sessions::data_writable() {
+                    if let Err(why) = jettyterm_sessions::data_writable() {
                         w.lock(why);
                     }
                     self.wsp.saved = Some(w);
@@ -373,7 +373,7 @@ impl Workspace {
             .as_deref()
             .and_then(|id| self.entry_by_id(id))
             .is_some_and(Entry::is_prod);
-        now || myxterm_sessions::is_prod_tag(p.environment.as_deref())
+        now || jettyterm_sessions::is_prod_tag(p.environment.as_deref())
     }
 
     /// A saved session by id, for what a cold tab will connect to. Unlike `entry_by_id` this skips the
@@ -772,7 +772,7 @@ impl Workspace {
             }
             Kind::Serial => {
                 let identity = Identity::Serial {
-                    port: myxterm_serial::preferred_path(e.serial.port.trim()),
+                    port: jettyterm_serial::preferred_path(e.serial.port.trim()),
                     settings: e.serial.summary(),
                     break_len: crate::backends::break_duration(&e.serial),
                 };
@@ -782,7 +782,7 @@ impl Workspace {
                     .map_err(|err| err.to_string())
             }
             Kind::Telnet => {
-                let port = e.port.unwrap_or(myxterm_sessions::TELNET_PORT);
+                let port = e.port.unwrap_or(jettyterm_sessions::TELNET_PORT);
                 let spec = crate::backends::telnet_spec(&e.host, port, (100, 30));
                 let identity = Identity::Telnet {
                     host: e.host.trim().to_string(),
@@ -1951,7 +1951,7 @@ impl Workspace {
                 None => p.environment.clone(),
             };
             let was_prod = entry.is_some_and(|e| !e.is_prod())
-                && myxterm_sessions::is_prod_tag(p.environment.as_deref());
+                && jettyterm_sessions::is_prod_tag(p.environment.as_deref());
             let error = t.errors.get(j).cloned().flatten();
             let removable = p.kind == PaneKind::Session && entry.is_none() && self.store.is_some();
             let mut row = div()
@@ -2627,7 +2627,7 @@ mod open_all_ui_tests {
     fn in_profile(name: &str) {
         let leaf = name.rsplit("::").next().unwrap_or(name);
         let dir =
-            std::env::temp_dir().join(format!("myxterm-open-all-{}-{leaf}", std::process::id()));
+            std::env::temp_dir().join(format!("jettyterm-open-all-{}-{leaf}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp profile");
         let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
@@ -2664,13 +2664,13 @@ mod open_all_ui_tests {
         let dir = std::path::PathBuf::from(
             std::env::var_os(PROFILE).expect("run by in_profile, never on its own"),
         );
-        let data = myxterm_sessions::data_dir().expect("data dir");
+        let data = jettyterm_sessions::data_dir().expect("data dir");
         assert!(
             data.starts_with(&dir),
             "not the throw-away profile: {data:?}"
         );
         std::fs::create_dir_all(&data).expect("data dir");
-        let mut store = Store::load(data.join(myxterm_sessions::PROFILE_DB_FILE)).expect("store");
+        let mut store = Store::load(data.join(jettyterm_sessions::PROFILE_DB_FILE)).expect("store");
         for name in ["lab-1", "lab-2", "lab-3", "lab-4", "lab-prod"] {
             let mut e = Entry {
                 name: name.into(),
@@ -2682,7 +2682,7 @@ mod open_all_ui_tests {
                 environment: (name == "lab-prod").then(|| "PROD".into()),
                 ..Entry::default()
             };
-            e.ssh.engine = myxterm_sessions::Engine::Builtin;
+            e.ssh.engine = jettyterm_sessions::Engine::Builtin;
             store.add(e).expect("add");
         }
     }

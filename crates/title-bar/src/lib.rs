@@ -9,7 +9,7 @@
 //! appearance; on Linux the window manager draws it.
 //!
 //! This crate exists so that the `unsafe` this OS call needs lives in one small reviewed file and the rest of the app
-//! stays `#![forbid(unsafe_code)]` (the same arrangement as `myxterm-kbd-probe`). It changes nothing but this one
+//! stays `#![forbid(unsafe_code)]` (the same arrangement as `jettyterm-kbd-probe`). It changes nothing but this one
 //! attribute of the window it is given.
 
 #![deny(unsafe_code)]

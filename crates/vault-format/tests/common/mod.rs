@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use myxterm_vault_format::{Error, KdfParams, Rng};
+use jettyterm_vault_format::{Error, KdfParams, Rng};
 
 /// SplitMix64: deterministic, for test vectors only.
 pub struct SeqRng(pub u64);

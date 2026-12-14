@@ -198,7 +198,7 @@ impl Sequence {
 mod tests {
     use super::*;
     use crate::FailKind;
-    use myxterm_tlstrust::CertInfo;
+    use jettyterm_tlstrust::CertInfo;
 
     fn cert() -> Box<CertInfo> {
         Box::new(CertInfo {

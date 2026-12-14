@@ -47,7 +47,7 @@ case "$cmd" in
     [[ "$notes" == 1 ]] || fail "the dmg must carry exactly one of SIGNED.txt / UNSIGNED.txt (found $notes)"
     if [[ "$launch" == --launch ]]; then
       echo "--- --version from inside the mounted dmg"
-      "$mnt/JettyTerm.app/Contents/MacOS/MyXterm" --version
+      "$mnt/JettyTerm.app/Contents/MacOS/JettyTerm" --version
     fi
     plutil -p "$mnt/JettyTerm.app/Contents/Info.plist" | grep -E 'Version|Identifier'
     "$here/check-notices.sh" "$mnt/JettyTerm.app/Contents/Resources/THIRD_PARTY_LICENSES.md" "$notices"

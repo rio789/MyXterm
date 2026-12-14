@@ -6,7 +6,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use myxterm_terminal::osc_filter::{Mark, OscFilter, Sink, valid_uri};
+use jettyterm_terminal::osc_filter::{Mark, OscFilter, Sink, valid_uri};
 
 #[derive(Default, PartialEq, Debug)]
 struct Collect {

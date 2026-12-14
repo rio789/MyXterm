@@ -5,8 +5,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use myxterm_terminal::OutputFilter;
-use myxterm_zmodem::detect::Detector;
+use jettyterm_terminal::OutputFilter;
+use jettyterm_zmodem::detect::Detector;
 
 fuzz_target!(|data: &[u8]| {
     let Some((&cut, input)) = data.split_first() else {
@@ -37,7 +37,7 @@ fuzz_target!(|data: &[u8]| {
         }
     }
 
-    let (_pane, mut filter) = myxterm_zmodem::pane(|| {});
+    let (_pane, mut filter) = jettyterm_zmodem::pane(|| {});
     let mut buf = Vec::new();
     for chunk in input.chunks(step) {
         buf.clear();

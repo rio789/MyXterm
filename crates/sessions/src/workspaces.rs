@@ -12,7 +12,7 @@
 //!   (the file is reported damaged and left untouched), never silently dropped on the next save.
 //! - A file over a cap ([`MAX_WORKSPACES`], [`MAX_TABS`], [`MAX_PANES`]) opens read-only; it is never truncated.
 //! - Session ids that no longer exist are kept: only an explicit save by the user rewrites a workspace.
-//! - Writes are atomic: temp file, fsync, rename; the previous file is kept as `.bak` (`myxterm_paths::store`, 0600).
+//! - Writes are atomic: temp file, fsync, rename; the previous file is kept as `.bak` (`jettyterm_paths::store`, 0600).
 //! - Two MyXterm windows (two processes) never silently overwrite each other's workspaces: a save merges by id with
 //!   what the other wrote meanwhile, and refuses a clash (the same workspace changed in both) with a message.
 //!
@@ -491,13 +491,13 @@ pub struct Workspaces {
     /// Why the file is never written here (newer version, over a cap, locked data folder).
     read_only: Option<String>,
     /// The file as last read or written here, and the lists it held (the base of a merge, F-SEC-1).
-    disk: myxterm_paths::store::Fingerprint,
+    disk: jettyterm_paths::store::Fingerprint,
     base: (Vec<SavedWorkspace>, Vec<SavedWorkspace>),
     /// After a refused save: the file as it is now, taken over once the refused change is rolled back.
     on_disk: Option<(
         Vec<SavedWorkspace>,
         Vec<SavedWorkspace>,
-        myxterm_paths::store::Fingerprint,
+        jettyterm_paths::store::Fingerprint,
     )>,
 }
 
@@ -509,7 +509,7 @@ impl Workspaces {
             workspaces: Vec::new(),
             templates: Vec::new(),
             read_only: None,
-            disk: myxterm_paths::store::Fingerprint::MISSING,
+            disk: jettyterm_paths::store::Fingerprint::MISSING,
             base: Default::default(),
             on_disk: None,
         }
@@ -518,13 +518,13 @@ impl Workspaces {
     /// Loads `path`; a missing file is an empty set. A damaged file is an error and is never overwritten.
     pub fn load(path: impl Into<PathBuf>) -> Result<Workspaces, Error> {
         let path = path.into();
-        let bytes = match myxterm_paths::store::read_for_load(&path) {
+        let bytes = match jettyterm_paths::store::read_for_load(&path) {
             Ok(Some(b)) => b,
             Ok(None) => return Ok(Workspaces::empty(path)),
             Err(e) => return Err(Error::Io(path, e)),
         };
         let mut w = Self::parse(path, &bytes)?;
-        w.disk = myxterm_paths::store::Fingerprint::of(Some(&bytes));
+        w.disk = jettyterm_paths::store::Fingerprint::of(Some(&bytes));
         w.base = (w.workspaces.clone(), w.templates.clone());
         Ok(w)
     }
@@ -575,7 +575,7 @@ impl Workspaces {
             workspaces,
             templates,
             read_only,
-            disk: myxterm_paths::store::Fingerprint::MISSING,
+            disk: jettyterm_paths::store::Fingerprint::MISSING,
             base: Default::default(),
             on_disk: None,
         })
@@ -811,8 +811,8 @@ impl Workspaces {
         let path = self.path.clone();
         let mut merged = None;
         let mut clash_state = None;
-        let disk = myxterm_paths::store::save_checked(&self.path, self.disk, true, |on_disk| {
-            use myxterm_paths::store::{OnDisk, merge_keyed};
+        let disk = jettyterm_paths::store::save_checked(&self.path, self.disk, true, |on_disk| {
+            use jettyterm_paths::store::{OnDisk, merge_keyed};
             let (workspaces, templates) = match on_disk {
                 OnDisk::Unchanged | OnDisk::Changed(None) => self.snapshot(),
                 OnDisk::Changed(Some(b)) => {
@@ -824,7 +824,7 @@ impl Workspaces {
                     if let Some(why) = theirs.read_only.clone() {
                         return Err(Error::ReadOnly(why));
                     }
-                    let fp = myxterm_paths::store::Fingerprint::of(Some(&b));
+                    let fp = jettyterm_paths::store::Fingerprint::of(Some(&b));
                     let clash = |ids: Vec<String>| {
                         let names: Vec<String> = ids
                             .iter()
@@ -946,7 +946,7 @@ pub fn save_last(path: &Path, w: &SavedWorkspace) -> Result<(), Error> {
         "# MyXterm: the tabs open when the app last ran (Settings → Restore last session). Hosts and folders, no secrets.\n\n{text}"
     );
     // Only ever replaced (the last window to quit wins, by design): no change check.
-    myxterm_paths::store::write_atomic(path, text.as_bytes(), true)
+    jettyterm_paths::store::write_atomic(path, text.as_bytes(), true)
         .map_err(|e| Error::Io(path.to_path_buf(), e))
 }
 
@@ -977,7 +977,7 @@ mod tests {
 
     fn dir() -> PathBuf {
         let d = std::env::temp_dir().join(format!(
-            "myxterm-ws-test-{}-{}",
+            "jettyterm-ws-test-{}-{}",
             std::process::id(),
             new_id("d")
         ));

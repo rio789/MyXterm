@@ -305,7 +305,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("myxterm-pins-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("jettyterm-pins-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d.join("cert_pins.txt")
     }

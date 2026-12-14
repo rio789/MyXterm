@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-package-identity"
+name = "jettyterm-package-identity"
 version = "0.1.0"
 publish = false
 description = "MyXterm: whether this process runs from an installed Windows package (MSIX, Microsoft Store) and which one; its only unsafe is these OS calls"
@@ -8,4 +8,4 @@ rust-version.workspace = true
 license.workspace = true
 
 # No dependencies: the three kernel32 functions are declared in src/lib.rs, so the reviewed unsafe surface is that
-# one file (the same arrangement as myxterm-kbd-probe).
+# one file (the same arrangement as jettyterm-kbd-probe).

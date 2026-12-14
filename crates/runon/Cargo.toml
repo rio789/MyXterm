@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-runon"
+name = "jettyterm-runon"
 version = "0.1.0"
 publish = false
 description = "MyXterm Run on N hosts (AUTO-002): immutable run plan, canary staging, confirmation state machine, stop rules, result grouping and export, audit record, and the exec runner on the built-in SSH engine"
@@ -8,7 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-myxterm-ssh = { path = "../ssh" }
+jettyterm-ssh = { path = "../ssh" }
 tokio = { version = "1.47", features = ["rt", "sync", "time", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

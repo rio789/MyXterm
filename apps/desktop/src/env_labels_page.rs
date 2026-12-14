@@ -7,7 +7,7 @@
 //! for a second press within [`ARM`] that names how many sessions it affects.
 
 use super::*;
-use myxterm_sessions::env_labels::{self, EnvColour, EnvLabel, EnvLabels};
+use jettyterm_sessions::env_labels::{self, EnvColour, EnvLabel, EnvLabels};
 use std::time::{Duration, Instant};
 
 /// How long a guarded change stays armed after its first press.
@@ -114,7 +114,7 @@ impl Workspace {
             }
         }
         self.envl.armed = None;
-        let result = match (env_labels::path(), myxterm_sessions::data_writable()) {
+        let result = match (env_labels::path(), jettyterm_sessions::data_writable()) {
             (_, Err(why)) => Err(why),
             (None, _) => Err("no data folder".to_string()),
             (Some(p), Ok(())) => next.save(&p).map_err(|e| e.to_string()),
@@ -218,10 +218,10 @@ impl Workspace {
     fn env_labels_export(&mut self, cx: &mut Context<Self>) {
         let body = env_labels::installed().to_toml();
         let dir = crate::platform::home_dir().unwrap_or_else(std::env::temp_dir);
-        let rx = cx.prompt_for_new_path(&dir, Some("myxterm-environment-labels.toml"));
+        let rx = cx.prompt_for_new_path(&dir, Some("jettyterm-environment-labels.toml"));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = rx.await else { return };
-            let msg = match myxterm_paths::store::write_atomic(&path, body.as_bytes(), false) {
+            let msg = match jettyterm_paths::store::write_atomic(&path, body.as_bytes(), false) {
                 Ok(()) => (format!("Exported to {}.", path.display()), false),
                 Err(e) => (format!("Couldn't export to {}: {e}.", path.display()), true),
             };
@@ -569,11 +569,11 @@ mod tests {
         assert!(guards_lost(&next, &now).is_empty() || guards_lost(&next, &now) == vec!["New"]);
         assert!(guards_lost(&now, &now).is_empty());
 
-        let mut a = myxterm_sessions::entry("a", "h1", None, None);
+        let mut a = jettyterm_sessions::entry("a", "h1", None, None);
         a.environment = Some(" acme dr ".into());
-        let mut b = myxterm_sessions::entry("b", "h2", None, None);
+        let mut b = jettyterm_sessions::entry("b", "h2", None, None);
         b.environment = Some("ACME DR".into());
-        let c = myxterm_sessions::entry("c", "h3", None, None);
+        let c = jettyterm_sessions::entry("c", "h3", None, None);
         assert_eq!(usage(&[a, b, c], "Acme DR"), 2);
         let t = arm_text(&["Acme DR".into()], 2);
         assert!(

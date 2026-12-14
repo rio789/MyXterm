@@ -2,8 +2,8 @@
 //! nothing panics, nothing hangs, idle output passes byte for byte, and a transfer fed garbage ends cleanly with no
 //! file left behind.
 
-use myxterm_terminal::OutputFilter;
-use myxterm_zmodem::{Status, Wire, pane};
+use jettyterm_terminal::OutputFilter;
+use jettyterm_zmodem::{Status, Wire, pane};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -96,7 +96,7 @@ impl Wire for Sink {
     }
 }
 
-fn wait_done(p: &myxterm_zmodem::Pane, secs: u64) -> myxterm_zmodem::Summary {
+fn wait_done(p: &jettyterm_zmodem::Pane, secs: u64) -> jettyterm_zmodem::Summary {
     let end = Instant::now() + Duration::from_secs(secs);
     loop {
         if let Status::Done(s) = p.status() {
@@ -109,7 +109,7 @@ fn wait_done(p: &myxterm_zmodem::Pane, secs: u64) -> myxterm_zmodem::Summary {
 
 #[test]
 fn engines_fed_garbage_end_cleanly() {
-    let dest = std::env::temp_dir().join(format!("myxterm-zm-robust-{}", std::process::id()));
+    let dest = std::env::temp_dir().join(format!("jettyterm-zm-robust-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dest);
     std::fs::create_dir_all(&dest).unwrap();
     let src = dest.join("src.bin");

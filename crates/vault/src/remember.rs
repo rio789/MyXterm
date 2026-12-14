@@ -312,11 +312,11 @@ mod tests {
 
     fn tmp(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "myxterm-vault-remember-{}-{name}",
+            "jettyterm-vault-remember-{}-{name}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        dir.join(myxterm_paths::profile_db::FILE_NAME)
+        dir.join(jettyterm_paths::profile_db::FILE_NAME)
     }
 
     #[test]
@@ -506,9 +506,9 @@ mod tests {
             .store(&mut s)
             .expect("store")
             .0;
-        myxterm_paths::profile_db::update::<std::io::Error>(
+        jettyterm_paths::profile_db::update::<std::io::Error>(
             &p,
-            myxterm_paths::profile_db::CREDENTIALS_KEY,
+            jettyterm_paths::profile_db::CREDENTIALS_KEY,
             |bytes| {
                 let mut index: serde_json::Value = serde_json::from_slice(bytes.unwrap()).unwrap();
                 assert_eq!(index["credentials"][0]["id"], id);

@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-paths"
+name = "jettyterm-paths"
 version = "0.1.0"
 publish = false
 description = "MyXterm data locations: the one place that resolves the per-user profile directories and portable mode (APP-101)"
@@ -9,7 +9,7 @@ license.workspace = true
 
 [dependencies]
 # Whether this process runs from the Microsoft Store package (ADR-0012): the portable marker is ignored there.
-myxterm-package-identity = { path = "../package-identity" }
+jettyterm-package-identity = { path = "../package-identity" }
 rusqlite = { version = "=0.38.0", features = ["bundled", "backup"] }
 
 [dev-dependencies]

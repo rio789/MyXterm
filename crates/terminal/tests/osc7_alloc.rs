@@ -2,7 +2,7 @@
 //! plain output, colour output and a flood of alternating reports allocate nothing on the observing thread.
 //! The test's own `#[global_allocator]` lives in this test binary only.
 
-use myxterm_terminal::{CwdSlot, Osc7Watcher};
+use jettyterm_terminal::{CwdSlot, Osc7Watcher};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;

@@ -9,7 +9,7 @@
 //! Windows the ConPTY reader can't be wrapped.
 //!
 //! This crate exists so that the one `unsafe` item it needs, forwarding alacritty's `unsafe fn register`, lives in
-//! ~100 reviewed lines and `myxterm-terminal` stays `#![forbid(unsafe_code)]` (design review PTY_TAP_AND_FILES_R1,
+//! ~100 reviewed lines and `jettyterm-terminal` stays `#![forbid(unsafe_code)]` (design review PTY_TAP_AND_FILES_R1,
 //! minor 1). The long-term replacement is an own PTY loop (ADR-0001), which needs no `unsafe` at all.
 
 #![deny(unsafe_code)]

@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-terminal"
+name = "jettyterm-terminal"
 version = "0.1.0"
 publish = false
 description = "MyXterm terminal sessions: PTY process + VT engine behind a stable interface (interim engine: alacritty_terminal, ADR-0002)"
@@ -15,6 +15,6 @@ alacritty_terminal = "=0.26.0"
 
 [target.'cfg(unix)'.dependencies]
 # The PTY tap that lets the OSC 7 watcher see output before the parser: its own crate, the only unsafe forwarding.
-myxterm-pty-tap = { path = "../pty-tap" }
+jettyterm-pty-tap = { path = "../pty-tap" }
 # The open-file limit (BUG-045): safe getrlimit/setrlimit and errno values. Already in the graph (alacritty's PTY).
 rustix = { version = "1.1", default-features = false, features = ["process", "std"] }

@@ -3,7 +3,7 @@
 //! The weak file is the committed fuzz seed (Argon2id m = 64 KiB, t = 1, password "fuzz"), so this package needs no
 //! test-only constructor to get below-floor parameters: it reads them from a file, as an attacker would plant them.
 
-use myxterm_vault_format::{self as vf, Error, FLOOR_M_KIB, FLOOR_T, KdfParams, OsRng};
+use jettyterm_vault_format::{self as vf, Error, FLOOR_M_KIB, FLOOR_T, KdfParams, OsRng};
 use std::time::Duration;
 
 const WEAK: &[u8] = include_bytes!("../../fuzz/seeds/small_params.bin");

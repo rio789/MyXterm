@@ -8,7 +8,7 @@
 
 mod support;
 
-use myxterm_ssh::{
+use jettyterm_ssh::{
     AgentSource, CHANNEL_WINDOW, ChannelCloseReason, ChannelEvent, ChannelReader, ConnectConfig,
     Connection, HopConfig, KnownHosts, LocalForward, Pty, connect,
 };
@@ -93,7 +93,7 @@ async fn eventually(what: &str, limit: Duration, mut f: impl FnMut() -> bool) {
     }
 }
 
-async fn echo(shell: &mut myxterm_ssh::Shell, msg: &[u8]) -> Duration {
+async fn echo(shell: &mut jettyterm_ssh::Shell, msg: &[u8]) -> Duration {
     let t = Instant::now();
     shell.write(msg).await.unwrap();
     let mut got = Vec::new();
@@ -254,7 +254,7 @@ async fn dropped_reader_keeps_the_server_moving_and_late_credit_is_harmless() {
         server.sent.load(Ordering::SeqCst) >= W
     })
     .await;
-    let myxterm_ssh::Exec { reader, writer } = exec;
+    let jettyterm_ssh::Exec { reader, writer } = exec;
     drop(reader);
     eventually("the rest of the stream", Duration::from_secs(10), || {
         server.sent.load(Ordering::SeqCst) >= 3 * W

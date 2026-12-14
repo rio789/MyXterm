@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-zmodem"
+name = "jettyterm-zmodem"
 version = "0.1.0"
 publish = false
 description = "MyXterm in-band ZMODEM transfers (rz/sz) through a terminal session's byte stream (XFER-101)"
@@ -8,7 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-myxterm-terminal = { path = "../terminal" }
+jettyterm-terminal = { path = "../terminal" }
 # The ZMODEM state machines (sans-IO, heapless; MIT OR Apache-2.0). Pinned exactly: every bump is a reviewed diff
 # (design review ZMODEM_R1, Q1).
 zmodem2 = "=0.7.3"
@@ -19,5 +19,5 @@ sha2 = "0.10"
 getrandom = "0.3"
 
 [dev-dependencies]
-# The VT parser, for the throughput probe in tests/hot_path.rs (same version as myxterm-terminal).
+# The VT parser, for the throughput probe in tests/hot_path.rs (same version as jettyterm-terminal).
 alacritty_terminal = "0.26"

@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-nettools"
+name = "jettyterm-nettools"
 version = "0.1.0"
 publish = false
 description = "MyXterm network tools: ping, TCP port check, DNS lookup, traceroute, Wake-on-LAN (cancellable, time-boxed, off the UI thread)"

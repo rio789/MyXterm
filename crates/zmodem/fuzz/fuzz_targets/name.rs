@@ -6,7 +6,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use myxterm_zmodem::name::{MAX_NAME, numbered, sanitize};
+use jettyterm_zmodem::name::{MAX_NAME, numbered, sanitize};
 
 fn plain(name: &str, what: &str) {
     assert!(!name.is_empty(), "{what}: empty");

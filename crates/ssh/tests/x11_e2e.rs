@@ -3,13 +3,13 @@
 //!
 //! Opt-in: ignored by default and skipped unless `MYXTERM_X11_E2E=1` (CI sets it, together with
 //! `MYXTERM_X11_E2E_PORT`, `_USER`, `_KEY`, `DISPLAY` and `XAUTHORITY`). Run:
-//! `cargo nextest run -p myxterm-ssh --run-ignored only -E 'test(/x11_e2e/)'`.
+//! `cargo nextest run -p jettyterm-ssh --run-ignored only -E 'test(/x11_e2e/)'`.
 #![cfg(unix)]
 
 mod support;
 
-use myxterm_ssh::x11::detect::{self, X11Status};
-use myxterm_ssh::{
+use jettyterm_ssh::x11::detect::{self, X11Status};
+use jettyterm_ssh::{
     AgentSource, AuthMethods, ChannelEvent, ConnectConfig, HopConfig, Pty, X11Forwarding, X11Mode,
     X11Outcome, connect,
 };

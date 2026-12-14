@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-ftp"
+name = "jettyterm-ftp"
 version = "0.1.0"
 publish = false
 description = "MyXterm FTP/FTPS client protocol core: explicit TLS (AUTH TLS + PROT P), injection-safe command builder, EPSV/PASV with the control peer address, MLSD/LIST parsers"
@@ -13,7 +13,7 @@ tokio = { version = "1.47", features = ["rt", "net", "io-util", "time", "sync", 
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 # The verifier, pins and certificate card details, shared with RDP (RDP_EMBED_R1 B2).
-myxterm-tlstrust = { path = "../tlstrust" }
+jettyterm-tlstrust = { path = "../tlstrust" }
 socket2 = "0.6"
 thiserror = "2"
 zeroize = "1.7"

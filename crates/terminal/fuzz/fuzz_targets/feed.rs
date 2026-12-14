@@ -9,7 +9,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::Line;
 use alacritty_terminal::term::{Config, Term};
 use libfuzzer_sys::fuzz_target;
-use myxterm_terminal::{Feeder, LinkTable, Size};
+use jettyterm_terminal::{Feeder, LinkTable, Size};
 use std::sync::Arc;
 
 fn size(cols: u16, rows: u16) -> Size {

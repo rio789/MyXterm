@@ -8,7 +8,7 @@
 //!   case and surrounding spaces; colours come from a fixed palette that has accessible values in every theme; at
 //!   most [`MAX_LABELS`] labels. A file that fails any rule is refused whole, never half-loaded.
 //! - **Import / export**: the same TOML; exporting and importing gives back the same labels.
-//! - Writes are atomic (`myxterm_paths::store`), and a newer file's unknown fields are refused, not dropped.
+//! - Writes are atomic (`jettyterm_paths::store`), and a newer file's unknown fields are refused, not dropped.
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -320,7 +320,7 @@ impl EnvLabels {
 
     /// Writes the labels to `path` atomically (the previous file kept as `.bak`).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        myxterm_paths::store::write_atomic(path, self.to_toml().as_bytes(), true)
+        jettyterm_paths::store::write_atomic(path, self.to_toml().as_bytes(), true)
     }
 }
 
@@ -492,7 +492,7 @@ mod tests {
         let text = l.to_toml();
         assert_eq!(EnvLabels::from_toml(&text).unwrap(), l);
         // Through a file, atomically.
-        let dir = std::env::temp_dir().join(format!("myxterm-env-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jettyterm-env-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("environments.toml");
         assert_eq!(

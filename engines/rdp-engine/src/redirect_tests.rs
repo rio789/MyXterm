@@ -118,7 +118,7 @@ fn handover_for(target: &[u8]) -> redirect::Handover {
         username: Zeroizing::new("someone".into()),
         guid: Zeroizing::new(vec![0x47, 0x00, 0x55, 0x00]),
         password: Zeroizing::new(vec![0x6F, 0x00, 0x74, 0x00, 0x70, 0x00]),
-        certificate_sha256: myxterm_tlstrust::sha256_fingerprint(target),
+        certificate_sha256: jettyterm_tlstrust::sha256_fingerprint(target),
     }
 }
 
@@ -129,7 +129,7 @@ fn leg(port: u16) -> Leg {
         legacy_graphics: false,
         nla: true,
         handovers: 0,
-        clipboard: myxterm_rdp::proto::ClipboardMode::Text,
+        clipboard: jettyterm_rdp::proto::ClipboardMode::Text,
         clip: Default::default(),
     }
 }
@@ -147,7 +147,7 @@ fn config() -> ironrdp_connector::Config {
         username: "first-leg-user".into(),
         domain: String::new(),
         legacy_graphics: false,
-        clipboard: myxterm_rdp::proto::ClipboardMode::Text,
+        clipboard: jettyterm_rdp::proto::ClipboardMode::Text,
     })
     .unwrap()
 }

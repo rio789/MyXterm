@@ -1,11 +1,11 @@
-//! Opt-in lab test against a real SSH server: `MYXTERM_LAB_SSH=user@host[:port] cargo nextest run -p myxterm-tunnels
+//! Opt-in lab test against a real SSH server: `MYXTERM_LAB_SSH=user@host[:port] cargo nextest run -p jettyterm-tunnels
 //! --test lab`. Key or agent authentication must work non-interactively and the host key must already be known.
 //! Never commit a host: the destination comes only from the environment.
 //!
 //! Starts a local forward through the host to its own sshd (127.0.0.1:22 as seen from the host), reads the SSH
 //! banner through the local port, stops the tunnel and checks the port is closed and no ssh process remains.
 
-use myxterm_tunnels::{Event, Kind, RunOptions, SshVia, State, Tunnel, Tunnels, Via};
+use jettyterm_tunnels::{Event, Kind, RunOptions, SshVia, State, Tunnel, Tunnels, Via};
 use std::io::Read;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};

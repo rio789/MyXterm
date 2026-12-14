@@ -34,11 +34,11 @@ pub fn theme() -> Theme {
 }
 
 /// The terminal colour scheme for the active theme (MyXterm Night / Day / High contrast).
-pub fn terminal_palette() -> myxterm_terminal::Palette {
+pub fn terminal_palette() -> jettyterm_terminal::Palette {
     match theme() {
-        Theme::Dark => myxterm_terminal::Palette::dark(),
-        Theme::Light => myxterm_terminal::Palette::light(),
-        Theme::HighContrast => myxterm_terminal::Palette::high_contrast(),
+        Theme::Dark => jettyterm_terminal::Palette::dark(),
+        Theme::Light => jettyterm_terminal::Palette::light(),
+        Theme::HighContrast => jettyterm_terminal::Palette::high_contrast(),
     }
 }
 
@@ -369,7 +369,7 @@ mod tests {
         assert!(Theme::Dark.is_dark());
         assert!(Theme::HighContrast.is_dark());
         assert!(!Theme::Light.is_dark());
-        assert!(lum(myxterm_terminal::Palette::high_contrast().background) < 0.05);
+        assert!(lum(jettyterm_terminal::Palette::high_contrast().background) < 0.05);
     }
 
     fn lum(hex: u32) -> f64 {

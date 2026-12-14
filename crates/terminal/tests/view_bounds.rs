@@ -1,8 +1,8 @@
 //! The view never reads outside the grid (REG-066, REG-067): output that pushes alacritty's view offset past the
 //! scrollback, and a find match left outside the grid by a resize. A real stream [`Session`] fed from memory.
 
-use myxterm_terminal::export::Scope;
-use myxterm_terminal::{NoControl, Palette, SearchOptions, Session, Size, Stream, StreamSpec};
+use jettyterm_terminal::export::Scope;
+use jettyterm_terminal::{NoControl, Palette, SearchOptions, Session, Size, Stream, StreamSpec};
 use std::io::{self, Read};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};

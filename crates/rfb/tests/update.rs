@@ -8,8 +8,8 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use flate2::{Compress, Compression, FlushCompress};
-use myxterm_rfb::messages::{ENCODINGS, encoding};
-use myxterm_rfb::update::{Canvas, DecodeError, Decoder, Event, Limits, MAX_CUT_TEXT, Rect};
+use jettyterm_rfb::messages::{ENCODINGS, encoding};
+use jettyterm_rfb::update::{Canvas, DecodeError, Decoder, Event, Limits, MAX_CUT_TEXT, Rect};
 
 const LIMITS: Limits = Limits {
     max_width: 4096,

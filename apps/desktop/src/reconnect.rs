@@ -16,8 +16,8 @@
 
 use crate::connect::SshTarget;
 use crate::terminal_view::{Identity, Launch};
-use myxterm_sessions::{Entry, Kind};
-use myxterm_terminal::Command;
+use jettyterm_sessions::{Entry, Kind};
+use jettyterm_terminal::Command;
 
 /// The reason a pane shows after the user's own Disconnect (not a lost connection).
 pub const BY_USER: &str = "disconnected by you";
@@ -331,7 +331,7 @@ impl Relaunch {
                 port: *port,
             },
             Relaunch::Serial(e) => Identity::Serial {
-                port: myxterm_serial::preferred_path(e.serial.port.trim()),
+                port: jettyterm_serial::preferred_path(e.serial.port.trim()),
                 settings: e.serial.summary(),
                 break_len: crate::backends::break_duration(&e.serial),
             },
@@ -393,7 +393,7 @@ pub fn plan(
         },
         (Identity::Telnet { .. }, Some(e)) if e.kind == Kind::Telnet => Relaunch::Telnet {
             host: e.host.trim().to_string(),
-            port: e.port.unwrap_or(myxterm_sessions::TELNET_PORT),
+            port: e.port.unwrap_or(jettyterm_sessions::TELNET_PORT),
         },
         (Identity::Telnet { host, port }, None) => Relaunch::Telnet {
             host: host.clone(),
@@ -428,7 +428,7 @@ pub fn plan(
 
 /// A launch for [`crate::terminal_view::TerminalView::restart`], plus, for built-in-engine sessions, the seat of the
 /// new connection (the pane's Files follow it).
-pub type Planned = (Launch, Identity, Option<myxterm_sshterm::EngineLink>);
+pub type Planned = (Launch, Identity, Option<jettyterm_sshterm::EngineLink>);
 
 /// Turns a plan into a launch for [`crate::terminal_view::TerminalView::restart`]. `size` is the pane's grid.
 pub fn launch(
@@ -470,7 +470,7 @@ pub fn launch(
         }
         Relaunch::Engine { target } => {
             // A fresh connection seat; the workspace hands it to the pane's Files connection.
-            let link = myxterm_sshterm::EngineLink::default();
+            let link = jettyterm_sshterm::EngineLink::default();
             let (target, spec, requests) =
                 crate::ssh_tab::prepare(&target, entry, sessions, size, link.clone())?;
             (
@@ -626,7 +626,7 @@ mod tests {
     }
 
     use super::*;
-    use myxterm_sessions::Engine;
+    use jettyterm_sessions::Engine;
 
     fn down(prod: bool) -> Link {
         let mut l = Link::default();

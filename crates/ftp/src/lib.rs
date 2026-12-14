@@ -113,7 +113,7 @@ impl Config {
 pub struct Password(Zeroizing<Vec<u8>>);
 
 impl Password {
-    /// Takes ownership without copying (from `myxterm_vault::Secret` bytes, for example).
+    /// Takes ownership without copying (from `jettyterm_vault::Secret` bytes, for example).
     pub fn new(bytes: Vec<u8>) -> Password {
         Password(Zeroizing::new(bytes))
     }

@@ -4,7 +4,7 @@
 //!   parser the app uses. Signing is a separate, owner-approved step (docs/release/UPDATE_KEYS.md).
 //! - `cargo xtask flatpak-symbols`: the "Flatpak build has no checker symbol" scan.
 
-use myxterm_update::metadata;
+use jettyterm_update::metadata;
 use std::path::Path;
 use std::process::Command;
 
@@ -38,9 +38,9 @@ pub fn target_id(name: &str, version: &str, tag: &str) -> Option<&'static str> {
             format!("myxterm-linux-x86_64-{tag}.tar.gz"),
             "linux-x86_64-tar",
         ),
-        (format!("myxterm_{version}_amd64.deb"), "linux-x86_64-deb"),
+        (format!("jettyterm_{version}_amd64.deb"), "linux-x86_64-deb"),
         (
-            format!("myxterm-{version}-1.x86_64.rpm"),
+            format!("jettyterm-{version}-1.x86_64.rpm"),
             "linux-x86_64-rpm",
         ),
         (
@@ -178,7 +178,7 @@ pub fn run(args: &[&str]) -> Result<String, String> {
     let notes = choose_notes(version, changelog.as_deref(), notes_file.as_deref());
     let date = match get("--date") {
         Some(d) => d.parse::<i64>().map_err(|_| "--date is Unix seconds")?,
-        None => myxterm_update::now_secs(),
+        None => jettyterm_update::now_secs(),
     };
     let mut artifacts = Vec::new();
     let mut entries: Vec<_> = std::fs::read_dir(dist)
@@ -192,7 +192,7 @@ pub fn run(args: &[&str]) -> Result<String, String> {
         let path = e.path();
         let size = e.metadata().map_err(|e| e.to_string())?.len();
         let sha =
-            myxterm_update::download::sha256_file(&path).map_err(|e| format!("{name}: {e}"))?;
+            jettyterm_update::download::sha256_file(&path).map_err(|e| format!("{name}: {e}"))?;
         artifacts.push(Artifact {
             name,
             size,
@@ -229,11 +229,11 @@ pub fn flatpak_symbols(root: &Path) -> Result<String, String> {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| root.join("target"));
     let probe = target.join("debug/examples/probe");
-    let markers = ["myxterm_update3net", "myxterm_update5check"];
+    let markers = ["jettyterm_update3net", "jettyterm_update5check"];
     let mut found = Vec::new();
     for features in [&[][..], &["--no-default-features"][..]] {
         let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-            .args(["build", "-p", "myxterm-update", "--example", "probe"])
+            .args(["build", "-p", "jettyterm-update", "--example", "probe"])
             .args(features)
             .current_dir(root)
             .status()
@@ -327,7 +327,7 @@ mod tests {
         let files = [
             "MyXterm-0.5.0-x86_64.AppImage",
             "SHA256SUMS",
-            "myxterm-0.5.0-1.x86_64.rpm",
+            "jettyterm-0.5.0-1.x86_64.rpm",
             "myxterm-linux-x86_64-v0.5.0.tar.gz",
             "myxterm-macos-arm64-v0.5.0.dmg",
             "myxterm-macos-arm64-v0.5.0.zip",
@@ -358,9 +358,9 @@ mod tests {
         );
         // ADR-0013: what an installed copy of each architecture looks up (the app's own target_id) is its own
         // architecture's package, never the other one.
-        use myxterm_update::target::{Arch, InstallKind, Os, select, target_id as app_target};
+        use jettyterm_update::target::{Arch, InstallKind, Os, select, target_id as app_target};
         let app = InstallKind::MacApp {
-            bundle: "/Applications/MyXterm.app".into(),
+            bundle: "/Applications/JettyTerm.app".into(),
         };
         for (arch, file) in [
             (Arch::Arm64, "myxterm-macos-arm64-v0.5.0.zip"),

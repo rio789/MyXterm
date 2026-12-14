@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-kbd-probe"
+name = "jettyterm-kbd-probe"
 version = "0.1.0"
 publish = false
 description = "MyXterm: reads the active keyboard input source (macOS Text Input Sources, Windows keyboard layout) for the password-field hint, which Option key is held (macOS), and turns macOS Secure Keyboard Entry on while a secret field has focus; its only unsafe is these OS calls"

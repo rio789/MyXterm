@@ -1,6 +1,6 @@
 //! The helper side of MyXterm's remote-desktop tabs: what every engine process (RDP, VNC) does to live exactly as
 //! long as its tab, and no longer. Moved out of the RDP engine so a second engine cannot re-implement it
-//! differently (VNC engine gate M5). The app side is `myxterm_remote_display::supervisor`.
+//! differently (VNC engine gate M5). The app side is `jettyterm_remote_display::supervisor`.
 //!
 //! The contract, in the order an engine uses it:
 //!
@@ -33,7 +33,7 @@ use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use myxterm_remote_display::pipe::{self, DecodeError};
+use jettyterm_remote_display::pipe::{self, DecodeError};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Process exit codes, one table for every engine.

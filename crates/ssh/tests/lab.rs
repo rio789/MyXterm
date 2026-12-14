@@ -6,7 +6,7 @@
 
 mod support;
 
-use myxterm_ssh::{
+use jettyterm_ssh::{
     AgentSource, AuthMethods, ConnectConfig, HopConfig, PromptKindTag, connect,
     default_identity_files,
 };

@@ -12,7 +12,7 @@
 
 use crate::outcome::{Capture, Failure, HostResult, HostState, STREAM_CAP, StopTracker};
 use crate::plan::{AuthPlan, Endpoint, HopPlan, Target};
-use myxterm_ssh::{
+use jettyterm_ssh::{
     AgentSource, Answer, AuthMethods, Broker, ChannelEvent, ConnectConfig, Error as SshError,
     HopConfig, HopLabel, Keepalive, Notice, Prompt, PromptKind, Secret, connect,
 };

@@ -1,9 +1,9 @@
-//! Opt-in round trip against a real host: `MYXTERM_LAB_SFTP=user@host cargo nextest run -p myxterm-files --test lab`.
+//! Opt-in round trip against a real host: `MYXTERM_LAB_SFTP=user@host cargo nextest run -p jettyterm-files --test lab`.
 //! Uses the caller's own ssh-agent/default keys (BatchMode: never prompts, never takes a password), a throw-away
 //! known_hosts file and a private ControlMaster; it writes one file under /tmp on the remote and removes it again.
 //! The target comes only from the environment, so no lab address is ever committed.
 
-use myxterm_files::{Event, Files, Remote};
+use jettyterm_files::{Event, Files, Remote};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc;
@@ -109,7 +109,7 @@ fn round_trip_on_a_real_host() {
     let payload: Vec<u8> = (0..1u32 << 20)
         .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
         .collect();
-    let name = format!("myxterm-lab-{}.bin", std::process::id());
+    let name = format!("jettyterm-lab-{}.bin", std::process::id());
     let up = master.dir.join(&name);
     std::fs::write(&up, &payload).expect("write");
     let t2 = Instant::now();

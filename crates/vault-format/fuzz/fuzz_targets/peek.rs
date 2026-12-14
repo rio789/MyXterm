@@ -5,5 +5,5 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let _ = myxterm_vault_format::peek(data);
+    let _ = jettyterm_vault_format::peek(data);
 });

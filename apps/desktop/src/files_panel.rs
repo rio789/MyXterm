@@ -7,7 +7,7 @@
 //!
 //! Performance: the list is virtualized (`uniform_list`); sorting and filtering run only when a listing, the sort or the
 //! hidden-files toggle changes; nothing animates or polls, so an idle panel costs nothing. All SFTP work runs on the
-//! engine's own thread (`myxterm-files`); the UI thread only receives events. Focus moves only on a user action.
+//! engine's own thread (`jettyterm-files`); the UI thread only receives events. Focus moves only on a user action.
 
 use crate::assets::icon;
 use crate::connect::SshTarget;
@@ -23,8 +23,8 @@ use gpui::{
     KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, PathPromptOptions, SharedString,
     Subscription, Task, Window, canvas, div, prelude::*, px, relative,
 };
-use myxterm_files::{ConflictChoice, Mode, Op, join_remote, parent_remote};
-use myxterm_terminal::{WorkingDir, same_host};
+use jettyterm_files::{ConflictChoice, Mode, Op, join_remote, parent_remote};
+use jettyterm_terminal::{WorkingDir, same_host};
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1055,7 +1055,7 @@ impl FilesPanel {
     fn is_prod(&self) -> bool {
         self.environment
             .as_deref()
-            .is_some_and(myxterm_sessions::is_prod_env)
+            .is_some_and(jettyterm_sessions::is_prod_env)
     }
 
     /// The card that owns the keyboard: a pending delete or chmod first, then the oldest conflict.
@@ -1238,13 +1238,13 @@ impl FilesPanel {
         self.fc.update(cx, |c, _| c.probe_terminal_folder());
     }
 
-    fn on_term_folder(&mut self, t: myxterm_files::TermFolder, cx: &mut Context<Self>) {
+    fn on_term_folder(&mut self, t: jettyterm_files::TermFolder, cx: &mut Context<Self>) {
         if self.osc7_seen {
             return;
         }
         let goto = std::mem::take(&mut self.goto_pending);
         match t {
-            myxterm_files::TermFolder::Here(path) => {
+            jettyterm_files::TermFolder::Here(path) => {
                 self.probe_unknown = false;
                 // The answer comes from the bound host's own /proc over the bound connection: it is on this host.
                 let host = self.bound_hosts.first().cloned().unwrap_or_default();
@@ -1253,14 +1253,14 @@ impl FilesPanel {
                     self.go_to_terminal_folder(cx);
                 }
             }
-            myxterm_files::TermFolder::Elsewhere(program) => {
+            jettyterm_files::TermFolder::Elsewhere(program) => {
                 self.probe_unknown = false;
                 self.term_cwd = Some(WorkingDir {
                     host: format!("via {program}"),
                     path: "/".into(),
                 });
             }
-            myxterm_files::TermFolder::Unknown => self.probe_unknown = true,
+            jettyterm_files::TermFolder::Unknown => self.probe_unknown = true,
         }
         cx.notify();
     }
@@ -2481,7 +2481,7 @@ impl FilesPanel {
             (true, Some((_, true))) => (
                 format!(
                     "{full} holds more than {} items; delete it from the terminal instead.",
-                    myxterm_files::MAX_DELETE_ENTRIES
+                    jettyterm_files::MAX_DELETE_ENTRIES
                 ),
                 "Too many".into(),
                 false,
@@ -3220,7 +3220,7 @@ impl FilesPanel {
         let id = card.id;
         let rest = tm.batch_rest(card);
         let lines = conflict_lines(card, &self.label, now_secs());
-        let renamed = myxterm_files::numbered(&card.name, 1);
+        let renamed = jettyterm_files::numbered(&card.name, 1);
         let owns = self.nav.id == Some(CardId::Conflict(id));
         let mut d = div()
             .id("conflict-card")
@@ -3678,7 +3678,7 @@ impl Render for FilesPanel {
 mod tests {
     use super::*;
     use crate::file_list::{Sort, SortKey, build_view, civil_from_days};
-    use myxterm_files::FileEntry;
+    use jettyterm_files::FileEntry;
 
     /// A keystroke from its `combo` form ("ctrl-a", "cmd-shift-left", "x"); a plain printable key types itself.
     fn stroke(combo: &str) -> gpui::Keystroke {

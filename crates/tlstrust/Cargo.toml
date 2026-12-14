@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-tlstrust"
+name = "jettyterm-tlstrust"
 version = "0.1.0"
 publish = false
 description = "MyXterm TLS server trust shared by FTPS and RDP: platform verifier, per host:port certificate pins (changed = hard stop), certificate card details"

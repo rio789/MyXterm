@@ -889,7 +889,7 @@ mod tests {
             "ü-ñ-日本.bin",
             "'\"'\"mixed\"'.bin",
         ];
-        let dir = std::env::temp_dir().join(format!("myxterm-scp-quote-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jettyterm-scp-quote-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let shells = [
             "/bin/sh",

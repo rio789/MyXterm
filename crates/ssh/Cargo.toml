@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-ssh"
+name = "jettyterm-ssh"
 version = "0.1.0"
 publish = false
 description = "MyXterm native SSH client engine on russh: known_hosts verification, transport-neutral auth broker, jump chains, channels, forwards"
@@ -8,7 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-myxterm-paths = { path = "../paths" }
+jettyterm-paths = { path = "../paths" }
 # ADR-0004. Default features: aws-lc-rs crypto backend, RSA, zlib compression.
 russh = "0.65.4"
 russh-sftp = "4"
@@ -40,13 +40,13 @@ test-fixture = []
 
 # Test fixture for ProxyCommand (SSH-010): a stdio relay used as the proxy program in integration tests. Not shipped.
 [[bin]]
-name = "myxterm-proxy-fixture"
+name = "jettyterm-proxy-fixture"
 path = "src/bin/proxy_fixture.rs"
 required-features = ["test-fixture"]
 test = false
 doc = false
 
 [dev-dependencies]
-myxterm-ssh = { path = ".", features = ["test-fixture"] }
+jettyterm-ssh = { path = ".", features = ["test-fixture"] }
 tempfile = "3"
 tokio = { version = "1.47", features = ["rt-multi-thread", "macros", "time", "net", "io-util", "sync", "test-util", "process"] }

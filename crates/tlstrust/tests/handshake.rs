@@ -2,7 +2,7 @@
 //! accepted ones. A refused handshake never reaches application data, so nothing (no CredSSP, no FTP PASS) can be
 //! sent after it.
 
-use myxterm_tlstrust::{CertFailure, CertPin, TlsTrust, Trust, sha256_fingerprint};
+use jettyterm_tlstrust::{CertFailure, CertPin, TlsTrust, Trust, sha256_fingerprint};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ClientConnection, ServerConfig, ServerConnection};

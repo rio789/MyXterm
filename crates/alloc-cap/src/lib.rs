@@ -12,11 +12,11 @@
 //!
 //! ```ignore
 //! #[global_allocator]
-//! static ALLOC: myxterm_alloc_cap::Capped = myxterm_alloc_cap::Capped::new(768 << 20);
+//! static ALLOC: jettyterm_alloc_cap::Capped = jettyterm_alloc_cap::Capped::new(768 << 20);
 //! ```
 //!
 //! The only `unsafe` in the helpers: the `GlobalAlloc` impl, which forwards to the system allocator unchanged.
-//! Helpers turn core dumps off before they read anything (`myxterm-helper`), because an abort here is a designed exit.
+//! Helpers turn core dumps off before they read anything (`jettyterm-helper`), because an abort here is a designed exit.
 
 #![allow(unsafe_code)]
 

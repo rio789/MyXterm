@@ -10,7 +10,7 @@
 //!
 //! Pure data: no GPUI, so the 10k-session benchmark (`benchmarks/host-index`) compiles this file as is.
 
-use myxterm_sessions::{Entry, search_text_matches};
+use jettyterm_sessions::{Entry, search_text_matches};
 
 /// The Hosts page's rows for one filter (see the module text).
 #[derive(Default)]
@@ -288,7 +288,7 @@ mod tests {
                 );
                 let user = [None, Some("ops"), Some("Admin")][r.next() % 3];
                 let port = [None, Some(22), Some(2222)][r.next() % 3];
-                let mut e = myxterm_sessions::entry(&name, &host, user, port);
+                let mut e = jettyterm_sessions::entry(&name, &host, user, port);
                 e.id = format!("{prefix}-{i}");
                 e.folder = match r.next() % 4 {
                     0 => Vec::new(),
@@ -373,11 +373,11 @@ mod tests {
 
     #[test]
     fn hosts_page_uses_manual_order_within_each_folder() {
-        let mut first = myxterm_sessions::entry("Alpha", "192.0.2.1", None, None);
+        let mut first = jettyterm_sessions::entry("Alpha", "192.0.2.1", None, None);
         first.id = "first".into();
         first.folder = vec!["DC".into()];
         first.manual_order = Some(1);
-        let mut second = myxterm_sessions::entry("Beta", "192.0.2.2", None, None);
+        let mut second = jettyterm_sessions::entry("Beta", "192.0.2.2", None, None);
         second.id = "second".into();
         second.folder = vec!["DC".into()];
         second.manual_order = Some(0);

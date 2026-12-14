@@ -13,12 +13,12 @@
 #
 # Needs Python 3 with Pillow, and an SVG rasteriser: rsvg-convert on PATH, else the CairoSVG Python package.
 # Nothing is installed system-wide: if the Python at hand lacks them, a private venv is created under
-# $MYXTERM_ICON_VENV (default: $TMPDIR/myxterm-icon-venv) and Pillow + CairoSVG are installed there.
+# $MYXTERM_ICON_VENV (default: $TMPDIR/jettyterm-icon-venv) and Pillow + CairoSVG are installed there.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-work="$(mktemp -d "${TMPDIR:-/tmp}/myxterm-icon.XXXXXX")"
+work="$(mktemp -d "${TMPDIR:-/tmp}/jettyterm-icon.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 # CairoSVG loads libcairo at run time; Homebrew's copy is not on the default search path.
@@ -31,7 +31,7 @@ have_deps() {
   "$1" -c 'import PIL' 2>/dev/null && { command -v rsvg-convert >/dev/null || "$1" -c 'import cairosvg' 2>/dev/null; }
 }
 if ! have_deps "$py"; then
-  venv="${MYXTERM_ICON_VENV:-${TMPDIR:-/tmp}/myxterm-icon-venv}"
+  venv="${MYXTERM_ICON_VENV:-${TMPDIR:-/tmp}/jettyterm-icon-venv}"
   if [[ ! -x "$venv/bin/python" ]]; then
     echo "build: creating a private venv at $venv"
     "$py" -m venv "$venv"

@@ -33,9 +33,9 @@
 //! Mouse: absolute positions in remote pixels, mapped through the letterboxed fit of the desktop in the pane.
 
 use crate::proto::Command;
-pub use myxterm_remote_display::fit::Fit;
+pub use jettyterm_remote_display::fit::Fit;
 
-pub use myxterm_remote_display::input::Mods;
+pub use jettyterm_remote_display::input::Mods;
 
 const LCTRL: u16 = 0x1D;
 const LSHIFT: u16 = 0x2A;

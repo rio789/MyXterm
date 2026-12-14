@@ -2,8 +2,8 @@
 //! credential store into a portable layout (`data/config/profile.sqlite3`, as the app does), then every byte under
 //! `data/` is scanned for the secret in the encodings a careless writer could use.
 
-use myxterm_paths::{Layout, MARKER, Os, Probe};
-use myxterm_vault::{Credential, CredentialStore, Kind, MemoryStore, Secret, SecretStore};
+use jettyterm_paths::{Layout, MARKER, Os, Probe};
+use jettyterm_vault::{Credential, CredentialStore, Kind, MemoryStore, Secret, SecretStore};
 use std::path::{Path, PathBuf};
 
 const FIXTURE_SECRET: &str = "fixture-S3cr3t-portable-7f1c9a";
@@ -41,7 +41,7 @@ fn a_saved_password_never_reaches_the_portable_data_folder() {
 
     let keychain = MemoryStore::default();
     let mut store =
-        CredentialStore::load(cfg.join(myxterm_paths::profile_db::FILE_NAME), &keychain)
+        CredentialStore::load(cfg.join(jettyterm_paths::profile_db::FILE_NAME), &keychain)
             .expect("load");
     let mut cred = Credential::new("Lab admin (fixture)", Kind::Password);
     cred.username = Some("labadmin".into());
@@ -51,7 +51,7 @@ fn a_saved_password_never_reaches_the_portable_data_folder() {
         .expect("add");
 
     // Not vacuous: the index was written into data/, and the secret really is in the (memory) keychain.
-    let db = cfg.join(myxterm_paths::profile_db::FILE_NAME);
+    let db = cfg.join(jettyterm_paths::profile_db::FILE_NAME);
     let reopened = CredentialStore::load(db, &keychain).expect("reload");
     assert_eq!(reopened.get(&id).unwrap().label, "Lab admin (fixture)");
     let rec = keychain.get(&id).expect("get").expect("record");

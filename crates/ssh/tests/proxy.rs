@@ -4,7 +4,7 @@
 
 mod support;
 
-use myxterm_ssh::{
+use jettyterm_ssh::{
     AgentSource, ConnectConfig, Error, HopConfig, KnownHosts, Proxy, ProxyAuth, ProxyKind,
     ProxyServer, connect,
 };
@@ -17,7 +17,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use zeroize::Zeroizing;
 
-const FIXTURE: &str = env!("CARGO_BIN_EXE_myxterm-proxy-fixture");
+const FIXTURE: &str = env!("CARGO_BIN_EXE_jettyterm-proxy-fixture");
 
 type Events = Arc<Mutex<Vec<String>>>;
 
@@ -489,7 +489,7 @@ async fn proxy_command_that_fails_is_a_proxy_error_and_leaves_no_child() {
         HopConfig::new("127.0.0.1", 9, "tester"),
         &kh,
         Proxy::Command(vec![
-            "/nonexistent/myxterm-no-such-proxy".into(),
+            "/nonexistent/jettyterm-no-such-proxy".into(),
             "%h".into(),
         ]),
     );
@@ -667,7 +667,7 @@ async fn system_openssh_uses_the_proxy_connect_helper() {
 #[cfg(unix)]
 #[tokio::test]
 async fn proxy_exec_argv_survives_every_shell() {
-    use myxterm_ssh::proxy::{encode_argv, fill_user};
+    use jettyterm_ssh::proxy::{encode_argv, fill_user};
     let target = echo().await;
     let d = tempfile::tempdir().unwrap();
     let canary = d.path().join("pwned");
@@ -758,7 +758,7 @@ async fn proxy_exec_argv_survives_every_shell() {
 /// The helper refuses a tampered or option-looking argv and hostile %h/%p values.
 #[test]
 fn proxy_exec_refuses_bad_input() {
-    use myxterm_ssh::proxy::{encode_argv, exec_argv};
+    use jettyterm_ssh::proxy::{encode_argv, exec_argv};
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let hex = encode_argv(&s(&["nc", "%h", "%p"])).unwrap();
     assert_eq!(
@@ -786,7 +786,7 @@ fn proxy_exec_refuses_bad_input() {
 #[cfg(unix)]
 #[tokio::test]
 async fn system_openssh_runs_a_proxy_command_through_proxy_exec() {
-    use myxterm_ssh::proxy::encode_argv;
+    use jettyterm_ssh::proxy::encode_argv;
     use std::os::unix::fs::PermissionsExt;
     let Some(ssh) = [
         "/usr/bin/ssh",

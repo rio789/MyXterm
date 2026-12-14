@@ -24,7 +24,7 @@ opt-level = 3
 # The RFB core parses server bytes: integer overflow panics there in every build, not only in debug (ADR-0014). The
 # source also denies unchecked arithmetic (clippy::arithmetic_side_effects), because a profile key like this one does
 # not travel to another workspace root (VNC-ARCH-R2 M10).
-[profile.release.package.myxterm-rfb]
+[profile.release.package.jettyterm-rfb]
 overflow-checks = true
 
 # Everyday local runs (`cargo xtask run`): optimized, but thin local LTO, parallel codegen and incremental,

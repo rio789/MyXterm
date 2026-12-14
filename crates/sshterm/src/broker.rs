@@ -27,7 +27,7 @@
 //! "Remember this password" (never ticked by default, PROD included):
 //! - offered on a password card, or on a keyboard-interactive card that is the attempt's first question and asks one
 //!   no-echo question, for a hop that has a saved session ([`RememberSlot`]) and no usable credential of its own;
-//! - the typed answer is held ([`myxterm_vault::remember::Held`]) until that hop's authentication completes; it is
+//! - the typed answer is held ([`jettyterm_vault::remember::Held`]) until that hop's authentication completes; it is
 //!   stored only after the server accepted it and the hop reached [`ConnectPhase::Authenticated`], and wiped on
 //!   rejection, cancel, failure, or as soon as the same keyboard-interactive attempt asks a second question (a
 //!   one-time code is never stored);
@@ -43,13 +43,13 @@
 //!
 //! Secrets typed into cards arrive as [`Secret`]s; nothing in this module formats a secret.
 
-use myxterm_ssh::{
+use jettyterm_ssh::{
     Answer, AuthOutcome, Broker, ConnectPhase, Connection, Error as SshError, HopLabel, HostKey,
     HostKeyStatus, KeyFileProblem, KnownHosts, MAX_ATTEMPTS, Notice, Prompt, PromptKind,
     PromptKindTag, Secret, Unverified,
 };
-use myxterm_vault::remember::{Held, HeldUpdate};
-use myxterm_vault::{CredentialStore, Destination, ProviderKind, Release, SecretStore};
+use jettyterm_vault::remember::{Held, HeldUpdate};
+use jettyterm_vault::{CredentialStore, Destination, ProviderKind, Release, SecretStore};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -89,13 +89,13 @@ pub fn update_blocking(
 }
 
 fn store_blocking(
-    write: impl FnOnce() -> Result<(String, String), myxterm_vault::Error> + Send + 'static,
+    write: impl FnOnce() -> Result<(String, String), jettyterm_vault::Error> + Send + 'static,
     slow_after: std::time::Duration,
     on_slow: impl FnOnce(),
 ) -> Result<(String, String), String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
-        .name("myxterm-remember".into())
+        .name("jettyterm-remember".into())
         .spawn(move || {
             let _ = tx.send(write().map_err(|e| e.to_string()));
         })
@@ -127,21 +127,22 @@ pub trait Vault: Send + Sync + 'static {
     /// password manager, for an any-host credential to PROD, over an unencrypted channel without the credential's
     /// flag, and for a jump hop or proxy without an exact host entry. Every caller states the destination (there is
     /// no "encrypted, not PROD" default). Runs off the UI thread and off the runtime workers (blocking pool).
-    fn release_to(&self, id: &str, to: &Destination<'_>) -> Result<Release, myxterm_vault::Error>;
+    fn release_to(&self, id: &str, to: &Destination<'_>)
+    -> Result<Release, jettyterm_vault::Error>;
     /// A released secret was rejected by the server: no automatic release until it is rotated or confirmed.
     fn mark_rejected(&self, id: &str);
     /// "Remember this password": store the held secret as a new credential scoped to exactly its host, after a
     /// successful sign-in. Returns (id, label). Runs on the blocking pool. Default: no store to write to.
-    fn remember(&self, held: Held) -> Result<(String, String), myxterm_vault::Error> {
+    fn remember(&self, held: Held) -> Result<(String, String), jettyterm_vault::Error> {
         drop(held);
-        Err(myxterm_vault::Error::Unsupported)
+        Err(jettyterm_vault::Error::Unsupported)
     }
     /// "Update the saved password": the held secret replaces the secret of the same credential (same id), after a
     /// successful sign-in with it; its rejected mark is cleared. Never creates a credential. Returns (id, label).
     /// Runs on the blocking pool. Default: no store to write to.
-    fn update(&self, held: HeldUpdate) -> Result<(String, String), myxterm_vault::Error> {
+    fn update(&self, held: HeldUpdate) -> Result<(String, String), jettyterm_vault::Error> {
         drop(held);
-        Err(myxterm_vault::Error::Unsupported)
+        Err(jettyterm_vault::Error::Unsupported)
     }
     /// The store's name for messages ("macOS Keychain").
     fn store_name(&self) -> String {
@@ -150,7 +151,11 @@ pub trait Vault: Send + Sync + 'static {
 }
 
 impl<S: SecretStore + 'static> Vault for Mutex<CredentialStore<S>> {
-    fn release_to(&self, id: &str, to: &Destination<'_>) -> Result<Release, myxterm_vault::Error> {
+    fn release_to(
+        &self,
+        id: &str,
+        to: &Destination<'_>,
+    ) -> Result<Release, jettyterm_vault::Error> {
         let store = self.lock().unwrap_or_else(|p| p.into_inner());
         release_stored_to(&store, id, to)
     }
@@ -161,11 +166,11 @@ impl<S: SecretStore + 'static> Vault for Mutex<CredentialStore<S>> {
             .mark_rejected(id);
     }
 
-    fn remember(&self, held: Held) -> Result<(String, String), myxterm_vault::Error> {
+    fn remember(&self, held: Held) -> Result<(String, String), jettyterm_vault::Error> {
         held.store(&mut self.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
-    fn update(&self, held: HeldUpdate) -> Result<(String, String), myxterm_vault::Error> {
+    fn update(&self, held: HeldUpdate) -> Result<(String, String), jettyterm_vault::Error> {
         held.store(&mut self.lock().unwrap_or_else(|p| p.into_inner()))
     }
 }
@@ -177,14 +182,14 @@ pub fn release_stored_to<S: SecretStore>(
     store: &CredentialStore<S>,
     id: &str,
     to: &Destination<'_>,
-) -> Result<Release, myxterm_vault::Error> {
+) -> Result<Release, jettyterm_vault::Error> {
     let external = store.get(id).and_then(|e| e.provider);
     let external = match external {
         Some(p) => Some(p),
         None => store.details(id)?.source.map(|s| s.kind()),
     };
     if let Some(p) = external {
-        return Err(myxterm_vault::Error::Invalid(format!(
+        return Err(jettyterm_vault::Error::Invalid(format!(
             "the secret comes from {}; using it at sign-in is not enabled yet",
             p.name()
         )));
@@ -295,7 +300,7 @@ pub enum RememberOffer {
     Unavailable(String),
     /// The server refused this hop's own stored password: "Update the saved password" replaces the secret of
     /// `credential` (shown as `label`, in `store`) after a successful sign-in with the typed one. `ticked`: how the
-    /// box starts ([`myxterm_vault::remember::update_ticked`]).
+    /// box starts ([`jettyterm_vault::remember::update_ticked`]).
     Update {
         credential: String,
         label: String,
@@ -893,25 +898,25 @@ impl UiBroker {
                     "\"{label}\" isn't valid text, so it can't be sent as a password. Type the password."
                 ))),
             },
-            Err(myxterm_vault::Error::Rejected(_)) => {
+            Err(jettyterm_vault::Error::Rejected(_)) => {
                 let mut st = self.state();
                 refused(&mut st);
                 st.refused.insert(p.hop.index);
                 Err(Some(rejected_text(label)))
             }
-            Err(myxterm_vault::Error::HostNotAllowed { host, .. }) => {
+            Err(jettyterm_vault::Error::HostNotAllowed { host, .. }) => {
                 refused(&mut self.state());
                 Err(Some(format!(
                     "\"{label}\" isn't allowed for {host} (its host list doesn't include it). Type the password or edit the credential."
                 )))
             }
-            Err(myxterm_vault::Error::AnyHostToProd(_)) => {
+            Err(jettyterm_vault::Error::AnyHostToProd(_)) => {
                 refused(&mut self.state());
                 Err(Some(format!(
                     "\"{label}\" allows any host, so it isn't sent to a PROD session. Type the password, or give the credential an explicit host list."
                 )))
             }
-            Err(myxterm_vault::Error::ScopeNotExact { host, .. }) => {
+            Err(jettyterm_vault::Error::ScopeNotExact { host, .. }) => {
                 refused(&mut self.state());
                 Err(Some(format!(
                     "\"{label}\" matches {host} only through a wildcard; a jump host gets only a credential that lists it exactly. Type the password or edit the credential."
@@ -951,7 +956,7 @@ impl UiBroker {
                 credential: planned.plan.id.clone(),
                 label: planned.plan.label.clone(),
                 store: vault.store_name(),
-                ticked: myxterm_vault::remember::update_ticked(planned.prod),
+                ticked: jettyterm_vault::remember::update_ticked(planned.prod),
             };
         }
         if !self.plan.remember.iter().any(|s| s.matches(&p.hop)) {
@@ -972,7 +977,7 @@ impl UiBroker {
             return RememberOffer::None;
         }
         RememberOffer::Offered {
-            label: myxterm_vault::default_label(
+            label: jettyterm_vault::default_label(
                 Some(&p.hop.user),
                 &p.hop.host,
                 (p.hop.port != 22).then_some(p.hop.port),
@@ -992,7 +997,7 @@ impl UiBroker {
             // An accepted password of this hop is kept; a later answer never replaces it.
             return;
         }
-        let typed = || myxterm_vault::Secret::from_slice(secret.expose().as_bytes());
+        let typed = || jettyterm_vault::Secret::from_slice(secret.expose().as_bytes());
         let keep = match offer {
             RememberOffer::Offered { label, .. } => {
                 let Some(slot) = self.plan.remember.iter().find(|s| s.matches(&p.hop)) else {
@@ -1055,7 +1060,7 @@ impl UiBroker {
                 Keep::Update(held) => {
                     // Same credential, new secret: nothing to assign, every session using it already points at it.
                     let saved = update_blocking(&vault, held, STORE_SLOW, on_slow);
-                    let (text, error) = myxterm_vault::remember::update_notice(&saved, &store);
+                    let (text, error) = jettyterm_vault::remember::update_notice(&saved, &store);
                     let _ = tx.blocking_send(Request::Note(Note {
                         level: if error {
                             NoteLevel::Warn
@@ -1069,7 +1074,7 @@ impl UiBroker {
                 }
             };
             let saved = remember_blocking(&vault, held, STORE_SLOW, on_slow);
-            let (text, error) = myxterm_vault::remember::notice(&saved, &store);
+            let (text, error) = jettyterm_vault::remember::notice(&saved, &store);
             // Blocking sends (this runs on the blocking pool): the pane's task drains the queue whether or not the
             // tab is drawn, and a lost "Remembered" would leave the credential unassigned.
             let _ = tx.blocking_send(Request::Note(Note {
@@ -1105,8 +1110,8 @@ impl UiBroker {
         self: &Arc<Self>,
         cred: ProxyCredential,
         proxy_user: Option<&str>,
-        proxy: &myxterm_ssh::ProxyServer,
-    ) -> Result<myxterm_ssh::ProxyAuth, String> {
+        proxy: &jettyterm_ssh::ProxyServer,
+    ) -> Result<jettyterm_ssh::ProxyAuth, String> {
         let plan = cred.plan;
         let label = plan.label.clone();
         if let Some(provider) = plan.external {
@@ -1149,7 +1154,7 @@ impl UiBroker {
         let (id, host, presence) = (plan.id.clone(), proxy.host.clone(), plan.require_presence);
         let prod = self.plan.prod;
         let (l2, u2, w2, v2) = (label.clone(), user.clone(), what.clone(), vault.clone());
-        let fetch = move || -> myxterm_ssh::proxy::PasswordFuture {
+        let fetch = move || -> jettyterm_ssh::proxy::PasswordFuture {
             let (me, used, id, host) = (me.clone(), used.clone(), id.clone(), host.clone());
             let (label, user, what, vault) = (l2.clone(), u2.clone(), w2.clone(), v2.clone());
             Box::pin(async move {
@@ -1192,18 +1197,18 @@ impl UiBroker {
                     Ok(rel) => std::str::from_utf8(rel.secret.expose())
                         .map(|t| zeroize::Zeroizing::new(t.to_string()))
                         .map_err(|_| format!("\"{label}\" isn't valid text")),
-                    Err(myxterm_vault::Error::Rejected(_)) => Err(rejected_text(&label)),
-                    Err(myxterm_vault::Error::HostNotAllowed { host, .. }) => Err(format!(
+                    Err(jettyterm_vault::Error::Rejected(_)) => Err(rejected_text(&label)),
+                    Err(jettyterm_vault::Error::HostNotAllowed { host, .. }) => Err(format!(
                         "\"{label}\" isn't allowed for the proxy host {host} (its host list doesn't include it)"
                     )),
-                    Err(myxterm_vault::Error::Unencrypted { prod: true, .. })
-                    | Err(myxterm_vault::Error::AnyHostToProd(_)) => Err(format!(
+                    Err(jettyterm_vault::Error::Unencrypted { prod: true, .. })
+                    | Err(jettyterm_vault::Error::AnyHostToProd(_)) => Err(format!(
                         "\"{label}\" isn't sent to the proxy of a PROD session: proxy sign-in is not encrypted"
                     )),
-                    Err(myxterm_vault::Error::Unencrypted { .. }) => Err(format!(
+                    Err(jettyterm_vault::Error::Unencrypted { .. }) => Err(format!(
                         "\"{label}\" can't be used for the proxy: proxy sign-in is not encrypted, so the credential must be marked \"May be sent unencrypted\" and list the proxy host exactly (Credentials)"
                     )),
-                    Err(myxterm_vault::Error::ScopeNotExact { .. }) => Err(format!(
+                    Err(jettyterm_vault::Error::ScopeNotExact { .. }) => Err(format!(
                         "\"{label}\" matches the proxy host only through a wildcard; list the proxy host exactly in Credentials"
                     )),
                     Err(e) => Err(format!("\"{label}\" couldn't be used: {e}")),
@@ -1212,7 +1217,7 @@ impl UiBroker {
         };
         let me = self.clone();
         let id = plan.id.clone();
-        Ok(myxterm_ssh::ProxyAuth::new(user, fetch).with_on_rejected(move || {
+        Ok(jettyterm_ssh::ProxyAuth::new(user, fetch).with_on_rejected(move || {
             vault.mark_rejected(&id);
             me.note(
                 NoteLevel::Warn,
@@ -1446,7 +1451,7 @@ impl Broker for UiBroker {
         let saved_just_refused = p.attempt == 1
             || (p.attempt == 2 && self.state().stored_rejected.contains_key(&p.hop.index));
         if matches!(offer, RememberOffer::Update { .. }) && saved_just_refused {
-            note = Some(myxterm_vault::remember::refused_text(&p.hop.user));
+            note = Some(jettyterm_vault::remember::refused_text(&p.hop.user));
         }
         if let Some(k) = key_files {
             note = Some(match note {
@@ -1584,7 +1589,7 @@ impl Broker for UiBroker {
 mod tests {
     use super::*;
     use crate::{Hop, Target};
-    use myxterm_vault::{Credential, Kind, MemoryStore, Secret as VaultSecret};
+    use jettyterm_vault::{Credential, Kind, MemoryStore, Secret as VaultSecret};
 
     const CANARY: &str = "CANARY-unit-4b1d";
 
@@ -1596,11 +1601,11 @@ mod tests {
             &self,
             id: &str,
             _: &Destination<'_>,
-        ) -> Result<Release, myxterm_vault::Error> {
-            Err(myxterm_vault::Error::NotFound(id.into()))
+        ) -> Result<Release, jettyterm_vault::Error> {
+            Err(jettyterm_vault::Error::NotFound(id.into()))
         }
         fn mark_rejected(&self, _: &str) {}
-        fn remember(&self, held: Held) -> Result<(String, String), myxterm_vault::Error> {
+        fn remember(&self, held: Held) -> Result<(String, String), jettyterm_vault::Error> {
             drop(held);
             if let Some(rx) = self.0.lock().unwrap().take() {
                 rx.recv().ok();
@@ -1616,7 +1621,7 @@ mod tests {
         let (go, wait) = std::sync::mpsc::channel();
         let vault: Arc<dyn Vault> = Arc::new(StuckVault(Mutex::new(Some(wait))));
         let held = Held::new(
-            myxterm_vault::Secret::from_slice(CANARY.as_bytes()),
+            jettyterm_vault::Secret::from_slice(CANARY.as_bytes()),
             Some("ops"),
             "db1.lab.example",
             "ops@db1",
@@ -1650,17 +1655,17 @@ mod tests {
                 &self,
                 id: &str,
                 _: &Destination<'_>,
-            ) -> Result<Release, myxterm_vault::Error> {
-                Err(myxterm_vault::Error::NotFound(id.into()))
+            ) -> Result<Release, jettyterm_vault::Error> {
+                Err(jettyterm_vault::Error::NotFound(id.into()))
             }
             fn mark_rejected(&self, _: &str) {}
-            fn remember(&self, _: Held) -> Result<(String, String), myxterm_vault::Error> {
+            fn remember(&self, _: Held) -> Result<(String, String), jettyterm_vault::Error> {
                 panic!("keychain crashed")
             }
         }
         let vault: Arc<dyn Vault> = Arc::new(Boom);
         let held = Held::new(
-            myxterm_vault::Secret::from_slice(b"x"),
+            jettyterm_vault::Secret::from_slice(b"x"),
             None,
             "h.example",
             "h",
@@ -1694,10 +1699,12 @@ mod tests {
     type Store = Arc<Mutex<CredentialStore<MemoryStore>>>;
 
     fn setup(tag: &str) -> (Arc<UiBroker>, mpsc::Receiver<Request>, Store) {
-        let dir =
-            std::env::temp_dir().join(format!("myxterm-sshterm-unit-{}-{tag}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "jettyterm-sshterm-unit-{}-{tag}",
+            std::process::id()
+        ));
         let mut store = CredentialStore::load(
-            dir.join(myxterm_paths::profile_db::FILE_NAME),
+            dir.join(jettyterm_paths::profile_db::FILE_NAME),
             MemoryStore::new(),
         )
         .unwrap();
@@ -2004,7 +2011,7 @@ mod tests {
                         exact_scope: false,
                     },
                 ),
-                Err(myxterm_vault::Error::Rejected(_))
+                Err(jettyterm_vault::Error::Rejected(_))
             ));
         }
     }

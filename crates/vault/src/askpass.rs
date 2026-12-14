@@ -35,7 +35,7 @@
 //! 4. ssh runs the helper as `helper "<prompt>"` with stdout on a pipe. The app re-executes itself; the very first
 //!    lines of `main` (before any window, GPU, config or logging work) are:
 //!    ```ignore
-//!    if let Some(code) = myxterm_vault::askpass::helper_main() { std::process::exit(code) }
+//!    if let Some(code) = jettyterm_vault::askpass::helper_main() { std::process::exit(code) }
 //!    ```
 //!    [`helper_main`] acts only when both `MYXTERM_ASKPASS_*` variables are set and there is exactly one argument.
 //!    It prints the answer plus `\n` and returns 0, or returns 1 when nothing could be answered.
@@ -1525,7 +1525,7 @@ mod tests {
         let (srv, token) = server(&dir);
         let env = srv.child_env(
             &token,
-            Path::new("/Applications/MyXterm.app/Contents/MacOS/myxterm-askpass"),
+            Path::new("/Applications/JettyTerm.app/Contents/MacOS/jettyterm-askpass"),
         );
         let names: Vec<_> = env.iter().map(|(k, _)| *k).collect();
         assert_eq!(

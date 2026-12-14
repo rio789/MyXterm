@@ -66,7 +66,7 @@ jobs:
         env:
           MXT_FLOW_TEST_BYTES: "134217728"
           MXT_FLOW_TEST_PAUSE_MS: "5000"
-        run: cargo nextest run -p myxterm-ssh --locked --no-fail-fast --test flow_control --test credit_alloc
+        run: cargo nextest run -p jettyterm-ssh --locked --no-fail-fast --test flow_control --test credit_alloc
       - name: Secret Service round trip (throw-away gnome-keyring)
         # VAULT-001/101 on Linux for real: a private session bus, gnome-keyring-daemon unlocked with a test password
         # (keyring files under $RUNNER_TEMP), and the opt-in vault tests that store, read and delete named credentials
@@ -88,17 +88,17 @@ jobs:
               sleep 0.2
             done
             MYXTERM_TEST_KEYCHAIN=1 MYXTERM_TEST_SECRET_SERVICE=1 \
-              cargo nextest run -p myxterm-vault --locked --no-fail-fast -E "test(real_) | binary(secret_service)"
+              cargo nextest run -p jettyterm-vault --locked --no-fail-fast -E "test(real_) | binary(secret_service)"
           '
       - name: No Secret Service is a clear error, never a file
         env:
-          DBUS_SESSION_BUS_ADDRESS: unix:path=/nonexistent/myxterm-no-bus
+          DBUS_SESSION_BUS_ADDRESS: unix:path=/nonexistent/jettyterm-no-bus
           MYXTERM_TEST_EXPECT_NO_SECRET_SERVICE: "1"
-        run: cargo nextest run -p myxterm-vault --locked -E 'binary(secret_service)'
+        run: cargo nextest run -p jettyterm-vault --locked -E 'binary(secret_service)'
       # XFER-101: the 50 MiB and 200-file ZMODEM cases against the real lrzsz (installed above); kept out of
       # developer machines' default test run.
       - name: ZMODEM against lrzsz, large cases
-        run: MYXTERM_LRZSZ_BIG=1 cargo nextest run -p myxterm-zmodem --locked --no-fail-fast --test lrzsz
+        run: MYXTERM_LRZSZ_BIG=1 cargo nextest run -p jettyterm-zmodem --locked --no-fail-fast --test lrzsz
       - name: Status page is current
         run: cargo xtask status --check
       # The RDP engine helper is its own workspace (IronRDP's lockfile can't share the app's): same gate.
@@ -117,7 +117,7 @@ jobs:
       - name: Zero network before consent (strace)
         run: |
           sudo apt-get install -y -qq --no-install-recommends strace
-          bin=$(cargo test -p myxterm-desktop --locked --no-run --message-format=json 2>/dev/null \
+          bin=$(cargo test -p jettyterm-desktop --locked --no-run --message-format=json 2>/dev/null \
             | jq -r 'select(.reason == "compiler-artifact" and .executable != null and .target.name == "myxterm" and .profile.test) | .executable' \
             | head -1)
           test -x "$bin"
@@ -143,35 +143,35 @@ jobs:
         # Run on its own so no other package's dev-dependency turns `insecure-test-hooks` on.
         env:
           MYXTERM_REQUIRE_NO_TEST_HOOKS: "1"
-        run: cargo nextest run -p myxterm-vault-format-floor-check --locked
+        run: cargo nextest run -p jettyterm-vault-format-floor-check --locked
       - name: No vault test hooks in the app build
         run: |
-          if cargo tree -p myxterm-desktop -e features --locked | grep -c insecure-test-hooks > /dev/null; then
-            echo "myxterm-desktop pulls in myxterm-vault-format/insecure-test-hooks"; exit 1
+          if cargo tree -p jettyterm-desktop -e features --locked | grep -c insecure-test-hooks > /dev/null; then
+            echo "jettyterm-desktop pulls in jettyterm-vault-format/insecure-test-hooks"; exit 1
           fi
       - name: Helper-only crates stay out of the app
         # The engines' lifetime code, memory ceiling and the RFB parser are linked only by the helper processes
         # (ADR-0014 points 2 and 15): the app never parses VNC server bytes. Every target, so a cfg-gated
         # dependency can't slip in on another OS.
         run: |
-          tree=$(cargo tree -p myxterm-desktop -e normal,build --target all --locked --prefix none)
-          for c in myxterm-helper myxterm-alloc-cap myxterm-rfb myxterm-vnc-engine; do
-            if grep -q "^$c v" <<<"$tree"; then echo "myxterm-desktop links $c"; exit 1; fi
+          tree=$(cargo tree -p jettyterm-desktop -e normal,build --target all --locked --prefix none)
+          for c in jettyterm-helper jettyterm-alloc-cap jettyterm-rfb jettyterm-vnc-engine; do
+            if grep -q "^$c v" <<<"$tree"; then echo "jettyterm-desktop links $c"; exit 1; fi
           done
           # The app-side VNC crate never links the parser either.
-          vnc=$(cargo tree -p myxterm-vnc -e normal,build --target all --locked --prefix none)
-          if grep -q "^myxterm-rfb v" <<<"$vnc"; then echo "myxterm-vnc links myxterm-rfb"; exit 1; fi
+          vnc=$(cargo tree -p jettyterm-vnc -e normal,build --target all --locked --prefix none)
+          if grep -q "^jettyterm-rfb v" <<<"$vnc"; then echo "jettyterm-vnc links jettyterm-rfb"; exit 1; fi
       - name: Vault KDF timings (informational, never a gate)
         continue-on-error: true
         run: cargo run --profile fast -p vault-kdf --locked -- --quick
       - name: Build the desktop app (fast profile)
         run: |
-          cargo build --profile fast -p myxterm-desktop -p myxterm-vnc-engine --locked
+          cargo build --profile fast -p jettyterm-desktop -p jettyterm-vnc-engine --locked
           cargo build --profile fast --manifest-path engines/rdp-engine/Cargo.toml --target-dir target --locked
       - name: Launch smoke check
         run: |
           target/fast/myxterm --version
-          ls -l target/fast/myxterm target/fast/myxterm-rdp-engine target/fast/myxterm-vnc-engine
+          ls -l target/fast/myxterm target/fast/jettyterm-rdp-engine target/fast/jettyterm-vnc-engine
       # SSH-018 end to end against real components on this runner: Xvfb on :99 with cookie access control, a second
       # OpenSSH sshd on 127.0.0.1:2222 (X11Forwarding yes, xauth), throwaway keys. Both engines run a real remote X
       # client (xdpyinfo) through the forwarding: the built-in engine (crates/ssh tests/x11_e2e.rs) and the exact argv
@@ -183,7 +183,7 @@ jobs:
         timeout-minutes: 10
         # One at a time: run in parallel against the one fixture sshd, one of two concurrent x11-req requests was
         # refused now and then (trusted on main a66cc3a, untrusted on another run), which made main red.
-        run: cargo nextest run -p myxterm-ssh -p myxterm-desktop --locked --no-fail-fast --run-ignored only --test-threads 1 -E 'test(/x11_e2e/)'
+        run: cargo nextest run -p jettyterm-ssh -p jettyterm-desktop --locked --no-fail-fast --run-ignored only --test-threads 1 -E 'test(/x11_e2e/)'
       - name: X11 end-to-end logs (on failure)
         if: failure()
         run: |
@@ -194,7 +194,7 @@ jobs:
         run: |
           dir="myxterm-linux-x86_64-${MYXTERM_COMMIT}"
           mkdir "$dir"
-          cp target/fast/myxterm target/fast/myxterm-rdp-engine target/fast/myxterm-vnc-engine LICENSE NOTICE THIRD_PARTY_LICENSES.md "$dir/"
+          cp target/fast/myxterm target/fast/jettyterm-rdp-engine target/fast/jettyterm-vnc-engine LICENSE NOTICE THIRD_PARTY_LICENSES.md "$dir/"
           cat > "$dir/UNSIGNED.txt" <<EOF
           MyXterm CI preview build ${MYXTERM_COMMIT} (Linux x86_64, glibc; fast profile, not a release build).
           Unsigned, untested beyond a launch smoke check, kept for 7 days. Do not use against production hosts.
@@ -284,7 +284,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends mold openssh-server openssh-sftp-server
       - name: Build the scale test (fast profile)
-        run: cargo test --profile fast --locked -p myxterm-files --test scale --no-run
+        run: cargo test --profile fast --locked -p jettyterm-files --test scale --no-run
       - name: Start a loopback sshd for this user
         run: |
           d="$RUNNER_TEMP/sshd"
@@ -324,7 +324,7 @@ jobs:
           MYXTERM_SCALE_BIG_MIB: "256"
           MYXTERM_SCALE_SMALL_FILES: "500"
         # The slow-link test (about 90 s, no server-dependent numbers) runs in the main job's test step.
-        run: cargo test --profile fast --locked -p myxterm-files --test scale -- --nocapture --test-threads 1 --skip a_slow_link
+        run: cargo test --profile fast --locked -p jettyterm-files --test scale -- --nocapture --test-threads 1 --skip a_slow_link
       - name: Transfers at 50 ms RTT (netem on lo, sshd only)
         env:
           MYXTERM_SCALE_TARGETS: ssh
@@ -335,7 +335,7 @@ jobs:
           sudo modprobe sch_netem || true
           sudo tc qdisc add dev lo root netem delay 25ms
           echo "| (netem: 25 ms each way on lo, 50 ms RTT) | | | | | | | |" >> "$MYXTERM_SCALE_OUT"
-          cargo test --profile fast --locked -p myxterm-files --test scale transfers_at_scale -- --nocapture
+          cargo test --profile fast --locked -p jettyterm-files --test scale transfers_at_scale -- --nocapture
           sudo tc qdisc del dev lo root
       - name: Results
         if: always()

@@ -1,12 +1,12 @@
-//! Opens SSH tabs on the built-in engine (SSH-013): target → [`myxterm_sshterm::Target`], the saved session's
+//! Opens SSH tabs on the built-in engine (SSH-013): target → [`jettyterm_sshterm::Target`], the saved session's
 //! credential and its jump hosts' own credentials → [`SignIn`], one [`UiBroker`] per connection, and the app's vault
 //! adapter (release, rejected marks, "Remember this password").
 
 use crate::connect::{self, SshTarget};
 use crate::terminal_view::{Identity, TerminalView};
 use gpui::{App, Entity};
-use myxterm_sessions::{Entry, Kind};
-use myxterm_sshterm::{
+use jettyterm_sessions::{Entry, Kind};
+use jettyterm_sshterm::{
     CredentialPlan, EngineLink, JumpCredential, NoteLevel, RememberSlot, SignIn, UiBroker, Vault,
 };
 use std::collections::HashSet;
@@ -41,24 +41,24 @@ pub fn clear_rejected(id: &str) {
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .remove(id);
-    myxterm_sshterm::broker::clear_kbd_declined(id);
+    jettyterm_sshterm::broker::clear_kbd_declined(id);
     #[cfg(unix)]
-    myxterm_sshterm::system::clear_incomplete(id);
+    jettyterm_sshterm::system::clear_incomplete(id);
 }
 
 /// Releases a stored credential for an explicit destination (Telnet / serial: unencrypted), with the rejected marks.
 /// Blocks on the OS store: call it off the UI thread.
 pub fn release_to(
     id: &str,
-    to: &myxterm_vault::Destination<'_>,
-) -> Result<myxterm_vault::Release, myxterm_vault::Error> {
+    to: &jettyterm_vault::Destination<'_>,
+) -> Result<jettyterm_vault::Release, jettyterm_vault::Error> {
     let store = opened_store()?;
     store.release_to(id, to)
 }
 
-fn opened_store() -> Result<crate::credentials_view::Store, myxterm_vault::Error> {
+fn opened_store() -> Result<crate::credentials_view::Store, jettyterm_vault::Error> {
     let mut store =
-        crate::credentials_view::open_store().map_err(myxterm_vault::Error::Unavailable)?;
+        crate::credentials_view::open_store().map_err(jettyterm_vault::Error::Unavailable)?;
     let marks: Vec<String> = rejected()
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -78,10 +78,10 @@ impl Vault for AppVault {
     fn release_to(
         &self,
         id: &str,
-        to: &myxterm_vault::Destination<'_>,
-    ) -> Result<myxterm_vault::Release, myxterm_vault::Error> {
+        to: &jettyterm_vault::Destination<'_>,
+    ) -> Result<jettyterm_vault::Release, jettyterm_vault::Error> {
         let store = opened_store()?;
-        myxterm_sshterm::broker::release_stored_to(&store, id, to)
+        jettyterm_sshterm::broker::release_stored_to(&store, id, to)
     }
 
     fn mark_rejected(&self, id: &str) {
@@ -93,13 +93,13 @@ impl Vault for AppVault {
 
     fn remember(
         &self,
-        held: myxterm_vault::remember::Held,
-    ) -> Result<(String, String), myxterm_vault::Error> {
+        held: jettyterm_vault::remember::Held,
+    ) -> Result<(String, String), jettyterm_vault::Error> {
         // Runs on the blocking pool (never the UI thread). Writes are serialized with the Credentials window's: each
         // one loads the index, adds one row and saves it.
         let _one_at_a_time = crate::vault_io::write_lock();
         let mut store =
-            crate::credentials_view::open_store().map_err(myxterm_vault::Error::Unavailable)?;
+            crate::credentials_view::open_store().map_err(jettyterm_vault::Error::Unavailable)?;
         let (id, label) = held.store(&mut store)?;
         if let Ok(c) = store.details(&id) {
             crate::vault_io::remember_details(&c);
@@ -109,13 +109,13 @@ impl Vault for AppVault {
 
     fn update(
         &self,
-        held: myxterm_vault::remember::HeldUpdate,
-    ) -> Result<(String, String), myxterm_vault::Error> {
+        held: jettyterm_vault::remember::HeldUpdate,
+    ) -> Result<(String, String), jettyterm_vault::Error> {
         // On the blocking pool, serialized with every other credential write. Same credential id: every session
         // using it sends the new password from now on; its rejected mark (process-wide) goes with the old secret.
         let _one_at_a_time = crate::vault_io::write_lock();
         let mut store =
-            crate::credentials_view::open_store().map_err(myxterm_vault::Error::Unavailable)?;
+            crate::credentials_view::open_store().map_err(jettyterm_vault::Error::Unavailable)?;
         let (id, label) = held.store(&mut store)?;
         clear_rejected(&id);
         Ok((id, label))
@@ -147,13 +147,13 @@ fn restricts_hosts(hosts: &[String]) -> bool {
 
 /// A proxy's stored credential, read before connecting (no secret): its plan and whether its host scope is set. The
 /// keychain record's details come from [`crate::vault_io::cached`] (read off the UI thread before connecting).
-fn proxy_credential(id: &str) -> Option<myxterm_sshterm::ProxyCredential> {
+fn proxy_credential(id: &str) -> Option<jettyterm_sshterm::ProxyCredential> {
     let store = crate::credentials_view::open_store().ok()?;
     let row = store.get(id)?.clone();
     let details = crate::vault_io::cached(id)?;
-    Some(myxterm_sshterm::ProxyCredential {
+    Some(jettyterm_sshterm::ProxyCredential {
         scoped: restricts_hosts(&details.hosts),
-        password: row.kind == myxterm_vault::Kind::Password,
+        password: row.kind == jettyterm_vault::Kind::Password,
         plan: CredentialPlan {
             id: row.id,
             label: row.label,
@@ -188,7 +188,7 @@ fn plan_for(entry: &Entry) -> Option<CredentialPlan> {
 /// is the session's own, else its credential's, else the local login name (as the engine would use). Two or more
 /// matching sessions are ambiguous: none is used (nothing is released, nothing remembered for that hop).
 fn jump_session<'a>(
-    hop: &myxterm_sshterm::Hop,
+    hop: &jettyterm_sshterm::Hop,
     sessions: &'a [Entry],
     local: Option<&str>,
 ) -> Option<(&'a Entry, Option<CredentialPlan>)> {
@@ -213,7 +213,7 @@ fn jump_session<'a>(
 /// What a connection's sign-in may use: the session's credential for the target, each jump host's own credential
 /// (from its own saved session, never the target's), the hops whose password may be remembered, and PROD.
 pub(crate) fn sign_in(
-    t: &myxterm_sshterm::Target,
+    t: &jettyterm_sshterm::Target,
     entry: Option<&Entry>,
     plan: Option<CredentialPlan>,
     sessions: &[Entry],
@@ -262,15 +262,15 @@ pub(crate) fn sign_in(
 fn is_prod(entry: Option<&Entry>) -> bool {
     entry
         .and_then(|e| e.environment.as_deref())
-        .is_some_and(myxterm_sessions::is_prod_env)
+        .is_some_and(jettyterm_sessions::is_prod_env)
 }
 
 /// The system-OpenSSH engine's sign-in for one pane (VAULT-101): the askpass socket made before `ssh` starts, and
-/// what its thread needs once `ssh` runs. See [`myxterm_sshterm::system`].
+/// what its thread needs once `ssh` runs. See [`jettyterm_sshterm::system`].
 #[cfg(unix)]
 pub struct SystemPlan {
-    sign_in: myxterm_sshterm::system::SystemSignIn,
-    probe: myxterm_sshterm::system::OpenSsh,
+    sign_in: jettyterm_sshterm::system::SystemSignIn,
+    probe: jettyterm_sshterm::system::OpenSsh,
     plan: SignIn,
     pub prod: bool,
 }
@@ -282,8 +282,8 @@ impl SystemPlan {
         self,
         pid: u32,
     ) -> (
-        myxterm_sshterm::system::SystemGuard,
-        tokio::sync::mpsc::Receiver<myxterm_sshterm::Request>,
+        jettyterm_sshterm::system::SystemGuard,
+        tokio::sync::mpsc::Receiver<jettyterm_sshterm::Request>,
     ) {
         let vault: Arc<dyn Vault> = Arc::new(AppVault);
         self.sign_in.start(pid, self.probe, self.plan, Some(vault))
@@ -331,7 +331,7 @@ pub fn system_sign_in(
     target: &SshTarget,
     entry: Option<&Entry>,
     prod: bool,
-    cmd: &mut myxterm_terminal::Command,
+    cmd: &mut jettyterm_terminal::Command,
 ) -> Result<SystemPlan, String> {
     let dir =
         connect::control_dir().ok_or("JettyTerm has no private folder for ssh's control socket")?;
@@ -340,7 +340,7 @@ pub fn system_sign_in(
         .ok_or("this target's ssh options can't be shared with JettyTerm's sign-in helper")?;
     let helper = askpass_helper()
         .ok_or("JettyTerm's own program file changed or is no longer where it started (an update or an unmounted AppImage); restart JettyTerm")?;
-    let sign_in = myxterm_sshterm::system::SystemSignIn::bind(&dir)
+    let sign_in = jettyterm_sshterm::system::SystemSignIn::bind(&dir)
         .map_err(|e| format!("the sign-in helper couldn't start: {e}"))?;
     cmd.env.extend(sign_in.env(&helper));
     let mut plan = SignIn {
@@ -358,7 +358,7 @@ pub fn system_sign_in(
     }
     Ok(SystemPlan {
         sign_in,
-        probe: myxterm_sshterm::system::OpenSsh {
+        probe: jettyterm_sshterm::system::OpenSsh {
             program: crate::platform::ssh_program(),
             options: remote.options,
             destination: remote.destination,
@@ -416,8 +416,8 @@ pub fn prepare(
 ) -> Result<
     (
         SshTarget,
-        myxterm_terminal::StreamSpec,
-        tokio::sync::mpsc::Receiver<myxterm_sshterm::Request>,
+        jettyterm_terminal::StreamSpec,
+        tokio::sync::mpsc::Receiver<jettyterm_sshterm::Request>,
     ),
     String,
 > {
@@ -435,7 +435,7 @@ pub fn prepare(
     // the connection here, before anything is sent.
     if let Some(p) = &target.options.proxy
         && let Some(id) = p.credential.as_deref()
-        && let Some(myxterm_ssh::Proxy::Server(server)) = t.proxy.as_mut()
+        && let Some(jettyterm_ssh::Proxy::Server(server)) = t.proxy.as_mut()
     {
         let cred = proxy_credential(id).ok_or("the proxy's credential no longer exists")?;
         let auth = broker.proxy_auth(cred, p.username.as_deref(), server)?;
@@ -447,7 +447,7 @@ pub fn prepare(
             "Compression is set for this session; the built-in SSH engine doesn't use it.",
         );
     }
-    let spec = myxterm_sshterm::stream_spec_linked(&t, broker, size, link);
+    let spec = jettyterm_sshterm::stream_spec_linked(&t, broker, size, link);
     Ok((target, spec, requests))
 }
 
@@ -466,13 +466,13 @@ mod tests {
         }
     }
 
-    fn target(jumps: &[(&str, u16, &str)]) -> myxterm_sshterm::Target {
-        let mut t = myxterm_sshterm::Target::new(
-            myxterm_sshterm::Hop::new("db1.lab", 22, "root"),
+    fn target(jumps: &[(&str, u16, &str)]) -> jettyterm_sshterm::Target {
+        let mut t = jettyterm_sshterm::Target::new(
+            jettyterm_sshterm::Hop::new("db1.lab", 22, "root"),
             vec!["/nonexistent".into()],
         );
         for (h, p, u) in jumps {
-            t.jumps.push(myxterm_sshterm::Hop::new(*h, *p, *u));
+            t.jumps.push(jettyterm_sshterm::Hop::new(*h, *p, *u));
         }
         t
     }

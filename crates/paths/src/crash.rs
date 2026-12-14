@@ -472,8 +472,8 @@ mod tests {
         assert_eq!(thread_kind(Some("tunnel prod-db to 10.0.0.5")), "tunnel");
         assert_eq!(thread_kind(Some("files core-sw1.corp")), "files");
         assert_eq!(
-            thread_kind(Some("myxterm-stream-read")),
-            "myxterm-stream-read"
+            thread_kind(Some("jettyterm-stream-read")),
+            "jettyterm-stream-read"
         );
         assert_eq!(thread_kind(Some("a/b@c")), "abc");
         assert_eq!(thread_kind(None), "unnamed");

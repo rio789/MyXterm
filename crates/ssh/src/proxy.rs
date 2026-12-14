@@ -682,7 +682,7 @@ impl ChildStream {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             // The launch-time Bitwarden session key never reaches a child (same list as
-            // myxterm_vault::external::CHILD_ENV_BLANK; this crate has no vault dependency).
+            // jettyterm_vault::external::CHILD_ENV_BLANK; this crate has no vault dependency).
             .env_remove("BW_SESSION")
             .kill_on_drop(true);
         let mut child = cmd.spawn()?;

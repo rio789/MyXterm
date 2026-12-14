@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-pty-tap"
+name = "jettyterm-pty-tap"
 version = "0.1.0"
 publish = false
 description = "MyXterm: a PTY wrapper that lets an observer see the child's output before alacritty_terminal parses it (the workspace's only unsafe forwarding)"

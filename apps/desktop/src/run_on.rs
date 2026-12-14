@@ -6,14 +6,14 @@
 //! excluded up front, never prompted mid-run. Only sessions on the built-in engine run in this version (B6).
 
 use crate::connect;
-use myxterm_runon::{AuthPlan, Candidate, Endpoint, Env, Exclusion, HopPlan, Resolved};
-use myxterm_sessions::{Engine, Entry, Kind};
+use jettyterm_runon::{AuthPlan, Candidate, Endpoint, Env, Exclusion, HopPlan, Resolved};
+use jettyterm_sessions::{Engine, Entry, Kind};
 use std::path::PathBuf;
 
 /// Run-On's environment for a saved session's tag: PROD for every tag the app treats as PROD (a production-like
 /// custom label included, which the runon crate can't know), else the crate's own reading (untagged counts as PROD).
 pub(crate) fn env_of(tag: Option<&str>) -> Env {
-    if myxterm_sessions::is_prod_tag(tag) {
+    if jettyterm_sessions::is_prod_tag(tag) {
         Env::Prod
     } else {
         Env::from_tag(tag)
@@ -37,7 +37,7 @@ impl AuthEnv {
         let agent = std::path::Path::new(r"\\.\pipe\openssh-ssh-agent").exists();
         AuthEnv {
             agent,
-            default_keys: myxterm_ssh::default_identity_files()
+            default_keys: jettyterm_ssh::default_identity_files()
                 .into_iter()
                 .filter(|p| p.is_file())
                 .collect(),
@@ -221,15 +221,15 @@ pub fn resolve_all(
 /// name check. Runs on the blocking pool.
 pub struct RunSecrets;
 
-impl myxterm_runon::Secrets for RunSecrets {
+impl jettyterm_runon::Secrets for RunSecrets {
     fn password(
         &self,
         credential: &str,
         host: &str,
         user: &str,
         prod: bool,
-    ) -> Option<myxterm_ssh::Secret> {
-        let to = myxterm_vault::Destination {
+    ) -> Option<jettyterm_ssh::Secret> {
+        let to = jettyterm_vault::Destination {
             host,
             encrypted: true,
             prod,
@@ -241,13 +241,13 @@ impl myxterm_runon::Secrets for RunSecrets {
         }
         std::str::from_utf8(rel.secret.expose())
             .ok()
-            .map(myxterm_ssh::Secret::new)
+            .map(jettyterm_ssh::Secret::new)
     }
 }
 
 /// Who writes the audit record.
-pub fn origin() -> myxterm_runon::audit::Origin {
-    myxterm_runon::audit::Origin {
+pub fn origin() -> jettyterm_runon::audit::Origin {
+    jettyterm_runon::audit::Origin {
         os_user: connect::local_user().unwrap_or_default(),
         app_version: crate::about::version().to_string(),
     }

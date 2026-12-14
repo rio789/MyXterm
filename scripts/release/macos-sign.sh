@@ -18,9 +18,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 entitlements="$here/../../packaging/macos/entitlements.plist"
 tmp=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
-keychain="$tmp/myxterm-signing.keychain-db"
-p8="$tmp/myxterm-asc-key.p8"
-helpers_rel=("Contents/MacOS/myxterm-rdp-engine" "Contents/MacOS/myxterm-vnc-engine")
+keychain="$tmp/jettyterm-signing.keychain-db"
+p8="$tmp/jettyterm-asc-key.p8"
+helpers_rel=("Contents/MacOS/jettyterm-rdp-engine" "Contents/MacOS/jettyterm-vnc-engine")
 
 note() { echo "::notice::$*"; }
 fail() { echo "::error::$*"; exit 1; }
@@ -97,15 +97,15 @@ case "$cmd" in
     ditto "$app" "$copy"
     sign_app - "$copy"
     # Both programs start under the hardened runtime with these entitlements (no window: --version, --self-check).
-    "$copy/Contents/MacOS/MyXterm" --version
-    "$copy/Contents/MacOS/MyXterm" --self-check
+    "$copy/Contents/MacOS/JettyTerm" --version
+    "$copy/Contents/MacOS/JettyTerm" --self-check
     rm -rf "$tmp/hardened-rehearsal"
     echo "hardened-runtime rehearsal passed (ad-hoc signature on a copy; the packaged app is unchanged)"
     ;;
   import-cert)
     : "${MACOS_CERT_P12_BASE64:?}" "${MACOS_CERT_PASSWORD:?}"
     pw=$(openssl rand -hex 24)
-    p12="$tmp/myxterm-cert.p12"
+    p12="$tmp/jettyterm-cert.p12"
     (umask 077 && printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$p12")
     security delete-keychain "$keychain" 2> /dev/null || true
     security create-keychain -p "$pw" "$keychain"
@@ -165,7 +165,7 @@ case "$cmd" in
     ;;
   cleanup)
     security delete-keychain "$keychain" 2> /dev/null || true
-    rm -f "$p8" "$tmp/myxterm-cert.p12" "$tmp/MyXterm-notarize.zip"
+    rm -f "$p8" "$tmp/jettyterm-cert.p12" "$tmp/MyXterm-notarize.zip"
     ;;
   *) fail "unknown command $cmd" ;;
 esac

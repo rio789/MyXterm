@@ -1,7 +1,7 @@
 //! The allocator as a process's global allocator: the limit holds from the first allocation, live bytes are counted,
 //! and a process that allocates past the limit dies (checked in a child process: this test binary re-runs itself).
 
-use myxterm_alloc_cap::Capped;
+use jettyterm_alloc_cap::Capped;
 use std::process::Command;
 
 const LIMIT: usize = 64 << 20;

@@ -11,7 +11,7 @@
 #     cargo build --release --target aarch64-apple-darwin
 #   target/aarch64-apple-darwin/release/open corpus/open seeds -max_total_time=300 -rss_limit_mb=512
 [package]
-name = "myxterm-vault-format-fuzz"
+name = "jettyterm-vault-format-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -22,7 +22,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-myxterm-vault-format = { path = ".." }
+jettyterm-vault-format = { path = ".." }
 
 [[bin]]
 name = "open"

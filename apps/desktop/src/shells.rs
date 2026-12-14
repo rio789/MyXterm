@@ -168,8 +168,8 @@ pub fn command_for(
 /// The terminal command of a saved Local shell session: program and arguments, start directory, display name, and
 /// a notice when the saved shell is gone and the platform default runs instead (TERM-111 acceptance 3).
 pub fn session_command(
-    e: &myxterm_sessions::Entry,
-) -> (myxterm_terminal::Command, String, Option<String>) {
+    e: &jettyterm_sessions::Entry,
+) -> (jettyterm_terminal::Command, String, Option<String>) {
     let home = crate::platform::home_dir();
     let dir = e
         .working_dir
@@ -211,7 +211,7 @@ pub fn session_command(
         dir.or(home)
     };
     (
-        myxterm_terminal::Command {
+        jettyterm_terminal::Command {
             program: Some(program),
             args,
             working_directory,

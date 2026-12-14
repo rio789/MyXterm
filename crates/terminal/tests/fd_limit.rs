@@ -6,7 +6,7 @@
 //! descriptors, which other tests running in parallel threads would disturb.
 #![cfg(unix)]
 
-use myxterm_terminal::{Command, Session, Size, fd_limit};
+use jettyterm_terminal::{Command, Session, Size, fd_limit};
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
 /// Local PTY tabs the test opens (the product target is 10–100 tabs): more than fit under a soft limit of 256 even at

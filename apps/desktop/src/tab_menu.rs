@@ -1091,7 +1091,7 @@ mod tests {
         let tmp = std::env::temp_dir();
         let tmp = tmp.to_str().unwrap();
         assert_eq!(local_dir(Some(tmp)), Some(std::path::PathBuf::from(tmp)));
-        assert_eq!(local_dir(Some("/no/such/dir/myxterm-test")), None);
+        assert_eq!(local_dir(Some("/no/such/dir/jettyterm-test")), None);
         assert_eq!(local_dir(Some("relative/dir")), None);
         assert_eq!(local_dir(Some("")), None);
         assert_eq!(local_dir(None), None);

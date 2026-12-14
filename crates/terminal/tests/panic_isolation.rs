@@ -3,7 +3,7 @@
 //! filter), and a second session must keep working while the first one reports that it ended (or, for the filter,
 //! keeps working itself). On Unix the same for local PTY sessions.
 
-use myxterm_terminal::{
+use jettyterm_terminal::{
     Notice, OutputFilter, Palette, Session, Size, Stream, StreamControl, StreamSpec,
 };
 use std::io::{self, Read, Write};
@@ -263,7 +263,7 @@ fn half_of_many_sessions_panicking_leaves_the_other_half_working() {
 #[cfg(unix)]
 #[test]
 fn a_panic_in_one_local_shells_output_tee_ends_that_session_only() {
-    use myxterm_terminal::Command;
+    use jettyterm_terminal::Command;
     let spawn = |exited: Arc<AtomicBool>| {
         let cmd = Command {
             // Echoes each line it reads back with a prefix, until its input closes.

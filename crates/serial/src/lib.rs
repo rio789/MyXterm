@@ -6,7 +6,7 @@
 //!
 //! - **Idle cost.** On macOS/Linux the reader waits in `poll(2)` on the port and a wake-up socket with no timeout,
 //!   so an idle serial tab makes no system calls at all, and closing the tab wakes it at once. On Windows the port is
-//!   opened for overlapped I/O (`myxterm-comport`): the reader waits on its pending read and a close event with no
+//!   opened for overlapped I/O (`jettyterm-comport`): the reader waits on its pending read and a close event with no
 //!   timer, and the writer's requests run alongside it, so a keystroke never waits for a read (BUG-106, issue #217).
 //! - **Unplug.** A device that disappears turns into a read error ("device disconnected"), never a panic or a hang.
 //! - **Discovery** is on demand ([`list_ports`]): no polling, no hot-plug thread. The UI refreshes when the editor
@@ -113,12 +113,12 @@ impl LineSettings {
         Ok(())
     }
 
-    /// The settings for `myxterm-comport` (Windows), validated.
+    /// The settings for `jettyterm-comport` (Windows), validated.
     #[cfg(windows)]
-    fn comport(&self) -> Result<myxterm_comport::Config, String> {
-        use myxterm_comport::{Flow, Parity as P};
+    fn comport(&self) -> Result<jettyterm_comport::Config, String> {
+        use jettyterm_comport::{Flow, Parity as P};
         self.validate()?;
-        Ok(myxterm_comport::Config {
+        Ok(jettyterm_comport::Config {
             baud: self.baud,
             data_bits: self.data_bits,
             parity: match self.parity {
@@ -470,7 +470,7 @@ pub fn open(path: &str, settings: &LineSettings) -> Result<Connection, OpenError
 pub fn check_port_name(path: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        myxterm_comport::device_path(path).map(|_| ())
+        jettyterm_comport::device_path(path).map(|_| ())
     }
     #[cfg(not(windows))]
     {
@@ -494,7 +494,7 @@ fn open_native(path: String, settings: &LineSettings) -> Result<Connection, Open
 fn open_native(path: String, settings: &LineSettings) -> Result<Connection, OpenError> {
     let config = settings.comport().map_err(OpenError::InvalidSettings)?;
     let (reader, writer, control) =
-        myxterm_comport::open(&path, &config).map_err(|e| map_open_error(&path, e))?;
+        jettyterm_comport::open(&path, &config).map_err(|e| map_open_error(&path, e))?;
     Ok(Connection {
         reader: PortReader { port: reader },
         writer: PortWriter { port: writer },
@@ -524,7 +524,7 @@ pub fn attach(port: Native, path: String) -> io::Result<Connection> {
     })
 }
 
-/// The platform's native port type (Unix; Windows ports are opened by `myxterm-comport`).
+/// The platform's native port type (Unix; Windows ports are opened by `jettyterm-comport`).
 #[cfg(unix)]
 pub type Native = serialport::TTYPort;
 
@@ -555,7 +555,7 @@ pub struct PortReader {
     #[cfg(unix)]
     wake: std::os::unix::net::UnixStream,
     #[cfg(windows)]
-    port: myxterm_comport::Reader,
+    port: jettyterm_comport::Reader,
 }
 
 fn disconnected(e: Option<io::Error>) -> io::Error {
@@ -639,7 +639,7 @@ pub struct PortWriter {
     #[cfg(unix)]
     port: Box<dyn serialport::SerialPort>,
     #[cfg(windows)]
-    port: myxterm_comport::Writer,
+    port: jettyterm_comport::Writer,
 }
 
 impl Write for PortWriter {
@@ -661,7 +661,7 @@ pub struct Control {
     #[cfg(unix)]
     waker: Waker,
     #[cfg(windows)]
-    port: myxterm_comport::Control,
+    port: jettyterm_comport::Control,
 }
 
 impl Control {
@@ -859,7 +859,7 @@ mod tests {
 
     #[test]
     fn open_errors_are_actionable() {
-        let e = open("/dev/cu.myxterm-no-such-port", &LineSettings::default())
+        let e = open("/dev/cu.jettyterm-no-such-port", &LineSettings::default())
             .err()
             .expect("no such port");
         // On Windows that path isn't a device name at all; a COM port that doesn't exist is checked below.

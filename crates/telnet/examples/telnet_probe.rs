@@ -1,10 +1,10 @@
 //! Read-only interop probe for public telnet services (docs/testing/PUBLIC_INTEROP_2026-11-28.md).
 //!
 //! ```text
-//! cargo run -p myxterm-telnet --example telnet_probe -- <host> [port] [seconds] [--newline]
+//! cargo run -p jettyterm-telnet --example telnet_probe -- <host> [port] [seconds] [--newline]
 //! ```
 //!
-//! Our real client ([`myxterm_telnet::connect`], its `Reader`, `Writer` and `Control`) talks to the server through a
+//! Our real client ([`jettyterm_telnet::connect`], its `Reader`, `Writer` and `Control`) talks to the server through a
 //! loopback tap that records every byte in both directions. One TCP connection per run. Nothing is typed: at most one
 //! Enter (`--newline`) after half the read time. No login, no account, no play.
 //!
@@ -12,8 +12,8 @@
 //! than once (a loop), and a check that the display stream our `Reader` produced is exactly the server's bytes with the
 //! telnet protocol removed (computed independently from the tapped wire bytes), plus a short ANSI-stripped excerpt.
 
-use myxterm_telnet::protocol::{DO, DONT, IAC, SB, SE, WILL, WONT};
-use myxterm_telnet::{Config, Connection, connect};
+use jettyterm_telnet::protocol::{DO, DONT, IAC, SB, SE, WILL, WONT};
+use jettyterm_telnet::{Config, Connection, connect};
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};

@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use myxterm_sessions::{
+use jettyterm_sessions::{
     Engine, Entry, Flow, Kind, LogFormat, LogIfExists, LogMode, LogOptions, LogStamps, Parity,
     Proxy, ProxyKind, SerialOptions,
 };
@@ -43,7 +43,7 @@ type PasswordChange = crate::password_change::PasswordFields;
 pub struct TunnelHost {
     pub id: String,
     pub name: String,
-    /// Its host and port (22 when unset) as a VNC identity names a tunnel (`myxterm_vnc::records::via_addr`).
+    /// Its host and port (22 when unset) as a VNC identity names a tunnel (`jettyterm_vnc::records::via_addr`).
     pub via: String,
 }
 
@@ -482,7 +482,7 @@ enum ProxyMode {
 }
 
 /// Serial ports found by the last scan: `None` while scanning.
-type PortScan = Option<Result<Vec<myxterm_serial::PortInfo>, String>>;
+type PortScan = Option<Result<Vec<jettyterm_serial::PortInfo>, String>>;
 
 /// One line under the type control describing the selected type.
 /// The sheet: 680 px wide (DES-007 §5.9), at most 94 % of the window either way.
@@ -632,7 +632,7 @@ const ENVIRONMENTS: [Option<&str>; 4] = [None, Some("prod"), Some("staging"), So
 /// (`production`, `prd`, `live`, `stage`, `stg`) are that built-in.
 fn same_env(a: &str, b: &str) -> bool {
     fn canon(e: &str) -> String {
-        if myxterm_sessions::is_prod_alias(e) {
+        if jettyterm_sessions::is_prod_alias(e) {
             return "prod".into();
         }
         match e.trim().to_lowercase().as_str() {
@@ -649,7 +649,9 @@ pub(crate) const ENV_CUSTOM_MAX: usize = 12;
 /// Whether `env` has a chip of its own: a built-in environment (any of its spellings) or an installed custom label.
 fn env_has_chip(env: &str) -> bool {
     ENVIRONMENTS.iter().flatten().any(|b| same_env(b, env))
-        || myxterm_sessions::env_labels::installed().get(env).is_some()
+        || jettyterm_sessions::env_labels::installed()
+            .get(env)
+            .is_some()
 }
 
 /// A session's environment opens as "Custom…" when it is set and has no chip (typed in the editor before, imported
@@ -866,7 +868,7 @@ pub(crate) fn risky_changes(old: &Entry, new: &Entry, is_new: bool) -> Vec<Strin
     let is_prod = |e: &Entry| {
         e.environment
             .as_deref()
-            .is_some_and(myxterm_sessions::is_prod_env)
+            .is_some_and(jettyterm_sessions::is_prod_env)
     };
     if is_new || !is_prod(old) {
         return Vec::new();
@@ -944,11 +946,11 @@ pub(crate) fn risky_changes(old: &Entry, new: &Entry, is_new: bool) -> Vec<Strin
     }
     // Trusted X11 gives the host full access to this display (UI_SPEC §5: widening access on PROD is confirmed).
     let x11 = |e: &Entry| match e.ssh.x11_mode() {
-        myxterm_sessions::X11Forward::Off => "off",
-        myxterm_sessions::X11Forward::Untrusted => "untrusted",
-        myxterm_sessions::X11Forward::Trusted => "trusted",
+        jettyterm_sessions::X11Forward::Off => "off",
+        jettyterm_sessions::X11Forward::Untrusted => "untrusted",
+        jettyterm_sessions::X11Forward::Trusted => "trusted",
     };
-    if new.ssh.x11_mode() == myxterm_sessions::X11Forward::Trusted
+    if new.ssh.x11_mode() == jettyterm_sessions::X11Forward::Trusted
         && old.ssh.x11_mode() != new.ssh.x11_mode()
     {
         out.push(format!("X11 forwarding: {} → trusted", x11(old)));
@@ -1144,7 +1146,7 @@ impl SessionEditor {
         );
         let baud = field(
             "custom",
-            &if myxterm_serial::BAUD_PRESETS.contains(&e.serial.baud) {
+            &if jettyterm_serial::BAUD_PRESETS.contains(&e.serial.baud) {
                 String::new()
             } else {
                 e.serial.baud.to_string()
@@ -1214,7 +1216,7 @@ impl SessionEditor {
             fullscreen: base.desktop.fullscreen,
             cert_tofu: base.desktop.cert_tofu,
             embed: base.desktop.embed,
-            require_nla: base.desktop.nla == myxterm_sessions::RdpNla::Require,
+            require_nla: base.desktop.nla == jettyterm_sessions::RdpNla::Require,
             legacy_graphics: base.desktop.legacy_graphics,
             require_tls: base.desktop.require_tls,
             // A tunnelled identity needs the via session's host: read once the tunnel hosts arrive.
@@ -1222,7 +1224,7 @@ impl SessionEditor {
                 && !base.host.trim().is_empty()
                 && base.desktop.tunnel_via.is_none())
             .then(|| {
-                let port = base.port.unwrap_or(myxterm_sessions::VNC_PORT);
+                let port = base.port.unwrap_or(jettyterm_sessions::VNC_PORT);
                 let host = base.host.trim().to_string();
                 let k = crate::vnc_view::tls_known(None, &host, port);
                 ((None, host, port), k)
@@ -1232,7 +1234,7 @@ impl SessionEditor {
             saved_prod: base
                 .environment
                 .as_deref()
-                .is_some_and(myxterm_sessions::is_prod_env),
+                .is_some_and(jettyterm_sessions::is_prod_env),
             tls_note: None,
             tunnel_via: base.desktop.tunnel_via.clone(),
             tunnel_hosts: Vec::new(),
@@ -1342,7 +1344,7 @@ impl SessionEditor {
         }
         let template = none_if_empty(self.text(&self.log_template, cx).trim().to_string());
         if let Some(t) = &template {
-            myxterm_sessionlog::validate(t).map_err(|e| format!("log file name: {e}"))?;
+            jettyterm_sessionlog::validate(t).map_err(|e| format!("log file name: {e}"))?;
         }
         let o = LogOptions {
             mode: self.log_mode,
@@ -1382,7 +1384,7 @@ impl SessionEditor {
             },
             Kind::Telnet => crate::terminal_view::Identity::Telnet {
                 host: e.host.clone(),
-                port: e.port.unwrap_or(myxterm_sessions::TELNET_PORT),
+                port: e.port.unwrap_or(jettyterm_sessions::TELNET_PORT),
             },
             _ => crate::terminal_view::Identity::Ssh(connect::from_entry(&e)?),
         };
@@ -1444,7 +1446,7 @@ impl SessionEditor {
         self.ports = None;
         self._scan = Some(cx.spawn(async move |this, cx| {
             let found = cx
-                .background_spawn(async { myxterm_serial::list_ports() })
+                .background_spawn(async { jettyterm_serial::list_ports() })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.ports = Some(found);
@@ -1526,9 +1528,9 @@ impl SessionEditor {
                     None
                 };
                 let (field, default) = if rdp {
-                    (&self.rdp_port, myxterm_sessions::RDP_PORT)
+                    (&self.rdp_port, jettyterm_sessions::RDP_PORT)
                 } else {
-                    (&self.vnc_port, myxterm_sessions::VNC_PORT)
+                    (&self.vnc_port, jettyterm_sessions::VNC_PORT)
                 };
                 e.port = parse_num::<u16>("port", &self.text(field, cx))?.filter(|p| *p != default);
                 e.jump = None;
@@ -1536,15 +1538,15 @@ impl SessionEditor {
                 // RDP in a tab can sign in with a named credential (its password goes to NLA only).
                 e.credential = if rdp { self.credential.clone() } else { None };
                 e.ssh = Default::default();
-                e.desktop = myxterm_sessions::DesktopOptions {
+                e.desktop = jettyterm_sessions::DesktopOptions {
                     tunnel_via: self.tunnel_via.clone(),
                     fullscreen: rdp && self.fullscreen,
                     cert_tofu: rdp && self.cert_tofu,
                     embed: self.embed,
                     nla: if rdp && self.require_nla {
-                        myxterm_sessions::RdpNla::Require
+                        jettyterm_sessions::RdpNla::Require
                     } else {
-                        myxterm_sessions::RdpNla::Prefer
+                        jettyterm_sessions::RdpNla::Prefer
                     },
                     legacy_graphics: rdp && self.legacy_graphics,
                     // The user's own tick only: a lock derived from PROD or the TLS record is never written here.
@@ -1586,7 +1588,8 @@ impl SessionEditor {
                     return Err("serial port can't contain control characters".into());
                 }
                 // Windows: device names only (COM3, \\.\COM12), never a UNC or file path.
-                myxterm_serial::check_port_name(&port).map_err(|e| format!("serial port: {e}"))?;
+                jettyterm_serial::check_port_name(&port)
+                    .map_err(|e| format!("serial port: {e}"))?;
                 let break_ms = parse_num::<u32>("BREAK length", &self.text(&self.break_ms, cx))?;
                 if let Some(ms) = break_ms
                     && !(1..=5000).contains(&ms)
@@ -1624,7 +1627,7 @@ impl SessionEditor {
                 e.host = host;
                 e.user = None;
                 e.port = parse_num::<u16>("port", &self.text(&self.telnet_port, cx))?
-                    .filter(|p| *p != myxterm_sessions::TELNET_PORT);
+                    .filter(|p| *p != jettyterm_sessions::TELNET_PORT);
                 if e.port == Some(0) {
                     return Err("port must be 1–65535".into());
                 }
@@ -1770,7 +1773,7 @@ impl SessionEditor {
             builtin: self.engine == Engine::Builtin,
             proxy: self.proxy_mode,
             folders: !self.folders.is_empty(),
-            putty: myxterm_sessionlog::has_putty_codes(&self.text(&self.log_template, cx)),
+            putty: jettyterm_sessionlog::has_putty_codes(&self.text(&self.log_template, cx)),
             raw_log,
             copy_cmd: self.error.is_none() && self.confirm.is_none() && self.preview(cx).is_some(),
             env_custom: self.env_custom,
@@ -1791,7 +1794,7 @@ impl SessionEditor {
     fn editor_prod(&self) -> bool {
         self.env
             .as_deref()
-            .is_some_and(myxterm_sessions::is_prod_env)
+            .is_some_and(jettyterm_sessions::is_prod_env)
     }
 
     /// The chosen tunnel session, when it still exists.
@@ -1808,7 +1811,7 @@ impl SessionEditor {
             return Some(None);
         }
         let via = &self.via_session()?.via;
-        myxterm_vnc::records::pin_scope(Some(via))?;
+        jettyterm_vnc::records::pin_scope(Some(via))?;
         Some(Some(via.clone()))
     }
 
@@ -1822,14 +1825,14 @@ impl SessionEditor {
             .text(&self.vnc_port, cx)
             .trim()
             .parse::<u16>()
-            .unwrap_or(myxterm_sessions::VNC_PORT);
+            .unwrap_or(jettyterm_sessions::VNC_PORT);
         Some((self.vnc_via()?, host, port))
     }
 
     /// What is recorded for the identity the fields name (read when the editor opened, when the tunnel hosts
     /// arrived or after Forget; another via, host or port counts as nothing recorded).
     fn vnc_known(&self, cx: &App) -> crate::vnc_view::TlsKnown {
-        use myxterm_vnc::records::pin_scope;
+        use jettyterm_vnc::records::pin_scope;
         match (&self.vnc_tls_known, self.vnc_identity(cx)) {
             (Some(((v, h, p), k)), Some((via, host, port)))
                 if pin_scope(v.as_deref()) == pin_scope(via.as_deref())
@@ -1844,20 +1847,20 @@ impl SessionEditor {
 
     /// How the session reaches the VNC server (review VNC-TUNNEL-R1 B1). A tunnel whose session no longer exists
     /// is compared with no host: only a loopback target counts as on the SSH server.
-    fn vnc_path(&self, cx: &App) -> myxterm_vnc::policy::Path {
+    fn vnc_path(&self, cx: &App) -> jettyterm_vnc::policy::Path {
         let target = self.text(&self.host, cx);
         let via_host = self.tunnel_via.as_ref().map(|_| {
             self.via_session()
-                .map_or("", |h| myxterm_vnc::records::via_host(&h.via))
+                .map_or("", |h| jettyterm_vnc::records::via_host(&h.via))
         });
-        myxterm_vnc::policy::path_for(via_host, &target)
+        jettyterm_vnc::policy::path_for(via_host, &target)
     }
 
     /// Why Require TLS is on whatever the tick says (VNC-UI-R4 B2, review VNC-TUNNEL-R1 B1): PROD, unless the
     /// tunnel ends on the VNC server's own machine, or the identity used TLS or has a trusted certificate. Shown
     /// ticked and locked; the session's own tick is kept as it was.
     fn require_tls_lock(&self, cx: &App) -> Option<&'static str> {
-        use myxterm_vnc::policy::{Path, prod_needs_tls};
+        use jettyterm_vnc::policy::{Path, prod_needs_tls};
         let path = self.vnc_path(cx);
         if prod_needs_tls(self.editor_prod() || self.saved_prod, path) {
             return Some(if path == Path::Direct {
@@ -2540,7 +2543,7 @@ impl SessionEditor {
                 .into_any_element(),
             Page::Serial => {
                 let mut presets = Vec::new();
-                for (i, p) in myxterm_serial::PRESETS.iter().enumerate() {
+                for (i, p) in jettyterm_serial::PRESETS.iter().enumerate() {
                     let settings = p.settings;
                     let on = crate::backends::line_settings(&SerialOptions {
                         baud: self.base.serial.baud,
@@ -2649,7 +2652,7 @@ impl SessionEditor {
         // name, typed in the field it reveals (a tag this session already has that is neither opens there, kept).
         let mut choices: Vec<Option<String>> =
             ENVIRONMENTS.iter().map(|e| e.map(str::to_string)).collect();
-        let labels = myxterm_sessions::env_labels::installed();
+        let labels = jettyterm_sessions::env_labels::installed();
         choices.extend(labels.labels().iter().map(|l| Some(l.name.clone())));
         let envs = div()
             .flex()
@@ -2772,7 +2775,7 @@ impl SessionEditor {
     /// is PROD everywhere (red plate, every PROD guard), so the editor says so.
     fn env_custom_note(&self) -> Option<gpui::Div> {
         let env = self.env.as_deref().filter(|_| self.env_custom)?;
-        myxterm_sessions::is_prod_env(env).then(|| {
+        jettyterm_sessions::is_prod_env(env).then(|| {
             div()
                 .text_size(px(size::UI_SECONDARY))
                 .text_color(c(color::PROD_TEXT))
@@ -2789,7 +2792,7 @@ impl SessionEditor {
         Some((
             id,
             row.label.clone(),
-            row.kind == myxterm_vault::Kind::Password,
+            row.kind == jettyterm_vault::Kind::Password,
             row.provider.is_some(),
         ))
     }
@@ -3516,7 +3519,7 @@ impl SessionEditor {
             cx,
         );
         let template_text = self.text(&self.log_template, cx);
-        let putty = myxterm_sessionlog::has_putty_codes(&template_text);
+        let putty = jettyterm_sessionlog::has_putty_codes(&template_text);
         let (preview, preview_bad) = match self.log_preview(cx) {
             Ok((p, outside)) => {
                 let exists = match self.log_if_exists.unwrap_or(app.if_exists) {
@@ -3571,7 +3574,7 @@ impl SessionEditor {
                             self.stop(Button::LogPutty.into(), Workspace::button("log-putty", "refresh", "Convert PuTTY codes", false), cx)
                                 .h(px(28.0))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    let t = myxterm_sessionlog::from_putty(
+                                    let t = jettyterm_sessionlog::from_putty(
                                         &this.log_template.read(cx).text(),
                                     );
                                     this.log_template.update(cx, |i, cx| i.set_text(&t, cx));
@@ -3595,7 +3598,7 @@ impl SessionEditor {
             )
             .child(Self::hint_line(format!(
                 "Placeholders: {{folder}} {{session}} {{host}} {{user}} {{port}} {{date}} {{time}} {{year}} {{month}} {{day}} {{pid}}. PuTTY: {}. Names always end in .log or .txt.",
-                myxterm_sessionlog::PUTTY_CODES
+                jettyterm_sessionlog::PUTTY_CODES
                     .iter()
                     .map(|(a, b)| format!("{a} = {b}"))
                     .collect::<Vec<_>>()
@@ -3689,7 +3692,7 @@ impl SessionEditor {
         });
         let custom = !self.text(&self.baud, cx).trim().is_empty();
         let mut bauds = Vec::new();
-        for b in myxterm_serial::BAUD_PRESETS {
+        for b in jettyterm_serial::BAUD_PRESETS {
             let on = !custom && self.base.serial.baud == b;
             bauds.push((
                 Self::chip(
@@ -3952,7 +3955,7 @@ impl SessionEditor {
                 open.child(self.checkbox(
                     Check::RequireNla,
                     self.require_nla,
-                    myxterm_rdp::REQUIRE_NLA_SETTING,
+                    jettyterm_rdp::REQUIRE_NLA_SETTING,
                     Some("servers without NLA (xrdp, for example) are refused; off, JettyTerm asks once per host before TLS without NLA"),
                     |t| t.require_nla = !t.require_nla,
                     cx,
@@ -3960,7 +3963,7 @@ impl SessionEditor {
                 .child(self.checkbox(
                     Check::LegacyGraphics,
                     self.legacy_graphics,
-                    myxterm_rdp::LEGACY_GRAPHICS_SETTING,
+                    jettyterm_rdp::LEGACY_GRAPHICS_SETTING,
                     Some("uses less memory and CPU in the RDP engine but more network traffic (on xrdp: 4-6x less memory, a third less CPU, 1.5x the bytes for scrolling text); GNOME Remote Desktop has no other graphics and refuses the connection"),
                     |t| t.legacy_graphics = !t.legacy_graphics,
                     cx,
@@ -4039,7 +4042,7 @@ impl SessionEditor {
                 div()
                     .text_size(px(size::UI_SECONDARY))
                     .text_color(c(color::WARN))
-                    .child(if myxterm_vnc::engine_path().is_some() {
+                    .child(if jettyterm_vnc::engine_path().is_some() {
                         "Opens in the system VNC app until Settings > Remote desktop > VNC client is set to Built-in tab (experimental)."
                     } else {
                         "Opens in the system VNC app: the built-in VNC tab is not included in this build."
@@ -4780,10 +4783,13 @@ const TELNET_SAVED_HINT: &str = "Never sent by itself. The tab shows Send saved 
 
 /// Why VNC sessions have no "Remember this password" (the session editor's note).
 fn vnc_remember_note() -> &'static str {
-    match myxterm_vault::remember::offer(myxterm_vault::remember::Channel::NoSafePath, true, false)
-    {
-        myxterm_vault::remember::Offer::NotOffered(why) => why,
-        myxterm_vault::remember::Offer::Offered { .. } => "",
+    match jettyterm_vault::remember::offer(
+        jettyterm_vault::remember::Channel::NoSafePath,
+        true,
+        false,
+    ) {
+        jettyterm_vault::remember::Offer::NotOffered(why) => why,
+        jettyterm_vault::remember::Offer::Offered { .. } => "",
     }
 }
 
@@ -4843,7 +4849,7 @@ mod tests {
     #[test]
     fn a_custom_production_name_is_prod_and_a_custom_name_never_drops_prod_silently() {
         for env in ["live", "LIVE", " prd ", "Production"] {
-            assert!(myxterm_sessions::is_prod_env(env), "{env}");
+            assert!(jettyterm_sessions::is_prod_env(env), "{env}");
             assert_eq!(crate::workspace::env_label(env), "PROD", "{env}");
             assert_eq!(
                 crate::workspace::env_style(Some(env)).map(|(c, _)| c),
@@ -4851,7 +4857,7 @@ mod tests {
                 "{env}"
             );
         }
-        let mut old = myxterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
+        let mut old = jettyterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
         old.environment = Some("prod".into());
         let mut new = old.clone();
         // PROD → a custom production word: still PROD, nothing to confirm.
@@ -5545,7 +5551,7 @@ mod tests {
     /// "Confirm & connect"; the second Save of the same change applies it; any edit in between asks again.
     #[test]
     fn removing_prod_takes_a_visible_second_save() {
-        let mut old = myxterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
+        let mut old = jettyterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
         old.environment = Some("prod".into());
         let mut new = old.clone();
         new.environment = None;
@@ -5591,7 +5597,7 @@ mod tests {
 
     #[test]
     fn prod_edits_that_change_the_target_need_confirmation() {
-        let mut old = myxterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
+        let mut old = jettyterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
         old.environment = Some("prod".into());
         let mut new = old.clone();
         new.notes = Some("renamed rack".into());
@@ -5630,7 +5636,7 @@ mod tests {
 
     #[test]
     fn prod_proxy_changes_need_confirmation() {
-        let mut old = myxterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
+        let mut old = jettyterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
         old.environment = Some("prod".into());
         let mut new = old.clone();
         new.ssh.proxy = Some(Proxy {
@@ -5652,7 +5658,7 @@ mod tests {
 
     #[test]
     fn prod_serial_port_and_type_changes_need_confirmation() {
-        let mut old = myxterm_sessions::entry("core console", "", None, None);
+        let mut old = jettyterm_sessions::entry("core console", "", None, None);
         old.kind = Kind::Serial;
         old.serial.port = "/dev/cu.usbserial-1".into();
         old.environment = Some("prod".into());
@@ -5671,7 +5677,7 @@ mod tests {
     /// SESSION_LOGGING_R1 M8: on PROD, turning automatic logging off or moving or renaming the log is a risky change.
     #[test]
     fn prod_log_changes_need_confirmation() {
-        let mut old = myxterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
+        let mut old = jettyterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
         old.environment = Some("prod".into());
         let mut new = old.clone();
         new.log.format = Some(LogFormat::Raw);
@@ -5716,7 +5722,7 @@ mod env_custom_ui_tests {
         cx: &'a mut TestAppContext,
         env: Option<&str>,
     ) -> (Entity<SessionEditor>, &'a mut VisualTestContext) {
-        let mut e = myxterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
+        let mut e = jettyterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
         e.environment = env.map(str::to_string);
         let (ed, cx) = cx.add_window_view(|window, cx| {
             SessionEditor::new(Some(&e), Vec::new(), Vec::new(), Vec::new(), window, cx)
@@ -5782,7 +5788,7 @@ mod env_custom_ui_tests {
     /// Review VNC-VIEW-R1 round 2, E1: Require TLS is offered only where the MyXterm tab can open the session.
     #[gpui::test]
     fn require_tls_shows_only_where_the_tab_opens_the_session(cx: &mut TestAppContext) {
-        let mut e = myxterm_sessions::entry("vnc", "192.0.2.9", None, None);
+        let mut e = jettyterm_sessions::entry("vnc", "192.0.2.9", None, None);
         e.kind = Kind::Vnc;
         e.environment = Some("prod".into());
         let (ed, cx) = cx.add_window_view(|window, cx| {
@@ -5816,7 +5822,7 @@ mod env_custom_ui_tests {
         cx: &'a mut TestAppContext,
         env: Option<&str>,
     ) -> (Entity<SessionEditor>, &'a mut VisualTestContext) {
-        let mut e = myxterm_sessions::entry("vnc", "192.0.2.9", None, None);
+        let mut e = jettyterm_sessions::entry("vnc", "192.0.2.9", None, None);
         e.kind = Kind::Vnc;
         e.environment = env.map(Into::into);
         let (ed, cx) = cx.add_window_view(|window, cx| {
@@ -5830,7 +5836,7 @@ mod env_custom_ui_tests {
         TunnelHost {
             id: id.into(),
             name: format!("ssh {id}"),
-            via: myxterm_vnc::records::via_addr(host, port),
+            via: jettyterm_vnc::records::via_addr(host, port),
         }
     }
 
@@ -5876,7 +5882,7 @@ mod env_custom_ui_tests {
             ed.update(cx, |e, _| e.tunnel_via = Some("gone".into()));
             set_host(&ed, "127.0.0.1", cx);
             let loopback = cx.update(|_, cx| ed.read(cx).vnc_path(cx));
-            assert_eq!(loopback, myxterm_vnc::policy::Path::TunnelLoopback);
+            assert_eq!(loopback, jettyterm_vnc::policy::Path::TunnelLoopback);
         }
     }
 
@@ -5989,7 +5995,7 @@ mod env_custom_ui_tests {
         cx.update(|_, cx| text.update(cx, |t, cx| t.set_text("live", cx)));
         let saved = saved_env(&ed, cx).expect("an environment");
         assert_eq!(saved, "live");
-        assert!(myxterm_sessions::is_prod_env(&saved));
+        assert!(jettyterm_sessions::is_prod_env(&saved));
         cx.update(|_, cx| text.update(cx, |t, cx| t.set_text("thirteen-char", cx)));
         let err = cx.update(|_, cx| ed.read(cx).build(cx)).unwrap_err();
         assert!(err.contains("environment"), "{err}");

@@ -170,8 +170,8 @@ pub fn default_file() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("XAUTHORITY").filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(p));
     }
-    // The real home in both modes (myxterm_paths, APP-101): Xauthority is the X server's file, read-only here.
-    Some(myxterm_paths::home_dir()?.join(".Xauthority"))
+    // The real home in both modes (jettyterm_paths, APP-101): Xauthority is the X server's file, read-only here.
+    Some(jettyterm_paths::home_dir()?.join(".Xauthority"))
 }
 
 /// Reads and parses `path` (bounded). A missing file is "no entries".
@@ -251,7 +251,7 @@ pub async fn generate_untrusted(
     timeout: Duration,
 ) -> Result<Zeroizing<Vec<u8>>, String> {
     let dir = tempfile::Builder::new()
-        .prefix("myxterm-x11-")
+        .prefix("jettyterm-x11-")
         .tempdir()
         .map_err(|e| format!("can't create a private temporary folder: {e}"))?;
     let file = dir.path().join("xauthfile");

@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-telnet"
+name = "jettyterm-telnet"
 version = "0.1.0"
 publish = false
 description = "MyXterm telnet client: RFC 854 IAC parsing, option negotiation (SGA, ECHO, TTYPE, NAWS, BINARY), TCP transport"

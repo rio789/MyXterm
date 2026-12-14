@@ -10,7 +10,7 @@
 
 #![forbid(unsafe_code)]
 
-use myxterm_vault_format::{self as vf, KdfParams, OsRng, kdf_probe};
+use jettyterm_vault_format::{self as vf, KdfParams, OsRng, kdf_probe};
 use std::time::{Duration, Instant};
 
 const MIB: u32 = 1024;

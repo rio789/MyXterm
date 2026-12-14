@@ -2,7 +2,7 @@
 //! re-uploaded, and they are painted letterboxed into the pane ([`Fit`]).
 
 use gpui::{Bounds, Corners, Pixels, RenderImage, Window, point, px, size as gsize};
-use myxterm_remote_display::{Damage, Fit, Framebuffer, Rect};
+use jettyterm_remote_display::{Damage, Fit, Framebuffer, Rect};
 use std::sync::Arc;
 
 /// Tile side in remote pixels.

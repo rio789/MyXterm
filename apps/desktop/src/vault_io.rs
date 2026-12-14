@@ -6,7 +6,7 @@
 //! slow to start over D-Bus. RC1 called `SecItemAdd` from the Credentials window's Save on the main thread and the
 //! whole window froze until the process was killed.
 //!
-//! - [`spawn`] runs one job on a fresh `myxterm-vault` thread and hands back a receiver; the UI shows a "Saving…" /
+//! - [`spawn`] runs one job on a fresh `jettyterm-vault` thread and hands back a receiver; the UI shows a "Saving…" /
 //!   "Reading…" state, waits with [`first_or_late`] for [`STORE_TIMEOUT`], then says that the store hasn't answered
 //!   (and what to look for) while it keeps waiting. A job is never cancelled half-way and never retried by itself.
 //! - Writes are serialized by [`write_lock`]: each one loads the index, changes one row and saves it.
@@ -17,7 +17,7 @@
 //! - Nothing here falls back to another store (ADR-0008): an error from the OS store is shown as it is.
 
 use futures::channel::oneshot;
-use myxterm_vault::credentials::Credential;
+use jettyterm_vault::credentials::Credential;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -54,7 +54,7 @@ pub(crate) fn spawn<T: Send + 'static>(
     let (tx, rx) = oneshot::channel();
     // If the thread can't be created the closure (and `tx`) is dropped: the receiver reports `Canceled`.
     let _ = std::thread::Builder::new()
-        .name("myxterm-vault".into())
+        .name("jettyterm-vault".into())
         .spawn(move || {
             let _ = tx.send(job());
         });
@@ -165,8 +165,8 @@ pub(crate) fn read_details_blocking(ids: &[String]) -> Result<(), String> {
 /// The credentials a saved session's connection plan reads (its own, its proxy's and its jump hosts' sessions'),
 /// those not cached yet.
 pub(crate) fn uncached_for(
-    entry: &myxterm_sessions::Entry,
-    jumps: &[myxterm_sessions::Entry],
+    entry: &jettyterm_sessions::Entry,
+    jumps: &[jettyterm_sessions::Entry],
 ) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     let mut add = |id: Option<&String>| {

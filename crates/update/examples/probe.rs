@@ -2,15 +2,15 @@
 //! the network checker; built with `--no-default-features` (the Flatpak build) it must contain no checker symbol.
 
 fn main() {
-    println!("checker compiled in: {}", myxterm_update::has_checker());
+    println!("checker compiled in: {}", jettyterm_update::has_checker());
     #[cfg(feature = "checker")]
     {
         // Referenced only so the default build really links the client (the positive control of the scan).
         if std::env::args().nth(1).as_deref() == Some("--connect") {
-            let ok = myxterm_update::net::Client::system().is_ok();
+            let ok = jettyterm_update::net::Client::system().is_ok();
             println!("client: {ok}");
         }
     }
-    let plan = myxterm_update::source::plan(&Default::default(), false);
+    let plan = jettyterm_update::source::plan(&Default::default(), false);
     println!("sources: {}", plan.sources.len());
 }

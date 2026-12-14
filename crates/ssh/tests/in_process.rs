@@ -3,7 +3,7 @@
 
 mod support;
 
-use myxterm_ssh::{
+use jettyterm_ssh::{
     AgentSource, Answer, AuthMethods, ChannelEvent, ConnectConfig, Error, HopConfig, HostKeyStatus,
     KeyFileProblem, KnownHosts, LocalForward, Notice, PromptKind, PromptKindTag, Pty, Secret,
     connect,
@@ -239,7 +239,7 @@ async fn retry_only_when_broker_opts_in_and_bounded() {
     let _ = connect(cfg(&server, &kh), broker.clone())
         .await
         .unwrap_err();
-    assert_eq!(broker.seen().len(), myxterm_ssh::MAX_ATTEMPTS as usize);
+    assert_eq!(broker.seen().len(), jettyterm_ssh::MAX_ATTEMPTS as usize);
 }
 
 #[tokio::test]
@@ -839,7 +839,7 @@ async fn negotiated_names_report_the_mac_actually_in_use() {
         .unwrap();
     let n = conn.hops()[0].negotiated.clone().expect("negotiated names");
     assert_eq!(n.cipher, "chacha20-poly1305@openssh.com");
-    assert_eq!(n.mac, myxterm_ssh::IMPLICIT_MAC);
+    assert_eq!(n.mac, jettyterm_ssh::IMPLICIT_MAC);
     assert_eq!(n.host_key, "ssh-ed25519");
     drop(conn);
 
@@ -866,8 +866,8 @@ async fn negotiated_names_report_the_mac_actually_in_use() {
 #[cfg(unix)]
 #[tokio::test]
 async fn deploy_public_key_appends_once() {
-    use myxterm_ssh::deploy::{DEPLOY_SCRIPT, DeployOutcome, deploy_public_key, deploy_target};
-    use myxterm_ssh::keys::{KeyGenRequest, KeyType, generate_key};
+    use jettyterm_ssh::deploy::{DEPLOY_SCRIPT, DeployOutcome, deploy_public_key, deploy_target};
+    use jettyterm_ssh::keys::{KeyGenRequest, KeyType, generate_key};
     let home = tempfile::tempdir().unwrap();
     let server = TestServer::start(
         1,
@@ -919,8 +919,8 @@ async fn deploy_public_key_appends_once() {
 #[cfg(unix)]
 #[tokio::test]
 async fn deploy_on_a_host_without_the_script_is_an_error() {
-    use myxterm_ssh::deploy::deploy_public_key;
-    use myxterm_ssh::keys::{KeyGenRequest, KeyType, generate_key};
+    use jettyterm_ssh::deploy::deploy_public_key;
+    use jettyterm_ssh::keys::{KeyGenRequest, KeyType, generate_key};
     let server = password_server("pw");
     let (_d, kh) = tmp();
     trust(&kh, &server);

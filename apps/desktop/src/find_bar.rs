@@ -12,7 +12,7 @@ use gpui::{
     FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, Pixels, Point, SharedString,
     UTF16Selection, Window, canvas, div, prelude::*, px,
 };
-use myxterm_terminal::{FindStatus, MAX_QUERY_LEN, SearchError, SearchOptions};
+use jettyterm_terminal::{FindStatus, MAX_QUERY_LEN, SearchError, SearchOptions};
 
 pub enum FindBarEvent {
     /// Query or options changed: search again.

@@ -11,7 +11,7 @@
 
 use std::collections::VecDeque;
 
-use myxterm_remote_display::supervisor::{Frame, TrySend};
+use jettyterm_remote_display::supervisor::{Frame, TrySend};
 
 use crate::proto::{Command, Event, Secret};
 use crate::sequence::{Sequence, Violation};
@@ -26,9 +26,9 @@ pub trait Pipe {
     /// Drops the frame when the queue is full (pointer moves only).
     fn send_or_drop(&self, frame: Frame) -> bool;
     fn disconnect(&self);
-    fn poll(&self, out: &mut Vec<myxterm_remote_display::supervisor::Update<Event>>);
+    fn poll(&self, out: &mut Vec<jettyterm_remote_display::supervisor::Update<Event>>);
     /// The helper's picture, for drawing.
-    fn framebuffer(&self, f: &mut dyn FnMut(&mut myxterm_remote_display::Framebuffer));
+    fn framebuffer(&self, f: &mut dyn FnMut(&mut jettyterm_remote_display::Framebuffer));
 }
 
 /// A boxed pipe (the view holds `Session<Box<dyn Pipe>>`, so its tests can drive it with a fake).
@@ -42,10 +42,10 @@ impl<P: Pipe + ?Sized> Pipe for Box<P> {
     fn disconnect(&self) {
         (**self).disconnect()
     }
-    fn poll(&self, out: &mut Vec<myxterm_remote_display::supervisor::Update<Event>>) {
+    fn poll(&self, out: &mut Vec<jettyterm_remote_display::supervisor::Update<Event>>) {
         (**self).poll(out)
     }
-    fn framebuffer(&self, f: &mut dyn FnMut(&mut myxterm_remote_display::Framebuffer)) {
+    fn framebuffer(&self, f: &mut dyn FnMut(&mut jettyterm_remote_display::Framebuffer)) {
         (**self).framebuffer(f)
     }
 }
@@ -60,16 +60,16 @@ impl Pipe for crate::Client {
     fn disconnect(&self) {
         crate::Client::disconnect(self)
     }
-    fn poll(&self, out: &mut Vec<myxterm_remote_display::supervisor::Update<Event>>) {
+    fn poll(&self, out: &mut Vec<jettyterm_remote_display::supervisor::Update<Event>>) {
         crate::Client::poll(self, out)
     }
-    fn framebuffer(&self, f: &mut dyn FnMut(&mut myxterm_remote_display::Framebuffer)) {
+    fn framebuffer(&self, f: &mut dyn FnMut(&mut jettyterm_remote_display::Framebuffer)) {
         crate::Client::with_framebuffer(self, f)
     }
 }
 
 /// What the UI gets from [`Session::poll`].
-pub type Update = myxterm_remote_display::supervisor::Update<Event>;
+pub type Update = jettyterm_remote_display::supervisor::Update<Event>;
 
 pub struct Session<P: Pipe> {
     pipe: P,
@@ -262,7 +262,7 @@ impl<P: Pipe> Session<P> {
     /// [`Sequence`].
     pub fn with_framebuffer<R>(
         &self,
-        f: impl FnOnce(&mut myxterm_remote_display::Framebuffer) -> R,
+        f: impl FnOnce(&mut jettyterm_remote_display::Framebuffer) -> R,
     ) -> Option<R> {
         let mut f = Some(f);
         let mut out = None;
@@ -310,7 +310,7 @@ mod tests {
         fn poll(&self, out: &mut Vec<Update>) {
             out.append(&mut self.events.borrow_mut());
         }
-        fn framebuffer(&self, _: &mut dyn FnMut(&mut myxterm_remote_display::Framebuffer)) {}
+        fn framebuffer(&self, _: &mut dyn FnMut(&mut jettyterm_remote_display::Framebuffer)) {}
     }
 
     fn tags(f: &Fake) -> Vec<(u8, Vec<u8>)> {

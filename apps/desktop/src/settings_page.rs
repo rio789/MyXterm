@@ -510,7 +510,7 @@ impl Workspace {
             });
             let template = cx.new(|cx| {
                 TextInput::new(
-                    myxterm_sessionlog::DEFAULT_TEMPLATE,
+                    jettyterm_sessionlog::DEFAULT_TEMPLATE,
                     &self.log_settings.template,
                     cx,
                 )
@@ -531,7 +531,7 @@ impl Workspace {
                 |ws, input, _: &crate::text_input::InputEvent, cx| {
                     // Only a valid template is saved; the row shows why another isn't.
                     let t = input.read(cx).text();
-                    if myxterm_sessionlog::validate(&t).is_ok() {
+                    if jettyterm_sessionlog::validate(&t).is_ok() {
                         ws.log_settings.template = t;
                         ws.save_settings();
                     }
@@ -1010,7 +1010,7 @@ impl Workspace {
             // Built-in is offered only where the engine is installed (VNC-UI-R4 M7); without it the segment says
             // why (review VNC-VIEW-R1 wording).
             "vnc_client" => {
-                let engine = myxterm_vnc::engine_path().is_some();
+                let engine = jettyterm_vnc::engine_path().is_some();
                 self.segments(
                     "set-vnc-client",
                     &[
@@ -1147,7 +1147,7 @@ impl Workspace {
                     }
                 });
                 let error = match (id, &input) {
-                    ("log_template", Some(t)) => myxterm_sessionlog::validate(&t.read(cx).text())
+                    ("log_template", Some(t)) => jettyterm_sessionlog::validate(&t.read(cx).text())
                         .err()
                         .map(|e| e.to_string()),
                     ("log_folder", _) => self.log_settings.root().err(),
@@ -1220,15 +1220,15 @@ impl Workspace {
                         text(cx, "settings-choice-append", "Append"),
                     ],
                     usize::from(
-                        self.log_settings.if_exists == myxterm_sessions::LogIfExists::Append,
+                        self.log_settings.if_exists == jettyterm_sessions::LogIfExists::Append,
                     ),
                     locked.is_none(),
                     cx,
                     |ws, i| {
                         ws.log_settings.if_exists = if i == 1 {
-                            myxterm_sessions::LogIfExists::Append
+                            jettyterm_sessions::LogIfExists::Append
                         } else {
-                            myxterm_sessions::LogIfExists::New
+                            jettyterm_sessions::LogIfExists::New
                         };
                     },
                 )
@@ -1293,7 +1293,7 @@ impl Workspace {
                         .text_color(c(color::TEXT_SECONDARY))
                         .child(crate::about::data_location()),
                 )
-                .when_some(myxterm_paths::layout().read_only(), |d, why| {
+                .when_some(jettyterm_paths::layout().read_only(), |d, why| {
                     d.child(
                         div()
                             .text_size(px(size::UI_SECONDARY))
@@ -1301,7 +1301,7 @@ impl Workspace {
                             .child(why.to_string()),
                     )
                 })
-                .when_some(myxterm_paths::layout().portable_note(), |d, note| {
+                .when_some(jettyterm_paths::layout().portable_note(), |d, note| {
                     d.child(
                         div()
                             .text_size(px(size::UI_SECONDARY))
@@ -1313,14 +1313,14 @@ impl Workspace {
             "saved_passwords" => div()
                 .w(px(300.0))
                 .text_size(px(size::UI_SECONDARY))
-                .when(myxterm_paths::is_portable(), |d| {
+                .when(jettyterm_paths::is_portable(), |d| {
                     d.text_color(c(color::WARN)).child(text(
                         cx,
                         "settings-portable-passwords",
                         crate::about::PORTABLE_PASSWORDS,
                     ))
                 })
-                .when(!myxterm_paths::is_portable(), |d| {
+                .when(!jettyterm_paths::is_portable(), |d| {
                     d.text_color(c(color::TEXT_SECONDARY))
                         .child(crate::credentials_view::store_name_title())
                 })
@@ -1331,14 +1331,14 @@ impl Workspace {
                 .gap_3()
                 .child(div().text_color(c(color::TEXT_SECONDARY)).child(
                     match self.upd.state.consent {
-                        myxterm_update::schedule::Consent::Undecided => {
+                        jettyterm_update::schedule::Consent::Undecided => {
                             text(cx, "settings-updates-undecided", "Not chosen")
                         }
-                        myxterm_update::schedule::Consent::Off => {
+                        jettyterm_update::schedule::Consent::Off => {
                             text(cx, "settings-choice-off", "Off")
                         }
-                        myxterm_update::schedule::Consent::On => {
-                            use myxterm_update::schedule::Frequency;
+                        jettyterm_update::schedule::Consent::On => {
+                            use jettyterm_update::schedule::Frequency;
                             let frequency = self.upd.state.frequency;
                             let key = match frequency {
                                 Frequency::LaunchAndDaily => "settings-updates-launch-and-daily",
@@ -1364,7 +1364,7 @@ impl Workspace {
             "environment_labels" => div()
                 .text_color(c(color::TEXT_SECONDARY))
                 .child(
-                    match myxterm_sessions::env_labels::installed().labels().len() {
+                    match jettyterm_sessions::env_labels::installed().labels().len() {
                         0 => text(cx, "settings-environment-none", "None of your own"),
                         1 => text(cx, "settings-environment-one", "1 label"),
                         n => text(cx, "settings-environment-count", "%count% labels")

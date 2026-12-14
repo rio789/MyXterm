@@ -45,13 +45,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: deb-ubuntu-22.04, kind: deb, image: "ubuntu:22.04", glob: "myxterm_*_amd64.deb" }
-          - { name: deb-ubuntu-24.04, kind: deb, image: "ubuntu:24.04", glob: "myxterm_*_amd64.deb" }
-          - { name: deb-ubuntu-26.04, kind: deb, image: "ubuntu:26.04", glob: "myxterm_*_amd64.deb" }
-          - { name: deb-debian-12, kind: deb, image: "debian:12", glob: "myxterm_*_amd64.deb" }
-          - { name: rpm-rocky-9, kind: rpm, image: "rockylinux/rockylinux:9", glob: "myxterm-*-1.x86_64.rpm" }
-          - { name: rpm-alma-9, kind: rpm, image: "almalinux:9", glob: "myxterm-*-1.x86_64.rpm" }
-          - { name: rpm-fedora-latest, kind: rpm, image: "fedora:latest", glob: "myxterm-*-1.x86_64.rpm" }
+          - { name: deb-ubuntu-22.04, kind: deb, image: "ubuntu:22.04", glob: "jettyterm_*_amd64.deb" }
+          - { name: deb-ubuntu-24.04, kind: deb, image: "ubuntu:24.04", glob: "jettyterm_*_amd64.deb" }
+          - { name: deb-ubuntu-26.04, kind: deb, image: "ubuntu:26.04", glob: "jettyterm_*_amd64.deb" }
+          - { name: deb-debian-12, kind: deb, image: "debian:12", glob: "jettyterm_*_amd64.deb" }
+          - { name: rpm-rocky-9, kind: rpm, image: "rockylinux/rockylinux:9", glob: "jettyterm-*-1.x86_64.rpm" }
+          - { name: rpm-alma-9, kind: rpm, image: "almalinux:9", glob: "jettyterm-*-1.x86_64.rpm" }
+          - { name: rpm-fedora-latest, kind: rpm, image: "fedora:latest", glob: "jettyterm-*-1.x86_64.rpm" }
           - { name: appimage-fuse, kind: appimage-fuse, image: "ubuntu:24.04", glob: "MyXterm-*-x86_64.AppImage" }
           - { name: appimage-no-fuse, kind: appimage-nofuse, image: "ubuntu:24.04", glob: "MyXterm-*-x86_64.AppImage" }
     env:

@@ -542,7 +542,7 @@ pub struct LogOptions {
     /// or `~/…` only as typed in this machine's editor (imports drop it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
-    /// File name template (`myxterm_sessionlog::expand`).
+    /// File name template (`jettyterm_sessionlog::expand`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -795,7 +795,7 @@ struct FolderRecord {
     path: Vec<String>,
 }
 
-pub use myxterm_paths::profile_db::FILE_NAME as PROFILE_DB_FILE;
+pub use jettyterm_paths::profile_db::FILE_NAME as PROFILE_DB_FILE;
 
 const SESSION_STORE: &str = "sessions";
 const STORE_VERSION: u32 = 1;
@@ -979,14 +979,14 @@ impl std::error::Error for Error {}
 
 /// The directory of the profile database, credential index and certificate pins:
 /// macOS `~/Library/Application Support/MyXterm`, Windows `%APPDATA%\MyXterm`, Linux `$XDG_CONFIG_HOME/myxterm`,
-/// or `<exe dir>/data/config` in portable mode. Resolved by `myxterm-paths` (APP-101), the only place that knows.
+/// or `<exe dir>/data/config` in portable mode. Resolved by `jettyterm-paths` (APP-101), the only place that knows.
 pub fn data_dir() -> Option<PathBuf> {
-    myxterm_paths::config_dir()
+    jettyterm_paths::config_dir()
 }
 
 /// Whether the data directory may be written (`Err(reason)`: a portable folder on read-only media).
 pub fn data_writable() -> Result<(), String> {
-    myxterm_paths::ensure_writable()
+    jettyterm_paths::ensure_writable()
 }
 
 fn new_id() -> String {
@@ -1003,7 +1003,7 @@ impl Store {
     /// Loads `path`; a missing file is an empty store. A damaged file is an error (never silently overwritten, REG-013).
     pub fn load(path: impl Into<PathBuf>) -> Result<Store, Error> {
         let path = path.into();
-        let bytes = myxterm_paths::profile_db::read(&path, SESSION_STORE)
+        let bytes = jettyterm_paths::profile_db::read(&path, SESSION_STORE)
             .map_err(|e| Error::Io(path.clone(), e))?;
         let file = match &bytes {
             Some(b) => parse_file(&path, b)?,
@@ -1523,7 +1523,7 @@ impl Store {
     pub fn undo(&mut self, undo: Undo) -> Result<(), Error> {
         self.writable()?;
         let entries =
-            myxterm_paths::store::merge_keyed(&undo.after.0, &undo.entries, &self.entries, |e| {
+            jettyterm_paths::store::merge_keyed(&undo.after.0, &undo.entries, &self.entries, |e| {
                 e.id.as_str()
             })
             .map_err(|ids| {
@@ -1580,7 +1580,7 @@ impl Store {
         let mut clash = None;
         let mut folders = self.folders.clone();
         reconcile_folders(&self.entries, &mut folders);
-        let result = myxterm_paths::profile_db::update(&path, SESSION_STORE, |current| {
+        let result = jettyterm_paths::profile_db::update(&path, SESSION_STORE, |current| {
             let state = if let Some(bytes) = current {
                 let file = parse_file(&path, bytes).map_err(|e| {
                     Error::Conflict(format!(
@@ -1591,7 +1591,7 @@ impl Store {
                     return Err(Error::ReadOnly(path.clone()));
                 }
                 let (theirs, their_folders) = file_state(file);
-                let entries = myxterm_paths::store::merge_keyed(
+                let entries = jettyterm_paths::store::merge_keyed(
                     &self.base.0, &self.entries, &theirs, |e| e.id.as_str(),
                 )
                 .map_err(|ids| {
@@ -1723,7 +1723,7 @@ fn merge_folders(
     )
     };
     let mut merged =
-        myxterm_paths::store::merge_keyed(base, ours, theirs, |folder| folder.id.as_str())
+        jettyterm_paths::store::merge_keyed(base, ours, theirs, |folder| folder.id.as_str())
             .map_err(|_| conflict())?;
     // Two windows may independently add sessions to the same previously unseen folder.
     // Keep a single identity for that path, preferring the one already on disk.
@@ -1768,14 +1768,14 @@ mod tests {
     use super::*;
 
     fn payload(path: &Path) -> String {
-        let bytes = myxterm_paths::profile_db::read(path, SESSION_STORE)
+        let bytes = jettyterm_paths::profile_db::read(path, SESSION_STORE)
             .expect("read database")
             .expect("session data");
         String::from_utf8(bytes).expect("JSON")
     }
 
     fn write_payload(path: &Path, bytes: &[u8]) {
-        myxterm_paths::profile_db::update::<std::io::Error>(path, SESSION_STORE, |_| {
+        jettyterm_paths::profile_db::update::<std::io::Error>(path, SESSION_STORE, |_| {
             Ok(bytes.to_vec())
         })
         .expect("write database");
@@ -2287,11 +2287,11 @@ mod tests {
 
     fn tmp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "myxterm-sessions-test-{}-{name}",
+            "jettyterm-sessions-test-{}-{name}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
-        dir.join(myxterm_paths::profile_db::FILE_NAME)
+        dir.join(jettyterm_paths::profile_db::FILE_NAME)
     }
 
     #[test]
@@ -3064,7 +3064,7 @@ mod tests {
     }
 
     /// Group B R1 M6: what one save costs at 10,000 sessions now that it reads back, locks and syncs twice. Not a
-    /// gate (timing on a shared machine); run by hand: `cargo test -p myxterm-sessions --release -- --ignored
+    /// gate (timing on a shared machine); run by hand: `cargo test -p jettyterm-sessions --release -- --ignored
     /// --nocapture save_cost`.
     #[test]
     #[ignore]

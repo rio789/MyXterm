@@ -11,7 +11,7 @@ use crate::schedule::{Consent, Frequency, Schedule};
 use crate::source::Policy;
 use crate::verify::{KeyRecord, KeyState};
 use crate::version::{self, Version};
-use myxterm_paths::profile_db;
+use jettyterm_paths::profile_db;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read as _};
 use std::path::Path;

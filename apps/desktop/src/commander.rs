@@ -34,7 +34,7 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, Modifiers, MouseButton,
     MouseDownEvent, Subscription, WeakEntity, Window, canvas, div, prelude::*, px, relative,
 };
-use myxterm_files::{FileEntry, Mode, Op, join_remote, local, parent_remote};
+use jettyterm_files::{FileEntry, Mode, Op, join_remote, local, parent_remote};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -143,7 +143,7 @@ impl Endpoint {
     pub(crate) fn prod(&self) -> bool {
         self.env
             .as_deref()
-            .is_some_and(myxterm_sessions::is_prod_env)
+            .is_some_and(jettyterm_sessions::is_prod_env)
     }
 
     fn describe(&self) -> String {
@@ -549,7 +549,7 @@ impl CommanderView {
     fn is_prod(&self) -> bool {
         self.environment
             .as_deref()
-            .is_some_and(myxterm_sessions::is_prod_env)
+            .is_some_and(jettyterm_sessions::is_prod_env)
     }
 
     fn source_alive(&self) -> bool {

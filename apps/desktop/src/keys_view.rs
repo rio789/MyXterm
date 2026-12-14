@@ -19,8 +19,8 @@ use gpui::{
     App, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
     Subscription, Task, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
-use myxterm_ssh::keys::{self, KeyFileEntry, KeyGenRequest, KeyScan, KeyType};
-use myxterm_ssh::{AgentListing, AgentSource, HostsView, KnownHostLine, KnownHostsFile};
+use jettyterm_ssh::keys::{self, KeyFileEntry, KeyGenRequest, KeyScan, KeyType};
+use jettyterm_ssh::{AgentListing, AgentSource, HostsView, KnownHostLine, KnownHostsFile};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -139,7 +139,7 @@ pub struct DeployTarget {
     /// `user@host:port — tab title`, for choosing.
     pub label: String,
     pub prod: bool,
-    pub link: myxterm_sshterm::EngineLink,
+    pub link: jettyterm_sshterm::EngineLink,
 }
 
 /// A fresh snapshot of the deploy targets (read when the deploy card opens).
@@ -200,7 +200,7 @@ impl Focusable for KeysView {
 
 /// The known_hosts file this app verifies against: the portable copy in portable mode (ADR-0010), else ~/.ssh's.
 fn known_hosts_path() -> Option<PathBuf> {
-    myxterm_paths::known_hosts_override().or_else(myxterm_ssh::default_known_hosts)
+    jettyterm_paths::known_hosts_override().or_else(jettyterm_ssh::default_known_hosts)
 }
 
 /// Parses a filter that names one host: `host`, `host:port` or `[host]:port`. `None` for patterns and free text.
@@ -288,7 +288,7 @@ impl KeysView {
         let mut v = KeysView {
             scroll: crate::page_scroll::PageScroll::new(),
             focus: cx.focus_handle(),
-            key_dir: myxterm_ssh::default_ssh_dir(),
+            key_dir: jettyterm_ssh::default_ssh_dir(),
             kh_path: known_hosts_path(),
             keys: Load::Loading,
             agent: AgentState::NotAsked,
@@ -386,7 +386,7 @@ impl KeysView {
         if matches!(self.agent, AgentState::Asking) {
             return;
         }
-        let rt = match myxterm_sshterm::runtime() {
+        let rt = match jettyterm_sshterm::runtime() {
             Ok(rt) => rt,
             Err(e) => {
                 self.agent = AgentState::Done(Err(format!("Couldn't start the SSH engine: {e}")));
@@ -396,7 +396,8 @@ impl KeysView {
         };
         let (tx, rx) = tokio::sync::oneshot::channel();
         rt.spawn(async move {
-            let _ = tx.send(myxterm_ssh::agent_identities(&AgentSource::Env, AGENT_TIMEOUT).await);
+            let _ =
+                tx.send(jettyterm_ssh::agent_identities(&AgentSource::Env, AGENT_TIMEOUT).await);
         });
         self.agent = AgentState::Asking;
         self._agent_task = Some(cx.spawn(async move |this, cx| {
@@ -699,7 +700,7 @@ impl KeysView {
             return;
         }
         let refs: Vec<_> = card.lines.iter().map(|l| l.removal()).collect();
-        let work = cx.background_spawn(async move { myxterm_ssh::remove_lines(&path, &refs) });
+        let work = cx.background_spawn(async move { jettyterm_ssh::remove_lines(&path, &refs) });
         self.card = None;
         window.focus(&self.focus, cx);
         self._remove_task = Some(cx.spawn(async move |this, cx| {
@@ -758,7 +759,7 @@ impl KeysView {
         cx: &mut Context<Self>,
     ) {
         let targets = (self.targets)(cx);
-        let line = myxterm_ssh::deploy::deploy_line(&info);
+        let line = jettyterm_ssh::deploy::deploy_line(&info);
         let mut card = DeployCard {
             key_name,
             info,
@@ -851,10 +852,10 @@ impl KeysView {
                         this.notice = Some((
                             true,
                             match outcome {
-                                myxterm_ssh::deploy::DeployOutcome::Added => format!(
+                                jettyterm_ssh::deploy::DeployOutcome::Added => format!(
                                     "Added {fp} to ~/.ssh/authorized_keys of {target}. Test it by opening a new connection with this key (the server may read keys from another file)."
                                 ),
-                                myxterm_ssh::deploy::DeployOutcome::AlreadyPresent => {
+                                jettyterm_ssh::deploy::DeployOutcome::AlreadyPresent => {
                                     format!("{target} already has an active line with {fp} in ~/.ssh/authorized_keys; nothing was changed.")
                                 }
                             },
@@ -1527,7 +1528,7 @@ impl KeysView {
                                 .child(count),
                         )
                         .when_some(host_action, |d, (h, p, lines)| {
-                            let name = myxterm_ssh::lookup_name(&h, p);
+                            let name = jettyterm_ssh::lookup_name(&h, p);
                             let label = format!("Remove host {name} ({} line{})…", lines.len(), if lines.len() == 1 { "" } else { "s" });
                             d.child(
                                 Workspace::button_kind("kh-remove-host", "trash", label, crate::workspace::ButtonKind::Danger)

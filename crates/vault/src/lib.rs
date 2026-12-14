@@ -505,7 +505,7 @@ mod tests {
     }
 
     /// Real OS store round trip (Keychain / Credential Manager / Secret Service). Opt-in:
-    /// `MYXTERM_TEST_KEYCHAIN=1 cargo nextest run -p myxterm-vault real_`. Uses the `.dev` service and always cleans up.
+    /// `MYXTERM_TEST_KEYCHAIN=1 cargo nextest run -p jettyterm-vault real_`. Uses the `.dev` service and always cleans up.
     #[test]
     fn real_platform_store_create_read_rotate_delete() {
         if !real_store_opted_in() {
@@ -516,7 +516,7 @@ mod tests {
             DEV_SERVICE,
             "tests never touch release items"
         );
-        let id = format!("myxterm-selftest-{}", std::process::id());
+        let id = format!("jettyterm-selftest-{}", std::process::id());
         let store = platform_store();
 
         struct Cleanup<'a>(&'a dyn SecretStore, &'a str);
@@ -557,10 +557,10 @@ mod tests {
         if !real_store_opted_in() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("myxterm-vault-real-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("jettyterm-vault-real-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut s = CredentialStore::load(
-            dir.join(myxterm_paths::profile_db::FILE_NAME),
+            dir.join(jettyterm_paths::profile_db::FILE_NAME),
             platform_store(),
         )
         .expect("load");
@@ -607,7 +607,7 @@ mod tests {
             exact_scope: false,
         };
         let reloaded = CredentialStore::load(
-            dir.join(myxterm_paths::profile_db::FILE_NAME),
+            dir.join(jettyterm_paths::profile_db::FILE_NAME),
             platform_store(),
         )
         .expect("reload");

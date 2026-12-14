@@ -47,10 +47,10 @@ impl PasswordFields {
 
     /// The typed password as the vault's zeroizing secret, or why not ([`EMPTY`], [`MISMATCH`]). Both fields are
     /// wiped either way.
-    pub(crate) fn take(&self, cx: &mut App) -> Result<myxterm_vault::Secret, &'static str> {
+    pub(crate) fn take(&self, cx: &mut App) -> Result<jettyterm_vault::Secret, &'static str> {
         let verdict = self.secret.read(cx).check_again(self.again.read(cx));
         let secret = self.secret.update(cx, |t, cx| {
-            t.take_with(cx, |s| myxterm_vault::Secret::from_slice(s.as_bytes()))
+            t.take_with(cx, |s| jettyterm_vault::Secret::from_slice(s.as_bytes()))
         });
         self.again.update(cx, |t, cx| t.clear(cx));
         match verdict {
@@ -71,17 +71,18 @@ pub(crate) fn stored_password(id: &str) -> Option<String> {
     stored_password_in(&store, id)
 }
 
-fn stored_password_in<S: myxterm_vault::SecretStore>(
-    store: &myxterm_vault::CredentialStore<S>,
+fn stored_password_in<S: jettyterm_vault::SecretStore>(
+    store: &jettyterm_vault::CredentialStore<S>,
     id: &str,
 ) -> Option<String> {
     let row = store.get(id)?;
-    (row.kind == myxterm_vault::Kind::Password && row.provider.is_none()).then(|| row.label.clone())
+    (row.kind == jettyterm_vault::Kind::Password && row.provider.is_none())
+        .then(|| row.label.clone())
 }
 
 /// The store write of a password change (blocking: run it with [`run_job`]). The same credential gets the new
 /// secret; it may be released again (its rejected mark is cleared everywhere in this run).
-pub(crate) fn rotate_blocking(id: &str, secret: &myxterm_vault::Secret) -> Result<(), String> {
+pub(crate) fn rotate_blocking(id: &str, secret: &jettyterm_vault::Secret) -> Result<(), String> {
     let _one_at_a_time = crate::vault_io::write_lock();
     let mut s = crate::credentials_view::open_store()?;
     s.rotate(id, secret).map_err(|e| e.to_string())?;
@@ -310,7 +311,7 @@ impl PasswordSheet {
 impl Render for PasswordSheet {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.busy.is_some();
-        let who = match myxterm_vault::remember::shared_text(self.shared) {
+        let who = match jettyterm_vault::remember::shared_text(self.shared) {
             Some(n) => format!(
                 "Credential \u{201c}{}\u{201d} of session \u{201c}{}\u{201d}, {n}: all of them sign in with the new password.",
                 self.label, self.session
@@ -468,23 +469,26 @@ mod tests {
     #[test]
     fn only_a_stored_login_password_can_be_changed_here() {
         let dir =
-            std::env::temp_dir().join(format!("myxterm-pw-change-{}-offer", std::process::id()));
+            std::env::temp_dir().join(format!("jettyterm-pw-change-{}-offer", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let mut s = myxterm_vault::CredentialStore::load(
-            dir.join(myxterm_paths::profile_db::FILE_NAME),
-            myxterm_vault::MemoryStore::new(),
+        let mut s = jettyterm_vault::CredentialStore::load(
+            dir.join(jettyterm_paths::profile_db::FILE_NAME),
+            jettyterm_vault::MemoryStore::new(),
         )
         .unwrap();
         let pw = s
             .add(
-                myxterm_vault::Credential::new("ops@db1", myxterm_vault::Kind::Password),
-                &myxterm_vault::Secret::from_slice(b"pw"),
+                jettyterm_vault::Credential::new("ops@db1", jettyterm_vault::Kind::Password),
+                &jettyterm_vault::Secret::from_slice(b"pw"),
             )
             .unwrap();
         let key = s
             .add(
-                myxterm_vault::Credential::new("deploy key", myxterm_vault::Kind::KeyPassphrase),
-                &myxterm_vault::Secret::from_slice(b"kp"),
+                jettyterm_vault::Credential::new(
+                    "deploy key",
+                    jettyterm_vault::Kind::KeyPassphrase,
+                ),
+                &jettyterm_vault::Secret::from_slice(b"kp"),
             )
             .unwrap();
         assert_eq!(stored_password_in(&s, &pw).as_deref(), Some("ops@db1"));

@@ -4,13 +4,13 @@
 #[path = "../../ssh/tests/support/mod.rs"]
 mod support;
 
-use myxterm_runon::outcome::StopTracker;
-use myxterm_runon::plan::{AuthPlan, Endpoint, Env, Target};
-use myxterm_runon::runner::NoSecrets;
-use myxterm_runon::{
+use jettyterm_runon::outcome::StopTracker;
+use jettyterm_runon::plan::{AuthPlan, Endpoint, Env, Target};
+use jettyterm_runon::runner::NoSecrets;
+use jettyterm_runon::{
     ExecSettings, Failure, HostResult, HostState, RunEvent, Secrets, StopRule, run_stage,
 };
-use myxterm_ssh::{AgentSource, KnownHosts, Secret};
+use jettyterm_ssh::{AgentSource, KnownHosts, Secret};
 use russh::MethodKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -471,7 +471,7 @@ mod shell {
         assert_eq!(r[0].1.state, HostState::TimedOut { sent: true });
         assert_eq!(
             r[0].1.state.knowledge(),
-            myxterm_runon::Knowledge::SentOutcomeUnknown
+            jettyterm_runon::Knowledge::SentOutcomeUnknown
         );
     }
 

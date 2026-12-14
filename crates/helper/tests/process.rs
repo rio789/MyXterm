@@ -5,8 +5,8 @@ use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use myxterm_helper::{Offer, harden, install_panic_hook, spawn_commands};
-use myxterm_remote_display::pipe::DecodeError;
+use jettyterm_helper::{Offer, harden, install_panic_hook, spawn_commands};
+use jettyterm_remote_display::pipe::DecodeError;
 
 const MODE: &str = "MYXTERM_HELPER_TEST_MODE";
 
@@ -130,7 +130,7 @@ fn core_dumps_are_off_after_harden() {
 fn the_helper_dies_with_its_parent() {
     match mode().as_deref() {
         Some("helper") => {
-            myxterm_helper::die_with_parent();
+            jettyterm_helper::die_with_parent();
             std::thread::sleep(Duration::from_secs(30));
             println!("survived");
             return;

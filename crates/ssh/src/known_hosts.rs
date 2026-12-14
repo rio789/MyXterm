@@ -819,7 +819,7 @@ fn sibling(real: &Path, prefix: &str, suffix: &str) -> io::Result<PathBuf> {
 }
 
 /// The writers' lock for one known_hosts file: the in-process [`WRITERS`] mutex plus an exclusive OS lock on
-/// `.<name>.myxterm-lock` beside the real file. The lock file is created once (0600 on Unix) and never renamed or
+/// `.<name>.jettyterm-lock` beside the real file. The lock file is created once (0600 on Unix) and never renamed or
 /// deleted (deleting it would let two writers lock two different files). It holds no data. Released on drop.
 struct WriteLock {
     _file: std::fs::File,
@@ -829,7 +829,7 @@ struct WriteLock {
 impl WriteLock {
     fn acquire(real: &Path) -> io::Result<WriteLock> {
         let guard = WRITERS.lock().unwrap_or_else(|p| p.into_inner());
-        let lock_path = sibling(real, ".", ".myxterm-lock")?;
+        let lock_path = sibling(real, ".", ".jettyterm-lock")?;
         let mut opts = std::fs::OpenOptions::new();
         opts.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
@@ -1143,7 +1143,7 @@ mod tests {
         let mut names: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| !n.ends_with(".myxterm-lock"))
+            .filter(|n| !n.ends_with(".jettyterm-lock"))
             .collect();
         names.sort();
         names
@@ -1846,7 +1846,7 @@ mod tests {
         assert_eq!(reader.join().unwrap(), HostKeyCheck::Known);
         drop(held);
         // The lock file sits beside the real file and holds nothing.
-        let lock = dir.path().join(".known_hosts.myxterm-lock");
+        let lock = dir.path().join(".known_hosts.jettyterm-lock");
         assert_eq!(std::fs::metadata(&lock).unwrap().len(), 0);
     }
 
@@ -1944,7 +1944,7 @@ mod tests {
         let path = dir.path().join("known_hosts");
         std::fs::write(&path, format!("a {ED_A}\nb {ED_B}\n")).unwrap();
         let real = std::fs::canonicalize(&path).unwrap();
-        let lock_path = sibling(&real, ".", ".myxterm-lock").unwrap();
+        let lock_path = sibling(&real, ".", ".jettyterm-lock").unwrap();
         let other = std::fs::OpenOptions::new()
             .read(true)
             .write(true)

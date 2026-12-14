@@ -48,7 +48,7 @@ fn main() -> ExitCode {
         ["run"] => report(bundle::macos(&repo_root(), "fast").and_then(|msg| {
             let app = repo_root()
                 .join("target/fast")
-                .join(myxterm_update::target::MAC_APP_BUNDLE);
+                .join(jettyterm_update::target::MAC_APP_BUNDLE);
             std::process::Command::new("open")
                 .arg(&app)
                 .status()

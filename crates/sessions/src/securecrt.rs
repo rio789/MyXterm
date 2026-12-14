@@ -734,7 +734,7 @@ mod tests {
 
     fn tmpdir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!(
-            "myxterm-securecrt-test-{}-{tag}",
+            "jettyterm-securecrt-test-{}-{tag}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&d);

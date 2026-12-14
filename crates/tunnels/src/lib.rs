@@ -63,7 +63,7 @@ pub struct SshVia {
 
 impl SshVia {
     /// The carrier of a saved SSH session.
-    pub fn from_entry(e: &myxterm_sessions::Entry) -> SshVia {
+    pub fn from_entry(e: &jettyterm_sessions::Entry) -> SshVia {
         let host = e.host.trim();
         let host = if host.contains(':') {
             format!("[{host}]")
@@ -140,7 +140,7 @@ impl Carrier {
     pub fn is_prod(&self) -> bool {
         self.environment
             .as_deref()
-            .is_some_and(myxterm_sessions::is_prod_env)
+            .is_some_and(jettyterm_sessions::is_prod_env)
     }
 }
 
@@ -148,7 +148,7 @@ impl Via {
     /// The SSH carrier: explicit, or taken from the saved session with that id.
     pub fn resolve(
         &self,
-        sessions: &[myxterm_sessions::Entry],
+        sessions: &[jettyterm_sessions::Entry],
     ) -> Result<Carrier, ValidationError> {
         match self {
             Via::Ssh(s) => Ok(Carrier {
@@ -162,7 +162,7 @@ impl Via {
                         "the saved session for this tunnel no longer exists",
                     )
                 })?;
-                if e.kind != myxterm_sessions::Kind::Ssh {
+                if e.kind != jettyterm_sessions::Kind::Ssh {
                     return Err(err(
                         Field::Via,
                         format!("session `{}` isn't an SSH session", e.name),
@@ -801,7 +801,7 @@ mod tests {
 
     #[test]
     fn saved_session_carriers_resolve_with_their_environment() {
-        let mut e = myxterm_sessions::entry("db", "2001:db8::7", Some("ops"), Some(2222));
+        let mut e = jettyterm_sessions::entry("db", "2001:db8::7", Some("ops"), Some(2222));
         e.id = "s-1".into();
         e.jump = Some("j1@a.example, j2@b.example".into());
         e.environment = Some("prod".into());
@@ -821,8 +821,8 @@ mod tests {
             .unwrap_err();
         assert!(format!("{err:?}").contains("proxy"), "{err:?}");
         p.ssh.proxy_command.clear();
-        p.ssh.proxy = Some(myxterm_sessions::Proxy {
-            kind: myxterm_sessions::ProxyKind::Http,
+        p.ssh.proxy = Some(jettyterm_sessions::Proxy {
+            kind: jettyterm_sessions::ProxyKind::Http,
             host: "proxy.corp".into(),
             port: 3128,
             username: None,

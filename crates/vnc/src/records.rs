@@ -2,7 +2,7 @@
 //! next to the certificate pins, so a server that used TLS is never accepted later without it.
 //!
 //! An identity is (the tunnel's SSH session `host:port`, or `-` for a direct route; the target host; port), hosts
-//! spelled as the pin store spells them ([`myxterm_tlstrust::pins::canonical_host`]). Not secret: no names or
+//! spelled as the pin store spells them ([`jettyterm_tlstrust::pins::canonical_host`]). Not secret: no names or
 //! passwords. One line each: `<via> <host>:<port> <word>`.
 //!
 //! | record     | the choice has TLS                                   | the choice has no TLS (direct route)            |
@@ -21,7 +21,7 @@
 //! line that could be this identity's (a lost `tls` must not re-allow unencrypted connections). The caller shows the
 //! error and dials nothing. Writes are atomic (temp file + rename) and keep damaged lines as they were.
 
-use myxterm_tlstrust::pins::canonical_host;
+use jettyterm_tlstrust::pins::canonical_host;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -283,7 +283,8 @@ mod tests {
     use super::*;
 
     fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("myxterm-vncrec-{}-{name}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("jettyterm-vncrec-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d.join("vnc_security")
@@ -456,8 +457,8 @@ mod tests {
     /// other.
     #[test]
     fn two_vias_to_one_target_keep_their_own_pins_and_records() {
-        use myxterm_tlstrust::CertPin;
-        use myxterm_tlstrust::pins::{Lookup, PinStore};
+        use jettyterm_tlstrust::CertPin;
+        use jettyterm_tlstrust::pins::{Lookup, PinStore};
         let recs = dir("vias");
         let pins = recs.with_file_name("cert_pins.txt");
         let (a, b) = (via_addr("kvm-a.lab", 22), via_addr("kvm-b.lab", 22));

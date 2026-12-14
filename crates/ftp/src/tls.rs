@@ -1,15 +1,15 @@
 //! Explicit FTPS (RFC 4217) TLS set-up (FTP_COMMANDER_R1 B4, Q2).
 //!
 //! The trust model (platform verifier, per host:port pin, changed = hard stop even when CA-valid, card details)
-//! lives in `myxterm-tlstrust`, shared with RDP (RDP_EMBED_R1 B2). This module adds the FTPS parts:
+//! lives in `jettyterm-tlstrust`, shared with RDP (RDP_EMBED_R1 B2). This module adds the FTPS parts:
 //! - The data connections use the **same** `ClientConfig` (so the same session store, for the TLS session reuse
 //!   vsftpd/ProFTPD/FileZilla Server require) and the same server name, and their certificate must equal the
 //!   control connection's.
 //! - The verifier's refusal becomes [`crate::Error::UntrustedCertificate`] / [`crate::Error::CertificateChanged`].
 
 use crate::error::Error;
-use myxterm_tlstrust::{CertFailure, TlsTrust};
-pub use myxterm_tlstrust::{
+use jettyterm_tlstrust::{CertFailure, TlsTrust};
+pub use jettyterm_tlstrust::{
     CertInfo, CertPin, Trust, describe, fingerprint_hex, sha256_fingerprint,
 };
 use rustls::pki_types::ServerName;
@@ -50,7 +50,7 @@ impl TlsContext {
     }
 }
 
-pub(crate) use myxterm_tlstrust::describe_handshake_io_error;
+pub(crate) use jettyterm_tlstrust::describe_handshake_io_error;
 
 #[cfg(test)]
 mod tests {

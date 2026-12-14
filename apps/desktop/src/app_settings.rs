@@ -5,7 +5,7 @@
 //! - A damaged record is left untouched (F-SEC-2). MyXterm uses defaults for this run and shows a banner.
 //!   A valid JSON object with unreadable values keeps every preference this build can read.
 
-use myxterm_paths::profile_db;
+use jettyterm_paths::profile_db;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
@@ -172,7 +172,7 @@ pub struct Settings {
     pub open_many_cold: bool,
 }
 
-/// Session log format (see `myxterm_sessionlog::Format`).
+/// Session log format (see `jettyterm_sessionlog::Format`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum LogFormat {
@@ -210,7 +210,7 @@ pub struct LogSettings {
     /// While logging is failed, nothing typed reaches the session until the user retries or stops logging.
     pub lock_input: bool,
     /// When the expanded file name exists: a new numbered file (default) or append (TERM-014, PuTTY parity).
-    pub if_exists: myxterm_sessions::LogIfExists,
+    pub if_exists: jettyterm_sessions::LogIfExists,
     /// Plain logs: header and footer lines (session, host, start and end time). On by default, so a new-file log is
     /// framed like an appended one (BUG-050); always on for appended logs. Stored as `header_footer`: the old key
     /// `header` holds the old default (`false`, saved in every settings file) that nobody chose, so it is ignored.
@@ -229,12 +229,12 @@ impl Default for LogSettings {
         LogSettings {
             enabled: false,
             folder: String::new(),
-            template: myxterm_sessionlog::DEFAULT_TEMPLATE.to_string(),
+            template: jettyterm_sessionlog::DEFAULT_TEMPLATE.to_string(),
             format: LogFormat::Plain,
             timestamps: LogStamps::Off,
             rotate_mb: 0,
             lock_input: false,
-            if_exists: myxterm_sessions::LogIfExists::New,
+            if_exists: jettyterm_sessions::LogIfExists::New,
             header: true,
             sub_folder: None,
             resume: None,
@@ -244,7 +244,7 @@ impl Default for LogSettings {
 
 /// Where logs go when the folder setting is empty: `<data dir>/logs`, or `data/logs` beside a portable executable.
 pub fn default_log_folder() -> Option<PathBuf> {
-    myxterm_paths::logs_dir()
+    jettyterm_paths::logs_dir()
 }
 
 impl LogSettings {
@@ -254,9 +254,9 @@ impl LogSettings {
         let mut root = self.base_root()?;
         if let Some(sub) = &self.sub_folder {
             for piece in sub.split(['/', '\\']) {
-                let p = myxterm_sessionlog::sanitize_piece(
+                let p = jettyterm_sessionlog::sanitize_piece(
                     piece.trim(),
-                    myxterm_sessionlog::Os::CURRENT,
+                    jettyterm_sessionlog::Os::CURRENT,
                 );
                 if !p.is_empty() && p != "." && p != ".." {
                     root.push(p);
@@ -275,7 +275,7 @@ impl LogSettings {
     pub fn base_root(&self) -> Result<PathBuf, String> {
         let f = self.folder.trim();
         if f.is_empty() {
-            if myxterm_paths::ensure_writable().is_err() {
+            if jettyterm_paths::ensure_writable().is_err() {
                 return Err(
                     "The portable data folder is read-only, so logs can't be written there: choose a log folder in Settings."
                         .into(),
@@ -299,30 +299,30 @@ impl LogSettings {
     /// The logger configuration for a pane (the input lock is the pane session's own).
     pub fn config(
         &self,
-        input_lock: Option<myxterm_terminal::InputLock>,
-    ) -> Result<myxterm_sessionlog::Config, String> {
-        myxterm_sessionlog::validate(&self.template).map_err(|e| {
+        input_lock: Option<jettyterm_terminal::InputLock>,
+    ) -> Result<jettyterm_sessionlog::Config, String> {
+        jettyterm_sessionlog::validate(&self.template).map_err(|e| {
             format!("Can't start logging: the file name template is invalid ({e}).")
         })?;
-        Ok(myxterm_sessionlog::Config {
+        Ok(jettyterm_sessionlog::Config {
             root: self
                 .root()
                 .map_err(|e| format!("Can't start logging: {e}"))?,
             template: self.template.clone(),
             format: match self.format {
-                LogFormat::Plain => myxterm_sessionlog::Format::Plain,
-                LogFormat::Raw => myxterm_sessionlog::Format::Raw,
+                LogFormat::Plain => jettyterm_sessionlog::Format::Plain,
+                LogFormat::Raw => jettyterm_sessionlog::Format::Raw,
             },
             timestamps: match self.timestamps {
-                LogStamps::Off => myxterm_sessionlog::Timestamps::Off,
-                LogStamps::Local => myxterm_sessionlog::Timestamps::Local,
-                LogStamps::Utc => myxterm_sessionlog::Timestamps::Utc,
+                LogStamps::Off => jettyterm_sessionlog::Timestamps::Off,
+                LogStamps::Local => jettyterm_sessionlog::Timestamps::Local,
+                LogStamps::Utc => jettyterm_sessionlog::Timestamps::Utc,
             },
             rotate_bytes: (self.rotate_mb > 0).then(|| u64::from(self.rotate_mb) * 1_000_000),
             input_lock: if self.lock_input { input_lock } else { None },
             if_exists: match self.if_exists {
-                myxterm_sessions::LogIfExists::New => myxterm_sessionlog::IfExists::New,
-                myxterm_sessions::LogIfExists::Append => myxterm_sessionlog::IfExists::Append,
+                jettyterm_sessions::LogIfExists::New => jettyterm_sessionlog::IfExists::New,
+                jettyterm_sessions::LogIfExists::Append => jettyterm_sessionlog::IfExists::Append,
             },
             header: self.header,
             resume: self.resume.clone(),
@@ -389,7 +389,7 @@ fn path() -> Option<PathBuf> {
     if std::env::var_os("MYXTERM_DEMO").is_some() {
         return None; // demo mode never persists preferences
     }
-    myxterm_sessions::data_dir().map(|d| d.join(profile_db::FILE_NAME))
+    jettyterm_sessions::data_dir().map(|d| d.join(profile_db::FILE_NAME))
 }
 
 /// Settings as this process last read or wrote them.
@@ -635,7 +635,7 @@ pub fn saved_theme() -> ThemeChoice {
 
 /// Writes preferences to the profile database. A read-only portable folder saves nothing (the startup banner says so).
 pub fn save(s: &Settings) -> io::Result<()> {
-    if std::env::var_os("MYXTERM_DEMO").is_some() || myxterm_paths::ensure_writable().is_err() {
+    if std::env::var_os("MYXTERM_DEMO").is_some() || jettyterm_paths::ensure_writable().is_err() {
         return Ok(());
     }
     let mut g = FILE.lock().unwrap_or_else(|e| e.into_inner());
@@ -651,7 +651,7 @@ pub(crate) fn save_language(language: crate::i18n::Language) -> Result<(), Strin
     if std::env::var_os("MYXTERM_DEMO").is_some() {
         return Ok(());
     }
-    myxterm_paths::ensure_writable()?;
+    jettyterm_paths::ensure_writable()?;
     let mut g = FILE.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_none() {
         let path = path().ok_or("No settings folder")?;
@@ -863,7 +863,7 @@ mod tests {
             "files from before logging never start logging"
         );
         assert_eq!(old.logging, LogSettings::default());
-        assert_eq!(old.logging.template, myxterm_sessionlog::DEFAULT_TEMPLATE);
+        assert_eq!(old.logging.template, jettyterm_sessionlog::DEFAULT_TEMPLATE);
         let on = Settings {
             logging: LogSettings {
                 enabled: true,
@@ -873,7 +873,7 @@ mod tests {
                 timestamps: LogStamps::Utc,
                 rotate_mb: 100,
                 lock_input: true,
-                if_exists: myxterm_sessions::LogIfExists::Append,
+                if_exists: jettyterm_sessions::LogIfExists::Append,
                 header: true,
                 ..LogSettings::default()
             },
@@ -889,7 +889,7 @@ mod tests {
         assert!(partial.logging.enabled);
         assert_eq!(
             partial.logging.template,
-            myxterm_sessionlog::DEFAULT_TEMPLATE
+            jettyterm_sessionlog::DEFAULT_TEMPLATE
         );
     }
 
@@ -904,10 +904,10 @@ mod tests {
             l.folder = "~/logs".into();
             assert!(l.root().expect("home").ends_with("logs"));
         }
-        let abs = std::env::temp_dir().join("myxterm-logs");
+        let abs = std::env::temp_dir().join("jettyterm-logs");
         l.folder = abs.to_string_lossy().into_owned();
         assert_eq!(l.root().expect("abs"), abs);
-        let lock = myxterm_terminal::InputLock::default();
+        let lock = jettyterm_terminal::InputLock::default();
         let c = l.config(Some(lock.clone())).expect("config");
         assert!(c.input_lock.is_none(), "lock only when asked for");
         assert_eq!(c.rotate_bytes, None);
@@ -917,7 +917,7 @@ mod tests {
         let c = l.config(Some(lock)).expect("config");
         assert!(c.input_lock.is_some());
         assert_eq!(c.rotate_bytes, Some(10_000_000));
-        assert_eq!(c.format, myxterm_sessionlog::Format::Raw);
+        assert_eq!(c.format, jettyterm_sessionlog::Format::Raw);
         l.template = "{nope}".into();
         assert!(
             l.config(None)
@@ -932,10 +932,10 @@ mod tests {
     /// carried over. A choice saved under the new key is kept.
     #[test]
     fn plain_logs_have_header_and_footer_lines_in_every_mode() {
-        let abs = std::env::temp_dir().join("myxterm-logs");
+        let abs = std::env::temp_dir().join("jettyterm-logs");
         for if_exists in [
-            myxterm_sessions::LogIfExists::New,
-            myxterm_sessions::LogIfExists::Append,
+            jettyterm_sessions::LogIfExists::New,
+            jettyterm_sessions::LogIfExists::Append,
         ] {
             let l = LogSettings {
                 folder: abs.to_string_lossy().into_owned(),
@@ -973,7 +973,7 @@ mod tests {
     /// refused (SESSION_LOGGING_R1 M1).
     #[test]
     fn a_session_folder_stays_inside_the_log_folder() {
-        let abs = std::env::temp_dir().join("myxterm-logs");
+        let abs = std::env::temp_dir().join("jettyterm-logs");
         let mut l = LogSettings {
             folder: abs.to_string_lossy().into_owned(),
             sub_folder: Some("../../DC-East/./Core/..".into()),

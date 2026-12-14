@@ -1,15 +1,15 @@
 [package]
-name = "myxterm-rdp"
+name = "jettyterm-rdp"
 version = "0.1.0"
 publish = false
-description = "MyXterm RDP sessions, app side (PROTO-003 slice): helper-process client, versioned pipe protocol, bounded framebuffer with damage, key/mouse mapping. No protocol engine here: that is the myxterm-rdp-engine helper"
+description = "MyXterm RDP sessions, app side (PROTO-003 slice): helper-process client, versioned pipe protocol, bounded framebuffer with damage, key/mouse mapping. No protocol engine here: that is the jettyterm-rdp-engine helper"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-myxterm-remote-display = { path = "../remote-display" }
-myxterm-tlstrust = { path = "../tlstrust" }
+jettyterm-remote-display = { path = "../remote-display" }
+jettyterm-tlstrust = { path = "../tlstrust" }
 zeroize = "1.7"
 
 [dev-dependencies]

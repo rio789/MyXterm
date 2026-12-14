@@ -1,6 +1,6 @@
 //! MyXterm RDP sessions, app side (PROTO-003, RDP_EMBED_R1, RDP_TLS_GFX_R1).
 //!
-//! The protocol engine (IronRDP) does **not** run in the app: each session is a `myxterm-rdp-engine` helper process
+//! The protocol engine (IronRDP) does **not** run in the app: each session is a `jettyterm-rdp-engine` helper process
 //! (`engines/rdp-engine`, RDP_EMBED_R1 B1). That is also forced by the dependency graph: IronRDP's sspi/picky pin
 //! pre-release `rsa`/`pkcs1` versions that cannot share one lockfile with russh. This crate is what the app links:
 //!
@@ -8,7 +8,7 @@
 //! - [`negotiation`]: what the X.224 request offers and which server selections are acceptable (helper and tests).
 //! - [`Client`]: spawns and supervises one helper; frames land in a bounded [`Framebuffer`] with damage.
 //! - [`input`]: GPUI key names and mouse positions → RDP scancodes, Unicode events and absolute pointer moves.
-//! - Pin decisions use `myxterm-tlstrust`, shared with FTPS (B2): the helper runs the TLS handshake with MyXterm's
+//! - Pin decisions use `jettyterm-tlstrust`, shared with FTPS (B2): the helper runs the TLS handshake with MyXterm's
 //!   own verifier, so a changed certificate on a pinned host is a hard stop before anything secret is sent.
 //!
 //! Security invariants: Standard RDP Security is never offered or accepted; a session either requires NLA or
@@ -33,7 +33,7 @@ pub use framebuffer::{Damage, Framebuffer, Rect};
 pub use proto::{ConnectRequest, Event, FailKind, FailPhase, NlaPolicy, Stage};
 pub use sequence::Sequence;
 
-/// Scope of RDP pins in the shared pin file (`myxterm_tlstrust::pins`).
+/// Scope of RDP pins in the shared pin file (`jettyterm_tlstrust::pins`).
 pub const PIN_SCOPE: &str = "rdp";
 
 /// The session settings a failure card words its advice from: the app's own state, never the helper's text

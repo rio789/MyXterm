@@ -2,9 +2,9 @@
 //! filter in front within noise of the parser alone.
 //!
 //! Throughput probe (not a CI gate; numbers go to benchmarks/results):
-//! `cargo test --profile fast -p myxterm-zmodem --test hot_path -- --ignored --nocapture`.
+//! `cargo test --profile fast -p jettyterm-zmodem --test hot_path -- --ignored --nocapture`.
 
-use myxterm_terminal::OutputFilter;
+use jettyterm_terminal::OutputFilter;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -63,7 +63,7 @@ fn corpora() -> [(&'static str, Vec<u8>); 3] {
 
 #[test]
 fn the_idle_filter_allocates_nothing() {
-    let (_pane, mut f) = myxterm_zmodem::pane(|| {});
+    let (_pane, mut f) = jettyterm_zmodem::pane(|| {});
     let mut chunks: Vec<Vec<u8>> = corpora()
         .into_iter()
         .map(|(_, d)| d[..64 * 1024].to_vec())
@@ -99,7 +99,7 @@ fn parser_throughput_with_and_without_the_filter() {
             let with = round % 2 == 1;
             let mut term = Term::new(Config::default(), &TermSize::new(120, 40), VoidListener);
             let mut parser: Processor = Processor::new();
-            let (_pane, mut f) = myxterm_zmodem::pane(|| {});
+            let (_pane, mut f) = jettyterm_zmodem::pane(|| {});
             let mut buf = vec![0u8; 64 * 1024];
             let t = Instant::now();
             for _ in 0..16 {

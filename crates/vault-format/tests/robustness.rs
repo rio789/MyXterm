@@ -5,7 +5,7 @@
 mod common;
 
 use common::{PASSWORD, SeqRng, fix_crc, off, small};
-use myxterm_vault_format::{self as vf, Error, Limits};
+use jettyterm_vault_format::{self as vf, Error, Limits};
 use proptest::prelude::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

@@ -25,7 +25,7 @@ pub struct Opts {
     pub rename: bool,
     /// `RNTO` onto an existing name replaces it silently (many servers); false: 553.
     pub rnto_overwrites: bool,
-    /// When a `STOR` of a name containing `.myxterm-` completes, this file appears (another user saving it).
+    /// When a `STOR` of a name containing `.jettyterm-` completes, this file appears (another user saving it).
     pub plant_on_temp_stor: Option<(Vec<u8>, Vec<u8>)>,
     /// Read uploads slowly (a pause after every 64 KiB), so a test can act mid-transfer however fast the machine.
     pub slow_stor: Option<std::time::Duration>,
@@ -443,7 +443,7 @@ async fn handle(sock: TcpStream, opts: Opts, st: Arc<Mutex<State>>) {
                         {
                             let mut st = c.st.lock().unwrap();
                             st.fs.times.remove(&arg);
-                            let temp = arg.windows(9).any(|w| w == b".myxterm-");
+                            let temp = arg.windows(9).any(|w| w == b".jettyterm-");
                             st.fs.files.insert(arg, buf);
                             if temp && let Some((p, data)) = c.opts.plant_on_temp_stor.take() {
                                 st.fs.files.insert(p, data);

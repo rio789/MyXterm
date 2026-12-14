@@ -225,7 +225,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "myxterm-pty-tap"
+name = "jettyterm-pty-tap"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
@@ -233,22 +233,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "myxterm-terminal"
+name = "jettyterm-terminal"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "memchr",
- "myxterm-pty-tap",
+ "jettyterm-pty-tap",
  "rustix",
 ]
 
 [[package]]
-name = "myxterm-terminal-fuzz"
+name = "jettyterm-terminal-fuzz"
 version = "0.0.0"
 dependencies = [
  "alacritty_terminal",
  "libfuzzer-sys",
- "myxterm-terminal",
+ "jettyterm-terminal",
 ]
 
 [[package]]

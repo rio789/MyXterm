@@ -6,8 +6,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use myxterm_rfb::handshake::{MAX_TEXT, OUT_CAP};
-use myxterm_rfb::{AllowedSet, Choice, Handshake, Outbound, Outer, Policy, Secret, Step, Version};
+use jettyterm_rfb::handshake::{MAX_TEXT, OUT_CAP};
+use jettyterm_rfb::{AllowedSet, Choice, Handshake, Outbound, Outer, Policy, Secret, Step, Version};
 
 const CHOICES: [Choice; 5] = [
     Choice::None,
@@ -109,8 +109,8 @@ fuzz_target!(|data: &[u8]| {
             Step::NeedPassword(_) if !answer => return,
             Step::NeedPassword(kind) => {
                 let secret = match kind {
-                    myxterm_rfb::PasswordKind::VncPassword => Secret::Password(b"password"),
-                    myxterm_rfb::PasswordKind::UserPassword => Secret::UserPassword {
+                    jettyterm_rfb::PasswordKind::VncPassword => Secret::Password(b"password"),
+                    jettyterm_rfb::PasswordKind::UserPassword => Secret::UserPassword {
                         user: b"u",
                         password: b"p",
                     },

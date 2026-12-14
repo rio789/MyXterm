@@ -3,7 +3,7 @@
 //! rotation that never splits or drops a line, and failures that are never silent.
 //!
 //! ```text
-//!  session I/O thread                          writer thread ("myxterm-log-write")
+//!  session I/O thread                          writer thread ("jettyterm-log-write")
 //!  ──────────────────                          ───────────────────────────────────
 //!  read chunk ─▶ Tap::observe(&chunk)          wait (idle: blocked, 0 % CPU)
 //!                lock, append to the queue ──▶ swap the queue with its spare buffer (O(1) under the lock)
@@ -437,7 +437,7 @@ pub(crate) fn start_with(
     });
     let w = writer::Writer::new(opener, config, shared.clone(), label);
     let handle = std::thread::Builder::new()
-        .name("myxterm-log-write".into())
+        .name("jettyterm-log-write".into())
         .spawn(move || w.run())?;
     let mut reg = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
     // Finished writers leave the list here (and in `flush_all`), so it stays as long as the live ones.

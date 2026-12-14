@@ -1,5 +1,5 @@
 [package]
-name = "myxterm-update"
+name = "jettyterm-update"
 version = "0.1.0"
 publish = false
 description = "MyXterm update checker and installer logic: signed metadata (minisign, two keys), schedule, skip/snooze, install kinds, journaled swap, start tracking and rollback"
@@ -13,7 +13,7 @@ default = ["checker"]
 checker = ["dep:rustls", "dep:rustls-platform-verifier"]
 
 [dependencies]
-myxterm-paths = { path = "../paths" }
+jettyterm-paths = { path = "../paths" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The machine policy file (`[updates]` table). Already in the graph (desktop, xtask).

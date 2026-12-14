@@ -1,13 +1,13 @@
-//! `myxterm-rdp-engine`: one RDP session per process (RDP_EMBED_R1 B1). Started by the app with `--engine`;
-//! speaks `myxterm_rdp::proto` on stdin/stdout; exits when stdin closes, so it never outlives the app.
+//! `jettyterm-rdp-engine`: one RDP session per process (RDP_EMBED_R1 B1). Started by the app with `--engine`;
+//! speaks `jettyterm_rdp::proto` on stdin/stdout; exits when stdin closes, so it never outlives the app.
 //!
 //! Connection sequence (RDP_EMBED_R1 B2, P-3: built on `ironrdp-connector`/`ironrdp-async`, not `ironrdp-client`,
 //! because MyXterm performs the TLS upgrade itself):
 //! 1. TCP, X.224 negotiation offering HYBRID/HYBRID_EX (NLA) and, unless the session requires NLA, SSL
-//!    (`myxterm_rdp::negotiation`). Standard RDP Security is never offered. The server's selection is checked by
+//!    (`jettyterm_rdp::negotiation`). Standard RDP Security is never offered. The server's selection is checked by
 //!    `negotiation::decide` before the connector sees it: anything not exactly one requested protocol is a typed
 //!    error before TLS (P-4).
-//! 2. TLS with `myxterm_tlstrust`: OS trust store, per host:port pin, a changed certificate is a hard stop even if it
+//! 2. TLS with `jettyterm_tlstrust`: OS trust store, per host:port pin, a changed certificate is a hard stop even if it
 //!    is CA-valid. The verifier runs inside the handshake, so on refusal not one byte more is written (P-2).
 //! 3. Only now the password is asked for (both paths). NLA: CredSSP (NTLM; no Kerberos KDC traffic: the network
 //!    client refuses every request) bound to the verified certificate's public key. TLS without NLA: the password
@@ -39,7 +39,7 @@ mod redirect;
 mod redirect_tests;
 
 /// The process's memory ceiling (RDP_TLS_GFX_R1 B-1): an allocation past it is refused and the helper aborts (core
-/// dumps are off: `myxterm_helper::harden`). Numbers: proposed, not measured against a 4K GNOME session (an honest 4K
+/// dumps are off: `jettyterm_helper::harden`). Numbers: proposed, not measured against a 4K GNOME session (an honest 4K
 /// desktop needs roughly the 33 MiB image, one or two 33 MiB surfaces, the 16 MiB small cache and about 120 MiB of
 /// Progressive tile state).
 const HARD_LIMIT: usize = 768 << 20;
@@ -47,7 +47,7 @@ const HARD_LIMIT: usize = 768 << 20;
 const SOFT_LIMIT: usize = 512 << 20;
 
 #[global_allocator]
-static ALLOC: myxterm_alloc_cap::Capped = myxterm_alloc_cap::Capped::new(HARD_LIMIT);
+static ALLOC: jettyterm_alloc_cap::Capped = jettyterm_alloc_cap::Capped::new(HARD_LIMIT);
 const _: () = assert!(SOFT_LIMIT < HARD_LIMIT);
 
 use ironrdp_async::{FramedWrite, NetworkClient};
@@ -68,13 +68,13 @@ use ironrdp_pdu::rdp::headers::ShareDataPdu;
 use ironrdp_pdu::rdp::suppress_output::SuppressOutputPdu;
 use ironrdp_session::image::DecodedImage;
 use ironrdp_session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput};
-use myxterm_rdp::framebuffer::check_size;
-use myxterm_rdp::negotiation::{self, NlaPolicy, Path, Refusal};
-use myxterm_rdp::proto::{
+use jettyterm_rdp::framebuffer::check_size;
+use jettyterm_rdp::negotiation::{self, NlaPolicy, Path, Refusal};
+use jettyterm_rdp::proto::{
     self, Command, ConnectRequest, Event, FailKind, FailPhase, MAX_HEIGHT, MAX_WIDTH, MIN_SIZE,
     Stage, VERSION,
 };
-use myxterm_tlstrust::{CertFailure, CertPin, TlsTrust, Trust};
+use jettyterm_tlstrust::{CertFailure, CertPin, TlsTrust, Trust};
 use std::cell::Cell;
 use std::io::{BufWriter, Write};
 use std::time::{Duration, Instant};
@@ -89,9 +89,9 @@ const PASSWORD_TIMEOUT: Duration = Duration::from_secs(120);
 const COMMAND_QUEUE: usize = 1024;
 
 /// Whether a queued command is dropped unacted: everything that waits in front of a `Disconnect` already read from
-/// stdin (BUG-070). The stdin thread sets the flag before it queues the Disconnect (`myxterm_helper::disconnecting`).
+/// stdin (BUG-070). The stdin thread sets the flag before it queues the Disconnect (`jettyterm_helper::disconnecting`).
 fn superseded(c: &Command, disconnecting: bool) -> bool {
-    myxterm_helper::superseded(matches!(c, Command::Disconnect), disconnecting)
+    jettyterm_helper::superseded(matches!(c, Command::Disconnect), disconnecting)
 }
 /// More graphics resets than this within [`RESET_WINDOW`] end the session (RDP_TLS_GFX_R1 B-4).
 const MAX_RESETS: usize = 8;
@@ -125,13 +125,13 @@ impl Out {
         if r.right < r.left || r.bottom < r.top {
             return Ok(());
         }
-        let region = myxterm_helper::Region {
+        let region = jettyterm_helper::Region {
             x: r.left,
             y: r.top,
             width: u32::from(r.right - r.left) + 1,
             height: u32::from(r.bottom - r.top) + 1,
         };
-        myxterm_helper::write_region(
+        jettyterm_helper::write_region(
             &mut self.w,
             proto::tag::RECT,
             image.data(),
@@ -170,15 +170,15 @@ impl NetworkClient for NoNetwork {
 }
 
 fn main() {
-    myxterm_helper::start("myxterm-rdp-engine");
+    jettyterm_helper::start("jettyterm-rdp-engine");
     let (tx, rx) = mpsc::channel::<Command>(COMMAND_QUEUE);
     let gone = std::sync::Arc::new(tokio::sync::Notify::new());
-    // stdin: commands, by myxterm_helper's contract (unbuffered and zeroizing, never blocked on a full queue, the exit
+    // stdin: commands, by jettyterm_helper's contract (unbuffered and zeroizing, never blocked on a full queue, the exit
     // sequence on EOF): the session ends at every stage when the app goes away, and a stuck runtime can't keep the
     // process alive.
     {
         let gone = gone.clone();
-        myxterm_helper::spawn_commands(
+        jettyterm_helper::spawn_commands(
             proto::MAX_MESSAGE,
             Command::decode,
             |c| matches!(c, Command::Disconnect),
@@ -191,7 +191,7 @@ fn main() {
         .build()
     {
         Ok(rt) => rt,
-        Err(_) => std::process::exit(myxterm_helper::exit_code::SETUP),
+        Err(_) => std::process::exit(jettyterm_helper::exit_code::SETUP),
     };
     let mut out = Out {
         w: BufWriter::with_capacity(256 << 10, std::io::stdout()),
@@ -204,7 +204,7 @@ fn main() {
     });
     let _ = out.flush();
     // Don't wait for the command thread (blocked on stdin): exit now.
-    std::process::exit(myxterm_helper::exit_code::OK);
+    std::process::exit(jettyterm_helper::exit_code::OK);
 }
 
 async fn run(mut rx: mpsc::Receiver<Command>, out: &mut Out) {
@@ -309,7 +309,7 @@ struct Leg {
     /// Handovers followed so far.
     handovers: u8,
     /// What the session's clipboard may carry (Off: the channel isn't registered at all).
-    clipboard: myxterm_rdp::proto::ClipboardMode,
+    clipboard: jettyterm_rdp::proto::ClipboardMode,
     /// The clipboard bridge's state for this connection (a handover gets a fresh one).
     clip: std::sync::Arc<std::sync::Mutex<clipboard::Shared>>,
 }
@@ -317,13 +317,13 @@ struct Leg {
 /// Registers the clipboard channel unless the session's clipboard is Off (RDP_CLIPBOARD_R1 B7).
 fn with_clipboard(
     connector: ClientConnector,
-    mode: myxterm_rdp::proto::ClipboardMode,
+    mode: jettyterm_rdp::proto::ClipboardMode,
     clip: &std::sync::Arc<std::sync::Mutex<clipboard::Shared>>,
 ) -> ClientConnector {
-    if mode == myxterm_rdp::proto::ClipboardMode::Off {
+    if mode == jettyterm_rdp::proto::ClipboardMode::Off {
         return connector;
     }
-    let files = mode == myxterm_rdp::proto::ClipboardMode::TextAndFiles;
+    let files = mode == jettyterm_rdp::proto::ClipboardMode::TextAndFiles;
     connector.with_static_channel(ironrdp_cliprdr::CliprdrClient::new(Box::new(
         clipboard::Bridge::new(clip.clone(), files),
     )))
@@ -528,7 +528,7 @@ async fn connect(
                     let _ = out.flush();
                     Ok(None)
                 }
-                None => Err(tls_fail(myxterm_tlstrust::describe_handshake_io_error(&e))),
+                None => Err(tls_fail(jettyterm_tlstrust::describe_handshake_io_error(&e))),
             };
         }
     };
@@ -815,7 +815,7 @@ async fn follow_handover(
                      was sent"
                         .into(),
                 ),
-                None => rfail(FailKind::Tls, myxterm_tlstrust::describe_handshake_io_error(&e)),
+                None => rfail(FailKind::Tls, jettyterm_tlstrust::describe_handshake_io_error(&e)),
             });
         }
     };
@@ -1191,18 +1191,18 @@ fn new_nonce() -> Result<u64, Fail> {
 
 /// A nonce from `fill`; a failing random source ends the connection (never a predictable nonce such as 0).
 fn nonce_from(fill: impl FnOnce(&mut [u8]) -> Result<(), ()>) -> Result<u64, Fail> {
-    myxterm_helper::nonce_from(fill).ok_or_else(|| {
+    jettyterm_helper::nonce_from(fill).ok_or_else(|| {
         engine_fail("the system's secure random number generator failed; nothing was sent")
     })
 }
 
-/// The stdin thread's way into the session's queue: never blocks (myxterm_helper retries a full queue, then gives
+/// The stdin thread's way into the session's queue: never blocks (jettyterm_helper retries a full queue, then gives
 /// the session up).
-fn offer_to(tx: mpsc::Sender<Command>) -> impl FnMut(Command) -> myxterm_helper::Offer<Command> {
+fn offer_to(tx: mpsc::Sender<Command>) -> impl FnMut(Command) -> jettyterm_helper::Offer<Command> {
     move |c| match tx.try_send(c) {
-        Ok(()) => myxterm_helper::Offer::Sent,
-        Err(mpsc::error::TrySendError::Full(c)) => myxterm_helper::Offer::Full(c),
-        Err(mpsc::error::TrySendError::Closed(_)) => myxterm_helper::Offer::Closed,
+        Ok(()) => jettyterm_helper::Offer::Sent,
+        Err(mpsc::error::TrySendError::Full(c)) => jettyterm_helper::Offer::Full(c),
+        Err(mpsc::error::TrySendError::Closed(_)) => jettyterm_helper::Offer::Closed,
     }
 }
 
@@ -1210,8 +1210,8 @@ fn offer_to(tx: mpsc::Sender<Command>) -> impl FnMut(Command) -> myxterm_helper:
 /// stayed full.
 #[cfg(test)]
 fn forward_within(tx: &mpsc::Sender<Command>, c: Command, stall: Duration) -> bool {
-    let retry = myxterm_helper::TIMING.retry;
-    myxterm_helper::offer_within(&mut offer_to(tx.clone()), c, stall, retry).is_ok()
+    let retry = jettyterm_helper::TIMING.retry;
+    jettyterm_helper::offer_within(&mut offer_to(tx.clone()), c, stall, retry).is_ok()
 }
 
 enum Drain {
@@ -1236,7 +1236,7 @@ fn drain_early(rx: &mut mpsc::Receiver<Command>) -> Drain {
 async fn wait_for_password(
     rx: &mut mpsc::Receiver<Command>,
     nonce: u64,
-) -> Result<Option<myxterm_rdp::proto::SecretText>, Fail> {
+) -> Result<Option<jettyterm_rdp::proto::SecretText>, Fail> {
     let wait = async {
         loop {
             match rx.recv().await {
@@ -1424,7 +1424,7 @@ async fn session_loop(mut s: Session, rx: &mut mpsc::Receiver<Command>, out: &mu
                     let _ = shutdown(&mut s).await;
                     return;
                 };
-                if superseded(&cmd, myxterm_helper::disconnecting()) {
+                if superseded(&cmd, jettyterm_helper::disconnecting()) {
                     continue;
                 }
                 let r = match cmd {
@@ -1526,7 +1526,7 @@ async fn handover(
         );
         return None;
     }
-    if s.leg.handovers >= myxterm_rdp::sequence::MAX_HANDOVERS {
+    if s.leg.handovers >= jettyterm_rdp::sequence::MAX_HANDOVERS {
         refuse(
             out,
             "the server asked for another handover; MyXterm follows at most two".into(),
@@ -1560,7 +1560,7 @@ async fn handover(
             Err(f) => break Err(f),
             // Handed over again during the connection sequence: the same rules, counted against the same cap.
             Ok(Next::Redirect(pdu, next)) => {
-                if next.handovers >= myxterm_rdp::sequence::MAX_HANDOVERS {
+                if next.handovers >= jettyterm_rdp::sequence::MAX_HANDOVERS {
                     break Err((
                         FailKind::RedirectRefused,
                         FailPhase::Redirection,
@@ -2101,7 +2101,7 @@ mod tests {
             username: "LAB\\alice".into(),
             domain: String::new(),
             legacy_graphics: false,
-            clipboard: myxterm_rdp::proto::ClipboardMode::Text,
+            clipboard: jettyterm_rdp::proto::ClipboardMode::Text,
         }
     }
 
@@ -2273,7 +2273,7 @@ mod tests {
         for i in 0..COMMAND_QUEUE as u32 - 1 {
             assert!(forward_within(&tx, paste(i), Duration::ZERO));
         }
-        // (The stdin thread sets the flag before it queues the Disconnect: myxterm-helper's tests.)
+        // (The stdin thread sets the flag before it queues the Disconnect: jettyterm-helper's tests.)
         assert!(forward_within(&tx, Command::Disconnect, Duration::ZERO));
         let left = acted(&mut rx, true);
         assert!(matches!(left[..], [Command::Disconnect]), "{left:?}");

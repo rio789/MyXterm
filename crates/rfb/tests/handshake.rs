@@ -6,8 +6,8 @@
 
 #![allow(clippy::arithmetic_side_effects)]
 
-use myxterm_rfb::handshake::{MAX_CREDENTIAL, MAX_TEXT};
-use myxterm_rfb::{
+use jettyterm_rfb::handshake::{MAX_CREDENTIAL, MAX_TEXT};
+use jettyterm_rfb::{
     AllowedSet, Choice, Error, Handshake, Outbound, Outer, PasswordKind, PixelFormat, Policy,
     Secret, Stage, Step, Subtypes, Version, vncauth,
 };
@@ -696,7 +696,7 @@ fn vnc_authentication_on_each_version() {
     assert!(matches!(t.end, End::Done { .. }));
 }
 
-fn t_offered(types: &[u8]) -> myxterm_rfb::Offered {
+fn t_offered(types: &[u8]) -> jettyterm_rfb::Offered {
     let stream = cat(&[V38, &list(types)]);
     let mut hs = Handshake::new(all());
     let mut out = Outbound::new();
@@ -965,7 +965,7 @@ fn an_unemptied_outbound_buffer_is_an_error_not_an_overflow() {
         &mut out,
     )
     .unwrap();
-    assert_eq!(out.len(), myxterm_rfb::handshake::OUT_CAP);
+    assert_eq!(out.len(), jettyterm_rfb::handshake::OUT_CAP);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 //! Where a built-in-engine tab connects: an explicit, validated description built by the app from a saved session.
 
-use myxterm_ssh::{AgentSource, ConnectConfig, HopConfig, Keepalive, Proxy, X11Mode};
+use jettyterm_ssh::{AgentSource, ConnectConfig, HopConfig, Keepalive, Proxy, X11Mode};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -100,7 +100,7 @@ impl Target {
         s
     }
 
-    /// The engine configuration. Validation of hosts and users happens in `myxterm_ssh::connect`.
+    /// The engine configuration. Validation of hosts and users happens in `jettyterm_ssh::connect`.
     pub fn connect_config(&self) -> ConnectConfig {
         let mut c = ConnectConfig::new(self.hop.config(), self.known_hosts.clone());
         c.jumps = self.jumps.iter().map(Hop::config).collect();
@@ -161,8 +161,8 @@ mod tests {
     #[test]
     fn proxy_is_passed_on_and_shown_in_the_label() {
         let mut t = Target::new(Hop::new("db", 22, "root"), vec!["/tmp/kh".into()]);
-        t.proxy = Some(Proxy::Server(myxterm_ssh::ProxyServer {
-            kind: myxterm_ssh::ProxyKind::Socks5,
+        t.proxy = Some(Proxy::Server(jettyterm_ssh::ProxyServer {
+            kind: jettyterm_ssh::ProxyKind::Socks5,
             host: "proxy.corp".into(),
             port: 1080,
             auth: None,

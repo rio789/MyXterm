@@ -4,7 +4,7 @@
 //! never read from the import file; imported log settings can't point outside the app's log folder.
 
 use super::*;
-use myxterm_sessions::mobaxterm::Skipped;
+use jettyterm_sessions::mobaxterm::Skipped;
 
 /// A parsed import waiting for Import / Cancel. Nothing of it is saved until then.
 #[derive(Clone)]
@@ -19,7 +19,7 @@ pub(super) struct PendingImport {
 /// The summary's lines, before anything is saved. `preview`: what the store would do with the entries.
 pub(super) fn summary_lines(
     p: &PendingImport,
-    preview: &myxterm_sessions::ImportPreview,
+    preview: &jettyterm_sessions::ImportPreview,
 ) -> Vec<String> {
     let n = preview.counts.added;
     let mut lines = Vec::new();
@@ -142,7 +142,7 @@ impl Workspace {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            use myxterm_sessions::{mobaxterm, putty, securecrt};
+            use jettyterm_sessions::{mobaxterm, putty, securecrt};
             let parsed: Result<PendingImport, String> = match source {
                 ImportSource::MobaXterm => std::fs::read(&path)
                     .map_err(|e| format!("Couldn't read {}: {e}", path.display()))
@@ -309,8 +309,8 @@ mod tests {
             ],
             passwords: 2,
         };
-        let preview = myxterm_sessions::ImportPreview {
-            counts: myxterm_sessions::Imported {
+        let preview = jettyterm_sessions::ImportPreview {
+            counts: jettyterm_sessions::Imported {
                 added: 5,
                 duplicates: 1,
                 log_reset: 1,
@@ -339,8 +339,8 @@ mod tests {
             passwords: 0,
             ..p
         };
-        let one = myxterm_sessions::ImportPreview {
-            counts: myxterm_sessions::Imported {
+        let one = jettyterm_sessions::ImportPreview {
+            counts: jettyterm_sessions::Imported {
                 added: 1,
                 ..Default::default()
             },

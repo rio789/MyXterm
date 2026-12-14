@@ -1,4 +1,4 @@
-//! The pipe protocol between the app and one `myxterm-rdp-engine` helper (RDP_EMBED_R1 Q2).
+//! The pipe protocol between the app and one `jettyterm-rdp-engine` helper (RDP_EMBED_R1 Q2).
 //!
 //! Fixed-layout binary, little-endian, length-prefixed, versioned, every length capped:
 //! `u32 len | u8 type | payload[len - 1]`, `len <= MAX_MESSAGE`. Strings are `u16 len | UTF-8`, capped at
@@ -12,15 +12,15 @@
 //! the server's own screen). So nothing reads a password, typed or from the keychain, before the certificate
 //! decision. The encoded message is a zeroizing buffer.
 
-use myxterm_tlstrust::CertInfo;
+use jettyterm_tlstrust::CertInfo;
 use std::io::{self, Read, Write};
 use zeroize::Zeroizing;
 
 /// Bumped on any layout change; the helper refuses a different version.
 pub const VERSION: u16 = 9;
 // Framing and the desktop limits are shared with every remote-desktop protocol (crates/remote-display).
-pub use myxterm_remote_display::framebuffer::{MAX_HEIGHT, MAX_PIXELS, MAX_WIDTH};
-pub use myxterm_remote_display::pipe::{
+pub use jettyterm_remote_display::framebuffer::{MAX_HEIGHT, MAX_PIXELS, MAX_WIDTH};
+pub use jettyterm_remote_display::pipe::{
     DecodeError, MAX_MESSAGE, MAX_STRING, Reader, Writer, read_header, strip_rows,
 };
 /// Clipboard text in either direction, in UTF-8 bytes (RDP_CLIPBOARD.md §4). Larger text is not transferred.
@@ -1161,7 +1161,7 @@ pub fn read_command(
     r: &mut impl Read,
     scratch: &mut Zeroizing<Vec<u8>>,
 ) -> io::Result<Option<Command>> {
-    myxterm_remote_display::pipe::read_frame(r, scratch, Command::decode)
+    jettyterm_remote_display::pipe::read_frame(r, scratch, Command::decode)
 }
 
 /// Writes one rect: header, then `h` rows of `w * 4` bytes from `rows` (stride `stride` bytes). The caller has
@@ -1175,7 +1175,7 @@ pub fn write_rect(
     rows: &[u8],
     stride: usize,
 ) -> io::Result<()> {
-    myxterm_remote_display::pipe::write_rect(out, tag::RECT, x, y, w, h, rows, stride)
+    jettyterm_remote_display::pipe::write_rect(out, tag::RECT, x, y, w, h, rows, stride)
 }
 
 #[cfg(test)]

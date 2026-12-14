@@ -1,7 +1,7 @@
 //! Remote desktops in a tab, the protocol-neutral app side (ADR-0009, ADR-0014).
 //!
-//! Each remote-desktop session runs its protocol in a helper process (one per tab: `myxterm-rdp-engine` for RDP,
-//! later `myxterm-vnc-engine` for VNC). What does not depend on the protocol lives here, so a fix to the
+//! Each remote-desktop session runs its protocol in a helper process (one per tab: `jettyterm-rdp-engine` for RDP,
+//! later `jettyterm-vnc-engine` for VNC). What does not depend on the protocol lives here, so a fix to the
 //! supervision or the framing lands once for every protocol:
 //!
 //! - [`pipe`]: frame layout of the app ↔ helper pipe (`u32 len | u8 tag | payload`), length caps, little-endian
