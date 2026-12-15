@@ -96,3 +96,5 @@ sessions-move-selection = 将 $selection 移动到…
 sessions-move-shortcuts = ↑↓ 选择 · ↩ 移动 · Esc 取消
 sessions-top-level = 顶层
 sessions-create-folder-here = 在此创建文件夹“$folder”
+
+sessions-unsupported-kind = 此版本暂不支持 %kind%。JettyTerm 支持 SSH、RDP 和 VNC 连接。

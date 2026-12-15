@@ -89,7 +89,7 @@ Status: **Accepted for P0**, partial; revised after design review VAULT-102-R1 (
   - Bitwarden: item UUID, password field only.
   - KeePassXC: absolute path to an existing `.kdbx`, plus the entry path.
 - **Where the reference lives.** In the keychain record next to the scope (record `MXK\x02`; credentials without a source keep `MXK\x01`). The profile index only gets the provider name. If the hint and the record disagree, nothing is released.
-- **Scope required.** An external credential must have at least one allowed host; a record rewritten to an empty scope is malformed.
+- **Host scope.** The first implementation required an allowed host on every external credential. **Update (2026-12-16):** New external login passwords can be saved without entering a scope. Existing scopes are enforced, and an empty scope is allowed only for encrypted non-PROD destinations that do not require an exact host. External key passphrases and SSH agent credentials still require a scope.
 - **Release in three steps:**
   1. `prepare_release(id, host)` is synchronous and cheap. It checks the rejected mark, the record, the scope and the confirmed executable, and runs nothing. It returns a `PendingRelease` whose `card_text()` names the provider, reference, user and host for the consent card.
   2. `fetch(&pending, opts)` queues the CLI on that provider's own worker thread (serial, bounded queue of 32). It returns a cancellable future. The CLI never runs on the caller's thread or in a shared pool.

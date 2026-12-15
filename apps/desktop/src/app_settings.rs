@@ -97,6 +97,8 @@ impl MousePaste {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default = "default_toast_seconds")]
+    pub toast_seconds: u8,
     #[serde(default)]
     pub theme: ThemeChoice,
     #[serde(default)]
@@ -356,9 +358,16 @@ fn yes() -> bool {
     true
 }
 
+pub(crate) const TOAST_SECONDS_OPTIONS: [u8; 5] = [3, 5, 10, 30, 0];
+
+const fn default_toast_seconds() -> u8 {
+    5
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            toast_seconds: default_toast_seconds(),
             theme: ThemeChoice::default(),
             language: crate::i18n::Language::default(),
             command_bar_pinned: true,

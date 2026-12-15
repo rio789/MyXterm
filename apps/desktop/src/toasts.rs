@@ -1,13 +1,9 @@
-//! Toasts (APP-005, DES-007 §5.10): short confirmations ("Saved…", "Moved to…", "Opened … in Windows App") appear
-//! bottom-right above the status bar and go away by themselves; warnings and errors stay banners until dismissed.
-//! At most three; each has one one-shot timer (nothing polls, idle stays at 0 %). A toast may carry one action
-//! ("Undo", SESSION_TREE_R1 §1.6): it stays 8 s, waits while the pointer is on it, and never takes keyboard focus.
+//! Workspace notifications (APP-005), stacked from oldest to newest at the top right.
+//! Each timed notification has one timer, and waits if hovered. Undo keeps its existing minimum lifetime.
 
 use super::*;
 use std::time::Duration;
 
-/// How long a toast stays.
-const TOAST_TTL: Duration = Duration::from_secs(4);
 /// How long a toast with an action stays (R1 §1.6).
 const ACTION_TTL: Duration = Duration::from_secs(8);
 /// While the pointer rests on a toast, its timer re-checks after this long.
@@ -17,7 +13,27 @@ pub(super) const TOAST_MAX: usize = 3;
 pub(crate) struct Toast {
     pub id: u64,
     pub text: String,
+    pub level: ToastLevel,
     pub action: Option<ToastAction>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ToastLevel {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+impl ToastLevel {
+    fn appearance(self) -> (&'static str, u32, &'static str, &'static str) {
+        match self {
+            Self::Info => ("info", color::ACCENT, "toast-level-info", "Information"),
+            Self::Success => ("status-ok", color::OK, "toast-level-success", "Success"),
+            Self::Warning => ("warning", color::WARN, "toast-level-warning", "Warning"),
+            Self::Error => ("status-error", color::ERROR, "toast-level-error", "Error"),
+        }
+    }
 }
 
 /// The one action a toast can offer.
@@ -51,7 +67,11 @@ pub(crate) fn is_warning(text: &str) -> bool {
 
 impl Workspace {
     pub(crate) fn push_toast(&mut self, text: String, cx: &mut Context<Self>) {
-        self.push_toast_with(text, None, cx);
+        self.notify_user(ToastLevel::Success, text, cx);
+    }
+
+    pub(crate) fn notify_user(&mut self, level: ToastLevel, text: String, cx: &mut Context<Self>) {
+        self.enqueue_toast(level, text, None, cx);
     }
 
     pub(crate) fn push_toast_with(
@@ -60,18 +80,37 @@ impl Workspace {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
+        self.enqueue_toast(ToastLevel::Success, text, action, cx);
+    }
+
+    fn enqueue_toast(
+        &mut self,
+        level: ToastLevel,
+        text: String,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
         self.toast_seq += 1;
         let id = self.toast_seq;
-        self.toasts.push(Toast { id, text, action });
-        while self.toasts.len() > TOAST_MAX {
-            self.toasts.remove(0);
+        self.toasts.push(Toast {
+            id,
+            text,
+            level,
+            action,
+        });
+        if self.toasts.len() > TOAST_MAX {
+            let oldest = self.toasts[0].id;
+            self.dismiss_toast(oldest, cx);
         }
-        let ttl = if action.is_some() {
-            ACTION_TTL
-        } else {
-            TOAST_TTL
-        };
-        Self::expire_toast(id, ttl, cx);
+        if self.toast_seconds != 0 {
+            let timeout = Duration::from_secs(u64::from(self.toast_seconds));
+            let timeout = if action.is_some() {
+                timeout.max(ACTION_TTL)
+            } else {
+                timeout
+            };
+            Self::expire_toast(id, timeout, cx);
+        }
         cx.notify();
     }
 
@@ -84,15 +123,25 @@ impl Workspace {
                     Self::expire_toast(id, HOVER_RECHECK, cx);
                     return;
                 }
-                ws.toasts.retain(|t| t.id != id);
-                cx.notify();
+                ws.dismiss_toast(id, cx);
             });
         })
         .detach();
     }
 
-    fn run_toast_action(&mut self, id: u64, action: ToastAction, cx: &mut Context<Self>) {
+    fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.toast_hover == Some(id) {
+            self.toast_hover = None;
+        }
+        let before = self.toasts.len();
         self.toasts.retain(|t| t.id != id);
+        if self.toasts.len() != before {
+            cx.notify();
+        }
+    }
+
+    fn run_toast_action(&mut self, id: u64, action: ToastAction, cx: &mut Context<Self>) {
+        self.dismiss_toast(id, cx);
         match action {
             ToastAction::Undo(seq) => self.tree_undo(Some(seq), cx),
         }
@@ -103,21 +152,37 @@ impl Workspace {
         if self.toasts.is_empty() {
             return None;
         }
+        let close_label = crate::i18n::text(cx, "toast-close", "Dismiss notification");
         let mut stack = div()
+            .id("toast-stack")
             .absolute()
             .right(px(16.0))
-            .bottom(px(size::STATUS_BAR + 12.0))
+            .top(px(self.bar_height() + size::TAB_BAR + 10.0))
+            .w(px(320.0))
+            .max_w(gpui::relative(0.9))
+            .max_h(gpui::relative(0.7))
+            .overflow_y_scroll()
+            .p_1()
             .flex()
             .flex_col()
             .gap_2()
             .items_end();
-        for t in &self.toasts {
+        for (index, t) in self.toasts.iter().enumerate() {
             let id = t.id;
             let action = t.action;
+            let (glyph, tint, label_key, label) = t.level.appearance();
+            let level = crate::i18n::text(cx, label_key, label);
             stack = stack.child(
                 div()
                     .id(("toast", id as usize))
-                    .w(px(320.0))
+                    .debug_selector(move || format!("toast-row-{index}"))
+                    .role(match t.level {
+                        ToastLevel::Warning | ToastLevel::Error => gpui::Role::Alert,
+                        _ => gpui::Role::Status,
+                    })
+                    .aria_label(format!("{level}: {}", t.text))
+                    .w_full()
+                    .flex_none()
                     .px_3()
                     .py(px(10.0))
                     .rounded(px(size::R_LG))
@@ -134,12 +199,26 @@ impl Workspace {
                         }
                     }))
                     .flex()
-                    .items_center()
+                    .items_start()
                     .gap_2()
                     .text_size(px(size::UI_SECONDARY))
                     .text_color(c(color::TEXT))
-                    .child(icon("status-ok", 14.0, color::OK))
-                    .child(div().flex_1().min_w_0().child(t.text.clone()))
+                    .child(div().flex_none().pt_1().child(icon(glyph, 16.0, tint)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c(tint))
+                                    .child(level),
+                            )
+                            .child(t.text.clone()),
+                    )
                     // The action is a plain click target, not a tab stop: a toast never takes focus.
                     .when_some(action, |d, action| {
                         d.child(
@@ -165,7 +244,10 @@ impl Workspace {
                     })
                     .child(
                         focusable(div().id(("toast-close", id as usize)))
-                            .size(px(20.0))
+                            .debug_selector(move || format!("toast-close-{index}"))
+                            .role(gpui::Role::Button)
+                            .aria_label(close_label.clone())
+                            .size(px(24.0))
                             .flex()
                             .flex_none()
                             .items_center()
@@ -174,8 +256,7 @@ impl Workspace {
                             .cursor_pointer()
                             .hover(|s| s.bg(c(color::HOVER)))
                             .on_click(cx.listener(move |ws, _, _, cx| {
-                                ws.toasts.retain(|t| t.id != id);
-                                cx.notify();
+                                ws.dismiss_toast(id, cx);
                             }))
                             .child(icon("close", 12.0, color::TEXT_TERTIARY)),
                     ),
@@ -188,6 +269,100 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::workspace::hosts_ui_tests::{in_profile, open};
+
+    #[test]
+    fn notifications_stack_dismiss_expire_and_persist_the_timeout() {
+        in_profile("workspace::toasts::tests::notification_flow");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in an isolated profile via notifications_stack_dismiss_expire_and_persist_the_timeout"]
+    fn notification_flow(cx: &mut gpui::TestAppContext) {
+        use crate::credentials_view::CredentialsEvent;
+
+        let (ws, cx) = open(cx, 0);
+        ws.update_in(cx, |ws, window, cx| ws.open_credentials(window, cx));
+        ws.update(cx, |ws, cx| {
+            ws.toasts.clear();
+            ws.toast_seconds = 3;
+            ws.save_settings();
+            let Some(Tab::Credentials(view)) = ws.tabs.get(ws.active) else {
+                panic!("credentials tab");
+            };
+            view.update(cx, |_, cx| {
+                cx.emit(CredentialsEvent::Notification(
+                    ToastLevel::Success,
+                    "Saved sample".into(),
+                ));
+            });
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        ws.update(cx, |ws, cx| {
+            ws.notify_user(ToastLevel::Warning, "Sample warning".into(), cx);
+            ws.notify_user(ToastLevel::Error, "Sample error".into(), cx);
+        });
+        cx.run_until_parked();
+
+        let levels =
+            |ws: &Workspace, _: &App| ws.toasts.iter().map(|t| t.level).collect::<Vec<_>>();
+        assert_eq!(
+            ws.read_with(cx, levels),
+            [ToastLevel::Success, ToastLevel::Warning, ToastLevel::Error]
+        );
+        if cfg!(debug_assertions) {
+            let first = cx.debug_bounds("toast-row-0").expect("first message");
+            let second = cx.debug_bounds("toast-row-1").expect("second message");
+            let third = cx.debug_bounds("toast-row-2").expect("third message");
+            assert!(first.origin.y < second.origin.y && second.origin.y < third.origin.y);
+            assert!(first.origin.x > px(680.0) && first.origin.y < px(100.0));
+            let close = cx.debug_bounds("toast-close-0").expect("dismiss button");
+            cx.simulate_click(close.center(), gpui::Modifiers::none());
+            cx.simulate_mouse_move(gpui::point(px(0.0), px(0.0)), None, gpui::Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("toast-row-0").unwrap().origin, first.origin);
+            assert_eq!(
+                cx.debug_bounds("toast-row-1").unwrap().origin,
+                second.origin
+            );
+        } else {
+            ws.update(cx, |ws, cx| ws.dismiss_toast(ws.toasts[0].id, cx));
+        }
+        assert_eq!(
+            ws.read_with(cx, levels),
+            [ToastLevel::Warning, ToastLevel::Error]
+        );
+
+        // The first card's timer must not remove either remaining card.
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        assert_eq!(
+            ws.read_with(cx, levels),
+            [ToastLevel::Warning, ToastLevel::Error]
+        );
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(ws.read_with(cx, levels).is_empty());
+
+        let path = jettyterm_sessions::data_dir()
+            .unwrap()
+            .join(jettyterm_paths::profile_db::FILE_NAME);
+        assert_eq!(
+            crate::app_settings::SettingsFile::open(path)
+                .1
+                .toast_seconds,
+            3
+        );
+        ws.update(cx, |ws, cx| {
+            ws.toast_seconds = 0;
+            ws.notify_user(ToastLevel::Info, "Manual only".into(), cx);
+        });
+        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.run_until_parked();
+        assert_eq!(ws.read_with(cx, levels), [ToastLevel::Info]);
+    }
 
     #[test]
     fn confirmations_become_toasts_and_problems_stay_banners() {

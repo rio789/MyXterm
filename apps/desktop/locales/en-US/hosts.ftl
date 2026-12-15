@@ -96,3 +96,5 @@ sessions-move-selection = Move $selection to…
 sessions-move-shortcuts = ↑↓ choose · ↩ move · esc cancel
 sessions-top-level = Top level
 sessions-create-folder-here = Create folder “$folder” here
+
+sessions-unsupported-kind = %kind% is unavailable in this version. JettyTerm supports SSH, RDP, and VNC connections.

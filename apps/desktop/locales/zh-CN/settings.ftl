@@ -255,3 +255,13 @@ credentials-key-drop = 拖入 SSH 私钥文件，或点击选择文件
 credentials-key-locked = 已加密
 credentials-key-open = 未加密
 credentials-key-remember = 在系统机密存储中单独记住私钥口令
+
+settings-row-toast-seconds-label = 消息自动关闭时间
+settings-row-toast-seconds-help = 设置新消息在屏幕上停留多久。
+settings-toast-timeout-manual = 手动关闭
+settings-toast-timeout-seconds = %seconds% 秒
+toast-level-info = 信息
+toast-level-success = 成功
+toast-level-warning = 警告
+toast-level-error = 错误
+toast-close = 关闭消息

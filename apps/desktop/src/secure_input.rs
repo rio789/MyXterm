@@ -4,7 +4,7 @@
 //! Unlike [`crate::text_input::TextInput`]:
 //! - the text lives in one fixed-capacity buffer ([`SecretBuf`], [`SecretBuf::CAPACITY`] bytes) that is edited in
 //!   place and never reallocated; removed bytes are zeroed at once, the whole buffer on clear, take and drop;
-//! - no `String` or `SharedString` ever holds the text; the screen shows only one bullet per character;
+//! - the screen shows bullets by default. An opt-in reveal control can temporarily render the value;
 //! - characters come only as text the OS commits (its text-input system: [`EntityInputHandler`]), never from a
 //!   key-down's own character: on macOS GPUI derives that from the physical key code, so text typed without a
 //!   matching key (Dictation, Text Replacement, the emoji picker, automation: Unicode key events with key code 0)
@@ -13,7 +13,7 @@
 //!   composition (marked text is never held) and keeps the field's control-character filter and capacity; no
 //!   selection, no copy or cut;
 //! - paste takes the first line of the clipboard text, then wipes that copy;
-//! - the value leaves only through [`SecureInput::take_secret`] / [`SecureInput::take_with`] /
+//! - forms consume the value through [`SecureInput::take_secret`] / [`SecureInput::take_with`] /
 //!   [`SecureInput::take_zeroizing`], which copy it straight into a zeroizing type (an engine [`Secret`], a vault
 //!   secret, a `Zeroizing<String>`) and wipe the buffer; "type it again" fields are compared in place
 //!   ([`SecureInput::check_again`]) and never leave at all;
@@ -326,6 +326,7 @@ pub struct SecureInput {
     /// The input source as last read (on focus and on every key), for the hint.
     source: Option<InputSource>,
     was_focused: bool,
+    revealed: bool,
     /// macOS Secure Keyboard Entry while this field has the keyboard (released on blur, window change and drop).
     secure: SecureEntry,
     /// Focus, blur and window-activation listeners, registered at the first frame (they need the window).
@@ -354,12 +355,23 @@ impl SecureInput {
             probe: Rc::new(SystemKeyboard),
             source: None,
             was_focused: false,
+            revealed: false,
             secure: SecureEntry::system(),
             watch: None,
             bounds: Rc::new(Cell::new(None)),
             composing: false,
             dropped: false,
         }
+    }
+
+    pub(crate) fn is_revealed(&self) -> bool {
+        self.revealed
+    }
+
+    pub(crate) fn toggle_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.revealed = !self.revealed;
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     /// Updates the hint without changing the secret or the field's focus.
@@ -388,13 +400,19 @@ impl SecureInput {
                 this.secure.set_focused(false);
                 // A composition left behind is the input method's; this field takes nothing more of it (a commit
                 // to a field without the keyboard is dropped).
-                if this.composing {
+                if this.composing || this.revealed {
+                    this.revealed = false;
                     this.composing = false;
                     cx.notify();
                 }
             }),
-            cx.observe_window_activation(window, |this, window, _| {
-                this.secure.set_window_active(window.is_window_active());
+            cx.observe_window_activation(window, |this, window, cx| {
+                let active = window.is_window_active();
+                this.secure.set_window_active(active);
+                if !active && this.revealed {
+                    this.revealed = false;
+                    cx.notify();
+                }
             }),
         ]
     }
@@ -428,6 +446,7 @@ impl SecureInput {
     pub fn take_secret(&mut self, cx: &mut Context<Self>) -> Secret {
         cx.notify();
         self.dropped = false;
+        self.revealed = false;
         self.buf.take()
     }
 
@@ -435,6 +454,7 @@ impl SecureInput {
     pub fn take_with<T>(&mut self, cx: &mut Context<Self>, into: impl FnOnce(&str) -> T) -> T {
         cx.notify();
         self.dropped = false;
+        self.revealed = false;
         self.buf.take_with(into)
     }
 
@@ -447,6 +467,7 @@ impl SecureInput {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.buf.clear();
         self.dropped = false;
+        self.revealed = false;
         cx.notify();
     }
 
@@ -550,6 +571,10 @@ impl Render for SecureInput {
         let n = self.buf.chars();
         let shown: String = if self.buf.is_empty() {
             String::new()
+        } else if self.revealed && focused && window.is_window_active() {
+            std::str::from_utf8(&self.buf.bytes[..self.buf.len])
+                .expect("SecureInput accepts UTF-8")
+                .to_owned()
         } else {
             "•".repeat(n.min(64))
         };
@@ -899,7 +924,6 @@ mod tests {
                 &[
                     "kp_password: Entity<SecureInput>",
                     "secret: Entity<SecureInput>",
-                    "confirm: Entity<SecureInput>",
                 ][..],
             ),
             (

@@ -46,14 +46,28 @@ pub fn clear_rejected(id: &str) {
     jettyterm_sshterm::system::clear_incomplete(id);
 }
 
-/// Releases a stored credential for an explicit destination (Telnet / serial: unencrypted), with the rejected marks.
+/// Releases a stored credential for an encrypted destination, with the rejected marks.
 /// Blocks on the OS store: call it off the UI thread.
 pub fn release_to(
     id: &str,
     to: &jettyterm_vault::Destination<'_>,
 ) -> Result<jettyterm_vault::Release, jettyterm_vault::Error> {
+    require_encrypted_destination(id, to)?;
     let store = opened_store()?;
     store.release_to(id, to)
+}
+
+fn require_encrypted_destination(
+    id: &str,
+    to: &jettyterm_vault::Destination<'_>,
+) -> Result<(), jettyterm_vault::Error> {
+    if to.encrypted {
+        Ok(())
+    } else {
+        Err(jettyterm_vault::Error::Unavailable(format!(
+            "Saved credential `{id}` requires an encrypted connection."
+        )))
+    }
 }
 
 fn opened_store() -> Result<crate::credentials_view::Store, jettyterm_vault::Error> {
@@ -89,6 +103,7 @@ impl Vault for AppVault {
         id: &str,
         to: &jettyterm_vault::Destination<'_>,
     ) -> Result<jettyterm_vault::Release, jettyterm_vault::Error> {
+        require_encrypted_destination(id, to)?;
         let store = opened_store()?;
         jettyterm_sshterm::broker::release_stored_to(&store, id, to)
     }
@@ -472,6 +487,22 @@ pub fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_release_refuses_cleartext_before_opening_the_keychain() {
+        let mut destination = jettyterm_vault::Destination {
+            host: "proxy.example",
+            encrypted: false,
+            prod: false,
+            exact_scope: true,
+        };
+        assert!(matches!(
+            AppVault.release_to("sample-proxy", &destination),
+            Err(jettyterm_vault::Error::Unavailable(message)) if message.contains("encrypted connection")
+        ));
+        destination.encrypted = true;
+        assert!(require_encrypted_destination("sample-proxy", &destination).is_ok());
+    }
 
     fn ssh(id: &str, host: &str, user: Option<&str>, port: Option<u16>) -> Entry {
         Entry {

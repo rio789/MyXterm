@@ -253,6 +253,7 @@ mod tests {
             ".add_external(",
             ".rotate(",
             ".details(",
+            ".password_for_display(",
             ".provider_status(",
             ".confirm_provider(",
             ".forget_provider(",

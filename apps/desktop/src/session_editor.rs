@@ -615,17 +615,6 @@ fn engine_hint_text(cx: &App, engine: Engine) -> String {
     i18n_text(cx, key, fallback)
 }
 
-/// The type tiles, in display order.
-const KINDS: [Kind; 7] = [
-    Kind::Ssh,
-    Kind::Rdp,
-    Kind::Vnc,
-    Kind::Local,
-    Kind::Mosh,
-    Kind::Telnet,
-    Kind::Serial,
-];
-
 const ENVIRONMENTS: [Option<&str>; 4] = [None, Some("prod"), Some("staging"), Some("lab")];
 
 /// Two environment tags are the same chip: case and surrounding spaces ignored, and a built-in's other spellings
@@ -2259,7 +2248,7 @@ impl SessionEditor {
     }
 
     /// `compact` (a small window, [`editor_fit`]): only the selected type keeps its name; the others are icons with
-    /// the name as a tooltip, so all seven stay on screen.
+    /// the name as a tooltip, so the types stay on screen.
     fn type_tile(
         &self,
         kind: Kind,
@@ -2288,7 +2277,7 @@ impl SessionEditor {
         let icon_name = crate::workspace::kind_icon(kind);
         let on = self.kind == kind;
         let named = on || !compact;
-        // DES-007 §5.9: one segmented control (icon + name) instead of seven outlined two-line tiles.
+        // DES-007 §5.9: one segmented control (icon + name) for the connection type.
         let tile = div()
             .id(id)
             .when(named, |d| d.flex_1().min_w_0())
@@ -4414,7 +4403,7 @@ impl Render for SessionEditor {
                             .children(self.env_custom_note()),
                     ),
             );
-        let kind_items = KINDS
+        let kind_items = crate::workspace::REMOTE_SESSION_KINDS
             .iter()
             .map(|&k| self.type_tile(k, !fit.type_labels, cx))
             .collect();
@@ -5021,22 +5010,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn session_type_tabs_keep_mosh_telnet_and_serial_at_the_end() {
-        assert_eq!(
-            KINDS,
-            [
-                Kind::Ssh,
-                Kind::Rdp,
-                Kind::Vnc,
-                Kind::Local,
-                Kind::Mosh,
-                Kind::Telnet,
-                Kind::Serial,
-            ]
-        );
-    }
-
     const FOOTER: [Stop; 3] = [
         Stop::Button(Button::Cancel),
         Stop::Button(Button::Save),
@@ -5303,7 +5276,15 @@ mod tests {
     #[test]
     fn every_form_has_each_stop_once_and_every_control_is_reachable() {
         let mut seen = std::collections::HashSet::new();
-        for kind in KINDS {
+        for kind in [
+            Kind::Ssh,
+            Kind::Rdp,
+            Kind::Vnc,
+            Kind::Local,
+            Kind::Mosh,
+            Kind::Telnet,
+            Kind::Serial,
+        ] {
             for (page, _) in pages_for(kind) {
                 for proxy in [
                     ProxyMode::None,

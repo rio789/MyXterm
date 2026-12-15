@@ -178,6 +178,8 @@ pub enum Identity {
         port: u16,
     },
     /// Mosh through the external client (PROTO-002): `user@host[:port]` and the command, reused by splits.
+    #[allow(dead_code)]
+    // Legacy reconnect support; the desktop no longer starts Mosh sessions.
     Mosh {
         label: String,
         launch: Command,

@@ -23,7 +23,19 @@ use gpui::{
     MouseButton, MouseDownEvent, Subscription, Window, div, prelude::*, px,
 };
 use jettyterm_sessions::{Entry, Kind, Store};
-use jettyterm_terminal::{Command, StreamSpec};
+use jettyterm_terminal::Command;
+#[cfg(test)]
+use jettyterm_terminal::StreamSpec;
+
+pub(crate) const REMOTE_SESSION_KINDS: [Kind; 3] = [Kind::Ssh, Kind::Rdp, Kind::Vnc];
+
+fn unsupported_session_message(kind: Kind, cx: &App) -> Option<String> {
+    (kind != Kind::Local && !REMOTE_SESSION_KINDS.contains(&kind)).then(|| {
+        text(cx, "sessions-unsupported-kind",
+            "%kind% is unavailable in this version. JettyTerm supports SSH, RDP, and VNC connections.",
+        ).replace("%kind%", kind.name())
+    })
+}
 
 /// How long quitting waits for session logs to reach the disk (F-SEC-3).
 const LOG_FLUSH_AT_QUIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -557,6 +569,7 @@ pub struct Workspace {
     info: Option<String>,
     toasts: Vec<toasts::Toast>,
     toast_seq: u64,
+    toast_seconds: u8,
     /// The toast under the pointer (its timer waits).
     toast_hover: Option<u64>,
     /// Saved sessions deleted while open in a tab: the tab keeps their identity (environment, PROD guards).
@@ -896,6 +909,7 @@ impl Workspace {
             info: None,
             toasts: Vec::new(),
             toast_seq: 0,
+            toast_seconds: settings.toast_seconds,
             toast_hover: None,
             detached: Vec::new(),
             safety_seen: None,
@@ -1095,6 +1109,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(message) = unsupported_session_message(entry.kind, cx) {
+            self.notify_user(toasts::ToastLevel::Warning, message, cx);
+            return;
+        }
         if !entry.id.is_empty() {
             crate::app_settings::push_recent(&mut self.recent, &entry.id);
             self.save_settings();
@@ -1218,51 +1236,8 @@ impl Workspace {
                 self.open_remote_desktop(entry, window, cx);
                 return;
             }
-            Kind::Mosh => {
-                match connect::mosh_session(entry) {
-                    Ok((cmd, label)) => self.open_terminal(
-                        cmd.clone(),
-                        Identity::Mosh { label, launch: cmd },
-                        Some(entry.id.clone()),
-                        window,
-                        cx,
-                    ),
-                    Err(m) => {
-                        self.banner = Some(format!("Can't open \"{}\": {m}", entry.name));
-                        cx.notify();
-                    }
-                }
-                return;
-            }
-            Kind::Serial => {
-                if entry.serial.port.trim().is_empty() {
-                    self.banner = Some(format!(
-                        "\"{}\" has no serial port. Edit the session and pick one.",
-                        entry.name
-                    ));
-                    cx.notify();
-                    return;
-                }
-                let identity = Identity::Serial {
-                    port: jettyterm_serial::preferred_path(entry.serial.port.trim()),
-                    settings: entry.serial.summary(),
-                    break_len: crate::backends::break_duration(&entry.serial),
-                };
-                let spec = crate::backends::serial_spec(&entry.serial);
-                self.open_stream(spec, identity, Some(entry.id.clone()), window, cx);
-                return;
-            }
-            Kind::Telnet => {
-                let port = entry.port.unwrap_or(jettyterm_sessions::TELNET_PORT);
-                let spec = crate::backends::telnet_spec(&entry.host, port, (100, 30));
-                let identity = Identity::Telnet {
-                    host: entry.host.trim().to_string(),
-                    port,
-                };
-                self.open_stream(spec, identity, Some(entry.id.clone()), window, cx);
-                return;
-            }
-            Kind::Ssh | Kind::Local => {}
+            Kind::Ssh => {}
+            Kind::Local | Kind::Mosh | Kind::Serial | Kind::Telnet => return,
         }
         let target = match target_of(entry) {
             Ok(t) => t,
@@ -1671,29 +1646,6 @@ impl Workspace {
         match session.and_then(|id| self.entry_by_id(id)) {
             Some(e) if e.kind == Kind::Local => crate::shells::session_command(e).0,
             _ => local_command(None),
-        }
-    }
-
-    /// Opens a serial or telnet tab (SER-001, PROTO-001). The tab appears at once; connecting happens off the UI
-    /// thread and its outcome is shown in the terminal.
-    fn open_stream(
-        &mut self,
-        spec: StreamSpec,
-        identity: Identity,
-        session: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match TerminalView::open_stream(spec, identity, cx) {
-            Ok(view) => {
-                let pane = self.wire_pane(view, session, window, cx);
-                self.tabs.push(Tab::Terminal(TermTab::single(pane, cx)));
-                self.activate(self.tabs.len() - 1, window, cx);
-            }
-            Err(e) => {
-                self.banner = Some(platform::start_failed_message(&e, self.open_terminals()));
-                cx.notify();
-            }
         }
     }
 
@@ -2579,6 +2531,11 @@ impl Workspace {
         // already on the new tab, so Esc no longer reached it (found in the phase A pass).
         self.palette = None;
         self.menu = None;
+        if i != self.active
+            && let Some(Tab::Credentials(view)) = self.tabs.get(self.active)
+        {
+            view.update(cx, |view, cx| view.clear_password_display(cx));
+        }
         self.active = i;
         // A session edited to PROD since this cold tab was restored: the card starts on its body, not Connect.
         self.refresh_cold_gate(i);
@@ -3165,6 +3122,16 @@ impl Workspace {
             return;
         }
         let view = cx.new(|cx| CredentialsView::new(usage, cx));
+        self._subs.push(cx.subscribe(
+            &view,
+            |ws, _, event: &crate::credentials_view::CredentialsEvent, cx| {
+                if let crate::credentials_view::CredentialsEvent::Notification(level, message) =
+                    event
+                {
+                    ws.notify_user(*level, message.clone(), cx);
+                }
+            },
+        ));
         self.tabs.push(Tab::Credentials(view));
         self.activate(self.tabs.len() - 1, window, cx);
     }
@@ -6880,6 +6847,7 @@ impl Workspace {
     fn save_settings(&mut self) {
         let s = crate::app_settings::Settings {
             language: Default::default(),
+            toast_seconds: self.toast_seconds,
             theme: self.theme_choice,
             command_bar_pinned: self.bar_pinned,
             command_bar_labels: self.bar_labels,
@@ -9712,6 +9680,35 @@ mod hosts_ui_tests {
         cx.simulate_resize(gpui::size(px(1024.0), px(700.0)));
         cx.run_until_parked();
         (ws, cx)
+    }
+
+    #[test]
+    fn only_supported_remote_sessions_can_start() {
+        in_profile("workspace::hosts_ui_tests::limited_connection_scope");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile via only_supported_remote_sessions_can_start"]
+    fn limited_connection_scope(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 0);
+        ws.update_in(cx, |ws, window, cx| {
+            assert_eq!(REMOTE_SESSION_KINDS, [Kind::Ssh, Kind::Rdp, Kind::Vnc]);
+            let tab_count = ws.tabs.len();
+            for kind in [Kind::Mosh, Kind::Serial, Kind::Telnet] {
+                let entry = Entry {
+                    id: format!("disabled-{}", kind.name()),
+                    kind,
+                    host: "host.example".into(),
+                    ..Entry::default()
+                };
+                ws.open_entry(&entry, true, window, cx);
+                assert_eq!(ws.tabs.len(), tab_count);
+                assert!(!ws.recent.contains(&entry.id));
+                let message = ws.toasts.last().expect("unsupported session warning");
+                assert_eq!(message.level, toasts::ToastLevel::Warning);
+                assert!(message.text.contains(kind.name()));
+            }
+        });
     }
 
     #[test]

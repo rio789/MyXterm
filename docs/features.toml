@@ -101,7 +101,7 @@ name = "Status bar, notification center, non-blocking toasts"
 area = "app"
 tier = "P0"
 status = "partial"
-notes = "2026-11-29 sync: status bar and toasts shipped (CHANGELOG 'Toasts (APP-005, partial)'); no notification center yet."
+notes = "The status bar and top-right notifications are implemented. Notifications show four levels, stack in arrival order, can be dismissed individually, and honor the timeout in Settings. Credential operation results use this stack. The notification center is pending."
 test_status = "none"
 source = "DES-001 R1 §2.44"
 acceptance = '''
@@ -2326,6 +2326,9 @@ acceptance = '''
 2. Per-user values on shared/linked sessions live in the local override layer and are never written to the shared file (file hash unchanged). [all]
 3. Deleting a referenced credential asks for confirmation showing the reference count; affected sessions show "missing credential" and never fall back silently. [all]
 4. Credential values are stored only in the OS keychain or in the user's own opt-in encrypted vault file (key derived from a master password that is never stored; no plaintext, no key beside the data, no silent fallback between stores; ADR-0008) (scan test, REG-032). [all]
+5. Selecting Show password reads only the selected system-stored login password and displays it locally. The dialog closes on request, on tab switch, or after 15 seconds. Other credential types and external password references have no display action. [all]
+6. In the Credentials tab, changing a stored password uses one masked password field. Empty or invalid input cannot be saved. [all]
+7. When the credentials list is populated, its header keeps the New credential button in place while the creation dialog is open. [all]
 Regression requirements: REG-032, REG-055
 '''
 wave = 2
@@ -2563,7 +2566,7 @@ acceptance = '''
 5. Nothing runs before the user confirmed the executable (path, owner) once; the confirmation is kept in the OS keychain and a changed file blocks the run. Test then shows the program and version and "OK, a secret was received", never the value or its length. [all]
 6. Verified against the real op, bw and keepassxc-cli on macOS, Windows and Linux with throw-away vaults. [all; not done]
 '''
-notes = "v0.3 (2026-11-27), revised after VAULT-102-R1: crates/vault/src/external.rs. Executable trust: owner/permission checks on the file and its folders, pinned identity (path, canonical, owner, dev, inode, size, mtime), never re-searched, confirmed once by the user before first run (OS keychain item trust.<provider>), any change blocks. Release split: prepare_release (sync: rejected, record, scope, identity; PendingRelease::card_text for the consent card) / fetch (per-provider serial worker thread, cancellable future) / finish_release (generation re-check). Empty host scope refused for external credentials. Exact env allowlist, rebuilt PATH, cwd /. Structured errors; CLI text kept apart and withheld whole if it contains a secret; multi-line values rejected. BW_SESSION read once at start, blanked for every child. Disabled on Windows (no Job Object without unsafe). Not done: real-CLI verification (none installed on the dev Mac), Linux runtime, SecretInput field (F3), in-pane card and KeePassXC prompt at connect, presence gate, descriptor-inheritance test (F11), Bitwarden TOTP, release wiring into connect (shared with VAULT-101)."
+notes = "v0.3 (2026-11-27), revised after VAULT-102-R1: crates/vault/src/external.rs. Executable trust: owner/permission checks on the file and its folders, pinned identity (path, canonical, owner, dev, inode, size, mtime), never re-searched, confirmed once by the user before first run (OS keychain item trust.<provider>), any change blocks. Release split: prepare_release (sync: rejected, record, scope, identity; PendingRelease::card_text for the consent card) / fetch (per-provider serial worker thread, cancellable future) / finish_release (generation re-check). The login-password form saves references for 1Password, Bitwarden and KeePassXC without asking for a host scope. Existing scopes still apply. Empty scopes are refused for PROD, unencrypted channels and destinations that require an exact host. Exact env allowlist, rebuilt PATH, cwd /. Structured errors; CLI text kept apart and withheld whole if it contains a secret; multi-line values rejected. BW_SESSION read once at start, blanked for every child. Disabled on Windows (no Job Object without unsafe). Not done: real-CLI verification (none installed on the dev Mac), Linux runtime, SecretInput field (F3), in-pane card and KeePassXC prompt at connect, presence gate, descriptor-inheritance test (F11), Bitwarden TOTP, release wiring into connect (shared with VAULT-101)."
 
 [[feature]]
 id = "SESS-110"
@@ -2917,6 +2920,7 @@ source = "2026-12-15 credential form request"
 acceptance = '''
 1. Add an SSH private key by dropping a file or using the file picker. Show the algorithm, SHA256 fingerprint and encryption state. Refuse unsupported, public-only and over-limit files. [all]
 2. Store up to 64 KiB of private key material in the OS secret store. Preserve the encryption of imported OpenSSH keys, with the choice of a separate saved passphrase or a prompt at connection time. Keep private bytes and passphrases out of the profile. [all]
+   The local import form offers an optional private key password before file selection, with an explicit reveal control. Hide it after identifying an unencrypted key.
 3. For 1Password, Bitwarden and KeePassXC, save a host-scoped fingerprint reference. Authenticate through the configured SSH Agent and offer only the matching key. [all]
 4. Reuse the same credential across saved SSH sessions. Resolve each credential after verifying the hop and checking its scope and confirmation policy. Fail if the assigned key is unavailable or refused. [all]
 '''

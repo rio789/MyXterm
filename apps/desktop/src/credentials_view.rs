@@ -2,9 +2,8 @@
 //!
 //! Named credentials (a login name plus a password or key passphrase) are shared by many sessions; rotating one
 //! updates every session that uses it. Secrets live only in the OS store (macOS Keychain, Windows Credential Manager,
-//! Linux Secret Service) through `jettyterm-vault`. This view never shows a secret: it can add, rotate, rename and
-//! delete. DES-005: no reveal, the scope (which hosts may receive the secret) is stored with the secret, and
-//! listing never reads the keychain.
+//! Linux Secret Service) through `jettyterm-vault`. The scope is stored with the secret. Listing never reads the
+//! keychain. Explicit local display is available for system-stored login passwords.
 //!
 //! VAULT-102: a credential's secret may instead live in 1Password, Bitwarden or KeePassXC. The form then takes a
 //! reference (kept in the keychain record with the scope) and offers Test, which fetches once off the UI thread and
@@ -15,6 +14,7 @@ use crate::i18n::{revision, text};
 use crate::secure_input::SecureInput;
 use crate::text_input::TextInput;
 use crate::theme::{c, color, size};
+use crate::workspace::toasts::ToastLevel;
 use crate::workspace::{Workspace, keycap, plate};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, Task,
@@ -95,9 +95,14 @@ impl Message {
     }
 }
 
-/// Tells the workspace the credential list changed (the session editor's picker re-reads it).
+/// Reports credential changes and operation results to the workspace.
 pub enum CredentialsEvent {
     Changed,
+    Notification(ToastLevel, String),
+}
+
+fn notify(level: ToastLevel, msg: Message, cx: &mut Context<CredentialsView>) {
+    cx.emit(CredentialsEvent::Notification(level, msg.render(cx)));
 }
 
 enum FormMode {
@@ -326,9 +331,7 @@ struct Form {
     mode: FormMode,
     label: Entity<TextInput>,
     username: Entity<TextInput>,
-    hosts: Entity<TextInput>,
     secret: Entity<SecureInput>,
-    confirm: Entity<SecureInput>,
     kind: Kind,
     presence: bool,
     /// `None` = stored in the system keychain; else the password manager that holds the secret.
@@ -345,7 +348,7 @@ struct Form {
 }
 
 /// One Tab stop of the credential form. The order is explicit ([`cred_tab_order`]): text and secret fields are not
-/// GPUI tab stops, so GPUI's window-wide `focus_next` skipped them and Tab never reached Secret, Again or a
+/// GPUI tab stops, so GPUI's window-wide `focus_next` skipped them and Tab never reached the password or a
 /// password manager's fields (BUG-077).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CredStop {
@@ -353,12 +356,11 @@ enum CredStop {
     Kind(Kind),
     Source(Option<ProviderKind>),
     LoginName,
-    Hosts,
     PickKey,
     Fingerprint,
     Remember,
+    RevealKeyPassword,
     Secret,
-    Again,
     OpRef,
     BwId,
     KpDb,
@@ -389,6 +391,7 @@ enum TestShape {
 #[derive(Clone, Copy, Debug)]
 struct CredShape {
     encrypted_key: bool,
+    unencrypted_key: bool,
     adding: bool,
     kind: Kind,
     source: Option<ProviderKind>,
@@ -399,7 +402,7 @@ struct CredShape {
 
 /// The credential form's Tab order: every control it draws, in visual order (name, type, source, login name, optional
 /// host scope, the secret or the password manager's fields and Test, checkboxes, Cancel, Save). Changing a secret
-/// shows only Secret, Again, Cancel and Save. Tab wraps from the last stop to the first.
+/// shows only the password or passphrase, Cancel and Save. Tab wraps from the last stop to the first.
 fn cred_tab_order(s: &CredShape) -> Vec<CredStop> {
     let mut v = Vec::new();
     if s.adding {
@@ -413,19 +416,19 @@ fn cred_tab_order(s: &CredShape) -> Vec<CredStop> {
             CredStop::Source(Some(ProviderKind::KeePassXc)),
             CredStop::LoginName,
         ]);
-        if s.source.is_some() {
-            v.push(CredStop::Hosts);
-        }
     }
     match s.source.filter(|_| s.adding) {
         Some(_) if s.kind == Kind::SshPrivateKey => v.push(CredStop::Fingerprint),
         None if s.kind == Kind::SshPrivateKey => {
             v.push(CredStop::PickKey);
+            if !s.unencrypted_key {
+                v.extend([CredStop::Secret, CredStop::RevealKeyPassword]);
+            }
             if s.encrypted_key {
-                v.extend([CredStop::Secret, CredStop::Remember]);
+                v.push(CredStop::Remember);
             }
         }
-        None => v.extend([CredStop::Secret, CredStop::Again]),
+        None => v.push(CredStop::Secret),
         Some(k) => {
             match k {
                 ProviderKind::OnePassword => v.push(CredStop::OpRef),
@@ -457,7 +460,7 @@ impl Form {
         self.imported = None;
         self.remember = false;
         self.fingerprint.update(cx, |t, cx| t.set_text("", cx));
-        for field in [&self.secret, &self.confirm, &self.ext.kp_password] {
+        for field in [&self.secret, &self.ext.kp_password].into_iter() {
             field.update(cx, |t, cx| t.clear(cx));
         }
         if let Some(c) = self.test_cancel.take() {
@@ -471,6 +474,7 @@ impl Form {
     fn shape(&self) -> CredShape {
         CredShape {
             encrypted_key: self.imported.as_ref().is_some_and(|key| key.encrypted),
+            unencrypted_key: self.imported.as_ref().is_some_and(|key| !key.encrypted),
             adding: matches!(self.mode, FormMode::Add),
             kind: self.kind,
             source: self.source,
@@ -489,9 +493,7 @@ impl Form {
             CredStop::Fingerprint => self.fingerprint.focus_handle(cx),
             CredStop::Name => self.label.focus_handle(cx),
             CredStop::LoginName => self.username.focus_handle(cx),
-            CredStop::Hosts => self.hosts.focus_handle(cx),
             CredStop::Secret => self.secret.focus_handle(cx),
-            CredStop::Again => self.confirm.focus_handle(cx),
             CredStop::OpRef => self.ext.op_ref.focus_handle(cx),
             CredStop::BwId => self.ext.bw_id.focus_handle(cx),
             CredStop::KpDb => self.ext.kp_db.focus_handle(cx),
@@ -515,7 +517,6 @@ impl Form {
             &self.fingerprint.focus_handle(cx),
             &self.label.focus_handle(cx),
             &self.username.focus_handle(cx),
-            &self.hosts.focus_handle(cx),
             &self.ext.op_ref.focus_handle(cx),
             &self.ext.bw_id.focus_handle(cx),
             &self.ext.kp_db.focus_handle(cx),
@@ -523,8 +524,8 @@ impl Form {
         ]
         .iter()
         .any(|h| h.is_focused(window))
-            || [&self.secret, &self.confirm, &self.ext.kp_password]
-                .iter()
+            || [&self.secret, &self.ext.kp_password]
+                .into_iter()
                 .any(|e| e.focus_handle(cx).is_focused(window))
     }
 
@@ -541,14 +542,6 @@ impl Form {
             (
                 &self.username,
                 text(cx, "credentials-placeholder-login", "login name (optional)"),
-            ),
-            (
-                &self.hosts,
-                text(
-                    cx,
-                    "credentials-placeholder-hosts",
-                    "e.g. *.lab.example, 192.0.2.* (empty = any host)",
-                ),
             ),
             (
                 &self.ext.bw_id,
@@ -581,21 +574,15 @@ impl Form {
                 "credentials-key-optional",
                 "Leave blank to enter at connection time",
             ),
-            FormMode::Add => (
-                "credentials-placeholder-secret",
-                "password or key passphrase",
+            FormMode::Add => ("credentials-placeholder-secret", "Enter password"),
+            FormMode::Rotate { .. } if self.kind == Kind::KeyPassphrase => (
+                "credentials-placeholder-rotate-passphrase",
+                "Enter new passphrase",
             ),
-            FormMode::Rotate { .. } => (
-                "credentials-placeholder-rotate",
-                "new password or passphrase",
-            ),
+            FormMode::Rotate { .. } => ("credentials-placeholder-rotate", "Enter new password"),
         };
         for (field, placeholder) in [
             (&self.secret, text(cx, key, fallback)),
-            (
-                &self.confirm,
-                text(cx, "credentials-placeholder-again", "type it again"),
-            ),
             (
                 &self.ext.kp_password,
                 text(
@@ -618,7 +605,7 @@ impl Form {
         if let Some(c) = &self.test_cancel {
             c.cancel();
         }
-        for f in [&self.secret, &self.confirm, &self.ext.kp_password] {
+        for f in [&self.secret, &self.ext.kp_password].into_iter() {
             f.update(cx, |t, cx| t.clear(cx));
         }
     }
@@ -680,7 +667,7 @@ fn provider_note(kind: ProviderKind, cx: &App) -> String {
     if !external::SUPPORTED {
         return providers_unsupported().render(cx);
     }
-    let note = match kind {
+    match kind {
         ProviderKind::OnePassword => message!(
             "provider-op",
             "Read with the 1Password CLI (op) when a session connects. Turn on Settings > Developer > Integrate with 1Password CLI; the 1Password app asks for Touch ID / Windows Hello. JettyTerm never sees your 1Password password."
@@ -697,8 +684,8 @@ fn provider_note(kind: ProviderKind, cx: &App) -> String {
             "provider-kp",
             "Read with keepassxc-cli. The database password is asked each time it's needed, goes straight to keepassxc-cli and is never stored. Databases that need a key file or hardware key aren't supported yet."
         ),
-    };
-    message!("provider-hosts", "%note% Allowed hosts are required for password managers.", "%note%" => note).render(cx)
+    }
+    .render(cx)
 }
 
 fn providers_unsupported() -> Message {
@@ -730,6 +717,11 @@ fn kdbx_placeholder(cx: &App) -> String {
     }
 }
 
+enum PasswordDisplay {
+    Loading,
+    Visible(Secret),
+}
+
 pub struct CredentialsView {
     /// The page's scroll position and scrollbar (BUG-110).
     pub(crate) scroll: crate::page_scroll::PageScroll,
@@ -739,14 +731,11 @@ pub struct CredentialsView {
     form: Option<Form>,
     form_locale_revision: Option<u64>,
     confirm_delete: Option<String>,
-    /// A row whose "may be sent unencrypted" is about to be turned on (second click confirms).
-    confirm_unencrypted: Option<String>,
-    notice: Option<Message>,
+    password_display: Option<(String, PasswordDisplay)>,
+    password_display_task: Option<Task<()>>,
     /// A secret-store operation is running on the vault thread (BUG-019): what it is doing ("Saving ... in the macOS
     /// Keychain…"), later why it is slow. Save, Delete and the toggles wait while it is set.
     busy: Option<Message>,
-    /// The last secret-store operation failed: shown in the warning colour, never hidden by a later notice.
-    failure: Option<Message>,
     _job: Option<Task<()>>,
     /// Linux without a Secret Service provider: why nothing can be stored (never a plaintext fallback).
     keyring_problem: Option<String>,
@@ -822,10 +811,9 @@ impl CredentialsView {
             form: None,
             form_locale_revision: None,
             confirm_delete: None,
-            confirm_unencrypted: None,
-            notice: None,
+            password_display: None,
+            password_display_task: None,
             busy: None,
-            failure: None,
             _job: None,
             keyring_problem: None,
             focus: cx.focus_handle(),
@@ -846,50 +834,6 @@ impl CredentialsView {
         cx.notify();
     }
 
-    /// Turns "may be sent unencrypted" on (after a second click) or off for credential `id`. The flag lives in the
-    /// keychain record (authoritative) and as a hint in the index.
-    fn toggle_unencrypted(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(store) = self.store.as_ref() else {
-            return;
-        };
-        let Some(row) = store.get(id) else {
-            return;
-        };
-        let current = row.unencrypted;
-        let label = row.label.clone();
-        if !current && self.confirm_unencrypted.as_deref() != Some(id) {
-            self.confirm_unencrypted = Some(id.to_string());
-            cx.notify();
-            return;
-        }
-        self.confirm_unencrypted = None;
-        let id = id.to_string();
-        self.store_job(
-            message!("updating", "Updating “%label%” in %store%…", "%label%" => label.as_str(), "%store%" => localized_store()),
-            move |store| {
-                let mut c = store.details(&id).map_err(|e| e.to_string())?;
-                c.allow_unencrypted = !current;
-                store.update(&id, c).map_err(|e| e.to_string())?;
-                if let Ok(c) = store.details(&id) {
-                    crate::vault_io::remember_details(&c);
-                }
-                Ok(())
-            },
-            move |v, r, _, cx| {
-                match r {
-                    Ok(()) if current => {
-                        v.notice = Some(message!("updated-encrypted", "“%label%” is sent only over encrypted connections again.", "%label%" => label))
-                    }
-                    Ok(()) => v.notice = Some(message!("updated-unencrypted", "“%label%” may now be sent over plain FTP, Telnet and serial to its allowed hosts (never to PROD sessions). The identity strip says so whenever it is used.", "%label%" => label)),
-                    Err(e) => v.failure = Some(message!("change-failed", "Couldn't change “%label%”: %error%", "%label%" => label, "%error%" => operation_error(e))),
-                }
-                cx.emit(CredentialsEvent::Changed);
-            },
-            window,
-            cx,
-        );
-    }
-
     /// Runs `job` with a freshly opened store on the vault thread, never on the UI thread (BUG-019: RC1 froze in
     /// `SecItemAdd`). While it runs, `busy` is shown and the store's buttons wait; after
     /// [`crate::vault_io::STORE_TIMEOUT`] the text says the store hasn't answered and the job keeps waiting. `done`
@@ -907,8 +851,6 @@ impl CredentialsView {
             return;
         }
         self.busy = Some(busy);
-        self.notice = None;
-        self.failure = None;
         let rx = crate::vault_io::spawn(move || {
             let _one_at_a_time = crate::vault_io::write_lock();
             let mut store = open_store()?;
@@ -1005,9 +947,7 @@ impl CredentialsView {
             mode: FormMode::Add,
             label: Self::field(false, cx),
             username: Self::field(true, cx),
-            hosts: Self::field(true, cx),
             secret: Self::secret_field(cx),
-            confirm: Self::secret_field(cx),
             kind: Kind::Password,
             presence: false,
             source: None,
@@ -1025,7 +965,6 @@ impl CredentialsView {
         window.focus(&form.label.focus_handle(cx), cx);
         self.form = Some(form);
         self.form_locale_revision = None;
-        self.notice = None;
         cx.notify();
     }
 
@@ -1033,6 +972,7 @@ impl CredentialsView {
         &mut self,
         id: String,
         label: String,
+        kind: Kind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1049,10 +989,8 @@ impl CredentialsView {
             mode: FormMode::Rotate { id, label },
             label: Self::field(false, cx),
             username: Self::field(true, cx),
-            hosts: Self::field(true, cx),
             secret: Self::secret_field(cx),
-            confirm: Self::secret_field(cx),
-            kind: Kind::Password,
+            kind,
             presence: false,
             source: None,
             ext: Self::external_fields(cx),
@@ -1069,11 +1007,10 @@ impl CredentialsView {
         window.focus(&form.secret.focus_handle(cx), cx);
         self.form = Some(form);
         self.form_locale_revision = None;
-        self.notice = None;
         cx.notify();
     }
 
-    /// The credential fields shared by both storage choices (name, type, login, hosts, presence).
+    /// The credential fields shared by both storage choices (name, type, login and presence).
     fn credential_from(form: &Form, cx: &App) -> Result<Credential, Message> {
         let text = |e: &Entity<TextInput>| e.read(cx).text().trim().to_string();
         let label = text(&form.label);
@@ -1085,12 +1022,7 @@ impl CredentialsView {
             label,
             username: Some(text(&form.username)).filter(|u| !u.is_empty()),
             kind: form.kind,
-            hosts: text(&form.hosts)
-                .split([',', ' '])
-                .map(str::trim)
-                .filter(|h| !h.is_empty())
-                .map(str::to_string)
-                .collect(),
+            hosts: Vec::new(),
             require_presence: form.presence,
             source: None,
             allow_unencrypted: false,
@@ -1130,8 +1062,8 @@ impl CredentialsView {
                     if let Some(f) = v.form.take() {
                         f.discard(cx);
                     }
-                    v.notice = Some(message!("saved-reference", "Saved “%label%”. The secret stays in %provider% and is fetched only when a session connects.", "%label%" => label, "%provider%" =>
-                        provider.map_or_else(|| message!("provider-generic", "the password manager"), |p| p.name().into())));
+                    notify(ToastLevel::Success, message!("saved-reference", "Saved “%label%”. The secret stays in %provider% and is fetched only when a session connects.", "%label%" => label, "%provider%" =>
+                        provider.map_or_else(|| message!("provider-generic", "the password manager"), |p| p.name().into())), cx);
                     cx.emit(CredentialsEvent::Changed);
                     window.focus(&v.focus, cx);
                 }
@@ -1142,11 +1074,11 @@ impl CredentialsView {
         );
     }
 
-    /// A failed save: shown on the form if it is still open, else as the page's failure line.
-    fn fail_form(&mut self, msg: Message, _cx: &mut Context<Self>) {
+    /// A failed save: shown on the form if it is still open, otherwise sent to the workspace.
+    fn fail_form(&mut self, msg: Message, cx: &mut Context<Self>) {
         match self.form.as_mut() {
             Some(f) => f.error = Some(msg),
-            None => self.failure = Some(msg),
+            None => notify(ToastLevel::Error, msg, cx),
         }
     }
 
@@ -1408,7 +1340,12 @@ impl CredentialsView {
         if f.kind != Kind::SshPrivateKey || f.source.is_some() {
             return;
         }
-        f.reset_source(cx);
+        f.key_task = None;
+        f.error = None;
+        f.remember = false;
+        if f.imported.take().is_some() {
+            f.secret.update(cx, |input, cx| input.clear(cx));
+        }
         cx.notify();
         let [path] = paths else {
             f.error = Some(message!("key-single", "Choose one private key file."));
@@ -1421,6 +1358,9 @@ impl CredentialsView {
             let _ = this.update(cx, |v, cx| {
                 if let Some(f) = v.form.as_mut() {
                     f.imported = result;
+                    if f.imported.as_ref().is_some_and(|key| !key.encrypted) {
+                        f.secret.update(cx, |input, cx| input.clear(cx));
+                    }
                     f.error = f.imported.is_none().then(|| {
                         message!(
                             "key-invalid",
@@ -1561,13 +1501,18 @@ impl CredentialsView {
         if self.busy.is_some() || self.store.is_err() {
             return;
         }
-        // Read the two secret fields and clear them immediately, whatever happens next.
-        // "Type it again" is compared inside the fields; the value leaves only as the vault's zeroizing secret.
-        let verdict = form.secret.read(cx).check_again(form.confirm.read(cx));
+        // Validate before clearing the inputs. The password leaves the field as a zeroizing secret.
+        let password = form.secret.read(cx);
+        let verdict = if let Some(problem) = password.input_problem() {
+            Err(problem)
+        } else if password.is_empty() {
+            Err(crate::secure_input::Again::Empty)
+        } else {
+            Ok(())
+        };
         let secret = form.secret.update(cx, |t, cx| {
             t.take_with(cx, |s| Secret::from_slice(s.as_bytes()))
         });
-        form.confirm.update(cx, |t, cx| t.clear(cx));
         if let Err(why) = verdict {
             // Nothing is written; the keyboard stays in the form, on the first secret field.
             form.error = Some(again_text(why));
@@ -1651,7 +1596,7 @@ impl CredentialsView {
                 if let Some(f) = self.form.take() {
                     f.discard(cx);
                 }
-                self.notice = Some(msg);
+                notify(ToastLevel::Success, msg, cx);
                 cx.emit(CredentialsEvent::Changed);
                 window.focus(&self.focus, cx);
             }
@@ -1686,14 +1631,14 @@ impl CredentialsView {
                 crate::vault_io::forget_details(&id);
                 Ok(gone)
             },
-            move |v, r, _, cx| {
+            move |_, r, _, cx| {
                 match r {
                     Ok(true) => {
-                        v.notice = Some(message!("deleted", "Forgot “%label%”: the secret was removed from %store%. Sessions that used it ask for the password again.", "%label%" => label, "%store%" => localized_store()))
+                        notify(ToastLevel::Success, message!("deleted", "Forgot “%label%”: the secret was removed from %store%. Sessions that used it ask for the password again.", "%label%" => label, "%store%" => localized_store()), cx)
                     }
-                    Ok(false) => v.notice = Some(message!("already-deleted", "Already gone.")),
+                    Ok(false) => notify(ToastLevel::Info, message!("already-deleted", "Already gone."), cx),
                     Err(e) => {
-                        v.failure = Some(message!("delete-failed", "Couldn't forget “%label%”: %error%", "%label%" => label, "%error%" => operation_error(e)))
+                        notify(ToastLevel::Error, message!("delete-failed", "Couldn't forget “%label%”: %error%", "%label%" => label, "%error%" => operation_error(e)), cx)
                     }
                 }
                 cx.emit(CredentialsEvent::Changed);
@@ -1701,6 +1646,142 @@ impl CredentialsView {
             window,
             cx,
         );
+    }
+
+    fn show_password(
+        &mut self,
+        id: String,
+        label: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.password_display.is_some() || self.form.is_some() || self.busy.is_some() {
+            return;
+        }
+        self.password_display = Some((label, PasswordDisplay::Loading));
+        window.focus(&self.focus, cx);
+        let read = crate::vault_io::spawn(move || {
+            let store = open_store().ok()?;
+            let password = store.password_for_display(&id).ok()?;
+            std::str::from_utf8(password.expose()).ok()?;
+            Some(password)
+        });
+        self.password_display_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let password = read.await.ok().flatten();
+            let shown = this
+                .update(cx, |view, cx| {
+                    let Some((_, state)) = view.password_display.as_mut() else {
+                        return false;
+                    };
+                    if let Some(password) = password {
+                        *state = PasswordDisplay::Visible(password);
+                        cx.notify();
+                        true
+                    } else {
+                        view.clear_password_display(cx);
+                        notify(
+                            ToastLevel::Error,
+                            message!("show-password-failed", "Could not read the saved password."),
+                            cx,
+                        );
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if shown {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(15))
+                    .await;
+                let _ = this.update(cx, |view, cx| view.clear_password_display(cx));
+            }
+        }));
+        cx.notify();
+    }
+
+    pub(crate) fn clear_password_display(&mut self, cx: &mut Context<Self>) {
+        if self.password_display.take().is_some() {
+            self.password_display_task = None;
+            cx.notify();
+        }
+    }
+
+    fn password_dialog(
+        &self,
+        label: &str,
+        state: &PasswordDisplay,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let title = text(cx, "credentials-show-password", "Show password");
+        let value = match state {
+            PasswordDisplay::Loading => {
+                text(cx, "credentials-reading-password", "Reading password…")
+            }
+            PasswordDisplay::Visible(secret) => std::str::from_utf8(secret.expose())
+                .unwrap_or_default()
+                .to_owned(),
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(crate::theme::scrim())
+            .occlude()
+            .child(
+                div()
+                    .id("credential-password-dialog")
+                    .track_focus(&self.focus)
+                    .role(gpui::Role::Dialog)
+                    .aria_label(title.clone())
+                    .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                        if matches!(ev.keystroke.key.as_str(), "escape" | "enter") {
+                            this.clear_password_display(cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .w(px(480.0))
+                    .max_w(gpui::relative(0.92))
+                    .max_h(gpui::relative(0.9))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_4()
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(c(color::SEPARATOR))
+                    .bg(c(color::SURFACE))
+                    .text_color(c(color::TEXT))
+                    .shadow(crate::theme::elevation(3))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(
+                        div()
+                            .text_color(c(color::TEXT_SECONDARY))
+                            .child(label.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .id("credential-password-value")
+                            .overflow_x_scroll()
+                            .p_2()
+                            .bg(c(color::TERMINAL))
+                            .child(value),
+                    )
+                    .child(
+                        div().flex().justify_end().child(
+                            Workspace::button(
+                                "cred-hide-password",
+                                "eye-off",
+                                text(cx, "credentials-hide-password", "Hide password"),
+                                false,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.clear_password_display(cx)),
+                            ),
+                        ),
+                    ),
+            )
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1967,10 +2048,14 @@ impl CredentialsView {
         };
         let (title, adding) = match &form.mode {
             FormMode::Add => (text(cx, "credentials-new", "New credential"), true),
-            FormMode::Rotate { label, .. } => (
-                message!("rotate-title", "Change the secret of “%label%”", "%label%" => label.as_str()).render(cx),
-                false,
-            ),
+            FormMode::Rotate { label, .. } => {
+                let title = if form.kind == Kind::KeyPassphrase {
+                    message!("rotate-passphrase-title", "Change passphrase for “%label%”", "%label%" => label.as_str())
+                } else {
+                    message!("rotate-title", "Change password for “%label%”", "%label%" => label.as_str())
+                };
+                (title.render(cx), false)
+            }
         };
         // Every chip, checkbox and button has the form's own stop handle, so Tab follows `cred_tab_order` (BUG-077).
         let kind_chip = |k: Kind, id: &'static str, cx: &mut Context<Self>| {
@@ -2126,12 +2211,7 @@ impl CredentialsView {
                     text(cx, "credentials-login-name", "Login name"),
                     form.username.clone().into_any_element(),
                 ))
-                .when(form.source.is_some(), |d| {
-                    d.child(row(
-                        text(cx, "credentials-allowed-hosts", "Allowed hosts"),
-                        form.hosts.clone().into_any_element(),
-                    ))
-                });
+
         }
         match form.source.filter(|_| adding) {
             Some(_) if form.kind == Kind::SshPrivateKey => {
@@ -2175,60 +2255,109 @@ impl CredentialsView {
                         format!("{} · {}", key.algorithm, state),
                         div().child(key.fingerprint.clone()).into_any_element(),
                     ));
-                    if key.encrypted {
-                        d = d
-                            .child(row(
-                                text(cx, "credentials-key-passphrase", "Key passphrase"),
-                                form.secret.clone().into_any_element(),
+                }
+                if !form.shape().unencrypted_key {
+                    let reveal = form.secret.read(cx).is_revealed();
+                    let label = if reveal {
+                        text(
+                            cx,
+                            "credentials-hide-key-password",
+                            "Hide private key password",
+                        )
+                    } else {
+                        text(
+                            cx,
+                            "credentials-show-key-password",
+                            "Show private key password",
+                        )
+                    };
+                    let toggle = crate::workspace::focusable(div().id("reveal-key-password"))
+                        .track_focus(&form.stop_handle(CredStop::RevealKeyPassword, cx))
+                        .role(gpui::Role::Button)
+                        .aria_label(label)
+                        .cursor_pointer()
+                        .flex_none()
+                        .size(px(30.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(size::R_MD))
+                        .hover(|s| s.bg(c(color::HOVER)))
+                        .child(icon(
+                            if reveal { "eye-off" } else { "eye" },
+                            16.,
+                            color::TEXT_SECONDARY,
+                        ))
+                        // Keep the field focused so a second mouse click can hide the password.
+                        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                            window.prevent_default();
+                        })
+                        .on_click(cx.listener(|v, _, window, cx| {
+                            if let Some(f) = &v.form {
+                                f.secret
+                                    .update(cx, |input, cx| input.toggle_reveal(window, cx));
+                            }
+                        }));
+                    d = d.child(row(
+                        text(
+                            cx,
+                            "credentials-private-key-password",
+                            "Private key password",
+                        ),
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().child(form.secret.clone()))
+                            .child(toggle)
+                            .into_any_element(),
+                    ));
+                }
+                if form.shape().encrypted_key {
+                    d = d.child(row(
+                        String::new(),
+                        crate::workspace::focusable(div().id("remember-key"))
+                            .track_focus(&form.stop_handle(CredStop::Remember, cx))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .size(px(16.))
+                                    .border_1()
+                                    .rounded(px(size::R_SM))
+                                    .border_color(c(color::CONTROL_BORDER))
+                                    .when(form.remember, |d| {
+                                        d.bg(c(color::ACCENT)).child(icon(
+                                            "check",
+                                            12.,
+                                            color::ON_FILL,
+                                        ))
+                                    }),
+                            )
+                            .child(text(
+                                cx,
+                                "credentials-key-remember",
+                                "Remember passphrase separately in the system store",
                             ))
-                            .child(row(
-                                String::new(),
-                                crate::workspace::focusable(div().id("remember-key"))
-                                    .track_focus(&form.stop_handle(CredStop::Remember, cx))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .size(px(16.))
-                                            .border_1()
-                                            .rounded(px(size::R_SM))
-                                            .border_color(c(color::CONTROL_BORDER))
-                                            .when(form.remember, |d| {
-                                                d.bg(c(color::ACCENT)).child(icon(
-                                                    "check",
-                                                    12.,
-                                                    color::ON_FILL,
-                                                ))
-                                            }),
-                                    )
-                                    .child(text(
-                                        cx,
-                                        "credentials-key-remember",
-                                        "Remember passphrase separately in the system store",
-                                    ))
-                                    .on_click(cx.listener(|v, _, _, cx| {
-                                        if let Some(f) = v.form.as_mut() {
-                                            f.remember = !f.remember;
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .into_any_element(),
-                            ));
-                    }
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                if let Some(f) = v.form.as_mut() {
+                                    f.remember = !f.remember;
+                                }
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    ));
                 }
             }
             None => {
-                d = d
-                    .child(row(
-                        text(cx, "credentials-secret", "Secret"),
-                        form.secret.clone().into_any_element(),
-                    ))
-                    .child(row(
-                        text(cx, "credentials-again", "Again"),
-                        form.confirm.clone().into_any_element(),
-                    ));
+                let label = if form.kind == Kind::KeyPassphrase {
+                    text(cx, "credentials-key-passphrase", "Key passphrase")
+                } else {
+                    text(cx, "credentials-password", "Password")
+                };
+                d = d.child(row(label, form.secret.clone().into_any_element()));
             }
             Some(k) => {
                 d = match k {
@@ -2322,11 +2451,7 @@ impl CredentialsView {
                                 "cancel · only the reference is saved, never the secret",
                             )
                         } else {
-                            text(
-                                cx,
-                                "credentials-hint-cancel-local",
-                                "cancel · the secret is never shown again",
-                            )
+                            text(cx, "credentials-hint-cancel-local", "cancel")
                         }),
                 )
                 .child(
@@ -2517,7 +2642,7 @@ impl Render for CredentialsView {
                         div()
                             .text_size(px(size::UI_SECONDARY))
                             .text_color(c(color::TEXT_TERTIARY))
-                            .child(message!("intro", "Named logins shared by many sessions. Secrets are kept only in %store% or in your password manager (1Password, Bitwarden, KeePassXC); JettyTerm never shows them.", "%store%" => localized_store()).render(cx)),
+                            .child(message!("intro", "Named logins shared by many sessions. Secrets are kept only in %store% or in your password manager (1Password, Bitwarden, KeePassXC). System-stored login passwords can be shown temporarily.", "%store%" => localized_store()).render(cx)),
                     )
                     // APP-101: the list travels with a portable folder, the keychain secrets don't.
                     .when(jettyterm_paths::is_portable(), |d| {
@@ -2541,7 +2666,7 @@ impl Render for CredentialsView {
                     }),
             )
             .when(
-                self.form.is_none() && self.store.as_ref().is_ok_and(|st| !st.list().is_empty()),
+                self.store.as_ref().is_ok_and(|st| !st.list().is_empty()),
                 |d| {
                 d.child(
                     Workspace::button("cred-add", "plus", text(cx, "credentials-new", "New credential"), true)
@@ -2579,34 +2704,6 @@ impl Render for CredentialsView {
                     .child(b),
             );
         }
-        if let Some(f) = &self.failure {
-            let f = f.render(cx);
-            body = body.child(
-                div()
-                    .id("cred-failure")
-                    .role(gpui::Role::Alert)
-                    .aria_label(f.clone())
-                    .px_3()
-                    .py_2()
-                    .rounded(px(6.0))
-                    .bg(c(color::SURFACE))
-                    .border_1()
-                    .border_color(c(color::WARN))
-                    .text_color(c(color::WARN))
-                    .child(f),
-            );
-        }
-        if let Some(n) = &self.notice {
-            body = body.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(6.0))
-                    .bg(c(color::SURFACE))
-                    .text_color(c(color::OK))
-                    .child(n.render(cx)),
-            );
-        }
         match &self.store {
             Err(e) => {
                 body = body.child(
@@ -2639,7 +2736,7 @@ impl Render for CredentialsView {
                 for (i, e) in store.list().iter().enumerate() {
                     let used = self.usage.get(&e.id).copied().unwrap_or(0);
                     let rejected = crate::ssh_tab::is_rejected(&e.id);
-                    let (id1, id2, label) = (e.id.clone(), e.id.clone(), e.label.clone());
+                    let (id1, id2, label, kind) = (e.id.clone(), e.id.clone(), e.label.clone(), e.kind);
                     let confirming = self.confirm_delete.as_deref() == Some(e.id.as_str());
                     list = list.child(
                         div()
@@ -2680,31 +2777,24 @@ impl Render for CredentialsView {
                                 d.child(plate(p.name().to_uppercase(), color::TEXT_SECONDARY, false))
                             })
                             .when(e.require_presence, |d| d.child(plate(text(cx, "credentials-badge-confirm", "CONFIRM"), color::ACCENT, false)))
-                            .when(e.unencrypted, |d| d.child(plate(text(cx, "credentials-badge-plain", "UNENCRYPTED OK"), color::WARN, false)))
                             // A server refused it in this run: it isn't sent again until "Change password" (VAULT-101).
                             .when(rejected, |d| {
                                 d.child(plate(text(cx, "credentials-badge-rejected", "REJECTED"), color::ERROR, false))
                             })
                             .when(e.provider.is_none() && e.kind == Kind::Password, |d| {
-                                let id3 = e.id.clone();
-                                let asking = self.confirm_unencrypted.as_deref() == Some(e.id.as_str());
+                                let (id, label) = (e.id.clone(), e.label.clone());
                                 d.child(
                                     Workspace::button(
-                                        "cred-unenc",
-                                        "lock",
-                                        if e.unencrypted {
-                                            text(cx, "credentials-encrypted-only", "Encrypted only")
-                                        } else if asking {
-                                            text(cx, "credentials-allow-plain-confirm", "Allow unencrypted?")
-                                        } else {
-                                            text(cx, "credentials-allow-plain-button", "Allow unencrypted")
-                                        },
+                                        "cred-show-password",
+                                        "eye",
+                                        text(cx, "credentials-show-password", "Show password"),
                                         false,
                                     )
-                                    .id(("unenc", i))
+                                    .id(("show-password", i))
                                     .h(px(28.0))
-                                    .when(asking, |d| d.text_color(c(color::WARN)))
-                                    .on_click(cx.listener(move |this, _, window, cx| this.toggle_unencrypted(&id3, window, cx))),
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.show_password(id.clone(), label.clone(), window, cx);
+                                    })),
                                 )
                             })
                             // An external secret is changed in its password manager, not here.
@@ -2719,7 +2809,7 @@ impl Render for CredentialsView {
                                         .id(("rotate", i))
                                         .h(px(28.0))
                                         .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.open_rotate(id1.clone(), label.clone(), window, cx)
+                                            this.open_rotate(id1.clone(), label.clone(), kind, window, cx)
                                         })),
                                 )
                             })
@@ -2770,7 +2860,14 @@ impl Render for CredentialsView {
             );
         // BUG-110: the scroll position and the scrollbar.
         let page = self.scroll.wrap(page).into_any_element();
-        if let Some(form) = &self.form {
+        if let Some((label, state)) = &self.password_display {
+            div()
+                .size_full()
+                .relative()
+                .child(page)
+                .child(self.password_dialog(label, state, cx))
+                .into_any_element()
+        } else if let Some(form) = &self.form {
             let title = match &form.mode {
                 FormMode::Add => "New credential",
                 FormMode::Rotate { .. } => "Change credential",
@@ -2826,17 +2923,16 @@ mod tests {
                 form: None,
                 form_locale_revision: None,
                 confirm_delete: None,
-                confirm_unencrypted: None,
-                notice: None,
+                password_display: None,
+                password_display_task: None,
                 busy: None,
-                failure: None,
                 _job: None,
                 keyring_problem: None,
                 focus: cx.focus_handle(),
                 _probe: None,
             };
             view.open_add(window, cx);
-            view.notice = Some(message!(
+            view.form.as_mut().unwrap().error = Some(message!(
                 "change-failed",
                 "Couldn't change “%label%”: %error%",
                 "%label%" => "Lab %error%",
@@ -2852,13 +2948,13 @@ mod tests {
             (
                 Language::English,
                 "e.g. Lab admin, Core switches (RADIUS)",
-                "password or key passphrase",
+                "Enter password",
                 "Couldn't change “Lab %error%”: raw %label%",
             ),
             (
                 Language::SimplifiedChinese,
                 "例如：实验室管理员、核心交换机（RADIUS）",
-                "密码或密钥口令",
+                "请输入密码",
                 "无法更改“Lab %error%”：raw %label%",
             ),
         ] {
@@ -2871,7 +2967,16 @@ mod tests {
                 assert_eq!(input.text(), "Lab %error%");
                 let secret = view.form.as_ref().unwrap().secret.read(app);
                 assert_eq!(secret.placeholder(), secret_placeholder);
-                assert_eq!(view.notice.as_ref().unwrap().render(app), status);
+                assert_eq!(
+                    view.form
+                        .as_ref()
+                        .unwrap()
+                        .error
+                        .as_ref()
+                        .unwrap()
+                        .render(app),
+                    status
+                );
             });
         }
     }
@@ -2920,26 +3025,37 @@ mod tests {
     }
 
     #[test]
-    fn ssh_tabs_exclude_password_and_provider_cli_controls() {
+    fn local_key_tabs_include_the_private_key_password_and_agents_skip_it() {
         let mut shape = CredShape {
             kind: Kind::SshPrivateKey,
             ..adding(None)
         };
         let local = cred_tab_order(&shape);
-        assert!(!local.contains(&CredStop::Hosts));
         assert_eq!(
             tab_from(&local, CredStop::LoginName, true),
             CredStop::PickKey
         );
+        assert_eq!(tab_from(&local, CredStop::PickKey, true), CredStop::Secret);
         assert_eq!(
-            tab_from(&local, CredStop::PickKey, true),
+            tab_from(&local, CredStop::Secret, true),
+            CredStop::RevealKeyPassword
+        );
+        assert_eq!(
+            tab_from(&local, CredStop::RevealKeyPassword, true),
             CredStop::Presence
         );
+        shape.unencrypted_key = true;
+        let unencrypted = cred_tab_order(&shape);
+        assert_eq!(
+            tab_from(&unencrypted, CredStop::PickKey, true),
+            CredStop::Presence
+        );
+        shape.unencrypted_key = false;
         shape.encrypted_key = true;
         let locked = cred_tab_order(&shape);
         assert_eq!(tab_from(&locked, CredStop::PickKey, true), CredStop::Secret);
         assert_eq!(
-            tab_from(&locked, CredStop::Secret, true),
+            tab_from(&locked, CredStop::RevealKeyPassword, true),
             CredStop::Remember
         );
         for provider in [
@@ -2950,7 +3066,7 @@ mod tests {
             shape.source = Some(provider);
             let agent = cred_tab_order(&shape);
             assert_eq!(
-                tab_from(&agent, CredStop::Hosts, true),
+                tab_from(&agent, CredStop::LoginName, true),
                 CredStop::Fingerprint
             );
             assert_eq!(
@@ -2964,6 +3080,7 @@ mod tests {
     fn adding(source: Option<ProviderKind>) -> CredShape {
         CredShape {
             encrypted_key: false,
+            unencrypted_key: false,
             adding: true,
             kind: Kind::Password,
             source,
@@ -2979,19 +3096,20 @@ mod tests {
     }
 
     /// REG-131 / BUG-077 (Windows QA): text and secret fields were not GPUI tab stops, so Tab in the credential form
-    /// skipped Secret and Again (and a password manager's fields). Tab and Shift+Tab now walk every control in visual
+    /// skipped the password and a password manager's fields. Tab and Shift+Tab now walk every control in visual
     /// order and wrap.
     #[test]
     fn tab_walks_the_credential_form() {
         let order = cred_tab_order(&adding(None));
-        assert!(!order.contains(&CredStop::Hosts));
         assert_eq!(
             tab_from(&order, CredStop::LoginName, true),
             CredStop::Secret
         );
-        assert_eq!(tab_from(&order, CredStop::Secret, true), CredStop::Again);
-        assert_eq!(tab_from(&order, CredStop::Again, false), CredStop::Secret);
-        assert_eq!(tab_from(&order, CredStop::Again, true), CredStop::Presence);
+        assert_eq!(tab_from(&order, CredStop::Secret, true), CredStop::Presence);
+        assert_eq!(
+            tab_from(&order, CredStop::Presence, false),
+            CredStop::Secret
+        );
         assert_eq!(tab_from(&order, CredStop::Cancel, true), CredStop::Save);
         assert_eq!(tab_from(&order, CredStop::Save, true), CredStop::Name);
         assert_eq!(tab_from(&order, CredStop::Name, false), CredStop::Save);
@@ -3001,25 +3119,12 @@ mod tests {
         );
         assert_eq!(tab_from(&order, CredStop::Presence, true), CredStop::Cancel);
         assert!(!order.contains(&CredStop::Kind(Kind::KeyPassphrase)));
-        let scoped_order = cred_tab_order(&adding(Some(ProviderKind::KeePassXc)));
-        assert_eq!(
-            tab_from(&scoped_order, CredStop::LoginName, true),
-            CredStop::Hosts
-        );
-        // Changing a secret: only the two fields and the buttons.
+        // Changing a secret: only the password field and the buttons.
         let rotate = cred_tab_order(&CredShape {
             adding: false,
             ..adding(None)
         });
-        assert_eq!(
-            rotate,
-            [
-                CredStop::Secret,
-                CredStop::Again,
-                CredStop::Cancel,
-                CredStop::Save
-            ]
-        );
+        assert_eq!(rotate, [CredStop::Secret, CredStop::Cancel, CredStop::Save]);
     }
 
     /// With a password manager as the source its reference fields and Test take the secret's place.
@@ -3027,16 +3132,20 @@ mod tests {
     fn tab_reaches_the_password_manager_fields() {
         let kp = cred_tab_order(&adding(Some(ProviderKind::KeePassXc)));
         assert!(!kp.contains(&CredStop::Secret));
-        assert_eq!(tab_from(&kp, CredStop::Hosts, true), CredStop::KpDb);
+        assert_eq!(tab_from(&kp, CredStop::LoginName, true), CredStop::KpDb);
         assert_eq!(tab_from(&kp, CredStop::KpDb, true), CredStop::KpEntry);
         assert_eq!(tab_from(&kp, CredStop::KpEntry, true), CredStop::KpPassword);
         assert_eq!(tab_from(&kp, CredStop::KpPassword, true), CredStop::Test);
         let op = cred_tab_order(&adding(Some(ProviderKind::OnePassword)));
+        assert_eq!(tab_from(&op, CredStop::LoginName, true), CredStop::OpRef);
+        assert_eq!(tab_from(&op, CredStop::LoginName, true), CredStop::OpRef);
         assert_eq!(tab_from(&op, CredStop::OpRef, true), CredStop::Test);
         let bw = cred_tab_order(&CredShape {
             test: TestShape::Confirm,
             ..adding(Some(ProviderKind::Bitwarden))
         });
+        assert_eq!(tab_from(&bw, CredStop::LoginName, true), CredStop::BwId);
+        assert_eq!(tab_from(&bw, CredStop::LoginName, true), CredStop::BwId);
         assert_eq!(tab_from(&bw, CredStop::BwId, true), CredStop::Trust);
         assert_eq!(tab_from(&bw, CredStop::Trust, true), CredStop::DontRun);
         let running = cred_tab_order(&CredShape {
@@ -3054,18 +3163,10 @@ mod tests {
         assert_eq!(tab_from(&failed, CredStop::Test, true), CredStop::CliText);
     }
 
-    /// BUG-088: the credential form (New credential and "Change the secret of …") refuses an empty first entry and
-    /// any difference with the shared rule, writes nothing, and keeps the keyboard in the form on the first field.
+    /// Invalid input must be refused before the credential store is called.
     #[test]
-    fn save_refuses_a_mismatch_before_any_store_job() {
+    fn save_refuses_invalid_password_before_any_store_job() {
         use crate::secure_input::Again;
-        assert!(matches!(
-            again_text(Again::Mismatch),
-            Message::Localized {
-                key: "credentials-secret-mismatch",
-                ..
-            }
-        ));
         assert!(matches!(
             again_text(Again::Empty),
             Message::Localized {
@@ -3078,7 +3179,7 @@ mod tests {
         let submit = &code[code.find("fn submit(&mut self").unwrap()..];
         let submit = &submit[..submit.find("\n    }\n").unwrap()];
         let check = submit
-            .find(".check_again(form.confirm.read(cx))")
+            .find("password.input_problem()")
             .expect("the shared rule");
         let refused = submit.find("if let Err(why) = verdict").expect("refusal");
         let focus = submit[refused..]

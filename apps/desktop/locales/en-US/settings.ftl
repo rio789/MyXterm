@@ -255,3 +255,13 @@ credentials-key-drop = Drop a private key here or click to choose a file
 credentials-key-locked = Encrypted
 credentials-key-open = Unencrypted
 credentials-key-remember = Remember passphrase separately in the system store
+
+settings-row-toast-seconds-label = Notification timeout
+settings-row-toast-seconds-help = Choose how long new notifications stay on screen.
+settings-toast-timeout-manual = Manual
+settings-toast-timeout-seconds = %seconds% s
+toast-level-info = Information
+toast-level-success = Success
+toast-level-warning = Warning
+toast-level-error = Error
+toast-close = Dismiss notification

@@ -132,7 +132,7 @@ impl Credential {
         }
         if let Some(src) = &self.source {
             src.validate_syntax()?;
-            if self.hosts.is_empty() {
+            if self.kind != Kind::Password && self.hosts.is_empty() {
                 return Err(Error::Invalid(
                     "a credential from a password manager needs at least one allowed host (\"any host\" is not offered for it)".into(),
                 ));
@@ -853,6 +853,18 @@ impl<S: SecretStore> CredentialStore<S> {
         Ok(rec.secret)
     }
 
+    /// Reads a system-stored login password for explicit local display.
+    /// This path never resolves external references or authorizes a network release.
+    pub fn password_for_display(&self, id: &str) -> Result<Secret> {
+        let (_, rec) = self.record(id)?;
+        if rec.kind != Kind::Password || rec.source.is_some() {
+            return Err(Error::Invalid(
+                "only system-stored login passwords can be displayed".into(),
+            ));
+        }
+        Ok(rec.secret)
+    }
+
     /// The user name and stored secret for an automatic release to `host`. Refused when the host is outside the
     /// keychain record's scope, when the credential is marked rejected, or when index and record disagree. An
     /// external source is refused here: it must go through [`CredentialStore::prepare_release`],
@@ -1355,6 +1367,31 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         dir.join(profile_db::FILE_NAME)
+    }
+
+    #[test]
+    fn only_local_login_passwords_can_be_displayed() {
+        let mut store =
+            CredentialStore::load(tmp("display-password"), MemoryStore::default()).unwrap();
+        let password = Secret::new(b"synthetic password".to_vec());
+        let id = store.add(sample(), &password).unwrap();
+        assert_eq!(
+            store.password_for_display(&id).unwrap().expose(),
+            password.expose()
+        );
+        let passphrase = store
+            .add(
+                Credential::new("Key passphrase", Kind::KeyPassphrase),
+                &password,
+            )
+            .unwrap();
+        assert!(store.password_for_display(&passphrase).is_err());
+        assert!(store.password_for_display("missing").is_err());
+        #[cfg(unix)]
+        {
+            let external = store.add_external(op_credential()).unwrap();
+            assert!(store.password_for_display(&external).is_err());
+        }
     }
 
     fn stored_index(path: &Path) -> Vec<u8> {
@@ -2033,29 +2070,57 @@ mod tests {
     // Password-manager sources are refused on Windows (see `windows_refuses_password_manager_sources`).
     #[cfg(not(windows))]
     #[test]
-    fn external_credentials_need_a_host_scope() {
-        let p = tmp("ext-scope-required");
+    fn external_login_passwords_can_be_saved_without_a_host_scope() {
+        let p = tmp("ext-no-scope");
         let f = fake_providers(|| Ok(Secret::from_slice(b"x")));
-        let mut s = confirmed_store(&p, MemoryStore::new(), &f);
-        let mut any = op_credential();
-        any.hosts.clear();
-        let e = s.add_external(any.clone()).expect_err("empty scope");
-        assert!(e.to_string().contains("at least one allowed host"), "{e}");
-        let id = s.add_external(op_credential()).expect("add");
-        assert!(matches!(s.update(&id, any), Err(Error::Invalid(_))));
-        // A keychain record rewritten to an empty scope is malformed, never "any host".
-        let blob = s.secrets().get(&id).expect("get").expect("some");
-        let mut b = blob.expose().to_vec();
-        // kind, user flag, user (u16 + "netops"), then the host count.
-        let at = 4 + 1 + 1 + 2 + "netops".len();
-        assert_eq!(&b[at..at + 2], &[0, 1]);
-        let host_len = 2 + "*.core.example".len();
-        b.drain(at + 2..at + 2 + host_len);
-        b[at + 1] = 0;
-        s.secrets().set(&id, &Secret::new(b)).expect("set");
+        let mut store = confirmed_store(&p, MemoryStore::new(), &f);
+        let database_path = p.with_file_name("test.kdbx");
+        std::fs::create_dir_all(database_path.parent().unwrap()).unwrap();
+        std::fs::write(&database_path, []).unwrap();
+        let providers = [
+            op_credential().source.unwrap(),
+            ExternalRef::Bitwarden {
+                item_id: "0b2c5f3e-1a2b-4c3d-9e8f-0123456789ab".into(),
+                field: BitwardenField::Password,
+            },
+            ExternalRef::KeePassXc {
+                database_path,
+                entry_path: "Network/core-switch".into(),
+            },
+        ];
+        for source in providers {
+            let mut credential = Credential::new(source.kind().name(), Kind::Password);
+            credential.source = Some(source.clone());
+            let id = store.add_external(credential).expect("save without hosts");
+            let saved = store.details(&id).expect("read saved reference");
+            assert!(saved.hosts.is_empty());
+            assert_eq!(saved.source, Some(source));
+            let mut destination = Destination::legacy("target.example");
+            assert!(store.prepare_release_to(&id, &destination).is_ok());
+            destination.exact_scope = true;
+            assert!(matches!(
+                store.prepare_release_to(&id, &destination),
+                Err(Error::ScopeNotExact { .. })
+            ));
+            destination.exact_scope = false;
+            destination.prod = true;
+            assert!(matches!(
+                store.prepare_release_to(&id, &destination),
+                Err(Error::AnyHostToProd(_))
+            ));
+            destination.prod = false;
+            destination.encrypted = false;
+            assert!(matches!(
+                store.prepare_release_to(&id, &destination),
+                Err(Error::Unencrypted { .. })
+            ));
+        }
+        let mut passphrase = op_credential();
+        passphrase.kind = Kind::KeyPassphrase;
+        passphrase.hosts.clear();
         assert!(matches!(
-            s.prepare_release(&id, "anything.example"),
-            Err(Error::Backend(_))
+            store.add_external(passphrase),
+            Err(Error::Invalid(_))
         ));
         assert_eq!(f.calls.load(Ordering::SeqCst), 0);
     }

@@ -25,7 +25,7 @@ pub(crate) struct SettingDef {
     pub needs: Needs,
 }
 
-pub(crate) const SETTINGS: [SettingDef; 33] = [
+pub(crate) const SETTINGS: [SettingDef; 34] = [
     SettingDef {
         id: "theme",
         section: "Appearance",
@@ -55,6 +55,21 @@ pub(crate) const SETTINGS: [SettingDef; 33] = [
             "Chinese",
             "简体中文",
             "语言",
+        ],
+        needs: Needs::Now,
+    },
+    SettingDef {
+        id: "toast_seconds",
+        section: "Appearance",
+        label: "Notification timeout",
+        help: "Choose how long new notifications stay on screen.",
+        synonyms: &[
+            "toast",
+            "message",
+            "dismiss",
+            "auto close",
+            "通知",
+            "自动关闭",
         ],
         needs: Needs::Now,
     },
@@ -559,6 +574,7 @@ impl Workspace {
         match id {
             "theme" => self.theme_choice != d.theme,
             "language" => language(cx) != d.language,
+            "toast_seconds" => self.toast_seconds != d.toast_seconds,
             "command_bar_pinned" => self.bar_pinned != d.command_bar_pinned,
             "command_bar_labels" => self.bar_labels != d.command_bar_labels,
             "files_auto_open" => self.files_auto != d.files_auto_open,
@@ -605,6 +621,7 @@ impl Workspace {
         match id {
             "theme" => return self.set_theme_choice(d.theme, window, cx),
             "language" => return self.set_settings_language(d.language, cx),
+            "toast_seconds" => self.toast_seconds = d.toast_seconds,
             "command_bar_pinned" => self.bar_pinned = d.command_bar_pinned,
             "command_bar_labels" => self.bar_labels = d.command_bar_labels,
             "files_auto_open" => self.files_auto = d.files_auto_open,
@@ -840,6 +857,29 @@ impl Workspace {
             "language" => self
                 .language_picker(locked.is_none(), cx)
                 .into_any_element(),
+            "toast_seconds" => {
+                let options = crate::app_settings::TOAST_SECONDS_OPTIONS;
+                let labels = options.map(|seconds| {
+                    if seconds == 0 {
+                        text(cx, "settings-toast-timeout-manual", "Manual")
+                    } else {
+                        text(cx, "settings-toast-timeout-seconds", "%seconds% s")
+                            .replace("%seconds%", &seconds.to_string())
+                    }
+                });
+                self.segments(
+                    "set-toast-seconds",
+                    &labels,
+                    options
+                        .iter()
+                        .position(|&s| s == self.toast_seconds)
+                        .unwrap_or(1),
+                    locked.is_none(),
+                    cx,
+                    |ws, i| ws.toast_seconds = crate::app_settings::TOAST_SECONDS_OPTIONS[i],
+                )
+                .into_any_element()
+            }
             "command_bar_pinned" => self
                 .switch(
                     "set-pin",
@@ -1708,9 +1748,10 @@ impl Workspace {
 }
 
 /// Element ids of the per-row Reset buttons, in [`SETTINGS`] order.
-const SETTING_RESET_IDS: [&str; 33] = [
+const SETTING_RESET_IDS: [&str; 34] = [
     "reset-theme",
     "reset-language",
+    "reset-toast-seconds",
     "reset-pin",
     "reset-labels",
     "reset-ui-font",
