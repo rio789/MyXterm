@@ -108,7 +108,7 @@ pub struct TextInput {
 }
 
 /// Gap between the caret and the placeholder's first glyph (R3 P9: the caret must not sit on the "T" of "Type").
-const PLACEHOLDER_INSET: f32 = 4.0;
+pub(crate) const PLACEHOLDER_INSET: f32 = 4.0;
 
 impl TextInput {
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {

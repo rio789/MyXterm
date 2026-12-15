@@ -541,7 +541,7 @@ impl Form {
             ),
             (
                 &self.username,
-                text(cx, "credentials-placeholder-login", "login name (optional)"),
+                text(cx, "credentials-placeholder-login", "username"),
             ),
             (
                 &self.ext.bw_id,
@@ -1017,10 +1017,14 @@ impl CredentialsView {
         if label.is_empty() {
             return Err(message!("name-required", "Give the credential a name."));
         }
+        let username = text(&form.username);
+        if username.is_empty() {
+            return Err(message!("username-required", "Enter a user name."));
+        }
         Ok(Credential {
             id: String::new(),
             label,
-            username: Some(text(&form.username)).filter(|u| !u.is_empty()),
+            username: Some(username),
             kind: form.kind,
             hosts: Vec::new(),
             require_presence: form.presence,
@@ -2208,7 +2212,7 @@ impl CredentialsView {
                     },
                 )
                 .child(row(
-                    text(cx, "credentials-login-name", "Login name"),
+                    text(cx, "credentials-username", "Username"),
                     form.username.clone().into_any_element(),
                 ))
 
@@ -2953,7 +2957,7 @@ mod tests {
             ),
             (
                 Language::SimplifiedChinese,
-                "例如：实验室管理员、核心交换机（RADIUS）",
+                "例如：服务器登录",
                 "请输入密码",
                 "无法更改“Lab %error%”：raw %label%",
             ),
@@ -3161,6 +3165,19 @@ mod tests {
             ..adding(Some(ProviderKind::Bitwarden))
         });
         assert_eq!(tab_from(&failed, CredStop::Test, true), CredStop::CliText);
+    }
+
+    /// New credentials require a user name before any store job can start.
+    #[test]
+    fn new_credential_requires_a_username() {
+        let src = include_str!("credentials_view.rs");
+        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(src);
+        let from = &code[code.find("fn credential_from").unwrap()..];
+        let from = &from[..from.find("\n    }").unwrap()];
+        let required = from.find("if username.is_empty()").unwrap();
+        let saved = from.find("username: Some(username)").unwrap();
+        assert!(required < saved);
+        assert!(from.contains(r#"message!("username-required""#));
     }
 
     /// Invalid input must be refused before the credential store is called.

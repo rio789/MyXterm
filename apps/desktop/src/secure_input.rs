@@ -619,12 +619,28 @@ impl Render for SecureInput {
             })
             .child(if n == 0 {
                 div()
-                    .text_color(c(color::TEXT_TERTIARY))
-                    .child(self.placeholder.clone())
+                    .relative()
+                    .child(
+                        div()
+                            .pl(px(crate::text_input::PLACEHOLDER_INSET))
+                            .text_color(c(color::TEXT_TERTIARY))
+                            .child(self.placeholder.clone()),
+                    )
+                    .when(focused, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .w(px(1.5))
+                                .h(px(16.0))
+                                .bg(c(color::ACCENT)),
+                        )
+                    })
             } else {
                 div().text_color(c(color::TEXT)).child(shown)
             })
-            .when(focused, |d| {
+            .when(focused && n > 0, |d| {
                 d.child(div().w(px(1.5)).h(px(16.0)).bg(c(color::ACCENT)))
             });
         // The same enabled-input box as the text field above it (fill, border, focus ring): never "disabled" grey.
