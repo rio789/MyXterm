@@ -797,7 +797,7 @@ struct FolderRecord {
 
 pub use jettyterm_paths::profile_db::FILE_NAME as PROFILE_DB_FILE;
 
-const SESSION_STORE: &str = "sessions";
+const SESSION_STORE: &str = jettyterm_paths::profile_db::SESSIONS_KEY;
 const STORE_VERSION: u32 = 1;
 
 /// What [`Store::import_counting`] did.

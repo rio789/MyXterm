@@ -9,7 +9,7 @@ use jettyterm_paths::{
 };
 use std::path::{Path, PathBuf};
 
-const KEY: &str = "tunnels";
+const KEY: &str = profile_db::TUNNELS_KEY;
 
 #[derive(Debug)]
 pub enum Error {
@@ -327,8 +327,10 @@ mod tests {
     #[test]
     fn round_trip_through_the_profile_database() {
         let p = tmp("roundtrip");
-        profile_db::update::<std::io::Error>(&p, "other", |_| Ok(b"other record".to_vec()))
-            .expect("write another profile record");
+        profile_db::update::<std::io::Error>(&p, profile_db::SETTINGS_KEY, |_| {
+            Ok(b"settings record".to_vec())
+        })
+        .expect("write another profile record");
         let mut s = TunnelStore::load(&p).expect("missing record is empty");
         assert!(s.tunnels().is_empty());
         let ids: Vec<String> = sample()
@@ -341,10 +343,10 @@ mod tests {
         let saved: Vec<Tunnel> = serde_json::from_slice(&bytes).expect("tunnels are JSON");
         assert_eq!(saved, s.tunnels());
         assert_eq!(
-            profile_db::read(&p, "other")
+            profile_db::read(&p, profile_db::SETTINGS_KEY)
                 .expect("read other record")
                 .as_deref(),
-            Some(b"other record".as_slice())
+            Some(b"settings record".as_slice())
         );
         let back = TunnelStore::load(&p).expect("reload");
         assert_eq!(back.tunnels(), s.tunnels());

@@ -371,11 +371,17 @@ mod tests {
         for other in ["db2.lab.example", "lab.example", "x.db1.lab.example", ""] {
             assert!(!s.allows_host(&id, other).expect("scope"), "{other}");
         }
-        // The secret never goes into the index file. (The label is display text, `user@host` by default as agreed in
-        // VAULT_R1 §5; the authoritative scope stays in the keychain record.)
+        // Check the database bytes for the secret and the index JSON for authoritative scope fields.
+        // SQL view definitions may contain those field names. The display label can contain user@host.
         let text = String::from_utf8_lossy(&std::fs::read(&p).expect("index")).into_owned();
         assert!(!text.contains("typed-pw-1"));
-        assert!(!text.contains("hosts") && !text.contains("username"));
+        let payload =
+            jettyterm_paths::profile_db::read(&p, jettyterm_paths::profile_db::CREDENTIALS_KEY)
+                .expect("read index")
+                .expect("index payload");
+        let index: serde_json::Value = serde_json::from_slice(&payload).expect("index JSON");
+        let entry = index["credentials"][0].as_object().expect("index entry");
+        assert!(!entry.contains_key("hosts") && !entry.contains_key("username"));
     }
 
     #[test]

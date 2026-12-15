@@ -773,7 +773,7 @@ mod tests {
             verified_at: T0,
         });
         crate::state::save(&e.layout, &mut update_state).unwrap();
-        write("new setting", b"new data");
+        write(profile_db::SETTINGS_KEY, b"new data");
         assert_eq!(start(&e.layout, "1.3.0"), Start::Probation { attempt: 2 });
         let Start::Rollback(rec) = start(&e.layout, "1.3.0") else {
             panic!("third start must roll back");
@@ -793,7 +793,11 @@ mod tests {
                 .unwrap(),
             b"live consent"
         );
-        assert!(profile_db::read(&path, "new setting").unwrap().is_none());
+        assert!(
+            profile_db::read(&path, profile_db::SETTINGS_KEY)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(crate::state::load(&e.layout).unwrap(), update_state);
         crate::state::mark_rolled_back(&e.layout, &rec.to).unwrap();
         update_state.decisions.mark_failed(&rec.to);

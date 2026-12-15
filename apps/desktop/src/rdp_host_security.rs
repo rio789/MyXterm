@@ -138,7 +138,10 @@ mod tests {
         let old = dir.path().join("rdp_security.txt");
         let old_data = b"srv.example.test:3389 tls\n";
         std::fs::write(&old, old_data).unwrap();
-        profile_db::update::<io::Error>(&path, "sessions", |_| Ok(b"sessions".to_vec())).unwrap();
+        profile_db::update::<io::Error>(&path, profile_db::SESSIONS_KEY, |_| {
+            Ok(b"sessions".to_vec())
+        })
+        .unwrap();
         assert_eq!(seen(&path, "srv.example.test", 3389).unwrap(), Seen::None);
         accept_tls(&path, "srv.example.test", 3392).unwrap();
         record_nla(&path, "SRV.example.test", 3389).unwrap();
@@ -150,7 +153,9 @@ mod tests {
         assert_eq!(seen(&path, "srv.example.test", 3390).unwrap(), Seen::None);
         assert_eq!(std::fs::read(old).unwrap(), old_data);
         assert_eq!(
-            profile_db::read(&path, "sessions").unwrap().unwrap(),
+            profile_db::read(&path, profile_db::SESSIONS_KEY)
+                .unwrap()
+                .unwrap(),
             b"sessions"
         );
     }

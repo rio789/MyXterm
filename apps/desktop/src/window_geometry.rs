@@ -36,7 +36,7 @@ const REACH_H: f32 = 40.0;
 const REACH_SLACK: f32 = 8.0;
 /// Quiet time after the last move or resize before the file is written.
 const WRITE_DELAY: Duration = Duration::from_millis(1000);
-const KEY: &str = "window_geometry";
+const KEY: &str = profile_db::WINDOW_GEOMETRY_KEY;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]

@@ -331,8 +331,6 @@ struct Form {
     confirm: Entity<SecureInput>,
     kind: Kind,
     presence: bool,
-    /// "May be sent unencrypted" (plain FTP, Telnet, serial): an explicit choice, off by default.
-    unencrypted: bool,
     /// `None` = stored in the system keychain; else the password manager that holds the secret.
     source: Option<ProviderKind>,
     ext: ExternalFields,
@@ -372,7 +370,6 @@ enum CredStop {
     DontRun,
     CliText,
     Presence,
-    Unencrypted,
     Cancel,
     Save,
 }
@@ -400,8 +397,8 @@ struct CredShape {
     cli_text: bool,
 }
 
-/// The credential form's Tab order: every control it draws, in visual order (name, type, source, login name, allowed
-/// hosts, the secret or the password manager's fields and Test, the two checkboxes, Cancel, Save). Changing a secret
+/// The credential form's Tab order: every control it draws, in visual order (name, type, source, login name, optional
+/// host scope, the secret or the password manager's fields and Test, checkboxes, Cancel, Save). Changing a secret
 /// shows only Secret, Again, Cancel and Save. Tab wraps from the last stop to the first.
 fn cred_tab_order(s: &CredShape) -> Vec<CredStop> {
     let mut v = Vec::new();
@@ -409,15 +406,16 @@ fn cred_tab_order(s: &CredShape) -> Vec<CredStop> {
         v.extend([
             CredStop::Name,
             CredStop::Kind(Kind::Password),
-            CredStop::Kind(Kind::KeyPassphrase),
             CredStop::Kind(Kind::SshPrivateKey),
             CredStop::Source(None),
             CredStop::Source(Some(ProviderKind::OnePassword)),
             CredStop::Source(Some(ProviderKind::Bitwarden)),
             CredStop::Source(Some(ProviderKind::KeePassXc)),
             CredStop::LoginName,
-            CredStop::Hosts,
         ]);
+        if s.source.is_some() {
+            v.push(CredStop::Hosts);
+        }
     }
     match s.source.filter(|_| s.adding) {
         Some(_) if s.kind == Kind::SshPrivateKey => v.push(CredStop::Fingerprint),
@@ -448,9 +446,6 @@ fn cred_tab_order(s: &CredShape) -> Vec<CredStop> {
     }
     if s.adding {
         v.push(CredStop::Presence);
-        if s.source.is_none() && s.kind == Kind::Password {
-            v.push(CredStop::Unencrypted);
-        }
     }
     v.extend([CredStop::Cancel, CredStop::Save]);
     v
@@ -461,7 +456,6 @@ impl Form {
         self.key_task = None;
         self.imported = None;
         self.remember = false;
-        self.unencrypted = false;
         self.fingerprint.update(cx, |t, cx| t.set_text("", cx));
         for field in [&self.secret, &self.confirm, &self.ext.kp_password] {
             field.update(cx, |t, cx| t.clear(cx));
@@ -1016,7 +1010,6 @@ impl CredentialsView {
             confirm: Self::secret_field(cx),
             kind: Kind::Password,
             presence: false,
-            unencrypted: false,
             source: None,
             ext: Self::external_fields(cx),
             test: TestState::Idle,
@@ -1061,7 +1054,6 @@ impl CredentialsView {
             confirm: Self::secret_field(cx),
             kind: Kind::Password,
             presence: false,
-            unencrypted: false,
             source: None,
             ext: Self::external_fields(cx),
             test: TestState::Idle,
@@ -1101,9 +1093,7 @@ impl CredentialsView {
                 .collect(),
             require_presence: form.presence,
             source: None,
-            allow_unencrypted: form.kind == Kind::Password
-                && form.unencrypted
-                && form.source.is_none(),
+            allow_unencrypted: false,
         })
     }
 
@@ -2100,7 +2090,6 @@ impl CredentialsView {
                         .flex()
                         .gap_2()
                         .child(kind_chip(Kind::Password, "Login password", cx))
-                        .child(kind_chip(Kind::KeyPassphrase, "Key passphrase", cx))
                         .child(kind_chip(Kind::SshPrivateKey, "SSH private key", cx))
                         .into_any_element(),
                 ))
@@ -2137,10 +2126,12 @@ impl CredentialsView {
                     text(cx, "credentials-login-name", "Login name"),
                     form.username.clone().into_any_element(),
                 ))
-                .child(row(
-                    text(cx, "credentials-allowed-hosts", "Allowed hosts"),
-                    form.hosts.clone().into_any_element(),
-                ));
+                .when(form.source.is_some(), |d| {
+                    d.child(row(
+                        text(cx, "credentials-allowed-hosts", "Allowed hosts"),
+                        form.hosts.clone().into_any_element(),
+                    ))
+                });
         }
         match form.source.filter(|_| adding) {
             Some(_) if form.kind == Kind::SshPrivateKey => {
@@ -2299,16 +2290,6 @@ impl CredentialsView {
                     ))
                     .into_any_element(),
             ));
-            if form.source.is_none() && form.kind == Kind::Password {
-                d = d.child(row(
-                    String::new(),
-                    Self::unencrypted_checkbox(
-                        form.unencrypted,
-                        &form.stop_handle(CredStop::Unencrypted, cx),
-                        cx,
-                    ),
-                ));
-            }
         }
         d.when_some(form.error.as_ref(), |d, e| {
             d.child(div().text_color(c(color::ERROR)).child(e.render(cx)))
@@ -2382,82 +2363,6 @@ impl CredentialsView {
                 ),
         )
         .into_any_element()
-    }
-}
-
-impl CredentialsView {
-    /// "May be sent unencrypted": a real checkbox (DES-007 §5.7), off by default, with what it means.
-    fn unencrypted_checkbox(
-        on: bool,
-        stop: &FocusHandle,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let label = text(
-            cx,
-            "credentials-allow-plain",
-            "May be sent unencrypted (plain FTP, Telnet, serial consoles)",
-        );
-        crate::workspace::focusable(div().id("unencrypted"))
-            .track_focus(stop)
-            .role(gpui::Role::CheckBox)
-            .aria_label(label.clone())
-            .aria_toggled(if on {
-                gpui::Toggled::True
-            } else {
-                gpui::Toggled::False
-            })
-            .flex()
-            .items_center()
-            .gap_2()
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(f) = this.form.as_mut() {
-                    f.unencrypted = !f.unencrypted;
-                }
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .size(px(16.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(size::R_SM))
-                    .when(!on, |d| {
-                        d.bg(c(color::APP))
-                            .border_1()
-                            .border_color(c(color::CONTROL_BORDER))
-                    })
-                    .when(on, |d| {
-                        d.bg(c(color::ACCENT_FILL))
-                            .child(icon("check", 12.0, color::ON_ACCENT))
-                    }),
-            )
-            .child(
-                // Takes the rest of the row and wraps (a long line ran past the form's right edge).
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(label)
-                    .child(
-                        div()
-                            .text_size(px(size::CAPTION))
-                            .text_color(c(if on {
-                                color::WARN
-                            } else {
-                                color::TEXT_TERTIARY
-                            }))
-                            .child(if on {
-                                text(cx, "credentials-allow-plain-risk", "Anyone on the network path can read it. Needs an explicit host list; never sent to PROD sessions; Telnet and serial send it only when you press Send saved password.")
-                            } else {
-                                text(cx, "credentials-allow-plain-off", "Off: sent only over SSH, FTPS with a verified certificate or RDP with NLA.")
-                            }),
-                    ),
-            )
-            .into_any_element()
     }
 }
 
@@ -2702,9 +2607,6 @@ impl Render for CredentialsView {
                     .child(n.render(cx)),
             );
         }
-        if let Some(form) = &self.form {
-            body = body.child(self.form_view(form, cx));
-        }
         match &self.store {
             Err(e) => {
                 body = body.child(
@@ -2716,7 +2618,7 @@ impl Render for CredentialsView {
                         .child(message!("store-unavailable", "The credential store isn't available: %error%. Passwords are never written to a plain file instead.", "%error%" => e.as_str()).render(cx)),
                 )
             }
-            Ok(store) if store.list().is_empty() && self.form.is_none() => {
+            Ok(store) if store.list().is_empty() => {
                 // DES-007 §5.12: the empty state carries the action itself (the header button hides meanwhile).
                 body = body.child(Workspace::empty_state(
                     "lock",
@@ -2867,7 +2769,43 @@ impl Render for CredentialsView {
                     .child(body),
             );
         // BUG-110: the scroll position and the scrollbar.
-        self.scroll.wrap(page)
+        let page = self.scroll.wrap(page).into_any_element();
+        if let Some(form) = &self.form {
+            let title = match &form.mode {
+                FormMode::Add => "New credential",
+                FormMode::Rotate { .. } => "Change credential",
+            };
+            div()
+                .size_full()
+                .relative()
+                .child(page)
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(crate::theme::scrim())
+                        .occlude()
+                        .child(
+                            div()
+                                .id("credential-form-dialog")
+                                .track_focus(&self.focus)
+                                .role(gpui::Role::Dialog)
+                                .aria_label(title)
+                                .w(px(900.0))
+                                .max_w(gpui::relative(0.92))
+                                .max_h(gpui::relative(0.9))
+                                .overflow_y_scroll()
+                                .shadow(crate::theme::elevation(3))
+                                .child(self.form_view(form, cx)),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            page
+        }
     }
 }
 
@@ -2988,7 +2926,11 @@ mod tests {
             ..adding(None)
         };
         let local = cred_tab_order(&shape);
-        assert_eq!(tab_from(&local, CredStop::Hosts, true), CredStop::PickKey);
+        assert!(!local.contains(&CredStop::Hosts));
+        assert_eq!(
+            tab_from(&local, CredStop::LoginName, true),
+            CredStop::PickKey
+        );
         assert_eq!(
             tab_from(&local, CredStop::PickKey, true),
             CredStop::Presence
@@ -3042,14 +2984,14 @@ mod tests {
     #[test]
     fn tab_walks_the_credential_form() {
         let order = cred_tab_order(&adding(None));
-        assert_eq!(tab_from(&order, CredStop::Hosts, true), CredStop::Secret);
+        assert!(!order.contains(&CredStop::Hosts));
+        assert_eq!(
+            tab_from(&order, CredStop::LoginName, true),
+            CredStop::Secret
+        );
         assert_eq!(tab_from(&order, CredStop::Secret, true), CredStop::Again);
         assert_eq!(tab_from(&order, CredStop::Again, false), CredStop::Secret);
         assert_eq!(tab_from(&order, CredStop::Again, true), CredStop::Presence);
-        assert_eq!(
-            tab_from(&order, CredStop::Presence, true),
-            CredStop::Unencrypted
-        );
         assert_eq!(tab_from(&order, CredStop::Cancel, true), CredStop::Save);
         assert_eq!(tab_from(&order, CredStop::Save, true), CredStop::Name);
         assert_eq!(tab_from(&order, CredStop::Name, false), CredStop::Save);
@@ -3057,12 +2999,13 @@ mod tests {
             tab_from(&order, CredStop::Name, true),
             CredStop::Kind(Kind::Password)
         );
-        // A key passphrase can't be sent unencrypted: no checkbox to reach.
-        let key = cred_tab_order(&CredShape {
-            kind: Kind::KeyPassphrase,
-            ..adding(None)
-        });
-        assert_eq!(tab_from(&key, CredStop::Presence, true), CredStop::Cancel);
+        assert_eq!(tab_from(&order, CredStop::Presence, true), CredStop::Cancel);
+        assert!(!order.contains(&CredStop::Kind(Kind::KeyPassphrase)));
+        let scoped_order = cred_tab_order(&adding(Some(ProviderKind::KeePassXc)));
+        assert_eq!(
+            tab_from(&scoped_order, CredStop::LoginName, true),
+            CredStop::Hosts
+        );
         // Changing a secret: only the two fields and the buttons.
         let rotate = cred_tab_order(&CredShape {
             adding: false,
@@ -3083,7 +3026,7 @@ mod tests {
     #[test]
     fn tab_reaches_the_password_manager_fields() {
         let kp = cred_tab_order(&adding(Some(ProviderKind::KeePassXc)));
-        assert!(!kp.contains(&CredStop::Secret) && !kp.contains(&CredStop::Unencrypted));
+        assert!(!kp.contains(&CredStop::Secret));
         assert_eq!(tab_from(&kp, CredStop::Hosts, true), CredStop::KpDb);
         assert_eq!(tab_from(&kp, CredStop::KpDb, true), CredStop::KpEntry);
         assert_eq!(tab_from(&kp, CredStop::KpEntry, true), CredStop::KpPassword);
@@ -3147,30 +3090,14 @@ mod tests {
         assert!(check < refused && refused < job, "refused before any write");
     }
 
-    /// UI nits from the same pass: a credential row grows with its two lines instead of cutting them (a fixed 44 px
-    /// clipped the name and "used by N sessions" at about 1180 px), and the long checkbox and Telnet warnings wrap.
+    /// Credential rows grow with their two lines instead of clipping the name and usage count.
     #[test]
-    fn rows_grow_and_long_warnings_wrap() {
+    fn rows_grow_to_fit_their_contents() {
         let src = include_str!("credentials_view.rs");
         let code = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(src);
         let row = &code[code.find(".id((\"cred\", i))").unwrap()..];
         let row = &row[..row.find(".px_3()").unwrap()];
         assert!(row.contains(".min_h(px(44.0))") && !row.contains(".h(px(44.0))"));
-        let unenc = &code[code.find("fn unencrypted_checkbox(").unwrap()..];
-        let text = &unenc[..unenc.find(".child(label)").unwrap()];
-        let text = &text[text.rfind("div()").unwrap()..];
-        assert!(text.contains(".flex_1()") && text.contains(".min_w_0()"));
-        let editor = include_str!("session_editor.rs");
-        let telnet = &editor[..editor
-            .find("\"Telnet is unencrypted: everything you type")
-            .unwrap()];
-        let telnet: String = telnet[telnet.rfind("icon(\"lock\"").unwrap()..]
-            .split_whitespace()
-            .collect();
-        assert!(
-            telnet.contains("div().flex_1().min_w_0()"),
-            "the Telnet warning wraps: {telnet}"
-        );
     }
 
     /// The wiring: Tab in a field reaches `on_key` and Tab on a control arrives as FocusNextControl /
@@ -3206,7 +3133,6 @@ mod tests {
             "DontRun",
             "CliText",
             "Presence",
-            "Unencrypted",
             "Cancel",
             "Save",
         ] {

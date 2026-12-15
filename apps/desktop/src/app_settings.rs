@@ -386,7 +386,7 @@ impl Default for Settings {
     }
 }
 
-const KEY: &str = "settings";
+const KEY: &str = profile_db::SETTINGS_KEY;
 type Table = Map<String, Value>;
 
 fn path() -> Option<PathBuf> {
