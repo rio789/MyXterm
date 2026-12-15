@@ -718,6 +718,7 @@ async fn run_shell(
 
 /// A broker that answers from a script and records every prompt it was shown.
 pub struct ScriptBroker {
+    pub bound: Mutex<Option<Result<jettyterm_ssh::SshKey, String>>>,
     pub prompts: Mutex<Vec<Prompt>>,
     answers: Mutex<Vec<(PromptKindTag, Answer)>>,
     pub retry: bool,
@@ -730,6 +731,7 @@ pub struct ScriptBroker {
 impl ScriptBroker {
     fn build(answers: Vec<(PromptKindTag, Answer)>, retry: bool, hang: bool) -> Arc<ScriptBroker> {
         Arc::new(ScriptBroker {
+            bound: Mutex::default(),
             prompts: Mutex::default(),
             answers: Mutex::new(answers),
             retry,
@@ -772,6 +774,13 @@ impl ScriptBroker {
 }
 
 impl Broker for ScriptBroker {
+    async fn ssh_key(&self, hop: &HopLabel) -> Result<Option<jettyterm_ssh::SshKey>, String> {
+        if !hop.is_target() {
+            return Ok(None);
+        }
+        self.bound.lock().unwrap().take().transpose()
+    }
+
     async fn prompt(&self, prompt: Prompt) -> Answer {
         let tag = prompt.kind.tag();
         self.prompts.lock().unwrap().push(prompt);

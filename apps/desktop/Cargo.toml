@@ -10,7 +10,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "myxterm"
+name = "jettyterm"
 path = "src/main.rs"
 
 [features]
@@ -119,7 +119,7 @@ This pre-release package is UNSIGNED: check it against the SHA256SUMS file of it
 depends = "$auto, libfontconfig1, libfreetype6, libvulkan1"
 recommends = "mesa-vulkan-drivers | vulkan-icd"
 assets = [
-    ["target/release/myxterm", "usr/bin/", "755"],
+    ["target/release/jettyterm", "usr/bin/myxterm", "755"],
     # The RDP helper (PROTO-003): the app looks for it beside its own executable (crates/rdp/src/client.rs).
     ["target/release/jettyterm-rdp-engine", "usr/bin/", "755"],
     # The VNC helper (PROTO-004), found the same way (crates/vnc/src/lib.rs).
@@ -145,7 +145,7 @@ vendor = "Pavel Stegnii and MyXterm contributors"
 release = "1"
 # Paths are relative to the workspace root (the workflow runs `cargo generate-rpm -p apps/desktop` there).
 assets = [
-    { source = "target/release/myxterm", dest = "/usr/bin/myxterm", mode = "755" },
+    { source = "target/release/jettyterm", dest = "/usr/bin/myxterm", mode = "755" },
     { source = "target/release/jettyterm-rdp-engine", dest = "/usr/bin/jettyterm-rdp-engine", mode = "755" },
     { source = "target/release/jettyterm-vnc-engine", dest = "/usr/bin/jettyterm-vnc-engine", mode = "755" },
     { source = "packaging/linux/org.myxterm.MyXterm.desktop", dest = "/usr/share/applications/org.myxterm.MyXterm.desktop", mode = "644" },

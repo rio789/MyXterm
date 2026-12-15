@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-pub const FILE_NAME: &str = "profile.sqlite3";
+pub const FILE_NAME: &str = "jettyterm.sqlite3";
 pub const CREDENTIALS_KEY: &str = "credentials";
 pub const RDP_SECURITY_KEY: &str = "rdp_security";
 pub const UPDATE_STATE_KEY: &str = "update_state";

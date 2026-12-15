@@ -978,7 +978,7 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// The directory of the profile database, credential index and certificate pins:
-/// macOS `~/Library/Application Support/MyXterm`, Windows `%APPDATA%\MyXterm`, Linux `$XDG_CONFIG_HOME/myxterm`,
+/// macOS `~/Library/Application Support/JettyTerm`, Windows `%APPDATA%\MyXterm`, Linux `$XDG_CONFIG_HOME/myxterm`,
 /// or `<exe dir>/data/config` in portable mode. Resolved by `jettyterm-paths` (APP-101), the only place that knows.
 pub fn data_dir() -> Option<PathBuf> {
     jettyterm_paths::config_dir()

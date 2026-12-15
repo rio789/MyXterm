@@ -570,6 +570,7 @@ pub struct Workspace {
     focus: FocusHandle,
     sidebar_open: bool,
     sidebar_width: Option<f32>,
+    sidebar_width_dirty: bool,
     files_open: bool,
     /// "Open Files automatically" (files_auto).
     files_auto: bool,
@@ -902,7 +903,8 @@ impl Workspace {
             demo,
             focus: cx.focus_handle(),
             sidebar_open: true,
-            sidebar_width: None,
+            sidebar_width: settings.sidebar_width.map(f32::from),
+            sidebar_width_dirty: false,
             files_open: false,
             files_auto: settings.files_auto_open,
             files_seen: settings.files_seen.clone(),
@@ -3721,7 +3723,11 @@ impl Workspace {
     }
 
     fn session_sidebar_width(&self, window: &Window) -> f32 {
-        self.sidebar_width.unwrap_or_else(|| sidebar_w(window))
+        // A narrow window temporarily limits the visible width without changing the preference.
+        self.sidebar_width.map_or_else(
+            || sidebar_w(window),
+            |width| clamp_session_sidebar_width(width, window.viewport_size().width.into()),
+        )
     }
 
     fn resize_session_sidebar(
@@ -3731,8 +3737,21 @@ impl Workspace {
     ) {
         let viewport = f32::from(ev.bounds.size.width);
         let width = f32::from(ev.event.position.x - ev.bounds.origin.x) - NAV_RAIL_W;
-        self.sidebar_width = Some(clamp_session_sidebar_width(width, viewport));
+        self.sidebar_width = Some(clamp_session_sidebar_width(width, viewport).round());
+        self.sidebar_width_dirty = true;
         cx.notify();
+    }
+
+    fn finish_sidebar_resize(
+        &mut self,
+        ev: &gpui::MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ev.button == MouseButton::Left && std::mem::take(&mut self.sidebar_width_dirty) {
+            self.save_settings();
+            cx.notify();
+        }
     }
 
     fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -4304,6 +4323,8 @@ impl Workspace {
     fn status_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         // DES-002 §5.2: right side, leftmost of the application segments; nothing when there is no update.
         let update = self.updates_indicator(cx);
+        let rdp_active = matches!(self.tabs.get(self.active), Some(Tab::Rdp(_)));
+        let hints_min_width = if rdp_active { 1160.0 } else { 760.0 };
         let mut left = div()
             .flex()
             .items_center()
@@ -4383,6 +4404,10 @@ impl Workspace {
                     )
                     .child("UTF-8");
             }
+            Some(Tab::Rdp(view)) => {
+                let strip = view.update(cx, |rdp, cx| rdp.status_strip(window, cx));
+                left = left.flex_1().min_w_0().h_full().child(strip);
+            }
             // DES-007 R2 D17: tool pages don't repeat the tab's name down here.
             Some(
                 Tab::About(_)
@@ -4395,7 +4420,6 @@ impl Workspace {
                 | Tab::Updates
                 | Tab::Workspaces
                 | Tab::Commander(_)
-                | Tab::Rdp(_)
                 | Tab::Vnc(_),
             ) => {}
             Some(Tab::Cold(t)) => {
@@ -4447,9 +4471,9 @@ impl Workspace {
             .text_color(c(color::TEXT_TERTIARY))
             .gap_3()
             .child(left)
-            .child(div().flex_1())
+            .when(!rdp_active, |d| d.child(div().flex_1()))
             .children(update)
-            .when(self.main_width(window, cx) >= 760.0, |d| {
+            .when(self.main_width(window, cx) >= hints_min_width, |d| {
                 // A selected host on Hosts: the keys for it, with "Connect to PROD" said out loud (R2 S1).
                 let sel = matches!(self.tabs.get(self.active), Some(Tab::Home))
                     .then(|| {
@@ -4621,6 +4645,8 @@ impl Render for Workspace {
             .on_drag_move(cx.listener(|ws, ev: &DragMoveEvent<SidebarResize>, _, cx| {
                 ws.resize_session_sidebar(ev, cx)
             }))
+            .capture_any_mouse_up(cx.listener(Self::finish_sidebar_resize))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_sidebar_resize))
             // Escape cancels a tree drag wherever focus is; nothing changes (R1 §2.2).
             .capture_key_down(cx.listener(|ws, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" && ws.cancel_tree_drag(window, cx) {
@@ -6858,6 +6884,7 @@ impl Workspace {
             command_bar_pinned: self.bar_pinned,
             command_bar_labels: self.bar_labels,
             navigation_labels: self.navigation_labels,
+            sidebar_width: self.sidebar_width.map(|w| w.round() as u16),
             files_auto_open: self.files_auto,
             files_seen: self.files_seen.clone(),
             highlight_output: self.highlight,
@@ -9688,6 +9715,45 @@ mod hosts_ui_tests {
     }
 
     #[test]
+    fn rdp_controls_use_the_bottom_status_bar() {
+        in_profile("workspace::hosts_ui_tests::rdp_status_layout");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by rdp_controls_use_the_bottom_status_bar"]
+    fn rdp_status_layout(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 0);
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let entry = Entry {
+                    id: "lab".into(),
+                    name: "Lab".into(),
+                    kind: jettyterm_sessions::Kind::Rdp,
+                    host: "192.0.2.10".into(),
+                    ..Default::default()
+                };
+                let view = cx.new(|cx| crate::rdp_view::RdpView::new(&entry, true, window, cx));
+                view.update(cx, |v, _| v.connected_for_test(1280, 720));
+                ws.tabs.push(Tab::Rdp(view));
+                ws.activate(ws.tabs.len() - 1, window, cx);
+            });
+        });
+        for width in [1024.0, 1920.0] {
+            cx.simulate_resize(gpui::size(px(width), px(700.0)));
+            cx.run_until_parked();
+            let desktop = cx.debug_bounds("rdp-desktop").unwrap();
+            let bar = cx.debug_bounds("rdp-status").unwrap();
+            let button = cx.debug_bounds("rdp-disconnect").unwrap();
+            assert!(bar.origin.y >= px(700.0 - size::STATUS_BAR));
+            assert!(desktop.bottom() <= bar.origin.y);
+            assert!(bar.contains(&button.center()));
+        }
+        cx.update(|window, cx| ws.update(cx, |ws, cx| ws.activate(0, window, cx)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("rdp-status").is_none());
+    }
+
+    #[test]
     fn navigation_rail_is_left_ordered_and_localized() {
         in_profile("workspace::hosts_ui_tests::navigation_rail_layout");
     }
@@ -9788,6 +9854,13 @@ mod hosts_ui_tests {
             "sidebar width did not increase: {resized}px"
         );
         assert!(cx.update(|_, app| !app.has_active_drag()));
+        let reopened = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+        for (width, expected) in [(680.0, 300.0), (1024.0, resized)] {
+            cx.simulate_resize(gpui::size(px(width), px(700.0)));
+            cx.run_until_parked();
+            let actual = cx.update(|window, cx| reopened.read(cx).session_sidebar_width(window));
+            assert_eq!(actual, expected);
+        }
     }
 
     #[gpui::test]
@@ -9830,6 +9903,19 @@ mod hosts_ui_tests {
                 assert!(bounds.origin.y > y, "navigation order changed at {id}");
             }
             previous_y = Some(bounds.origin.y);
+        }
+        let pinned = ids.map(|id| cx.debug_bounds(id).unwrap());
+        assert!(pinned[0].origin.y >= px(size::COMMAND_BAR));
+        for (pin, peek) in [(false, false), (false, true), (true, false)] {
+            ws.update(cx, |ws, cx| {
+                ws.bar_pinned = pin;
+                ws.bar_peek = peek;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            for (id, expected) in ids.into_iter().zip(pinned) {
+                assert_eq!(cx.debug_bounds(id), Some(expected), "{id}: {pin}, {peek}");
+            }
         }
         assert!(cx.debug_bounds("cb-new").is_none());
         assert!(cx.debug_bounds("cb-connect").is_none());

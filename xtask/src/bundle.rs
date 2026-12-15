@@ -50,7 +50,7 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
     }
     std::fs::create_dir_all(&macos).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&resources).map_err(|e| e.to_string())?;
-    std::fs::copy(out.join("myxterm"), macos.join(EXECUTABLE))
+    std::fs::copy(out.join("jettyterm"), macos.join(EXECUTABLE))
         .map_err(|e| format!("copy binary: {e}"))?;
     // The RDP helper sits next to the app's executable, where the app looks for it (PROTO-003).
     std::fs::copy(

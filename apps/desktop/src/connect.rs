@@ -750,7 +750,7 @@ pub fn from_entry(e: &Entry) -> Result<SshTarget, String> {
             return Err(format!("{what} must be 1–3600 seconds"));
         }
     }
-    let t = SshTarget {
+    let mut t = SshTarget {
         user: e.user.clone(),
         host: host.to_string(),
         port: e.port,
@@ -761,6 +761,14 @@ pub fn from_entry(e: &Entry) -> Result<SshTarget, String> {
         identity_file: e.identity_file.clone(),
         options: e.ssh.clone(),
     };
+    if e.credential
+        .as_deref()
+        .is_some_and(jettyterm_vault::is_ssh_key_id)
+    {
+        // A named identity must never fall back to ssh(1), default keys or a stale file path.
+        t.options.engine = jettyterm_sessions::Engine::Builtin;
+        t.identity_file = None;
+    }
     if !t.is_builtin() {
         if t.has_proxy() && t.jump.is_some() {
             return Err(

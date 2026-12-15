@@ -49,6 +49,7 @@ session-type-vnc = VNC
 session-type-vnc-description = Remote screen, opened in the system VNC viewer.
 session-type-local = Local
 session-type-local-description = A shell on this computer.
+session-key-binding-hint = The built-in SSH engine uses only this credential. The private key file in Advanced SSH is ignored.
 session-tab-advanced = Advanced SSH
 session-tab-network = Network
 session-tab-serial = Serial
@@ -232,9 +233,25 @@ settings-row-open-many-cold-help = “Open all” and “Open selected” add th
 
 settings-row-data-location-label = Where JettyTerm keeps its files
 settings-row-data-location-help = Settings, saved sessions, tunnels, logs and known hosts. Never passwords.
+settings-open-data-directory = Open folder
 
 settings-row-saved-passwords-label = Saved passwords
 settings-row-saved-passwords-help = Kept only in this computer's system keychain, never in a file of JettyTerm's.
 
 settings-row-updates-label = Check for updates
 settings-row-updates-help = Off until you choose. One small signed file from github.com, no identifiers. Settings, previews, skipped versions and revert are on the Updates page.
+
+credentials-ssh-key = SSH private key
+credentials-key-optional = Leave blank to enter at connection time
+credentials-key-single = Choose one private key file.
+credentials-key-invalid = Cannot read this key. Choose a supported SSH private key up to 64 KiB.
+credentials-key-bad-fingerprint = Enter a complete SHA256 fingerprint from ssh-add -l.
+credentials-key-missing-pass = Enter the passphrase to remember it.
+credentials-key-bad-pass = Incorrect passphrase or invalid private key.
+credentials-key-saved = Saved SSH credential “%label%”.
+credentials-key-fingerprint = Agent fingerprint
+credentials-key-agent = Enable the manager’s SSH Agent and paste the SHA256 fingerprint from ssh-add -l. Only the reference is saved.
+credentials-key-drop = Drop a private key here or click to choose a file
+credentials-key-locked = Encrypted
+credentials-key-open = Unencrypted
+credentials-key-remember = Remember passphrase separately in the system store

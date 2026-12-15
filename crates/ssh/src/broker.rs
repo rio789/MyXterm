@@ -1,6 +1,6 @@
 //! The transport-neutral auth broker interface (SSH-013, VAULT_SESSION_EDITOR_R1 §6, SSH_ENGINE_R1 M2).
 //!
-//! The engine never reads a secret from anywhere but [`Broker::prompt`]. Every prompt names the hop it is for (jump hop or
+//! Credentials come from [`Broker::prompt`] or [`Broker::ssh_key`]. Every prompt names the hop it is for (jump hop or
 //! target, host, port, user) and carries that hop's verified host key, so a broker can enforce "a stored secret goes only
 //! to its scoped host, never to a jump hop" ([`Prompt::may_release_stored_secret`]). Server-chosen text
 //! (keyboard-interactive name, instructions and prompts, the banner) arrives sanitised and wrapped in [`Unverified`].
@@ -356,12 +356,29 @@ pub enum ConnectPhase {
     Authenticated,
 }
 
+/// Exclusive identity for one hop. Without key material, only the matching agent identity may sign.
+#[derive(Debug)]
+pub struct SshKey {
+    pub key: Option<Secret>,
+    pub passphrase: Option<Secret>,
+    pub fingerprint: String,
+}
+
 /// Supplies answers to prompts. Implemented by the UI (in-pane cards), by a vault adapter, or by tests.
 ///
 /// A prompt whose card is destroyed must resolve to [`Answer::Cancel`]; if the engine drops the future instead (the
 /// connect was cancelled), that is a Cancel too.
 pub trait Broker: Send + Sync + 'static {
     fn prompt(&self, prompt: Prompt) -> impl Future<Output = Answer> + Send;
+
+    /// Resolve only this hop's credential after host verification. Return None only for an
+    /// unbound hop. Denied presence, missing credentials and scope errors must return Err. Error messages must contain no secrets.
+    fn ssh_key(
+        &self,
+        _hop: &HopLabel,
+    ) -> impl Future<Output = Result<Option<SshKey>, String>> + Send {
+        std::future::ready(Ok(None))
+    }
 
     /// Called after an answer for `kind` on `hop` was rejected by the server (or a passphrase was wrong) and the method
     /// is still offered. Return true to be asked again. Default: never, so a wrong password is never retried.
@@ -381,8 +398,11 @@ pub trait Broker: Send + Sync + 'static {
     }
 }
 
+type KeyFuture<'a> = Pin<Box<dyn Future<Output = Result<Option<SshKey>, String>> + Send + 'a>>;
+
 /// Object-safe form so connections are not generic over the broker type.
 pub(crate) trait DynBroker: Send + Sync {
+    fn ssh_key_dyn<'a>(&'a self, hop: &'a HopLabel) -> KeyFuture<'a>;
     fn prompt_dyn(&self, prompt: Prompt) -> Pin<Box<dyn Future<Output = Answer> + Send + '_>>;
     fn allow_retry_dyn(&self, hop: &HopLabel, kind: PromptKindTag, failed_attempts: u32) -> bool;
     fn outcome_dyn(&self, hop: &HopLabel, kind: PromptKindTag, outcome: AuthOutcome);
@@ -390,6 +410,9 @@ pub(crate) trait DynBroker: Send + Sync {
 }
 
 impl<B: Broker> DynBroker for B {
+    fn ssh_key_dyn<'a>(&'a self, hop: &'a HopLabel) -> KeyFuture<'a> {
+        Box::pin(self.ssh_key(hop))
+    }
     fn prompt_dyn(&self, prompt: Prompt) -> Pin<Box<dyn Future<Output = Answer> + Send + '_>> {
         Box::pin(self.prompt(prompt))
     }

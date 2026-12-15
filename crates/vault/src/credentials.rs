@@ -36,6 +36,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use zeroize::Zeroizing;
 
+mod ssh_keys;
+pub use ssh_keys::{SshKeyMaterial, is_ssh_key_id};
+
 /// What the secret is used for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -45,6 +48,8 @@ pub enum Kind {
     Password,
     /// The passphrase of a private key file.
     KeyPassphrase,
+    /// A scoped signing key or pinned SSH agent identity.
+    SshPrivateKey,
 }
 
 /// The full view of a credential: index fields plus the scope read from the keychain record. No secret.
@@ -102,6 +107,11 @@ impl Credential {
 
     fn validate(&self) -> Result<()> {
         self.index_entry().validate()?;
+        if self.kind == Kind::SshPrivateKey && (self.source.is_some() || self.allow_unencrypted) {
+            return Err(Error::Invalid(
+                "SSH keys do not support password sources or plaintext release".into(),
+            ));
+        }
         if let Some(u) = &self.username
             && !text_ok(u, MAX_USERNAME)
         {
@@ -163,6 +173,11 @@ fn is_false(b: &bool) -> bool {
 impl IndexEntry {
     fn validate(&self) -> Result<()> {
         check_id(&self.id)?;
+        if is_ssh_key_id(&self.id) != (self.kind == Kind::SshPrivateKey)
+            || self.id.starts_with("ssh.")
+        {
+            return Err(Error::Invalid("reserved SSH account".into()));
+        }
         if !text_ok(&self.label, MAX_LABEL) {
             return Err(Error::Invalid(format!(
                 "label must be 1-{MAX_LABEL} characters without control characters"
@@ -404,6 +419,7 @@ impl Record {
         out.push(match self.kind {
             Kind::Password => 0,
             Kind::KeyPassphrase => 1,
+            Kind::SshPrivateKey => 2,
         });
         match &self.username {
             Some(u) => {
@@ -475,6 +491,7 @@ impl Record {
         let kind = match r.u8().ok_or_else(|| bad("short"))? {
             0 => Kind::Password,
             1 => Kind::KeyPassphrase,
+            2 => Kind::SshPrivateKey,
             _ => return Err(bad("kind")),
         };
         let text = |r: &mut Reader<'_>| -> Result<String> {
@@ -772,8 +789,17 @@ impl<S: SecretStore> CredentialStore<S> {
             .get(id)?
             .ok_or_else(|| Error::MissingSecret(id.to_string()))?;
         let rec = Record::decode(id, &blob)?;
+        let provider = if rec.kind == Kind::SshPrivateKey {
+            let manifest = ssh_keys::metadata(&rec)?;
+            if manifest.require_presence != entry.require_presence {
+                return Err(Error::Inconsistent(id.to_string()));
+            }
+            manifest.provider
+        } else {
+            rec.source.as_ref().map(ExternalRef::kind)
+        };
         if rec.kind != entry.kind
-            || rec.source.as_ref().map(ExternalRef::kind) != entry.provider
+            || provider != entry.provider
             || rec.allow_unencrypted != entry.unencrypted
         {
             return Err(Error::Inconsistent(id.to_string()));
@@ -865,20 +891,8 @@ impl<S: SecretStore> CredentialStore<S> {
         }
     }
 
-    /// Step 1 of a release, synchronous and cheap: rejected mark, keychain record, scope, and for an external source
-    /// the confirmed executable (nothing is run). The result says what the consent card shows. The destination is an
-    /// encrypted channel to a non-PROD session; see [`CredentialStore::prepare_release_to`] for the others.
-    pub fn prepare_release(&self, id: &str, host: &str) -> Result<PendingRelease> {
-        self.prepare_release_to(id, &Destination::legacy(host))
-    }
-
-    /// [`CredentialStore::prepare_release`] for an explicit [`Destination`] (channel encryption, PROD).
-    pub fn prepare_release_to(&self, id: &str, to: &Destination<'_>) -> Result<PendingRelease> {
+    fn check_destination(id: &str, rec: &Record, to: &Destination<'_>) -> Result<()> {
         let host = to.host;
-        if self.rejected.contains(id) {
-            return Err(Error::Rejected(id.to_string()));
-        }
-        let (entry, rec) = self.record(id)?;
         if !scope_allows(&rec.hosts, host) {
             return Err(Error::HostNotAllowed {
                 id: id.to_string(),
@@ -906,6 +920,25 @@ impl<S: SecretStore> CredentialStore<S> {
                 host: host.to_string(),
             });
         }
+        Ok(())
+    }
+
+    /// Step 1 of a release, synchronous and cheap: rejected mark, keychain record, scope, and for an external source
+    /// the confirmed executable (nothing is run). The result says what the consent card shows. The destination is an
+    /// encrypted channel to a non-PROD session; see [`CredentialStore::prepare_release_to`] for the others.
+    pub fn prepare_release(&self, id: &str, host: &str) -> Result<PendingRelease> {
+        self.prepare_release_to(id, &Destination::legacy(host))
+    }
+
+    /// [`CredentialStore::prepare_release`] for an explicit [`Destination`] (channel encryption, PROD).
+    pub fn prepare_release_to(&self, id: &str, to: &Destination<'_>) -> Result<PendingRelease> {
+        let host = to.host;
+        if self.rejected.contains(id) {
+            return Err(Error::Rejected(id.to_string()));
+        }
+        let (entry, rec) = self.record(id)?;
+        rec.kind.reject_ssh()?;
+        Self::check_destination(id, &rec, to)?;
         let executable = match &rec.source {
             Some(src) => {
                 if !external::SUPPORTED {
@@ -951,6 +984,7 @@ impl<S: SecretStore> CredentialStore<S> {
     /// Step 3: checks the fetched value like a stored secret and, if the store changed during the fetch, that the
     /// credential still has the same scope, source and user name. Only then is the secret handed out.
     pub fn finish_release(&self, pending: PendingRelease, secret: Secret) -> Result<Release> {
+        pending.kind.reject_ssh()?;
         if pending.generation != self.generation {
             let again = self.prepare_release(&pending.id, &pending.host)?;
             if again.source != pending.source || again.username != pending.username {
@@ -1051,6 +1085,7 @@ impl<S: SecretStore> CredentialStore<S> {
     }
 
     fn insert(&mut self, mut credential: Credential, secret: Secret) -> Result<String> {
+        credential.kind.reject_ssh()?;
         self.generation += 1;
         if self.index.len() >= MAX_CREDENTIALS {
             return Err(Error::Invalid(format!(
@@ -1088,6 +1123,7 @@ impl<S: SecretStore> CredentialStore<S> {
         self.generation += 1;
         check_credential_secret(secret)?;
         let (_, mut rec) = self.record(id)?;
+        rec.kind.reject_ssh()?;
         if let Some(src) = &rec.source {
             return Err(Error::Invalid(format!(
                 "this secret lives in {}; change it there",
@@ -1133,6 +1169,8 @@ impl<S: SecretStore> CredentialStore<S> {
         credential.id = id.to_string();
         credential.validate()?;
         let (_, old_rec) = self.record(id)?;
+        old_rec.kind.reject_ssh()?;
+        credential.kind.reject_ssh()?;
         let secret = match (&old_rec.source, &credential.source) {
             (_, Some(src)) => {
                 src.validate()?;
@@ -1179,7 +1217,7 @@ impl<S: SecretStore> CredentialStore<S> {
             self.adopt_disk();
             return Err(e);
         }
-        if let Err(e) = self.secrets.delete(id) {
+        if let Err(e) = self.delete_items(&old) {
             // The keychain refused: the row comes back, so nothing changed (best effort if this save fails too).
             let at = pos.min(self.index.len());
             self.index.insert(at, old);

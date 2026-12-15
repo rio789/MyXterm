@@ -366,7 +366,7 @@ pub(crate) const SETTINGS: [SettingDef; 33] = [
         synonyms: &["open all", "folder", "bulk", "cold tabs", "many"],
         needs: Needs::Now,
     },
-    // APP-101: where everything is kept, and what portable mode means for passwords. Information rows, no control.
+    // APP-101: where everything is kept, and what portable mode means for passwords. Information rows.
     SettingDef {
         id: "data_location",
         section: "Security",
@@ -1293,6 +1293,19 @@ impl Workspace {
                         .text_color(c(color::TEXT_SECONDARY))
                         .child(crate::about::data_location()),
                 )
+                .when_some(crate::about::data_location_path(), |d, path| {
+                    d.child(
+                        div().child(
+                            Self::button(
+                                "open-data-directory",
+                                "folder",
+                                text(cx, "settings-open-data-directory", "Open folder"),
+                                false,
+                            )
+                            .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(path))),
+                        ),
+                    )
+                })
                 .when_some(jettyterm_paths::layout().read_only(), |d, why| {
                     d.child(
                         div()

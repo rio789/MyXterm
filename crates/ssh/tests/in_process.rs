@@ -942,3 +942,181 @@ async fn deploy_on_a_host_without_the_script_is_an_error() {
         .unwrap_err();
     assert!(err.contains("exit 7"), "{err}");
 }
+
+mod bound_keys {
+    use super::*;
+    use jettyterm_ssh::{SshKey, inspect_private_key, verify_private_key};
+    use russh::keys::ssh_key::{Cipher, HashAlg, Kdf, LineEnding, PrivateKey};
+
+    fn encrypted() -> PrivateKey {
+        ed25519(21)
+            .encrypt_with(
+                Cipher::Aes256Ctr,
+                Kdf::Bcrypt {
+                    salt: vec![3; 16],
+                    rounds: 1,
+                },
+                42,
+                b"test pass",
+            )
+            .unwrap()
+    }
+
+    fn identity(key: &PrivateKey) -> SshKey {
+        SshKey {
+            key: Some(Secret::new(
+                key.to_openssh(LineEnding::LF).unwrap().to_string(),
+            )),
+            passphrase: None,
+            fingerprint: key.public_key().fingerprint(HashAlg::Sha256).to_string(),
+        }
+    }
+
+    fn setup(dir: &Path) -> (TestServer, ConnectConfig) {
+        let key = ed25519(21);
+        let server = TestServer::start(
+            51,
+            ServerOpts {
+                methods: vec![MethodKind::PublicKey, MethodKind::Password],
+                accepted_key: Some(key.public_key().clone()),
+                password: Some("fallback".into()),
+                ..Default::default()
+            },
+        );
+        let kh = dir.join("known_hosts");
+        trust(&kh, &server);
+        let mut c = cfg(&server, &kh);
+        c.target = c
+            .target
+            .with_identity_file(write_key(dir, "fallback", &key));
+        (server, c)
+    }
+
+    #[test]
+    fn inspect_and_unlock_are_distinct() {
+        let key = encrypted();
+        let text = key.to_openssh(LineEnding::LF).unwrap();
+        let bytes = text.as_bytes();
+        let info = inspect_private_key(bytes, None).unwrap();
+        assert!(info.encrypted);
+        assert_eq!(info.algorithm, "ssh-ed25519");
+        assert_eq!(info.fingerprint, identity(&ed25519(21)).fingerprint);
+        assert_eq!(
+            inspect_private_key(bytes, Some(b"test pass")).unwrap(),
+            info
+        );
+        assert!(inspect_private_key(bytes, Some(b"wrong")).is_err());
+        assert!(verify_private_key(bytes, None).is_err());
+        verify_private_key(bytes, Some(b"test pass")).unwrap();
+        let plain = ed25519(21).to_openssh(LineEnding::LF).unwrap();
+        assert!(
+            !inspect_private_key(plain.as_bytes(), None)
+                .unwrap()
+                .encrypted
+        );
+        verify_private_key(plain.as_bytes(), None).unwrap();
+        assert!(
+            inspect_private_key(key.public_key().to_openssh().unwrap().as_bytes(), None).is_err()
+        );
+        assert!(inspect_private_key(&[0; 65537], None).is_err());
+    }
+
+    #[tokio::test]
+    async fn memory_only_with_prompt_or_saved_passphrase() {
+        let d = tempfile::tempdir().unwrap();
+        let (server, mut c) = setup(d.path());
+        c.target.identity_files.clear();
+        for saved in [true, false] {
+            let mut key = identity(&encrypted());
+            key.passphrase = saved.then(|| Secret::new("test pass"));
+            let broker = ScriptBroker::new(vec![(
+                PromptKindTag::KeyPassphrase,
+                Answer::Secret(Secret::new("test pass")),
+            )]);
+            *broker.bound.lock().unwrap() = Some(Ok(key));
+            connect(c.clone(), broker.clone())
+                .await
+                .unwrap()
+                .disconnect()
+                .await;
+            assert_eq!(broker.seen().len(), usize::from(!saved));
+        }
+        assert_eq!(server.count("auth:publickey:"), 2);
+    }
+
+    #[tokio::test]
+    async fn failures_never_try_a_working_file_or_password() {
+        let d = tempfile::tempdir().unwrap();
+        let (server, c) = setup(d.path());
+        let mut mismatch = identity(&ed25519(21));
+        mismatch.fingerprint = identity(&ed25519(22)).fingerprint;
+        let mut wrong = identity(&encrypted());
+        wrong.passphrase = Some(Secret::new("wrong"));
+        for bound in [
+            Err("denied".into()),
+            Ok(mismatch),
+            Ok(wrong),
+            Ok(identity(&ed25519(22))),
+            Ok(identity(&encrypted())),
+        ] {
+            let broker = ScriptBroker::new(vec![
+                password("fallback"),
+                (PromptKindTag::KeyPassphrase, Answer::SkipKey),
+            ]);
+            *broker.bound.lock().unwrap() = Some(bound);
+            assert!(connect(c.clone(), broker.clone()).await.is_err());
+            assert!(
+                broker
+                    .seen()
+                    .iter()
+                    .all(|p| p.kind.tag() == PromptKindTag::KeyPassphrase)
+            );
+        }
+        assert_eq!(server.count("auth:offer:"), 1);
+        assert_eq!(server.count("auth:password:"), 0);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn private_agent_offers_only_pinned_key() {
+        use russh::keys::agent::client::AgentClient;
+        let d = tempfile::tempdir().unwrap();
+        let (server, mut c) = setup(d.path());
+        let sock = d.path().join("agent.sock");
+        let mut agent = match tokio::process::Command::new("ssh-agent")
+            .arg("-D")
+            .arg("-a")
+            .arg(&sock)
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => panic!("{e}"),
+        };
+        for _ in 0..100 {
+            if sock.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let mut client = AgentClient::connect_uds(&sock).await.unwrap();
+        for seed in [22, 21] {
+            client.add_identity(&ed25519(seed), &[]).await.unwrap();
+        }
+        c.agent = AgentSource::Path(sock);
+        for (seed, success) in [(23, false), (22, false), (21, true)] {
+            let broker = ScriptBroker::new(vec![password("fallback")]);
+            *broker.bound.lock().unwrap() = Some(Ok(SshKey {
+                key: None,
+                ..identity(&ed25519(seed))
+            }));
+            assert_eq!(connect(c.clone(), broker.clone()).await.is_ok(), success);
+            assert!(broker.seen().is_empty());
+        }
+        assert_eq!(server.count("auth:offer:"), 2);
+        assert_eq!(server.count("auth:publickey:"), 1);
+        agent.kill().await.unwrap();
+    }
+}

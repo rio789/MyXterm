@@ -8,8 +8,8 @@
 //!   are drawn by MyXterm in place of the remote image, never over a live one. Credentials are asked only in the
 //!   pre-connect card: typed into a [`SecureInput`] or released from the vault, moved into the helper's request and
 //!   wiped here. Nothing is written anywhere else.
-//! - **Identity strip** above the desktop, outside the remote's pixels (UI_SPEC §5): environment plate, host,
-//!   security (NLA / TLS only), keyboard state, and the band. PROD: Connect needs a second press; closing asks.
+//! - **Identity strip** in the workspace status bar, outside the remote's pixels (UI_SPEC §5): environment plate, host,
+//!   security (NLA / TLS only), keyboard state. The environment band stays above the desktop. PROD: Connect needs a second press; closing asks.
 //! - **Keyboard** (Q4): *released* until a click in the desktop or Enter; *captured* then: every key goes to the
 //!   remote (an app-level keystroke interceptor runs before the keymap) except the release chord
 //!   ([`RELEASE_CHORD`]) and the OS's own (⌘Q, ⌘Tab, ⌘H, ⌘M on macOS). Focus loss releases every key. Text keys
@@ -3013,8 +3013,10 @@ fn when(ts: Option<i64>) -> String {
 }
 
 impl RdpView {
-    fn strip(&self, focused: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let spec = crate::terminal_view::strip_spec_remote(self.entry.environment.as_deref());
+    pub(crate) fn status_strip(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let focused = self.focus.contains_focused(window, cx);
+        let (environment, _) =
+            crate::terminal_view::strip_spec_remote(self.entry.environment.as_deref());
         let user = self.user.read(cx).text();
         let label = if user.trim().is_empty() {
             self.address()
@@ -3040,188 +3042,175 @@ impl RdpView {
             Some("click or press Enter to control".to_string())
         };
         div()
+            .id("rdp-status")
+            .debug_selector(|| "rdp-status".into())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_x_scroll()
+            .whitespace_nowrap()
             .flex()
-            .flex_col()
-            .flex_none()
+            .items_center()
+            .gap_2()
+            .text_size(px(size::UI_SECONDARY))
+            .text_color(c(color::TEXT_SECONDARY))
+            .when_some(environment, |d, env| {
+                d.child(crate::workspace::env_plate(&env, true))
+            })
             .child(
                 div()
-                    .h(px(size::IDENTITY_STRIP))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .bg(c(if focused { color::RAISED } else { color::APP }))
-                    .text_size(px(size::UI_SECONDARY))
-                    .text_color(c(color::TEXT_SECONDARY))
-                    .when_some(spec.0.clone(), |d, env| {
-                        d.child(crate::workspace::env_plate(&env, true))
-                    })
-                    .child(
-                        div()
-                            .font_family(theme::MONO_FONT)
-                            .text_color(c(if focused {
-                                color::TEXT
-                            } else {
-                                color::TEXT_TERTIARY
-                            }))
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(c(color::TEXT_TERTIARY))
-                            .child("RDP · built-in"),
-                    )
-                    .child(crate::workspace::plate(sec_text.into(), sec_col, sec_warn))
-                    .when(self.resize_unavailable && connected, |d| {
-                        d.child(
-                            div()
-                                .text_color(c(color::TEXT_TERTIARY))
-                                .child(format!("{}×{} scaled", self.remote.0, self.remote.1)),
-                        )
-                    })
-                    .child(div().flex_1())
-                    .when_some(kb, |d, t| {
-                        d.child(
-                            div()
-                                .text_color(c(if self.captured {
-                                    color::ACCENT
-                                } else {
-                                    color::TEXT_TERTIARY
-                                }))
-                                .child(t),
-                        )
-                    })
-                                        .when(connected && self.clip_files && self.clip_ready, |d| {
-                        d.child(
-                            strip_button("rdp-send-files", "Send files…")
-                                .tooltip(crate::files_panel::tip(
-                                    "Puts files on the remote clipboard; then paste them into a remote folder with \
-                                     Ctrl+V. You can also drop files on the desktop, or copy them in Finder and \
-                                     paste here. They are taken off again when you leave this tab.",
-                                    &[],
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| this.send_files_dialog(cx))),
-                        )
-                    })
-                    .when_some(self.saving, |d, (done, total)| {
-                        let pct = (done * 100).checked_div(total).unwrap_or(100).min(100);
-                        let verb = if self.dl_clipboard { "Copying" } else { "Saving" };
-                        d.child(
-                            strip_button("rdp-cancel-save", format!("{verb} {pct} % · Cancel"))
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel_download(cx))),
-                        )
-                    })
-                    .when_some(
-                        self.staged_ready
-                            .as_ref()
-                            .filter(|_| connected && self.saving.is_none())
-                            .map(|p| p.len()),
-                        |d, n| {
-                            d.child(
-                                strip_button(
-                                    "rdp-put-staged",
-                                    format!("Put {n} file{} on clipboard", if n == 1 { "" } else { "s" }),
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.put_staged(cx))),
-                            )
-                        },
-                    )
-                    .when(
-                        connected
-                            && self.saving.is_none()
-                            && self.staged_ready.is_none()
-                            && self.remote_files.is_some(),
-                        |d| {
-                            d.child(
-                                strip_button("rdp-copy-files", "Copy to clipboard")
-                                    .tooltip(crate::files_panel::tip(
-                                        "Copies the remote's files to your clipboard (up to 2 GB), ready to paste \
-                                         in Finder or Explorer.",
-                                        &[],
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some((list, files)) = this.remote_files.clone() {
-                                            this.copy_remote_files(list, &files, true, cx);
-                                        }
-                                    })),
-                            )
-                        },
-                    )
-                    .when_some(
-                        self.remote_files
-                            .as_ref()
-                            .filter(|_| connected && self.saving.is_none())
-                            .map(|(_, f)| f.len()),
-                        |d, n| {
-                            d.child(
-                                strip_button(
-                                    "rdp-save-files",
-                                    format!("Save {n} remote file{}…", if n == 1 { "" } else { "s" }),
-                                )
-                                .tooltip(crate::files_panel::tip(
-                                    "The remote copied files. Choose a folder to save them; nothing is downloaded \
-                                     until you do. Existing files are never replaced.",
-                                    &[],
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| this.save_remote_files(cx))),
-                            )
-                        },
-                    )
-                    .when(connected && self.remote_held.is_some(), |d| {
-                        d.child(
-                            strip_button("rdp-copy-remote", "Copy remote text")
-                                .tooltip(crate::files_panel::tip(
-                                    "The remote copied text while you weren't working in this pane, so it \
-                                     wasn't put on your clipboard. Click to copy it.",
-                                    &[],
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(t) = this.remote_held.take() {
-                                        this.copy_remote(t.to_string(), cx);
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                    })
-                    .when(connected, |d| {
-                        d.child(
-                            strip_button("rdp-cad", "Ctrl+Alt+Del")
-                                .tooltip(crate::files_panel::tip(
-                                    "Sends Ctrl+Alt+Del to the remote computer. Clicking also releases the \
-                                     keyboard: click the desktop or press Enter to control it again.",
-                                    &[],
-                                ))
-                                .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    let out = this.keyboard.ctrl_alt_del();
-                                    this.send(&out);
-                                    window.focus(&this.focus, cx);
-                                },
-                            )),
-                        )
-                        .child(
-                            strip_button("rdp-disconnect", "Disconnect")
-                                .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
-                        )
-                    }),
+                    .min_w(px(80.0)).truncate().font_family(theme::MONO_FONT)
+                    .text_color(c(if focused {
+                        color::TEXT
+                    } else {
+                        color::TEXT_TERTIARY
+                    }))
+                    .child(label),
             )
-            .child(match spec.1 {
-                Some(col) => div()
-                    .h(px(size::BAND))
-                    .flex_none()
-                    .bg(c(col))
-                    .into_any_element(),
-                None => crate::workspace::band(self.entry.environment.as_deref(), false)
-                    .unwrap_or_else(|| div().h(px(size::BAND)).into_any_element()),
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(c(color::TEXT_TERTIARY))
+                    .child("RDP · built-in"),
+            )
+            .child(crate::workspace::plate(sec_text.into(), sec_col, sec_warn))
+            .when(self.resize_unavailable && connected, |d| {
+                d.child(
+                    div()
+                        .text_color(c(color::TEXT_TERTIARY))
+                        .child(format!("{}×{} scaled", self.remote.0, self.remote.1)),
+                )
             })
-            .when_some(self.notice.clone(), |d, (text, error)| {
-                d.child(self.notice_row(text, error, cx))
+            .child(div().flex_1())
+            .when_some(kb, |d, t| {
+                d.child(
+                    div()
+                        .min_w_0().truncate().text_color(c(if self.captured {
+                            color::ACCENT
+                        } else {
+                            color::TEXT_TERTIARY
+                        }))
+                        .child(t),
+                )
             })
+            .when(connected && self.clip_files && self.clip_ready, |d| {
+                d.child(
+                    strip_button("rdp-send-files", "Send files…")
+                        .tooltip(crate::files_panel::tip(
+                            "Puts files on the remote clipboard; then paste them into a remote folder with \
+                             Ctrl+V. You can also drop files on the desktop, or copy them in Finder and \
+                             paste here. They are taken off again when you leave this tab.",
+                            &[],
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| this.send_files_dialog(cx))),
+                )
+            })
+            .when_some(self.saving, |d, (done, total)| {
+                let pct = (done * 100).checked_div(total).unwrap_or(100).min(100);
+                let verb = if self.dl_clipboard { "Copying" } else { "Saving" };
+                d.child(
+                    strip_button("rdp-cancel-save", format!("{verb} {pct} % · Cancel"))
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_download(cx))),
+                )
+            })
+            .when_some(
+                self.staged_ready
+                    .as_ref()
+                    .filter(|_| connected && self.saving.is_none())
+                    .map(|p| p.len()),
+                |d, n| {
+                    d.child(
+                        strip_button(
+                            "rdp-put-staged",
+                            format!("Put {n} file{} on clipboard", if n == 1 { "" } else { "s" }),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.put_staged(cx))),
+                    )
+                },
+            )
+            .when(
+                connected
+                    && self.saving.is_none()
+                    && self.staged_ready.is_none()
+                    && self.remote_files.is_some(),
+                |d| {
+                    d.child(
+                        strip_button("rdp-copy-files", "Copy to clipboard")
+                            .tooltip(crate::files_panel::tip(
+                                "Copies the remote's files to your clipboard (up to 2 GB), ready to paste \
+                                 in Finder or Explorer.",
+                                &[],
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some((list, files)) = this.remote_files.clone() {
+                                    this.copy_remote_files(list, &files, true, cx);
+                                }
+                            })),
+                    )
+                },
+            )
+            .when_some(
+                self.remote_files
+                    .as_ref()
+                    .filter(|_| connected && self.saving.is_none())
+                    .map(|(_, f)| f.len()),
+                |d, n| {
+                    d.child(
+                        strip_button(
+                            "rdp-save-files",
+                            format!("Save {n} remote file{}…", if n == 1 { "" } else { "s" }),
+                        )
+                        .tooltip(crate::files_panel::tip(
+                            "The remote copied files. Choose a folder to save them; nothing is downloaded \
+                             until you do. Existing files are never replaced.",
+                            &[],
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| this.save_remote_files(cx))),
+                    )
+                },
+            )
+            .when(connected && self.remote_held.is_some(), |d| {
+                d.child(
+                    strip_button("rdp-copy-remote", "Copy remote text")
+                        .tooltip(crate::files_panel::tip(
+                            "The remote copied text while you weren't working in this pane, so it \
+                             wasn't put on your clipboard. Click to copy it.",
+                            &[],
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(t) = this.remote_held.take() {
+                                this.copy_remote(t.to_string(), cx);
+                                cx.notify();
+                            }
+                        })),
+                )
+            })
+            .when(connected, |d| {
+                d.child(
+                    strip_button("rdp-cad", "Ctrl+Alt+Del")
+                        .tooltip(crate::files_panel::tip(
+                            "Sends Ctrl+Alt+Del to the remote computer. Clicking also releases the \
+                             keyboard: click the desktop or press Enter to control it again.",
+                            &[],
+                        ))
+                        .on_click(cx.listener(
+                        |this, _, window, cx| {
+                            let out = this.keyboard.ctrl_alt_del();
+                            this.send(&out);
+                            window.focus(&this.focus, cx);
+                        },
+                    )),
+                )
+                .child(
+                    strip_button("rdp-disconnect", "Disconnect")
+                        .debug_selector(|| "rdp-disconnect".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
+                )
+            })
+            .into_any_element()
     }
 
-    /// The pane's message line, under the strip and outside the remote's pixels (never a dialog, never moves
-    /// focus). Announced as an alert (error) or a status.
+    /// Notices stay outside the remote's pixels and never move focus.
     fn notice_row(&self, text: String, error: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         chrome::notice_row(
             "rdp-notice",
@@ -3769,7 +3758,6 @@ impl Render for RdpView {
         if connected && self.visible {
             self.upload();
         }
-        let focused = self.focus.contains_focused(window, cx);
         let tiles: Vec<(Rect, Arc<RenderImage>)> = if connected {
             self.tiles
                 .iter()
@@ -3826,10 +3814,17 @@ impl Render for RdpView {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.strip(focused, cx))
+            .children(crate::workspace::band(
+                self.entry.environment.as_deref(),
+                false,
+            ))
+            .when_some(self.notice.clone(), |d, (text, error)| {
+                d.child(self.notice_row(text, error, cx))
+            })
             .child(
                 div()
                     .id("rdp-desktop")
+                    .debug_selector(|| "rdp-desktop".into())
                     .flex_1()
                     .min_h_0()
                     .relative()

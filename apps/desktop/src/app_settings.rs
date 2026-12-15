@@ -110,6 +110,9 @@ pub struct Settings {
     /// Words below the icons in the left navigation rail.
     #[serde(default = "yes")]
     pub navigation_labels: bool,
+    /// Preferred session tree width in logical pixels. Follow the window until the first drag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_width: Option<u16>,
     /// Ids of the sessions opened most recently, newest first (at most [`RECENT_MAX`]). Ids only, no secrets.
     #[serde(default)]
     pub recent: Vec<String>,
@@ -361,6 +364,7 @@ impl Default for Settings {
             command_bar_pinned: true,
             command_bar_labels: true,
             navigation_labels: true,
+            sidebar_width: None,
             files_auto_open: true,
             files_seen: Vec::new(),
             highlight_output: true,

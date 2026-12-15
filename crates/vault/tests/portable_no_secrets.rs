@@ -1,5 +1,5 @@
 //! APP-101: a portable folder never holds a secret. A credential with a fixture secret is saved through the real
-//! credential store into a portable layout (`data/config/profile.sqlite3`, as the app does), then every byte under
+//! credential store into a portable layout (`data/config/jettyterm.sqlite3`, as the app does), then every byte under
 //! `data/` is scanned for the secret in the encodings a careless writer could use.
 
 use jettyterm_paths::{Layout, MARKER, Os, Probe};

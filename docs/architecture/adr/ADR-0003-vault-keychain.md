@@ -4,12 +4,12 @@ Status: **Accepted for P0** · 2026-11-27 · design review: DES-005 (VAULT_SESSI
 
 ## Decision
 - New crate `crates/vault` (`myxterm-vault`, `#![forbid(unsafe_code)]`). It has a `SecretStore` trait with one real backend per OS and **no file fallback anywhere**.
-- The service name is `org.myxterm.MyXterm` for release builds. Debug builds and runs with `MYXTERM_DEV_KEYCHAIN=1` use `org.myxterm.MyXterm.dev`, so development never touches real items.
+- macOS uses the service `org.jettyterm.JettyTerm`. Older MyXterm entries stay in their original service. Windows and Linux use `org.myxterm.MyXterm`. Debug builds and runs with `MYXTERM_DEV_KEYCHAIN=1` use the corresponding service with a `.dev` suffix.
 - Backends:
 
   | OS | Type | Crate | Item layout |
   |---|---|---|---|
-  | macOS | `KeychainStore` | `security-framework` | Generic password. Service = the service name; account = the opaque credential id; label `MyXterm credential <id>` (no hostnames). Explicitly **non-synchronizable** (no iCloud Keychain). |
+  | macOS | `KeychainStore` | `security-framework` | Generic password. Service = the service name; account = the opaque credential id; label `JettyTerm credential <id>` (no hostnames). Explicitly **non-synchronizable** (no iCloud Keychain). |
   | Windows | `CredentialManagerStore` | `windows-native-keyring-store` + `keyring-core` | `CRED_TYPE_GENERIC`, target `org.myxterm.MyXterm/<id>`, `CRED_PERSIST_LOCAL_MACHINE` (this user on this machine; never `ENTERPRISE`/roaming). |
   | Linux | `SecretServiceStore` | `secret-service` (blocking API, pure-Rust zbus, DH-encrypted session) | Collection `default`; attributes `{application: <service>, id}`; label `MyXterm credential <id>`. No provider, no session bus, or no default collection gives `Error::Unavailable`: the UI explains it, and nothing is written to a file. |
   | Other OSes | `Unsupported` | none | Always fails with a clear error. |
@@ -17,8 +17,12 @@ Status: **Accepted for P0** · 2026-11-27 · design review: DES-005 (VAULT_SESSI
   `MemoryStore` is for tests.
 - **The stored item is authoritative (DES-005 B1).**
   - Its value is a small versioned binary record: `MXK\x01 | kind | username | hosts | secret`. Release decisions read the scope from it.
-  - The `credentials` record in `profile.sqlite3` is a non-authoritative index (id, label, kind, presence flag) for drawing lists without touching the store. It has `deny_unknown_fields`, so a hand-added `hosts`/`username`/`password` field is an error. SESS-122 starts an empty index and leaves the old `credentials.toml` and keychain items alone. SQLite transactions coordinate index writes and retain conflict checks between windows.
+  - The `credentials` record in `jettyterm.sqlite3` is a non-authoritative index (id, label, kind, presence flag) for drawing lists without touching the store. It has `deny_unknown_fields`, so a hand-added `hosts`/`username`/`password` field is an error. SESS-122 starts an empty index and leaves the old `credentials.toml` and keychain items alone. SQLite transactions coordinate index writes and retain conflict checks between windows.
   - Records are capped at 2560 bytes on every OS (the Windows `CRED_MAX_CREDENTIAL_BLOB_SIZE`). The secret is capped at 1024 bytes.
+- **Named SSH private keys (VAULT-104).** The record holds the host and username scope, fingerprint, confirmation policy and either an Agent provider reference or a description of the stored key parts.
+  - A private key can occupy up to 64 KiB, in separate OS items of at most 2560 bytes each. The optional passphrase occupies its own OS item. A failed import rolls back the items written so far.
+  - For 1Password, Bitwarden and KeePassXC, the built-in engine requests signatures from the configured SSH Agent using the pinned SHA256 fingerprint. The password managers retain control of their keys.
+  - The broker checks the verified hop and the authoritative record before it releases a signing key. The profile contains the credential ID and display metadata.
 - **Askpass is an adapter, not the broker (DES-005 B2–B4, §2.3). It is Unix only.**
   - The socket sits in the 0700 control directory and the token is 256 bits.
   - The secret is released at most once per connection. A repeated prompt is reported as `Rejected` and is never resent.

@@ -6,7 +6,7 @@
 //!
 //! | | macOS | Windows | Linux |
 //! |---|---|---|---|
-//! | config (settings, sessions, tunnels, credential index, pins) | `~/Library/Application Support/MyXterm` | `%APPDATA%\MyXterm` | `$XDG_CONFIG_HOME/myxterm` (`~/.config/myxterm`) |
+//! | config (settings, sessions, tunnels, credential index, pins) | `~/Library/Application Support/JettyTerm` | `%APPDATA%\MyXterm` | `$XDG_CONFIG_HOME/myxterm` (`~/.config/myxterm`) |
 //! | logs | `<config>/logs` | same | same |
 //! | cache (temporary `.rdp` launch files) | `~/Library/Caches/MyXterm` | `%LOCALAPPDATA%\MyXterm` | `$XDG_CACHE_HOME/myxterm` (`~/.cache/myxterm`) |
 //! | SSH known_hosts | `~/.ssh/known_hosts` (shared with OpenSSH) | `%USERPROFILE%\.ssh\known_hosts` | `~/.ssh/known_hosts` |
@@ -195,7 +195,7 @@ impl Layout {
         let (config, cache) = match p.os {
             Os::Mac => (
                 home.as_ref()
-                    .map(|h| h.join("Library/Application Support/MyXterm")),
+                    .map(|h| h.join("Library/Application Support/JettyTerm")),
                 home.as_ref().map(|h| h.join("Library/Caches/MyXterm")),
             ),
             Os::Windows => (
@@ -590,6 +590,19 @@ mod tests {
     }
 
     #[test]
+    fn mac_installed_profile_ignores_the_legacy_directory() {
+        let home = tempfile::tempdir().expect("home");
+        let parent = home.path().join("Library/Application Support");
+        std::fs::create_dir_all(parent.join("MyXterm")).expect("legacy profile");
+        let vars = env(&[("HOME", home.path().to_str().expect("home path"))]);
+        let layout = resolve(Os::Mac, None, &vars);
+        assert_eq!(
+            layout.config_dir(),
+            Some(parent.join("JettyTerm").as_path())
+        );
+    }
+
+    #[test]
     fn installed_layout_follows_each_os_convention() {
         let mac = resolve(
             Os::Mac,
@@ -599,12 +612,12 @@ mod tests {
         assert_eq!(mac.mode(), &Mode::Installed);
         assert_eq!(
             mac.config_dir(),
-            Some(Path::new("/Users/u/Library/Application Support/MyXterm"))
+            Some(Path::new("/Users/u/Library/Application Support/JettyTerm"))
         );
         assert_eq!(
             mac.logs_dir(),
             Some(Path::new(
-                "/Users/u/Library/Application Support/MyXterm/logs"
+                "/Users/u/Library/Application Support/JettyTerm/logs"
             ))
         );
         assert_eq!(
@@ -1004,7 +1017,7 @@ mod tests {
         assert!(!l.marker_ignored());
         assert_eq!(
             l.config_dir(),
-            Some(Path::new("/Users/u/Library/Application Support/MyXterm"))
+            Some(Path::new("/Users/u/Library/Application Support/JettyTerm"))
         );
         assert_eq!(l.summary(), "Installed");
     }
@@ -1030,7 +1043,7 @@ mod tests {
         assert_eq!(l.read_only(), None, "installed copies are never read-only");
         assert_eq!(
             l.config_dir(),
-            Some(Path::new("/Users/u/Library/Application Support/MyXterm"))
+            Some(Path::new("/Users/u/Library/Application Support/JettyTerm"))
         );
         assert_eq!(tree(&app), before, "no data/ in the bundle");
         assert!(!folder.join(MAC_DATA).exists());
@@ -1059,7 +1072,7 @@ mod tests {
         assert!(!l.marker_ignored(), "no marker was seen");
         assert_eq!(
             l.config_dir(),
-            Some(Path::new("/Users/u/Library/Application Support/MyXterm"))
+            Some(Path::new("/Users/u/Library/Application Support/JettyTerm"))
         );
 
         std::fs::write(t.path().join(d).join(MARKER), b"").expect("marker");
@@ -1113,7 +1126,7 @@ mod tests {
             );
             assert_eq!(
                 l.config_dir(),
-                Some(home.join("Library/Application Support/MyXterm").as_path())
+                Some(home.join("Library/Application Support/JettyTerm").as_path())
             );
             // A folder of its own inside is fine.
             let exe = bundle(&dir, "MyXterm Portable");

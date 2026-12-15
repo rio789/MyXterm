@@ -37,12 +37,14 @@ mod forward;
 pub mod keys;
 mod known_hosts;
 mod paths;
+mod private_key;
 pub mod proxy;
 pub mod x11;
 
 pub use broker::{
     Answer, AuthOutcome, Broker, ConnectPhase, HopLabel, HostKeyStatus, KbdPrompt, KeyFileProblem,
-    MAX_ATTEMPTS, MAX_KBD_PROMPTS, Notice, Prompt, PromptKind, PromptKindTag, Secret, Unverified,
+    MAX_ATTEMPTS, MAX_KBD_PROMPTS, Notice, Prompt, PromptKind, PromptKindTag, Secret, SshKey,
+    Unverified,
 };
 /// The receive window every channel grants its peer (consumer-driven, ADR-0004 point 5).
 pub use channel::WINDOW as CHANNEL_WINDOW;
@@ -60,6 +62,7 @@ pub use known_hosts::{
     LineRef, SkippedLine, lookup_name, remove_lines,
 };
 pub use paths::{default_identity_files, default_known_hosts, default_ssh_dir};
+pub use private_key::{KeyInfo, inspect_private_key, verify_private_key};
 pub use proxy::{Proxy, ProxyAuth, ProxyKind, ProxyServer};
 /// Re-exported so callers of [`Connection::open_sftp`] need no direct russh-sftp dependency (the one russh-family type in
 /// the API until our own SFTP engine lands).

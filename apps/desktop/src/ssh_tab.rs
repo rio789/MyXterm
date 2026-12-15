@@ -75,6 +75,15 @@ fn opened_store() -> Result<crate::credentials_view::Store, jettyterm_vault::Err
 struct AppVault;
 
 impl Vault for AppVault {
+    fn release_ssh_key(
+        &self,
+        id: &str,
+        to: &jettyterm_vault::Destination<'_>,
+        user: &str,
+    ) -> Result<jettyterm_vault::SshKeyMaterial, jettyterm_vault::Error> {
+        opened_store()?.release_ssh_key(id, to, user)
+    }
+
     fn release_to(
         &self,
         id: &str,
@@ -170,8 +179,17 @@ fn proxy_credential(id: &str) -> Option<jettyterm_sshterm::ProxyCredential> {
 /// (the read failed): the plan has no user name, and the vault re-reads the record at release anyway.
 fn plan_for(entry: &Entry) -> Option<CredentialPlan> {
     let id = entry.credential.as_deref()?;
-    let store = crate::credentials_view::open_store().ok()?;
-    let row = store.get(id)?.clone();
+    let store = crate::credentials_view::open_store().ok();
+    let Some(row) = store.as_ref().and_then(|s| s.get(id)).cloned() else {
+        // Keep the binding on a missing index entry. Never fall through to unrelated default keys.
+        return jettyterm_vault::is_ssh_key_id(id).then(|| CredentialPlan {
+            id: id.to_owned(),
+            label: "Unavailable SSH key".into(),
+            username: None,
+            require_presence: true,
+            external: None,
+        });
+    };
     let details = crate::vault_io::cached(id);
     Some(CredentialPlan {
         id: row.id,

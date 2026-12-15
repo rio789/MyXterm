@@ -1,12 +1,12 @@
 //! Developer fixture for looking at the update UI without a release: makes a throw-away root + release key pair,
-//! a signed `latest.json` for a newer version, and a `profile.sqlite3` that already holds that verified offer.
+//! a signed `latest.json` for a newer version, and a `jettyterm.sqlite3` that already holds that verified offer.
 //!
 //! ```text
 //! cargo run -p jettyterm-update --example dev_fixture -- <out-dir> [version] [severity]
 //! ```
 //! Then (local build only, never committed): copy `<out-dir>/root.pub` and `release.pub` over
-//! `crates/update/keys/*.pub`, build the app, and start it with `HOME=<fresh dir>` after copying `profile.sqlite3` to
-//! `<fresh dir>/Library/Application Support/MyXterm/` (macOS; `~/.config/myxterm/` on Linux).
+//! `crates/update/keys/*.pub`, build the app, and start it with `HOME=<fresh dir>` after copying `jettyterm.sqlite3` to
+//! `<fresh dir>/Library/Application Support/JettyTerm/` (macOS; `~/.config/myxterm/` on Linux).
 //! The keys are generated here and exist nowhere else.
 
 use jettyterm_update::boot::Layout;

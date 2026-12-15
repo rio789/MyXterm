@@ -1424,3 +1424,63 @@ fn proxy_credential_presence_card_and_rejection_mark() {
         }
     }
 }
+
+#[test]
+fn named_ssh_key_reused_only_after_approval_for_the_scoped_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = ed25519(116);
+    let server = TestServer::start(
+        58,
+        ServerOpts {
+            methods: vec![MethodKind::PublicKey, MethodKind::Password],
+            accepted_key: Some(key.public_key().clone()),
+            ..Default::default()
+        },
+    );
+    let kh = known_hosts(dir.path(), &server);
+    let store = empty_vault(dir.path());
+    let mut credential = Credential::new("lab key", Kind::SshPrivateKey);
+    credential.username = Some("alice".into());
+    credential.hosts = vec!["127.0.0.1".into()];
+    credential.require_presence = true;
+    let pem = key
+        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+        .unwrap();
+    let info = jettyterm_ssh::inspect_private_key(pem.as_bytes(), None).unwrap();
+    let id = store
+        .lock()
+        .unwrap()
+        .add_ssh_key(
+            credential,
+            jettyterm_vault::SshKeyMaterial {
+                key: Some(VaultSecret::from_slice(pem.as_bytes())),
+                passphrase: None,
+                algorithm: info.algorithm,
+                fingerprint: info.fingerprint,
+                provider: None,
+            },
+        )
+        .unwrap();
+    for (login, allow, success) in [
+        ("alice", false, false),
+        ("bob", true, false),
+        ("alice", true, true),
+        ("alice", true, true),
+    ] {
+        let t = target(&server, login, kh.clone());
+        // No cached username: the protected record must still enforce it.
+        let mut binding = plan(&id, None);
+        binding.require_presence = true;
+        let (broker, rx) = UiBroker::new(&t, Some(binding), Some(store.clone()));
+        let log = pane(rx, move |card| match card.ask {
+            Ask::ConfirmRelease { .. } => Reply::Confirm(allow),
+            _ => Reply::Answer(Answer::Cancel),
+        });
+        let result = connect(&t, broker);
+        assert_eq!(result.is_ok(), success, "{login} {:?}", result.err());
+        assert_eq!(log.cards().len(), 1);
+        assert!(!log.everything().contains("PRIVATE KEY"));
+    }
+    assert_eq!(server.count("auth:publickey:alice:ok"), 2);
+    assert_eq!(server.count("auth:password"), 0);
+}

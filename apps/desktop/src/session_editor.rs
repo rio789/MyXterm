@@ -1253,7 +1253,15 @@ impl SessionEditor {
             x11: base.ssh.x11,
             x11_trusted: base.ssh.x11_trusted,
             agent: base.ssh.agent_forwarding,
-            engine: base.ssh.engine,
+            engine: if base
+                .credential
+                .as_deref()
+                .is_some_and(jettyterm_vault::is_ssh_key_id)
+            {
+                Engine::Builtin
+            } else {
+                base.ssh.engine
+            },
             favorite: base.favorite,
             env: base.environment.clone(),
             env_custom,
@@ -1743,12 +1751,19 @@ impl SessionEditor {
         cx.stop_propagation();
     }
 
+    fn uses_named_key(&self) -> bool {
+        self.credential
+            .as_deref()
+            .is_some_and(jettyterm_vault::is_ssh_key_id)
+    }
+
     /// What [`tab_order`] needs to know about the form as it is now.
     fn shape(&self, cx: &App) -> Shape {
-        let pw_listed = self
-            .credential
-            .as_ref()
-            .is_some_and(|id| self.credentials.iter().any(|(i, _)| i == id));
+        let pw_listed = !self.uses_named_key()
+            && self
+                .credential
+                .as_ref()
+                .is_some_and(|id| self.credentials.iter().any(|(i, _)| i == id));
         // `password_actions`: shown for a listed credential, or with a notice after Forget.
         let pw_shown = self.credential.is_some() && (pw_listed || self.pw_notice.is_some());
         let raw_log = match self.log_format {
@@ -2330,6 +2345,9 @@ impl SessionEditor {
         if self.kind == kind {
             return;
         }
+        if kind != Kind::Ssh && self.uses_named_key() {
+            self.credential = None;
+        }
         self.kind = kind;
         self.error = None;
         // Switching type while on the Logging page stays there when the new type logs too.
@@ -2521,6 +2539,7 @@ impl SessionEditor {
                             "Use JettyTerm's SSH engine (instead of system ssh)",
                             None,
                             |t| {
+                                if t.uses_named_key(){return;}
                                 t.engine = match t.engine {
                                     Engine::Builtin => Engine::System,
                                     Engine::System => Engine::Builtin,
@@ -2958,6 +2977,9 @@ impl SessionEditor {
 
     /// Change password / Forget password for the chosen stored credential (GitHub Discussion #87), and their state.
     fn password_actions(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.uses_named_key() {
+            return None;
+        }
         let id = self.credential.as_ref()?;
         if !self.credentials.iter().any(|(i, _)| i == id) && self.pw_notice.is_none() {
             return None;
@@ -3113,6 +3135,9 @@ impl SessionEditor {
                     this.pw_notice = None;
                 }
                 this.credential = id.clone();
+                if this.uses_named_key() {
+                    this.engine = Engine::Builtin;
+                }
                 this.confirm = None;
             });
             (chip, on, pick)
@@ -3130,9 +3155,17 @@ impl SessionEditor {
             },
             self.credential.is_none(),
         )];
-        for (id, label) in self.credentials.iter().take(12) {
+        for (id, label) in &self.credentials {
+            if !ssh && jettyterm_vault::is_ssh_key_id(id) {
+                continue;
+            }
             let on = self.credential.as_deref() == Some(id.as_str());
-            items.push(chip(Some(id.clone()), label.clone(), on));
+            let text = if jettyterm_vault::is_ssh_key_id(id) {
+                format!("SSH · {label}")
+            } else {
+                label.clone()
+            };
+            items.push(chip(Some(id.clone()), text, on));
         }
         let row = self.choices(Group::SignIn, div().flex().flex_wrap().gap_2(), items, cx);
         let missing = self
@@ -3151,6 +3184,8 @@ impl SessionEditor {
                     .text_color(c(if missing { color::WARN } else { color::TEXT_TERTIARY }))
                     .child(if missing {
                         "This session's credential no longer exists. Pick another or use keys.".to_owned()
+                    } else if self.uses_named_key() {
+                        i18n_text(cx,"session-key-binding-hint","The built-in SSH engine uses only this key. The private key file in Advanced SSH is ignored.")
                     } else if rdp {
                         "RDP in a tab only: the credential's password is sent for you inside Network Level Authentication, after the server's certificate is verified. The system client always asks itself.".to_owned()
                     } else if !ssh {
@@ -3281,6 +3316,7 @@ impl SessionEditor {
         let choices = std::iter::once((None, "No password".to_string())).chain(
             self.credentials
                 .iter()
+                .filter(|(id, _)| !jettyterm_vault::is_ssh_key_id(id))
                 .take(12)
                 .map(|(id, label)| (Some(id.clone()), label.clone())),
         );

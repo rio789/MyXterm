@@ -286,7 +286,43 @@ fn executable_owner(identity: &ExecIdentity) -> Message {
     }
 }
 
+struct ImportedKey {
+    bytes: Secret,
+    algorithm: String,
+    fingerprint: String,
+    encrypted: bool,
+}
+
+fn read_key(path: PathBuf) -> Option<ImportedKey> {
+    use jettyterm_ssh::keys::{MAX_KEY_FILE_BYTES, read_small_file};
+    let mut buffer = read_small_file(&path, MAX_KEY_FILE_BYTES).ok()?;
+    let bytes = Secret::new(std::mem::take(&mut *buffer));
+    let info = jettyterm_ssh::inspect_private_key(bytes.expose(), None).ok()?;
+    Some(ImportedKey {
+        bytes,
+        algorithm: info.algorithm,
+        fingerprint: info.fingerprint,
+        encrypted: info.encrypted,
+    })
+}
+
+// Canonical OpenSSH SHA256 fingerprints encode 32 bytes without base64 padding.
+fn agent_fingerprint(value: &str) -> Option<String> {
+    let value = value.trim();
+    let digest = value.strip_prefix("SHA256:")?;
+    (digest.len() == 43
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+        && b"AEIMQUYcgkosw048".contains(&digest.as_bytes()[42]))
+    .then(|| value.to_owned())
+}
+
 struct Form {
+    imported: Option<ImportedKey>,
+    key_task: Option<Task<()>>,
+    fingerprint: Entity<TextInput>,
+    remember: bool,
     mode: FormMode,
     label: Entity<TextInput>,
     username: Entity<TextInput>,
@@ -320,6 +356,9 @@ enum CredStop {
     Source(Option<ProviderKind>),
     LoginName,
     Hosts,
+    PickKey,
+    Fingerprint,
+    Remember,
     Secret,
     Again,
     OpRef,
@@ -352,6 +391,7 @@ enum TestShape {
 /// What [`cred_tab_order`] needs to know about the form as it is now.
 #[derive(Clone, Copy, Debug)]
 struct CredShape {
+    encrypted_key: bool,
     adding: bool,
     kind: Kind,
     source: Option<ProviderKind>,
@@ -370,6 +410,7 @@ fn cred_tab_order(s: &CredShape) -> Vec<CredStop> {
             CredStop::Name,
             CredStop::Kind(Kind::Password),
             CredStop::Kind(Kind::KeyPassphrase),
+            CredStop::Kind(Kind::SshPrivateKey),
             CredStop::Source(None),
             CredStop::Source(Some(ProviderKind::OnePassword)),
             CredStop::Source(Some(ProviderKind::Bitwarden)),
@@ -379,6 +420,13 @@ fn cred_tab_order(s: &CredShape) -> Vec<CredStop> {
         ]);
     }
     match s.source.filter(|_| s.adding) {
+        Some(_) if s.kind == Kind::SshPrivateKey => v.push(CredStop::Fingerprint),
+        None if s.kind == Kind::SshPrivateKey => {
+            v.push(CredStop::PickKey);
+            if s.encrypted_key {
+                v.extend([CredStop::Secret, CredStop::Remember]);
+            }
+        }
         None => v.extend([CredStop::Secret, CredStop::Again]),
         Some(k) => {
             match k {
@@ -409,8 +457,26 @@ fn cred_tab_order(s: &CredShape) -> Vec<CredStop> {
 }
 
 impl Form {
+    fn reset_source(&mut self, cx: &mut Context<CredentialsView>) {
+        self.key_task = None;
+        self.imported = None;
+        self.remember = false;
+        self.unencrypted = false;
+        self.fingerprint.update(cx, |t, cx| t.set_text("", cx));
+        for field in [&self.secret, &self.confirm, &self.ext.kp_password] {
+            field.update(cx, |t, cx| t.clear(cx));
+        }
+        if let Some(c) = self.test_cancel.take() {
+            c.cancel();
+        }
+        self.test = TestState::Idle;
+        self._test = None;
+        self.error = None;
+    }
+
     fn shape(&self) -> CredShape {
         CredShape {
+            encrypted_key: self.imported.as_ref().is_some_and(|key| key.encrypted),
             adding: matches!(self.mode, FormMode::Add),
             kind: self.kind,
             source: self.source,
@@ -426,6 +492,7 @@ impl Form {
     /// The focus handle of `stop`: a field's own, or one the form keeps for a chip, checkbox or button.
     fn stop_handle(&self, stop: CredStop, cx: &App) -> FocusHandle {
         match stop {
+            CredStop::Fingerprint => self.fingerprint.focus_handle(cx),
             CredStop::Name => self.label.focus_handle(cx),
             CredStop::LoginName => self.username.focus_handle(cx),
             CredStop::Hosts => self.hosts.focus_handle(cx),
@@ -451,6 +518,7 @@ impl Form {
     /// Whether the keyboard is in one of the form's text or secret fields.
     fn field_focused(&self, window: &Window, cx: &App) -> bool {
         [
+            &self.fingerprint.focus_handle(cx),
             &self.label.focus_handle(cx),
             &self.username.focus_handle(cx),
             &self.hosts.focus_handle(cx),
@@ -515,6 +583,10 @@ impl Form {
         }
 
         let (key, fallback) = match self.mode {
+            FormMode::Add if self.kind == Kind::SshPrivateKey => (
+                "credentials-key-optional",
+                "Leave blank to enter at connection time",
+            ),
             FormMode::Add => (
                 "credentials-placeholder-secret",
                 "password or key passphrase",
@@ -927,6 +999,15 @@ impl CredentialsView {
 
     fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = Form {
+            imported: None,
+            key_task: None,
+            remember: false,
+            fingerprint: cx.new(|cx| {
+                TextInput::new("SHA256:…", "", cx)
+                    .mono()
+                    .first_line_paste()
+                    .max_len(256)
+            }),
             mode: FormMode::Add,
             label: Self::field(false, cx),
             username: Self::field(true, cx),
@@ -963,6 +1044,15 @@ impl CredentialsView {
         cx: &mut Context<Self>,
     ) {
         let form = Form {
+            imported: None,
+            key_task: None,
+            remember: false,
+            fingerprint: cx.new(|cx| {
+                TextInput::new("SHA256:…", "", cx)
+                    .mono()
+                    .first_line_paste()
+                    .max_len(256)
+            }),
             mode: FormMode::Rotate { id, label },
             label: Self::field(false, cx),
             username: Self::field(true, cx),
@@ -1011,7 +1101,9 @@ impl CredentialsView {
                 .collect(),
             require_presence: form.presence,
             source: None,
-            allow_unencrypted: form.unencrypted && form.source.is_none(),
+            allow_unencrypted: form.kind == Kind::Password
+                && form.unencrypted
+                && form.source.is_none(),
         })
     }
 
@@ -1305,6 +1397,155 @@ impl CredentialsView {
         cx.notify();
     }
 
+    fn pick_key(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = self.form.as_mut() else { return };
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        f.key_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |v, cx| v.import_key(&paths, cx));
+        }));
+    }
+
+    fn import_key(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let Some(f) = self.form.as_mut() else { return };
+        if f.kind != Kind::SshPrivateKey || f.source.is_some() {
+            return;
+        }
+        f.reset_source(cx);
+        cx.notify();
+        let [path] = paths else {
+            f.error = Some(message!("key-single", "Choose one private key file."));
+            return;
+        };
+        let path = path.clone();
+        let load = cx.background_spawn(async move { read_key(path) });
+        f.key_task = Some(cx.spawn(async move |this, cx| {
+            let result = load.await;
+            let _ = this.update(cx, |v, cx| {
+                if let Some(f) = v.form.as_mut() {
+                    f.imported = result;
+                    f.error = f.imported.is_none().then(|| {
+                        message!(
+                            "key-invalid",
+                            "Cannot read this key. Choose a supported SSH private key up to 64 KiB."
+                        )
+                    });
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn submit_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use jettyterm_vault::SshKeyMaterial;
+        let Some(f) = self.form.as_mut() else { return };
+        let prepared = Self::credential_from(f, cx).and_then(|cred| {
+            let material = if let Some(provider) = f.source {
+                let fingerprint = agent_fingerprint(f.fingerprint.read(cx).text().as_ref())
+                    .ok_or_else(|| {
+                        message!(
+                            "key-bad-fingerprint",
+                            "Enter a complete SHA256 fingerprint from ssh-add -l."
+                        )
+                    })?;
+                SshKeyMaterial {
+                    key: None,
+                    passphrase: None,
+                    fingerprint,
+                    algorithm: "agent".into(),
+                    provider: Some(provider),
+                }
+            } else {
+                let key = f
+                    .imported
+                    .as_ref()
+                    .ok_or_else(|| message!("key-single", "Choose one private key file."))?;
+                if let Some(why) = f.secret.read(cx).input_problem() {
+                    return Err(again_text(why));
+                }
+                let passphrase = f.secret.update(cx, |t, cx| {
+                    t.take_with(cx, |p| {
+                        (!p.is_empty()).then(|| Secret::from_slice(p.as_bytes()))
+                    })
+                });
+                if f.remember && passphrase.is_none() {
+                    return Err(message!(
+                        "key-missing-pass",
+                        "Enter the passphrase to remember it."
+                    ));
+                }
+                SshKeyMaterial {
+                    key: Some(Secret::from_slice(key.bytes.expose())),
+                    passphrase,
+                    fingerprint: key.fingerprint.clone(),
+                    algorithm: key.algorithm.clone(),
+                    provider: None,
+                }
+            };
+            Ok((cred, material))
+        });
+        let (cred, mut material) = match prepared {
+            Ok(pair) => pair,
+            Err(e) => {
+                f.error = Some(e);
+                cx.notify();
+                return;
+            }
+        };
+        f.error = None;
+        let remember = f.remember;
+        let label = cred.label.clone();
+        self.store_job(
+            message!("saving-reference","Saving “%label%”…","%label%" => label.as_str()),
+            move |store| {
+                if let (Some(key), Some(pass)) = (&material.key, &material.passphrase)
+                    && jettyterm_ssh::verify_private_key(key.expose(), Some(pass.expose())).is_err()
+                {
+                    return Ok(false);
+                }
+                if !remember {
+                    material.passphrase = None;
+                }
+                let id = store
+                    .add_ssh_key(cred, material)
+                    .map_err(|e| e.to_string())?;
+                if let Ok(c) = store.details(&id) {
+                    crate::vault_io::remember_details(&c);
+                }
+                Ok(true)
+            },
+            move |v, r, window, cx| match r {
+                Ok(false) => v.fail_form(
+                    message!(
+                        "key-bad-pass",
+                        "Incorrect passphrase or invalid private key."
+                    ),
+                    cx,
+                ),
+                Ok(true) => v.saved(
+                    Ok(()),
+                    message!("key-saved","Saved SSH credential “%label%”.","%label%" => label),
+                    None,
+                    window,
+                    cx,
+                ),
+                Err(e) => v.fail_form(
+                    message!("save-failed","Not saved: %error%.","%error%" => operation_error(e)),
+                    cx,
+                ),
+            },
+            window,
+            cx,
+        );
+    }
+
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.form.as_mut() else {
             return;
@@ -1316,6 +1557,12 @@ impl CredentialsView {
                 message!("index-read-only", "The credential list cannot be written: %error%", "%error%" => why),
             );
             cx.notify();
+            return;
+        }
+        if matches!(form.mode, FormMode::Add) && form.kind == Kind::SshPrivateKey {
+            if self.busy.is_none() && self.store.is_ok() {
+                self.submit_key(window, cx);
+            }
             return;
         }
         if matches!(form.mode, FormMode::Add) && form.source.is_some() {
@@ -1755,13 +2002,18 @@ impl CredentialsView {
                 .when(on, |d| d.bg(c(color::SELECTED)))
                 .hover(|s| s.bg(c(color::HOVER)))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(f) = this.form.as_mut() {
+                    if let Some(f) = this.form.as_mut()
+                        && f.kind != k
+                    {
+                        f.reset_source(cx);
                         f.kind = k;
+                        this.form_locale_revision = None;
                     }
                     cx.notify();
                 }))
                 .child(match k {
                     Kind::Password => text(cx, "credentials-login-password", "Login password"),
+                    Kind::SshPrivateKey => text(cx, "credentials-ssh-key", "SSH private key"),
                     Kind::KeyPassphrase => text(cx, "credentials-key-passphrase", "Key passphrase"),
                 })
         };
@@ -1788,14 +2040,8 @@ impl CredentialsView {
                     if let Some(f) = this.form.as_mut()
                         && f.source != src
                     {
-                        if let Some(c) = f.test_cancel.take() {
-                            c.cancel();
-                        }
-                        f.ext.kp_password.update(cx, |t, cx| t.clear(cx));
+                        f.reset_source(cx);
                         f.source = src;
-                        f.test = TestState::Idle;
-                        f._test = None;
-                        f.error = None;
                     }
                     cx.notify();
                 }))
@@ -1855,6 +2101,7 @@ impl CredentialsView {
                         .gap_2()
                         .child(kind_chip(Kind::Password, "Login password", cx))
                         .child(kind_chip(Kind::KeyPassphrase, "Key passphrase", cx))
+                        .child(kind_chip(Kind::SshPrivateKey, "SSH private key", cx))
                         .into_any_element(),
                 ))
                 .child(row(
@@ -1873,16 +2120,19 @@ impl CredentialsView {
                         .child(source_chip(Some(ProviderKind::KeePassXc), "KeePassXC", cx))
                         .into_any_element(),
                 ))
-                .when_some(form.source, |d, k| {
-                    d.child(row(
-                        String::new(),
-                        div()
-                            .text_size(px(size::CAPTION))
-                            .text_color(c(color::TEXT_TERTIARY))
-                            .child(provider_note(k, cx))
-                            .into_any_element(),
-                    ))
-                })
+                .when_some(
+                    form.source.filter(|_| form.kind != Kind::SshPrivateKey),
+                    |d, k| {
+                        d.child(row(
+                            String::new(),
+                            div()
+                                .text_size(px(size::CAPTION))
+                                .text_color(c(color::TEXT_TERTIARY))
+                                .child(provider_note(k, cx))
+                                .into_any_element(),
+                        ))
+                    },
+                )
                 .child(row(
                     text(cx, "credentials-login-name", "Login name"),
                     form.username.clone().into_any_element(),
@@ -1893,6 +2143,91 @@ impl CredentialsView {
                 ));
         }
         match form.source.filter(|_| adding) {
+            Some(_) if form.kind == Kind::SshPrivateKey => {
+                d = d.child(row(text(cx,"credentials-key-fingerprint","Agent fingerprint"),form.fingerprint.clone().into_any_element()))
+                    .child(row(String::new(),div().text_size(px(size::CAPTION)).text_color(c(color::TEXT_SECONDARY))
+                        .child(text(cx,"credentials-key-agent","Enable the manager’s SSH Agent and paste the SHA256 fingerprint from ssh-add -l. Only the reference is saved.")).into_any_element()));
+            }
+            None if form.kind == Kind::SshPrivateKey => {
+                let pick = crate::workspace::focusable(div().id("pick-key"))
+                    .track_focus(&form.stop_handle(CredStop::PickKey, cx))
+                    .cursor_pointer()
+                    .p_3()
+                    .rounded(px(size::R_MD))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(c(color::CONTROL_BORDER))
+                    .hover(|s| s.bg(c(color::HOVER)))
+                    .drag_over::<gpui::ExternalPaths>(|s, _, _, _| {
+                        s.bg(c(color::SELECTED)).border_color(c(color::ACCENT))
+                    })
+                    .on_drop(cx.listener(|v, paths: &gpui::ExternalPaths, _, cx| {
+                        v.import_key(paths.paths(), cx)
+                    }))
+                    .on_click(cx.listener(|v, _, _, cx| v.pick_key(cx)))
+                    .child(text(
+                        cx,
+                        "credentials-key-drop",
+                        "Drop a private key here or click to choose a file",
+                    ));
+                d = d.child(row(
+                    text(cx, "credentials-ssh-key", "SSH private key"),
+                    pick.into_any_element(),
+                ));
+                if let Some(key) = &form.imported {
+                    let state = if key.encrypted {
+                        text(cx, "credentials-key-locked", "Encrypted")
+                    } else {
+                        text(cx, "credentials-key-open", "Unencrypted")
+                    };
+                    d = d.child(row(
+                        format!("{} · {}", key.algorithm, state),
+                        div().child(key.fingerprint.clone()).into_any_element(),
+                    ));
+                    if key.encrypted {
+                        d = d
+                            .child(row(
+                                text(cx, "credentials-key-passphrase", "Key passphrase"),
+                                form.secret.clone().into_any_element(),
+                            ))
+                            .child(row(
+                                String::new(),
+                                crate::workspace::focusable(div().id("remember-key"))
+                                    .track_focus(&form.stop_handle(CredStop::Remember, cx))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .size(px(16.))
+                                            .border_1()
+                                            .rounded(px(size::R_SM))
+                                            .border_color(c(color::CONTROL_BORDER))
+                                            .when(form.remember, |d| {
+                                                d.bg(c(color::ACCENT)).child(icon(
+                                                    "check",
+                                                    12.,
+                                                    color::ON_FILL,
+                                                ))
+                                            }),
+                                    )
+                                    .child(text(
+                                        cx,
+                                        "credentials-key-remember",
+                                        "Remember passphrase separately in the system store",
+                                    ))
+                                    .on_click(cx.listener(|v, _, _, cx| {
+                                        if let Some(f) = v.form.as_mut() {
+                                            f.remember = !f.remember;
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .into_any_element(),
+                            ));
+                    }
+                }
+            }
             None => {
                 d = d
                     .child(row(
@@ -2225,6 +2560,7 @@ fn credential_summary(
 ) -> Message {
     let kind = match kind {
         Kind::Password => message!("summary-password", "login password"),
+        Kind::SshPrivateKey => message!("ssh-key", "SSH private key"),
         Kind::KeyPassphrase => message!("summary-passphrase", "key passphrase"),
     };
     let kind = match provider {
@@ -2470,7 +2806,7 @@ impl Render for CredentialsView {
                                 )
                             })
                             // An external secret is changed in its password manager, not here.
-                            .when(e.provider.is_none(), |d| {
+                            .when(e.provider.is_none() && e.kind != Kind::SshPrivateKey, |d| {
                                 d.child(
                                     Workspace::button(
                                         "cred-rotate",
@@ -2602,8 +2938,90 @@ mod tests {
         }
     }
 
+    #[test]
+    fn importing_a_private_key_shows_metadata_and_rejects_other_files() {
+        use jettyterm_ssh::keys::{KeyGenRequest, KeyType, MAX_KEY_FILE_BYTES, generate_key};
+
+        let dir = tempfile::tempdir().unwrap();
+        let generated = generate_key(&KeyGenRequest {
+            key_type: KeyType::Ed25519,
+            dir: dir.path().to_path_buf(),
+            name: "import-test".into(),
+            comment: String::new(),
+            passphrase: Some(zeroize::Zeroizing::new("fixture passphrase".into())),
+        })
+        .unwrap();
+        let key = read_key(generated.private_path).unwrap();
+        assert_eq!(key.algorithm, "ssh-ed25519");
+        assert_eq!(key.fingerprint, generated.info.sha256);
+        assert!(key.encrypted);
+        assert!(read_key(generated.public_path).is_none());
+        assert!(read_key(dir.path().to_path_buf()).is_none());
+
+        let oversized = dir.path().join("oversized");
+        std::fs::File::create(&oversized)
+            .unwrap()
+            .set_len(MAX_KEY_FILE_BYTES + 1)
+            .unwrap();
+        assert!(read_key(oversized).is_none());
+    }
+
+    #[test]
+    fn ssh_fingerprints_are_canonical() {
+        let good = format!("SHA256:{}", "A".repeat(43));
+        assert_eq!(agent_fingerprint(&format!(" {good}\n")), Some(good.clone()));
+        for bad in [
+            "".to_string(),
+            good[..49].to_string(),
+            format!("{good}="),
+            good.replace("SHA256:", "MD5:"),
+            format!("{}B", &good[..49]),
+        ] {
+            assert!(agent_fingerprint(&bad).is_none());
+        }
+    }
+
+    #[test]
+    fn ssh_tabs_exclude_password_and_provider_cli_controls() {
+        let mut shape = CredShape {
+            kind: Kind::SshPrivateKey,
+            ..adding(None)
+        };
+        let local = cred_tab_order(&shape);
+        assert_eq!(tab_from(&local, CredStop::Hosts, true), CredStop::PickKey);
+        assert_eq!(
+            tab_from(&local, CredStop::PickKey, true),
+            CredStop::Presence
+        );
+        shape.encrypted_key = true;
+        let locked = cred_tab_order(&shape);
+        assert_eq!(tab_from(&locked, CredStop::PickKey, true), CredStop::Secret);
+        assert_eq!(
+            tab_from(&locked, CredStop::Secret, true),
+            CredStop::Remember
+        );
+        for provider in [
+            ProviderKind::OnePassword,
+            ProviderKind::Bitwarden,
+            ProviderKind::KeePassXc,
+        ] {
+            shape.source = Some(provider);
+            let agent = cred_tab_order(&shape);
+            assert_eq!(
+                tab_from(&agent, CredStop::Hosts, true),
+                CredStop::Fingerprint
+            );
+            assert_eq!(
+                tab_from(&agent, CredStop::Fingerprint, true),
+                CredStop::Presence
+            );
+            assert_eq!(tab_from(&agent, CredStop::Presence, true), CredStop::Cancel);
+        }
+    }
+
     fn adding(source: Option<ProviderKind>) -> CredShape {
         CredShape {
+            encrypted_key: false,
             adding: true,
             kind: Kind::Password,
             source,

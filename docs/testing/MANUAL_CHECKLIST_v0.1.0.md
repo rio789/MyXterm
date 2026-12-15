@@ -164,7 +164,8 @@ Do each step once with the session's engine set to **System OpenSSH** and once w
 - [ ] Save a workspace with 4 tabs and a split; quit; start; restore. **Expected:** the same layout; remote tabs
       are "cold" and connect only when you press Enter (PROD: Tab then Enter).
 - [ ] Open all sessions of a folder with 12 entries. **Expected:** it asks first; it connects a few at a time.
-- [ ] Save a password; look in Keychain Access. **Expected:** an entry named `org.myxterm.MyXterm/…`; nothing in
+- [ ] Save a password; look in Keychain Access. **Expected:** an entry named `JettyTerm credential …` under service
+      `org.jettyterm.JettyTerm`; nothing in
       `~/Library/Application Support/MyXterm` contains the password (`grep -r` for it).
 - [ ] Create the encrypted vault file, lock it, unlock it with a wrong and then the right master password.
       **Expected:** the wrong one is refused after about a second; the app never offers to store the master password.

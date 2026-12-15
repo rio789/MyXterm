@@ -8,11 +8,13 @@ MyXterm never writes a password to a file. Everything else lives in one folder p
 
 | What | macOS | Windows | Linux |
 |---|---|---|---|
-| Settings, saved sessions, tunnels, credential list, workspaces, window size and position (`settings.toml`, `sessions.toml`, `tunnels.toml`, `credentials.toml`, `workspaces.toml`, `window.toml`, and `last-session.toml` only while "Restore last session on start" is on) | `~/Library/Application Support/MyXterm` | `%APPDATA%\MyXterm` | `$XDG_CONFIG_HOME/myxterm` (`~/.config/myxterm`) |
-| Session logs (default folder) | `…/MyXterm/logs` | `%APPDATA%\MyXterm\logs` | `~/.config/myxterm/logs` |
+| Settings, saved sessions, tunnels, credential list, workspaces, window size and position (`settings.toml`, `sessions.toml`, `tunnels.toml`, `credentials.toml`, `workspaces.toml`, `window.toml`, and `last-session.toml` only while "Restore last session on start" is on) | `~/Library/Application Support/JettyTerm` | `%APPDATA%\MyXterm` | `$XDG_CONFIG_HOME/myxterm` (`~/.config/myxterm`) |
+| Session logs (default folder) | `…/JettyTerm/logs` | `%APPDATA%\MyXterm\logs` | `~/.config/myxterm/logs` |
 | Temporary files (RDP launch files; files copied in an RDP tab, in `rdp-clipboard`) | `~/Library/Caches/MyXterm` | `%LOCALAPPDATA%\MyXterm` | `$XDG_CACHE_HOME/myxterm` (`~/.cache/myxterm`) |
 | Known SSH hosts | `~/.ssh/known_hosts` | `%USERPROFILE%\.ssh\known_hosts` | `~/.ssh/known_hosts` |
 | Saved passwords | macOS Keychain | Windows Credential Manager | Secret Service (GNOME Keyring, KWallet, KeePassXC) |
+
+In Settings › Security, choose **Open folder** to open the active data directory.
 
 ## Interface language
 
@@ -38,7 +40,8 @@ temporary folder. They stay there while MyXterm runs (so a paste in Finder or Ex
 are deleted when MyXterm quits, or at its next start if it did not quit cleanly. Paste them somewhere else to keep them.
 
 Uninstalling never removes these. To remove your settings as well, delete the first and third folders and the
-`org.myxterm.MyXterm` entries in your keychain after uninstalling.
+items named `JettyTerm credential <id>` under the `org.jettyterm.JettyTerm` service in Keychain Access after uninstalling.
+Items saved by older builds remain under `org.myxterm.MyXterm`.
 
 ## Microsoft Store (Windows)
 
@@ -142,7 +145,7 @@ MyXterm Portable/            any folder of your own, on the Mac or on a stick
 
 Everything in the Windows and Linux section above applies (saved passwords stay in this Mac's Keychain; a portable
 copy trusts only its own `MyXterm Data/ssh/known_hosts`; a folder that can't be written gives **PORTABLE · READ-ONLY**;
-delete `MyXterm.portable` to go back to `~/Library/Application Support/MyXterm`). What is different on a Mac:
+delete `MyXterm.portable` to go back to `~/Library/Application Support/JettyTerm`). What is different on a Mac:
 
 - **A `MyXterm.portable` file inside the app is ignored** (`MyXterm.app/Contents/MacOS/`, where versions up to
   0.1.0-rc.5 looked for it). MyXterm says so in a banner and uses the normal per-user folders. Delete that file: it

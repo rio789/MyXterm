@@ -158,11 +158,11 @@ mirror configured + unreachable → no public fallback · redirect outside allow
   the older `.msi` from the releases page (Windows refuses a lower MSI version until MyXterm is uninstalled; sessions
   and settings are kept). Revert and rollback exist for the self-replacing kinds (macOS `.app`, Windows zip/portable,
   AppImage).
-- **Snapshot** = consistent copy of `profile.sqlite3`, taken by the old version at quit before the swap. Rollback and
+- **Snapshot** = consistent copy of `jettyterm.sqlite3`, taken by the old version at quit before the swap. Rollback and
   user revert (14 days) restore the saved profile data while keeping the live credential index in step with the keychain
   and retaining current RDP security decisions and update state. Before restoring, the updater saves a copy in
   `snapshot/<version>-replaced` for 14 days.
-- **Update state** lives in the `update_state` record in `profile.sqlite3`. When the record is absent, the app imports
+- **Update state** lives in the `update_state` record in `jettyterm.sqlite3`. When the record is absent, the app imports
   valid `updates/state.json` once, including consent, preferences, check history, version decisions, the replay
   watermark and the signed offer cache. A fresh profile starts with consent undecided. The original JSON remains
   available to older builds. A damaged SQLite record disables checks. Cached offers are re-verified on load.

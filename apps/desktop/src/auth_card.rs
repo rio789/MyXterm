@@ -1000,11 +1000,11 @@ impl AuthPane {
                 ),
             Ask::ConfirmRelease { .. } => row
                 .child(
-                    btn("cr-send", "key", "Send stored password", true)
+                    btn("cr-send", "key", "Use credential", true)
                         .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
                 )
                 .child(
-                    btn("cr-type", "close", "Type it instead", false)
+                    btn("cr-type", "close", "Decline", false)
                         .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
                 ),
             Ask::ConfirmProxyRelease { .. } => row
@@ -1165,15 +1165,15 @@ impl AuthPane {
                     "Enter: sign in · Esc: type it in the terminal instead".into()
                 })),
             Ask::ConfirmRelease { hop, credential } => frame(prod)
-                .child(header("key", "Send stored password?".into(), Some(hop), prod))
+                .child(header("key", "Use saved credential?".into(), Some(hop), prod))
                 .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
-                    "\"{credential}\" asks for confirmation before each use. Send it to {}@{}:{}?",
+                    "\"{credential}\" asks for confirmation before each use. Use it to sign in to {}@{}:{}?",
                     hop.user, hop.host, hop.port
                 )))
                 .when_some(note, |d, n| d.child(note_line(&n)))
                 .child(self.buttons(cx))
                 .child(hint(
-                    "No default: click Send, or Tab to it and press Enter · Esc: type the password instead"
+                    "Click Use credential, or Tab to it and press Enter · Esc to decline"
                         .into(),
                 )),
             Ask::ConfirmProxyRelease {

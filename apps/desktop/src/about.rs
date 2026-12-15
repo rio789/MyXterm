@@ -48,9 +48,14 @@ pub fn updates_line() -> &'static str {
 }
 
 /// Where settings, sessions and logs are kept, for About and Settings › Security.
-pub fn data_location() -> String {
+pub(crate) fn data_location_path() -> Option<&'static std::path::Path> {
     let l = jettyterm_paths::layout();
-    l.portable_root().or(l.config_dir()).map_or_else(
+    l.portable_root().or(l.config_dir())
+}
+
+/// Display the active data folder.
+pub fn data_location() -> String {
+    data_location_path().map_or_else(
         || "unavailable (no home folder)".into(),
         |p| p.display().to_string(),
     )

@@ -2,7 +2,7 @@
 //!
 //! Item layout: class generic password, service [`KeychainStore::SERVICE`] (release builds) or
 //! [`KeychainStore::DEV_SERVICE`] (debug builds, or `MYXTERM_DEV_KEYCHAIN=1`, so dev builds never touch real items),
-//! account = credential id, label `MyXterm credential <id>`, kind (description) `MyXterm credential`, explicitly
+//! account = credential id, label `JettyTerm credential <id>`, kind (description) `JettyTerm credential`, explicitly
 //! not synchronizable (no iCloud Keychain). Labels never contain hostnames or user names, so Keychain Access and other
 //! apps listing items learn nothing about the user's infrastructure; the scope lives inside the item's value.
 //!
@@ -85,8 +85,8 @@ impl SecretStore for KeychainStore {
         check_id(id)?;
         check_secret(secret)?;
         let mut options = self.options(id);
-        options.set_label(&format!("MyXterm credential {id}"));
-        options.set_description("MyXterm credential");
+        options.set_label(&format!("JettyTerm credential {id}"));
+        options.set_description("JettyTerm credential");
         set_generic_password_options(secret.expose(), options)
             .map_err(|e| backend("keychain write", e))
     }

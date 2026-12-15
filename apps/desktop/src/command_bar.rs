@@ -301,7 +301,9 @@ impl Workspace {
             .flex_col()
             .items_center()
             .gap(px(item_gap))
-            .py(px(10.0))
+            // Reserve the same space above the buttons when the command bar hides or overlays the rail.
+            .pt(px(10.0 + size::COMMAND_BAR - self.bar_height()))
+            .pb(px(10.0))
             .bg(c(color::SURFACE))
             .border_r_1()
             .border_color(c(color::SEPARATOR))

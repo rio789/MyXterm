@@ -977,7 +977,7 @@ acceptance = '''
 Regression requirements: REG-022, REG-032
 '''
 wave = 1
-notes = "crates/vault (ADR-0003): SecretStore trait, no file fallback on any OS. macOS KeychainStore (security-framework; service org.myxterm.MyXterm, .dev for debug builds; non-synchronizable; label without hostnames): unit + opt-in real-Keychain tests (MYXTERM_TEST_KEYCHAIN=1) pass on the dev Mac 2026-11-27. Windows CredentialManagerStore (CRED_TYPE_GENERIC, target org.myxterm.MyXterm/<id>, CRED_PERSIST_LOCAL_MACHINE) and Linux SecretServiceStore (D-Bus default collection, attributes application+id; Unavailable error when no provider): compile-checked only, not run (CI must verify). Byte-scan of logs/backups, startup-budget check, KWallet: not done. Not wired into the app yet."
+notes = "crates/vault (ADR-0003): SecretStore trait, no file fallback on any OS. macOS KeychainStore (security-framework; since 2026-12-15 the service is org.jettyterm.JettyTerm, .dev for debug builds; label JettyTerm credential <id>; non-synchronizable; older MyXterm service entries are not imported): unit + opt-in real-Keychain tests (MYXTERM_TEST_KEYCHAIN=1) pass on the dev Mac. Windows CredentialManagerStore (CRED_TYPE_GENERIC, target org.myxterm.MyXterm/<id>, CRED_PERSIST_LOCAL_MACHINE) and Linux SecretServiceStore (D-Bus default collection, attributes application+id; Unavailable error when no provider): compile-checked only, not run (CI must verify). Byte-scan of logs/backups, startup-budget check, KWallet: not done."
 
 [[feature]]
 id = "VAULT-002"
@@ -2906,6 +2906,22 @@ mobaxterm = "both"
 source = "USER_PAIN_POINTS top request #3 (migration); MobaXterm master-password store (docs §3.1); CVE-2025-0714 (zero-IV store)"
 notes = "Needs the vault review gate; MobaXterm store format not verified; nothing decrypted is ever written to disk or logs."
 
+[[feature]]
+id = "VAULT-104"
+name = "Named SSH private keys and pinned SSH Agent identities"
+area = "vault"
+tier = "P1"
+status = "implemented"
+test_status = "partial"
+source = "2026-12-15 credential form request"
+acceptance = '''
+1. Add an SSH private key by dropping a file or using the file picker. Show the algorithm, SHA256 fingerprint and encryption state. Refuse unsupported, public-only and over-limit files. [all]
+2. Store up to 64 KiB of private key material in the OS secret store. Preserve the encryption of imported OpenSSH keys, with the choice of a separate saved passphrase or a prompt at connection time. Keep private bytes and passphrases out of the profile. [all]
+3. For 1Password, Bitwarden and KeePassXC, save a host-scoped fingerprint reference. Authenticate through the configured SSH Agent and offer only the matching key. [all]
+4. Reuse the same credential across saved SSH sessions. Resolve each credential after verifying the hop and checking its scope and confirmation policy. Fail if the assigned key is unavailable or refused. [all]
+'''
+notes = "macOS arm64 automated coverage includes local SSH sign-in, saved and prompted passphrases, pinned-key authentication with a test OpenSSH agent, scoped reuse, storage rollback and the 64 KiB limit. Named-key sign-in uses the built-in SSH engine. Native drag-and-drop, file dialogs, the three vendor agents and cross-platform runtime remain to be checked manually."
+
 # Added 2026-11-28 from docs/research/ROYAL_TSX_GAP_2026-11-28.md (SESS-115 and AUTO-107 were proposed in GAP_ANALYSIS_2026-11-28.md §5).
 [[feature]]
 id = "SESS-115"
@@ -3370,7 +3386,7 @@ acceptance = '''
 6. The keychain remains authoritative for connection secrets and credential scope. The database and its updater snapshots exclude secrets. A rollback retains the live credential index and RDP security history. Certificate pins retain their existing store. SYNC-003 tracks optional encrypted session password sync. [all]
 7. The update checker uses the same database. A profile without an update state record imports valid updates/state.json once, preserving consent, preferences, version decisions and the replay watermark. The original file stays available to older builds. A fresh profile creates no state.json. A rollback keeps the live update state. [all]
 '''
-notes = "Local storage implemented as profile.sqlite3 (rusqlite 0.38.0). The initial SQLite upgrade starts a fresh profile for the stores it replaces. The credential index and RDP security follow-up adds two records to the same database without resetting existing SQLite data. SQLite transactions preserve the merge semantics for sessions, tunnels and credential entries, and merge settings by key. The credential index uses serde_json 1.0.157 (existing workspace lock, crates.io, MIT OR Apache-2.0) for metadata inside SQLite. Initial macOS arm64 verification: 986 automated tests passed across paths, sessions, tunnels, update and desktop, including desktop drag and drop, password exclusion, portable window persistence and update rollback. The fast app bundle signature and installed and portable path resolution passed. Follow-up macOS arm64: cargo test across the nine affected crates reported 1307 passed and 30 ignored, including old-file exclusion, credential conflicts, password exclusion, RDP consent, and update rollback. Scoped Clippy and the fast bundle passed, with the signature and installed/portable paths checked. Live keychain and RDP server tests were not run. Update state follow-up on macOS arm64: 848 tests passed and 28 were ignored across paths, update and desktop. Tests cover one-time import, the replay watermark, corrupt state, a fresh profile and simulated rollback. Scoped Clippy, the build without update checker features, and the ad-hoc signed fast bundle passed. Windows and Linux target verification is pending."
+notes = "Local storage implemented as jettyterm.sqlite3 (rusqlite 0.38.0). The initial SQLite upgrade starts a fresh profile for the stores it replaces. The credential index and RDP security follow-up adds two records to the same database without resetting existing SQLite data. SQLite transactions preserve the merge semantics for sessions, tunnels and credential entries, and merge settings by key. The credential index uses serde_json 1.0.157 (existing workspace lock, crates.io, MIT OR Apache-2.0) for metadata inside SQLite. Initial macOS arm64 verification: 986 automated tests passed across paths, sessions, tunnels, update and desktop, including desktop drag and drop, password exclusion, portable window persistence and update rollback. The fast app bundle signature and installed and portable path resolution passed. Follow-up macOS arm64: cargo test across the nine affected crates reported 1307 passed and 30 ignored, including old-file exclusion, credential conflicts, password exclusion, RDP consent, and update rollback. Scoped Clippy and the fast bundle passed, with the signature and installed/portable paths checked. Live keychain and RDP server tests were not run. Update state follow-up on macOS arm64: 848 tests passed and 28 were ignored across paths, update and desktop. Tests cover one-time import, the replay watermark, corrupt state, a fresh profile and simulated rollback. Scoped Clippy, the build without update checker features, and the ad-hoc signed fast bundle passed. Windows and Linux target verification is pending."
 
 [[feature]]
 id = "SYNC-002"

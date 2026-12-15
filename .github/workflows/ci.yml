@@ -118,7 +118,7 @@ jobs:
         run: |
           sudo apt-get install -y -qq --no-install-recommends strace
           bin=$(cargo test -p jettyterm-desktop --locked --no-run --message-format=json 2>/dev/null \
-            | jq -r 'select(.reason == "compiler-artifact" and .executable != null and .target.name == "myxterm" and .profile.test) | .executable' \
+            | jq -r 'select(.reason == "compiler-artifact" and .executable != null and .target.name == "jettyterm" and .profile.test) | .executable' \
             | head -1)
           test -x "$bin"
           home=$(mktemp -d)
@@ -170,8 +170,8 @@ jobs:
           cargo build --profile fast --manifest-path engines/rdp-engine/Cargo.toml --target-dir target --locked
       - name: Launch smoke check
         run: |
-          target/fast/myxterm --version
-          ls -l target/fast/myxterm target/fast/jettyterm-rdp-engine target/fast/jettyterm-vnc-engine
+          target/fast/jettyterm --version
+          ls -l target/fast/jettyterm target/fast/jettyterm-rdp-engine target/fast/jettyterm-vnc-engine
       # SSH-018 end to end against real components on this runner: Xvfb on :99 with cookie access control, a second
       # OpenSSH sshd on 127.0.0.1:2222 (X11Forwarding yes, xauth), throwaway keys. Both engines run a real remote X
       # client (xdpyinfo) through the forwarding: the built-in engine (crates/ssh tests/x11_e2e.rs) and the exact argv
@@ -194,7 +194,8 @@ jobs:
         run: |
           dir="myxterm-linux-x86_64-${MYXTERM_COMMIT}"
           mkdir "$dir"
-          cp target/fast/myxterm target/fast/jettyterm-rdp-engine target/fast/jettyterm-vnc-engine LICENSE NOTICE THIRD_PARTY_LICENSES.md "$dir/"
+          cp target/fast/jettyterm "$dir/myxterm"
+          cp target/fast/jettyterm-rdp-engine target/fast/jettyterm-vnc-engine LICENSE NOTICE THIRD_PARTY_LICENSES.md "$dir/"
           cat > "$dir/UNSIGNED.txt" <<EOF
           MyXterm CI preview build ${MYXTERM_COMMIT} (Linux x86_64, glibc; fast profile, not a release build).
           Unsigned, untested beyond a launch smoke check, kept for 7 days. Do not use against production hosts.

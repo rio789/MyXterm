@@ -1009,11 +1009,25 @@ async fn authenticate(
 ) -> Result<AuthDone> {
     let label = asker.label.clone();
     let user = hop.user.clone();
+    let bound = {
+        // User presence may require an interactive confirmation.
+        let _paused = asker.gate.pause();
+        asker
+            .broker
+            .ssh_key_dyn(&label)
+            .await
+            .map_err(Error::Config)?
+    };
     let mut st = match handle
         .authenticate_none(user.clone())
         .await
         .map_err(protocol(&label))?
     {
+        AuthResult::Success if bound.is_some() => {
+            return Err(Error::Config(
+                "Server bypassed required public-key authentication".into(),
+            ));
+        }
         AuthResult::Success => {
             return Ok(AuthDone {
                 method: "none",
@@ -1036,6 +1050,29 @@ async fn authenticate(
             legacy_used: st.legacy_used,
         })
     };
+
+    if let Some(identity) = bound {
+        // Exclusive even on partial success, missing agent, skipped prompt or rejected key.
+        if st.can_offer_key() {
+            let step = match identity.key {
+                Some(text) => {
+                    let key = unlock_bound(text, identity.passphrase, &identity.fingerprint, asker)
+                        .await?;
+                    offer_key(handle, hop, key, None, asker, &mut st).await?
+                }
+                None if identity.passphrase.is_none() => {
+                    let mut pinned = hop.clone();
+                    pinned.identity_fingerprints = vec![identity.fingerprint];
+                    auth_agent(handle, cfg, &pinned, asker, &mut st).await?
+                }
+                None => return Err(Error::Config("Unexpected agent passphrase".into())),
+            };
+            if let Step::Done = step {
+                return done("publickey", st);
+            }
+        }
+        return Err(auth_failure(label, &st));
+    }
 
     if hop.methods.agent
         && st.can_offer_key()
@@ -1071,15 +1108,19 @@ async fn authenticate(
     {
         return done("keyboard-interactive", st);
     }
-    Err(Error::AuthFailed {
+    Err(auth_failure(label, &st))
+}
+
+fn auth_failure(label: HopLabel, st: &AuthState) -> Error {
+    Error::AuthFailed {
         hop: label.into(),
         tried: if st.tried.is_empty() {
             "nothing usable".into()
         } else {
             st.tried.join(", ")
         },
-        remaining: remaining_text(&st),
-    })
+        remaining: remaining_text(st),
+    }
 }
 
 /// "server accepts: …" for the error. A server that answers a failed attempt with an empty list ends the sign-in;
@@ -1523,30 +1564,110 @@ async fn auth_key_file(
             return Ok(Step::Continue);
         }
     };
+    offer_key(handle, hop, key, Some(path), asker, st).await
+}
+
+async fn unlock_bound(
+    text: crate::Secret,
+    saved: Option<crate::Secret>,
+    fingerprint: &str,
+    asker: &mut Asker,
+) -> Result<PrivateKey> {
+    let path = Path::new("SSH credential");
+    let text = Arc::new(text);
+    let mut pass = saved;
+    let mut prompted = false;
+    loop {
+        let t = text.clone();
+        let supplied = pass.is_some();
+        let decoded = tokio::task::spawn_blocking(move || {
+            let _permit = kdf_permits().lock_blocking();
+            crate::private_key::unlock(
+                t.expose().as_bytes(),
+                pass.as_ref().map(|p| p.expose().as_bytes()),
+            )
+        })
+        .await
+        .map_err(|_| Error::Config("Could not decode SSH credential".into()))?;
+        match decoded {
+            Ok(key) => {
+                if key.public_key().fingerprint(HashAlg::Sha256).to_string() != fingerprint {
+                    return Err(Error::Config("SSH credential fingerprint mismatch".into()));
+                }
+                if prompted {
+                    asker.outcome(PromptKindTag::KeyPassphrase, AuthOutcome::Accepted);
+                }
+                return Ok(key);
+            }
+            Err(crate::private_key::KeyError::Invalid(e)) if !supplied => {
+                return Err(Error::Config(e.into()));
+            }
+            Err(_) if supplied => {
+                if prompted {
+                    asker.outcome(PromptKindTag::KeyPassphrase, AuthOutcome::Rejected);
+                }
+                if !prompted || !asker.may_retry(PromptKindTag::KeyPassphrase, Some(path)) {
+                    return Err(Error::WrongPassphrase {
+                        hop: asker.label.clone().into(),
+                        path: display_name(path),
+                    });
+                }
+            }
+            Err(_) => {}
+        }
+        let kind = PromptKind::KeyPassphrase {
+            path: path.into(),
+            fingerprint: Some(fingerprint.to_owned()),
+        };
+        let Answer::Secret(secret) = asker.ask(kind, true).await else {
+            return Err(Error::Cancelled {
+                hop: asker.label.clone().into(),
+            });
+        };
+        pass = Some(secret);
+        prompted = true;
+    }
+}
+
+async fn offer_key(
+    handle: &mut SshHandle,
+    hop: &HopConfig,
+    key: PrivateKey,
+    file: Option<&Path>,
+    asker: &mut Asker,
+    st: &mut AuthState,
+) -> Result<Step> {
+    let name = file
+        .map(display_name)
+        .unwrap_or_else(|| "SSH credential".into());
     let key = Arc::new(key);
     let hash = match rsa_signature(handle, &key.algorithm(), hop).await {
         RsaSig::NotRsa => None,
         RsaSig::Hash(h) => {
             if h.is_none() {
                 st.legacy_used
-                    .push(format!("SHA-1 RSA signature (key {})", display_name(path)));
+                    .push(format!("SHA-1 RSA signature (key {})", name));
             }
             h
         }
         RsaSig::Sha1Refused => {
             st.tried.push(format!(
                 "key {}: server accepts only SHA-1 RSA signatures (legacy opt-in needed)",
-                display_name(path)
+                name
             ));
             return Ok(Step::Continue);
         }
     };
-    st.tried.push(format!("key {}", display_name(path)));
+    st.tried.push(format!("key {}", name));
 
     // `<key>-cert.pub` next to the key, as OpenSSH does.
-    let mut cert_path = path.as_os_str().to_owned();
-    cert_path.push("-cert.pub");
-    if let Ok(cert) = russh::keys::load_openssh_certificate(&cert_path) {
+    if let Some(path) = file
+        && let Ok(cert) = russh::keys::load_openssh_certificate({
+            let mut cert_path = path.as_os_str().to_owned();
+            cert_path.push("-cert.pub");
+            cert_path
+        })
+    {
         st.take_key_offer();
         match handle
             .authenticate_openssh_cert(hop.user.clone(), key.clone(), cert)

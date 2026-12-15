@@ -49,6 +49,7 @@ session-type-vnc = VNC
 session-type-vnc-description = 在系统 VNC 查看器中打开远程屏幕。
 session-type-local = 本地
 session-type-local-description = 此电脑上的 Shell。
+session-key-binding-hint = 内置 SSH 引擎仅使用此凭据。「高级 SSH」中的私钥文件将被忽略。
 session-tab-advanced = 高级 SSH
 session-tab-network = 网络
 session-tab-serial = 串口
@@ -232,9 +233,25 @@ settings-row-open-many-cold-help = “全部打开”和“打开选中项”会
 
 settings-row-data-location-label = JettyTerm 数据存放位置
 settings-row-data-location-help = 存放设置、已保存的会话、隧道、日志和已知主机记录。密码单独保存在系统钥匙串中。
+settings-open-data-directory = 打开目录
 
 settings-row-saved-passwords-label = 已保存的密码
 settings-row-saved-passwords-help = 密码仅保存在此电脑的系统钥匙串中，JettyTerm 不会将密码写入自己的文件。
 
 settings-row-updates-label = 检查更新
 settings-row-updates-help = 默认关闭，由你决定是否启用。仅从 github.com 获取一个小型签名文件，不发送标识符。可在“更新”页面管理设置、预览版、跳过的版本及版本回退。
+
+credentials-ssh-key = SSH 私钥
+credentials-key-optional = 留空则在连接时输入
+credentials-key-single = 请选择一个私钥文件。
+credentials-key-invalid = 无法读取该密钥。请选择支持的 SSH 私钥文件，最大 64 KiB。
+credentials-key-bad-fingerprint = 请输入 ssh-add -l 中完整的 SHA256 指纹。
+credentials-key-missing-pass = 请先输入需要记住的私钥口令。
+credentials-key-bad-pass = 私钥口令错误或私钥无效。
+credentials-key-saved = 已保存 SSH 凭据“%label%”。
+credentials-key-fingerprint = Agent 指纹
+credentials-key-agent = 请启用密码管理器的 SSH Agent，并粘贴 ssh-add -l 中的 SHA256 指纹。仅保存引用。
+credentials-key-drop = 拖入 SSH 私钥文件，或点击选择文件
+credentials-key-locked = 已加密
+credentials-key-open = 未加密
+credentials-key-remember = 在系统机密存储中单独记住私钥口令

@@ -129,6 +129,15 @@ pub trait Vault: Send + Sync + 'static {
     /// no "encrypted, not PROD" default). Runs off the UI thread and off the runtime workers (blocking pool).
     fn release_to(&self, id: &str, to: &Destination<'_>)
     -> Result<Release, jettyterm_vault::Error>;
+    /// Resolve a named key only after verification of this hop. Password-only stores fail closed.
+    fn release_ssh_key(
+        &self,
+        _id: &str,
+        _to: &Destination<'_>,
+        _user: &str,
+    ) -> Result<jettyterm_vault::SshKeyMaterial, jettyterm_vault::Error> {
+        Err(jettyterm_vault::Error::Unsupported)
+    }
     /// A released secret was rejected by the server: no automatic release until it is rotated or confirmed.
     fn mark_rejected(&self, id: &str);
     /// "Remember this password": store the held secret as a new credential scoped to exactly its host, after a
@@ -158,6 +167,17 @@ impl<S: SecretStore + 'static> Vault for Mutex<CredentialStore<S>> {
     ) -> Result<Release, jettyterm_vault::Error> {
         let store = self.lock().unwrap_or_else(|p| p.into_inner());
         release_stored_to(&store, id, to)
+    }
+
+    fn release_ssh_key(
+        &self,
+        id: &str,
+        to: &Destination<'_>,
+        user: &str,
+    ) -> Result<jettyterm_vault::SshKeyMaterial, jettyterm_vault::Error> {
+        self.lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .release_ssh_key(id, to, user)
     }
 
     fn mark_rejected(&self, id: &str) {
@@ -1376,6 +1396,67 @@ pub(crate) fn rejected_text(label: &str) -> String {
 }
 
 impl Broker for UiBroker {
+    async fn ssh_key(&self, hop: &HopLabel) -> Result<Option<jettyterm_ssh::SshKey>, String> {
+        let Some(Planned { plan, scope, prod }) = self.planned(hop) else {
+            return Ok(None);
+        };
+        if !jettyterm_vault::is_ssh_key_id(&plan.id) {
+            return Ok(None);
+        }
+        if hop.host != scope.host
+            || hop.port != scope.port
+            || hop.user != scope.user
+            || plan.username.as_ref().is_some_and(|u| u != &hop.user)
+        {
+            return Err("SSH key does not match this destination or login name".into());
+        }
+        let vault = self.vault.clone().ok_or("SSH key store unavailable")?;
+        if plan.require_presence {
+            let ask = Ask::ConfirmRelease {
+                hop: hop.clone(),
+                credential: plan.label.clone(),
+            };
+            if !matches!(
+                self.ask(ask, None, RememberOffer::None).await,
+                Reply::Confirm(true)
+            ) {
+                return Err("SSH key use cancelled".into());
+            }
+        }
+        let id = plan.id.clone();
+        let exact_scope = !hop.is_target();
+        let read = move || {
+            vault.release_ssh_key(
+                &id,
+                &Destination {
+                    host: &scope.host,
+                    encrypted: true,
+                    prod,
+                    exact_scope,
+                },
+                &scope.user,
+            )
+        };
+        let material = match tokio::runtime::Handle::try_current() {
+            Ok(rt) => rt
+                .spawn_blocking(read)
+                .await
+                .map_err(|_| "SSH key store task failed")?,
+            Err(_) => read(),
+        }
+        .map_err(|e| format!("Unable to use the selected SSH key: {e}"))?;
+        let secret = |s: jettyterm_vault::Secret| {
+            std::str::from_utf8(s.expose())
+                .map(Secret::new)
+                .map_err(|_| "Invalid SSH key encoding")
+        };
+        Ok(Some(jettyterm_ssh::SshKey {
+            key: material.key.map(secret).transpose()?,
+            passphrase: material.passphrase.map(secret).transpose()?,
+            fingerprint: material.fingerprint,
+        }))
+    }
+
     async fn prompt(&self, p: Prompt) -> Answer {
         let tag = p.kind.tag();
         // Keyboard-interactive: is this the first question of the attempt? A later one means a second prompt (a

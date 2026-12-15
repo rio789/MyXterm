@@ -12,8 +12,8 @@ Rust **1.100** (pinned in `rust-toolchain.toml`; `rustup` installs it on first b
 
 ## Run
 ```bash
-cargo run --release -p myxterm-desktop          # your own sessions (stored in the platform data dir)
-MYXTERM_DEMO=1 cargo run -p myxterm-desktop    # synthetic demo inventory; nothing is saved
+cargo run --release -p jettyterm-desktop          # your own sessions (stored in the platform data dir)
+MYXTERM_DEMO=1 cargo run -p jettyterm-desktop    # synthetic demo inventory; nothing is saved
 ```
 Useful environment variables:
 - `MYXTERM_DEMO=1`: demo inventory with RFC 5737 addresses. Use it for every screenshot.
@@ -22,7 +22,7 @@ Useful environment variables:
 Data lives in `~/Library/Application Support/MyXterm` (macOS), `%APPDATA%\MyXterm` (Windows) and
 `$XDG_CONFIG_HOME/myxterm` (Linux). Secrets are only ever in the OS keychain. A `MyXterm.portable` file next to the
 binary switches to portable mode (everything in `data/` beside it; ADR-0010, `docs/user/DATA_LOCATIONS.md`): to try it,
-`touch target/fast/MyXterm.portable` and run `target/fast/myxterm --paths`. A macOS `.app` bundle looks for the file
+`touch target/fast/MyXterm.portable` and run `target/fast/jettyterm --paths`. A macOS `.app` bundle looks for the file
 next to the bundle instead and keeps its data in `MyXterm Data/` beside it, never inside the bundle (BUG-071). Only
 `crates/paths` may resolve data directories; `crates/paths/tests/only_resolver.rs` enforces it.
 

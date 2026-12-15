@@ -139,8 +139,8 @@ jobs:
           ditto -c -k --keepParent "$dir" "$dir.zip"
           echo "PKG=$dir.zip" >> "$GITHUB_ENV"
 
-      # Windows: plain myxterm.exe.
-      - name: Build myxterm.exe (fast profile)
+      # Windows: plain jettyterm.exe.
+      - name: Build jettyterm.exe (fast profile)
         if: runner.os == 'Windows'
         run: |
           cargo build --profile fast -p jettyterm-desktop -p jettyterm-vnc-engine --locked
@@ -148,10 +148,10 @@ jobs:
       - name: Launch smoke check (Windows)
         if: runner.os == 'Windows'
         run: |
-          target/fast/myxterm.exe --version
-          ls -l target/fast/myxterm.exe target/fast/jettyterm-rdp-engine.exe target/fast/jettyterm-vnc-engine.exe
+          target/fast/jettyterm.exe --version
+          ls -l target/fast/jettyterm.exe target/fast/jettyterm-rdp-engine.exe target/fast/jettyterm-vnc-engine.exe
           # The runner has the VC++ redistributable, so a launch here can't catch a dynamic CRT; check the imports.
-          for exe in target/fast/myxterm.exe target/fast/jettyterm-rdp-engine.exe target/fast/jettyterm-vnc-engine.exe; do
+          for exe in target/fast/jettyterm.exe target/fast/jettyterm-rdp-engine.exe target/fast/jettyterm-vnc-engine.exe; do
             if grep -a -i -q 'vcruntime140\.dll' "$exe"; then
               echo "::error::$exe imports VCRUNTIME140.dll: it would not start on a clean Windows"; exit 1
             fi
@@ -161,7 +161,8 @@ jobs:
         run: |
           dir="myxterm-windows-x86_64-${MYXTERM_COMMIT}"
           mkdir "$dir"
-          cp target/fast/myxterm.exe target/fast/jettyterm-rdp-engine.exe target/fast/jettyterm-vnc-engine.exe LICENSE NOTICE THIRD_PARTY_LICENSES.md "$dir/"
+          cp target/fast/jettyterm.exe "$dir/myxterm.exe"
+          cp target/fast/jettyterm-rdp-engine.exe target/fast/jettyterm-vnc-engine.exe LICENSE NOTICE THIRD_PARTY_LICENSES.md "$dir/"
           cat > "$dir/UNSIGNED.txt" <<EOF
           JettyTerm CI preview build ${MYXTERM_COMMIT} (Windows x86_64; fast profile, not a release build).
           Not code-signed (no certificate yet), untested beyond a launch smoke check, kept for 7 days.

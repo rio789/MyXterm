@@ -340,7 +340,7 @@ jobs:
       - name: Linux binaries need at most glibc 2.34
         if: runner.os == 'Linux'
         run: |
-          for b in target/release/myxterm target/release/jettyterm-rdp-engine target/release/jettyterm-vnc-engine; do
+          for b in target/release/jettyterm target/release/jettyterm-rdp-engine target/release/jettyterm-vnc-engine; do
             need=$(objdump -T "$b" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -n1)
             echo "$b needs glibc $need"
             if [ "$(printf '%s\n' "$need" 2.34 | sort -V | tail -n1)" != 2.34 ]; then
@@ -378,7 +378,7 @@ jobs:
       - name: Control Flow Guard is on (Windows)
         if: runner.os == 'Windows'
         run: |
-          python - target/release/myxterm.exe target/release/jettyterm-rdp-engine.exe target/release/jettyterm-vnc-engine.exe <<'PY'
+          python - target/release/jettyterm.exe target/release/jettyterm-rdp-engine.exe target/release/jettyterm-vnc-engine.exe <<'PY'
           import struct, sys
           for path in sys.argv[1:]:
               head = open(path, "rb").read(4096)
@@ -393,7 +393,7 @@ jobs:
       - name: Signing hook self-test (Windows, throw-away certificate, copies only)
         if: runner.os == 'Windows'
         shell: powershell
-        run: ./scripts/release/windows-sign.ps1 -SelfTest -Files target/release/myxterm.exe,target/release/jettyterm-rdp-engine.exe,target/release/jettyterm-vnc-engine.exe
+        run: ./scripts/release/windows-sign.ps1 -SelfTest -Files target/release/jettyterm.exe,target/release/jettyterm-rdp-engine.exe,target/release/jettyterm-vnc-engine.exe
       - name: Launch smoke check and archive
         run: |
           mkdir "$PKG_DIR"
@@ -413,14 +413,15 @@ jobs:
               ditto -c -k --keepParent "$PKG_DIR" "$PKG_DIR.zip"
               echo "PKG=$PKG_DIR.zip" >> "$GITHUB_ENV" ;;
             Windows)
-              target/release/myxterm.exe --version
+              target/release/jettyterm.exe --version
               # The runner has the VC++ redistributable, so the launch above can't catch a dynamic CRT; check the imports.
-              for exe in target/release/myxterm.exe target/release/jettyterm-rdp-engine.exe target/release/jettyterm-vnc-engine.exe; do
+              for exe in target/release/jettyterm.exe target/release/jettyterm-rdp-engine.exe target/release/jettyterm-vnc-engine.exe; do
                 if [ -f "$exe" ] && grep -a -i -q 'vcruntime140\.dll' "$exe"; then
                   echo "::error::$exe imports VCRUNTIME140.dll: it would not start on a clean Windows"; exit 1
                 fi
               done
-              cp target/release/myxterm.exe LICENSE NOTICE THIRD_PARTY_LICENSES.md packaging/portable/MyXterm.portable "$PKG_DIR/"
+              cp target/release/jettyterm.exe "$PKG_DIR/myxterm.exe"
+              cp LICENSE NOTICE THIRD_PARTY_LICENSES.md packaging/portable/MyXterm.portable "$PKG_DIR/"
               # RDP helper (PROTO-003): shipped beside myxterm.exe once the build produces it.
               if [ -f target/release/jettyterm-rdp-engine.exe ]; then cp target/release/jettyterm-rdp-engine.exe "$PKG_DIR/"; fi
               # VNC helper (PROTO-004): built with the app, so it must exist.
@@ -431,8 +432,9 @@ jobs:
               7z a -tzip "$PKG_DIR.zip" "$PKG_DIR" > /dev/null
               echo "PKG=$PKG_DIR.zip" >> "$GITHUB_ENV" ;;
             Linux)
-              target/release/myxterm --version
-              cp target/release/myxterm LICENSE NOTICE THIRD_PARTY_LICENSES.md packaging/portable/MyXterm.portable "$PKG_DIR/"
+              target/release/jettyterm --version
+              cp target/release/jettyterm "$PKG_DIR/myxterm"
+              cp LICENSE NOTICE THIRD_PARTY_LICENSES.md packaging/portable/MyXterm.portable "$PKG_DIR/"
               if [ -f target/release/jettyterm-rdp-engine ]; then cp target/release/jettyterm-rdp-engine "$PKG_DIR/"; fi
               # VNC helper (PROTO-004): built with the app, so it must exist.
               cp target/release/jettyterm-vnc-engine "$PKG_DIR/"
@@ -497,7 +499,7 @@ jobs:
           desktop-file-validate packaging/linux/org.myxterm.MyXterm.desktop
           appstreamcli validate --no-net --explain packaging/linux/org.myxterm.MyXterm.metainfo.xml
           echo "--- libraries the binary links directly:"
-          readelf -d target/release/myxterm | grep NEEDED
+          readelf -d target/release/jettyterm | grep NEEDED
       - name: .deb (unsigned)
         if: runner.os == 'Linux'
         run: |
@@ -539,7 +541,7 @@ jobs:
           chmod +x "$tools/appimagetool"
 
           appdir="$RUNNER_TEMP/MyXterm.AppDir"
-          install -Dm755 target/release/myxterm "$appdir/usr/bin/myxterm"
+          install -Dm755 target/release/jettyterm "$appdir/usr/bin/myxterm"
           install -Dm755 target/release/jettyterm-rdp-engine "$appdir/usr/bin/jettyterm-rdp-engine"
           install -Dm755 target/release/jettyterm-vnc-engine "$appdir/usr/bin/jettyterm-vnc-engine"
           # Same three libraries as the portable archive (one matching set, BUG-018), found through RUNPATH.
@@ -649,11 +651,11 @@ jobs:
         run: |
           msi="myxterm-windows-x86_64-${PKG_TAG}.msi"
           mkdir -p target/wix
-          scripts/release/windows-msi.sh "$MSI_VER" target/release . "$msi"
+          scripts/release/windows-msi.sh "$MSI_VER" "$PKG_DIR" . "$msi"
           # Upgrade-test fixture only (never uploaded): the same files with a lower version.
           old_ver=0.0.0
           if [ "$MSI_VER" = "$old_ver" ]; then echo "::error::MSI version $MSI_VER leaves no room for an older test build"; exit 1; fi
-          scripts/release/windows-msi.sh "$old_ver" target/release . target/wix/myxterm-older.msi
+          scripts/release/windows-msi.sh "$old_ver" "$PKG_DIR" . target/wix/myxterm-older.msi
           echo "PKG_MSI=$msi" >> "$GITHUB_ENV"
           echo "MSI_OLDER=target/wix/myxterm-older.msi" >> "$GITHUB_ENV"
       - name: .msi install, upgrade, downgrade refusal, repair, uninstall
