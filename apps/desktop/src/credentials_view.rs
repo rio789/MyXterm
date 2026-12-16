@@ -311,6 +311,42 @@ fn read_key(path: PathBuf) -> Option<ImportedKey> {
     })
 }
 
+/// Called on the vault worker after an explicit request to remember an encrypted key.
+pub(crate) fn store_session_key(
+    path: PathBuf,
+    label: String,
+    username: Option<String>,
+    passphrase: Secret,
+) -> Result<String, String> {
+    let key = read_key(path)
+        .filter(|k| k.encrypted)
+        .ok_or_else(|| "Invalid encrypted key".to_owned())?;
+    jettyterm_ssh::verify_private_key(key.bytes.expose(), Some(passphrase.expose()))?;
+    let credential = Credential {
+        id: String::new(),
+        label,
+        username,
+        kind: Kind::SshPrivateKey,
+        hosts: Vec::new(),
+        require_presence: false,
+        source: None,
+        allow_unencrypted: false,
+    };
+    let material = jettyterm_vault::SshKeyMaterial {
+        key: Some(key.bytes),
+        passphrase: Some(passphrase),
+        algorithm: key.algorithm,
+        fingerprint: key.fingerprint,
+        provider: None,
+    };
+    let mut store = open_store()?;
+    let id = store
+        .add_ssh_key(credential, material)
+        .map_err(|e| e.to_string())?;
+    let _ = crate::vault_io::read_details_blocking(std::slice::from_ref(&id));
+    Ok(id)
+}
+
 // Canonical OpenSSH SHA256 fingerprints encode 32 bytes without base64 padding.
 fn agent_fingerprint(value: &str) -> Option<String> {
     let value = value.trim();
@@ -2215,7 +2251,6 @@ impl CredentialsView {
                     text(cx, "credentials-username", "Username"),
                     form.username.clone().into_any_element(),
                 ))
-
         }
         match form.source.filter(|_| adding) {
             Some(_) if form.kind == Kind::SshPrivateKey => {

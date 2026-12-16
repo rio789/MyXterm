@@ -45,6 +45,11 @@ menus-command-a-theme-system = Theme: follow system
 menus-command-a-theme-dark = Theme: dark
 menus-command-a-theme-light = Theme: light
 menus-command-a-theme-hc = Theme: high contrast
+navigation-theme = Theme
+menus-theme-system = System
+menus-theme-dark = Dark
+menus-theme-light = Light
+menus-theme-high-contrast = High contrast
 
 menus-command-a-split-r = Split right
 menus-command-a-split-d = Split down

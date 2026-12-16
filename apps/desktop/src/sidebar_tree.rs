@@ -29,6 +29,10 @@ pub(super) fn session_count(cx: &App, n: usize) -> String {
     label.replace("$count", &n.to_string())
 }
 
+fn is_section(path: &[String]) -> bool {
+    path.first().is_some_and(|p| p.starts_with('\0'))
+}
+
 fn folder_count(cx: &App, n: usize) -> String {
     let label = if n == 1 {
         text(cx, "sessions-folder-count-one", "$count folder")
@@ -61,11 +65,7 @@ fn edit_placeholder(cx: &App, target: &EditTarget) -> String {
 }
 
 fn move_placeholder(cx: &App) -> String {
-    text(
-        cx,
-        "sessions-move-placeholder",
-        "Folder (type a new path to create it)",
-    )
+    text(cx, "sessions-move-placeholder", "Search or create a tag")
 }
 
 /// The left edge of a row's chevron slot at `depth` (ENV_COLOUR_R1 §7.2: `x0(d) = 8 + 14·d`). Folders and sessions
@@ -113,6 +113,10 @@ pub(super) enum ConfirmAction {
     },
     /// Save a parsed import (RC1 S12.01: the summary comes first, nothing is written before Import).
     Import(Box<import_view::PendingImport>),
+    ChangeSessionTags {
+        op: Op,
+        done: String,
+    },
 }
 
 /// A tree confirmation (R1 §1.5 / F7): default focus on Cancel; Enter on Cancel never acts.
@@ -128,6 +132,8 @@ pub(super) struct Confirm {
 
 /// Sidebar tree state: the index, the visible rows, cursor, collapse set and focus.
 pub(super) struct TreeState {
+    definitions: std::sync::Arc<jettyterm_sessions::env_labels::EnvLabels>,
+    cursor_hint: usize,
     pub index: Index,
     pub rows: Vec<Row>,
     /// The store revision the index was built from.
@@ -176,6 +182,8 @@ impl TreeState {
             None => (HashSet::new(), false),
         };
         TreeState {
+            definitions: jettyterm_sessions::env_labels::installed(),
+            cursor_hint: 0,
             index: Index::default(),
             rows: Vec::new(),
             index_of: None,
@@ -233,9 +241,13 @@ impl Workspace {
     /// Rebuilds the index and rows if (and only if) something they derive from changed.
     pub(super) fn refresh_tree(&mut self) {
         let revision = self.store.as_ref().map_or(0, |s| s.revision());
-        if self.tree.index_of != Some(revision) {
-            let folders = self.store.as_ref().map(|s| s.folders()).unwrap_or_default();
-            self.tree.index = Index::build(self.saved_entries(), &folders);
+        let definitions = jettyterm_sessions::env_labels::installed();
+        if self.tree.index_of != Some(revision)
+            || !std::sync::Arc::ptr_eq(&definitions, &self.tree.definitions)
+        {
+            self.tree.definitions = definitions;
+            self.tree.rows_of = None;
+            self.tree.index = Index::tags(self.saved_entries(), self.all_tag_names());
             if !self.tree.collapsed_saved && self.tree.index_of.is_none() {
                 // First run: a big inventory starts with its top level collapsed (R1 §4 #1).
                 if self.tree.index.saved_count() > COLLAPSE_DEFAULT_ABOVE {
@@ -252,10 +264,7 @@ impl Workspace {
         }
         let f = self.filter.trim().to_lowercase();
         let local = f.is_empty() || "local terminal".contains(&f) || shell_name().contains(&f);
-        let new_in = match self.tree.edit.as_ref().map(|e| &e.target) {
-            Some(EditTarget::NewFolder(p)) => Some(p.clone()),
-            _ => None,
-        };
+        let new_in: Option<Vec<String>> = None;
         let rows_key = (
             revision,
             self.filter.clone(),
@@ -264,15 +273,12 @@ impl Workspace {
             new_in,
         );
         if self.tree.rows_of.as_ref() != Some(&rows_key) {
-            self.tree.rows = st::rows(
-                &self.tree.index,
-                &st::ViewOpts {
-                    filter: &self.filter,
-                    collapsed: &self.tree.collapsed,
-                    local,
-                    new_folder_in: rows_key.4.as_deref(),
-                },
-            );
+            self.tree.rows = self.tree.index.tag_rows(&st::ViewOpts {
+                filter: &self.filter,
+                collapsed: &self.tree.collapsed,
+                local,
+                new_folder_in: rows_key.4.as_deref(),
+            });
             self.tree.rows_of = Some(rows_key);
         }
         self.sync_cursor();
@@ -500,6 +506,7 @@ impl Workspace {
             None => 0,
             Some(p) => (p as isize + delta).clamp(0, sel.len() as isize - 1) as usize,
         };
+        self.tree.cursor_hint = sel[next];
         let key = self.key_at(sel[next]);
         self.set_cursor(key);
     }
@@ -564,6 +571,7 @@ impl Workspace {
                             .and_then(st::tree_depth)
                             .is_some_and(|d| d > depth)
                     {
+                        self.tree.cursor_hint = i + 1;
                         let key = self.key_at(i + 1);
                         self.set_cursor(key);
                     }
@@ -678,6 +686,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if is_section(path) {
+            if !matches!(key, "n" | "r" | "d") {
+                return false;
+            }
+            self.menu = None;
+            self.open_tag_settings(window, cx);
+            return true;
+        }
         match key {
             "o" => {
                 self.menu = None;
@@ -844,6 +860,9 @@ impl Workspace {
                 ConfirmAction::DeleteWorkspace(id) => self.delete_workspace(&id, window, cx),
                 a @ ConfirmAction::Delete { .. } => self.run_delete(a, cx),
                 ConfirmAction::Import(p) => self.finish_import(*p, cx),
+                ConfirmAction::ChangeSessionTags { op, done } => {
+                    self.apply_session_tag_change(op, done, cx);
+                }
             }
         }
         cx.notify();
@@ -990,12 +1009,12 @@ impl Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|ws, _: &TreeCut, _, cx| ws.tree_cut(cx)))
-            .on_action(cx.listener(|ws, _: &TreePaste, _, cx| ws.tree_paste(cx)))
+            .on_action(cx.listener(|ws, _: &TreePaste, window, cx| ws.tree_paste(window, cx)))
             // One drop target for the whole list (rows, "Saved", the empty area below): the target comes from
             // the last drag move, and `can_drop` uses the same answer, so highlight and drop always agree.
             .on_drag_move(cx.listener(Self::tree_drag_move))
             .can_drop(move |_, _, _| can_drop)
-            .on_drop(cx.listener(|ws, d: &DraggedNodes, _, cx| ws.tree_drop(d, cx)))
+            .on_drop(cx.listener(|ws, d: &DraggedNodes, window, cx| ws.tree_drop(d, window, cx)))
             .child(
                 gpui::uniform_list(
                     "session-tree-rows",
@@ -1155,11 +1174,14 @@ impl Workspace {
         // "N prod" on a collapsed folder that holds PROD sessions, from the index (ENV_COLOUR_R1 §2.5).
         let prod = st::collapsed_prod(node, expanded);
         let empty = node.total == 0;
-        let tip = format!(
-            "{} · {}",
-            path.join(" / "),
-            session_count(cx, node.total as usize),
-        );
+        let title = match node.name() {
+            st::ALL => text(cx, "sessions-tag-all", "All"),
+            st::UNTAGGED => text(cx, "sessions-tag-untagged", "Untagged"),
+            _ => st::section_tag(&path)
+                .map(tag_group_label)
+                .unwrap_or_else(|| node.name().to_owned()),
+        };
+        let tip = format!("{} · {}", title, session_count(cx, node.total as usize),);
         let selected = selected || self.row_in_selection(i);
         let cut = self.row_cut(i);
         let drop_here = self
@@ -1168,32 +1190,43 @@ impl Workspace {
             .as_ref()
             .and_then(DropTarget::highlight)
             .is_some_and(|p| p == path.as_slice());
-        let draggable = !renaming && self.arrangement_locked().is_none();
         let (p_menu, p_click, p_chev) = (path.clone(), path.clone(), path.clone());
         let k_release = Key::Folder(path.clone());
-        let label = if draggable {
-            self.drag_label(i)
-        } else {
-            gpui::SharedString::default()
-        };
-        let ws_weak = cx.weak_entity();
         let hc = !theme::tints();
         // ENV_COLOUR_R1 §7.2: one filled glyph, closed whether expanded or not (the chevron is the only expansion
-        // signal); the open variant in ACCENT only while this row is the drop target (HC: TEXT); 50 % when empty.
-        let glyph = if drop_here {
-            icon(
-                "tree-folder-open",
+        // signal). Only the drop target uses the open variant. Untagged folder rows use the default drop tint
+        // (ACCENT, or TEXT in high contrast) and dim when empty at rest.
+        let tag_colour = st::section_tag(&path).and_then(|tag| {
+            // Use the same colour as the settings swatch. The production warning and session badges still use
+            // the production colour through their existing guards.
+            self.tree
+                .definitions
+                .get(tag)
+                .map(|label| label_role(label.colour))
+                .or_else(|| env_style(Some(tag)).map(|(colour, _)| colour))
+        });
+        let glyph_colour = tag_colour.unwrap_or_else(|| {
+            if drop_here {
+                if hc { color::TEXT } else { color::ACCENT }
+            } else {
+                color::FOLDER
+            }
+        });
+        let glyph = div()
+            .flex_none()
+            .when(empty && !drop_here && tag_colour.is_none(), |d| {
+                d.opacity(0.5)
+            })
+            .child(icon(
+                if drop_here {
+                    "tree-folder-open"
+                } else {
+                    "tree-folder"
+                },
                 16.0,
-                if hc { color::TEXT } else { color::ACCENT },
-            )
-            .into_any_element()
-        } else {
-            div()
-                .flex_none()
-                .when(empty, |d| d.opacity(0.5))
-                .child(icon("tree-folder", 16.0, color::FOLDER))
-                .into_any_element()
-        };
+                glyph_colour,
+            ))
+            .into_any_element();
         div()
             .id(("folder-row", i))
             .w_full()
@@ -1218,15 +1251,6 @@ impl Workspace {
                     .border_color(c(color::TEXT))
             })
             .tooltip(crate::files_panel::tip(tip, &[]))
-            .when(draggable, |d| {
-                d.on_drag(
-                    DraggedNodes {
-                        origin: Key::Folder(path.clone()),
-                        label,
-                    },
-                    move |v, _, _, cx| chip(v, &ws_weak, cx),
-                )
-            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
@@ -1245,7 +1269,7 @@ impl Workspace {
                 cx.listener(move |ws, ev: &MouseDownEvent, window, cx| {
                     ws.click_select(i, &ev.modifiers);
                     window.focus(&ws.tree.focus, cx);
-                    if ev.click_count >= 2 && !ev.modifiers.shift && !secondary(&ev.modifiers) {
+                    if ev.click_count == 1 && !ev.modifiers.shift && !secondary(&ev.modifiers) {
                         ws.toggle_folder(&p_click, ev.modifiers.alt, cx);
                     }
                     cx.notify();
@@ -1305,7 +1329,7 @@ impl Workspace {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(node.name().to_string()),
+                        .child(title),
                 )
             })
             .when_some(prod, |d, n| {
@@ -1351,7 +1375,7 @@ impl SessionRowData {
             id: e.id.clone(),
             name: e.name.clone(),
             detail: e.label(),
-            env: e.environment.clone(),
+            env: e.primary_environment().map(str::to_owned),
             depth,
             kind: e.kind,
             draggable: in_tree,
@@ -1379,6 +1403,7 @@ impl Workspace {
         } = d;
         let selected = self.row_selected(i);
         let renaming = selected
+            && self.cursor_row() == Some(i)
             && matches!(
                 self.tree.edit.as_ref().map(|e| &e.target),
                 Some(EditTarget::RenameSession(r)) if *r == id
@@ -1439,6 +1464,7 @@ impl Workspace {
                         if !k_menu.as_ref().is_some_and(|k| ws.tree.sel.contains(k)) {
                             ws.tree.sel.clear();
                         }
+                        ws.tree.cursor_hint = i;
                         ws.set_cursor(k_menu.clone());
                         window.focus(&ws.tree.focus, cx);
                         ws.open_menu(MenuTarget::Session(menu_id.clone()), ev.position, cx);
@@ -1517,8 +1543,6 @@ impl Workspace {
 /// What the inline edit row edits (R1 §1.3 / §1.4: one inline row serves create and rename).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum EditTarget {
-    /// A new folder under this parent (empty = the top level).
-    NewFolder(Vec<String>),
     RenameFolder(Vec<String>),
     RenameSession(String),
 }
@@ -1678,30 +1702,22 @@ impl Workspace {
         }
     }
 
-    /// New folder / New subfolder: an inline edit row under the parent, "New folder" selected.
+    /// Keep the existing shortcut and toolbar entry wired to tag management.
     pub(super) fn start_new_folder(
         &mut self,
-        parent: Option<Vec<String>>,
+        _parent: Option<Vec<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(why) = self.tree_lock_reason() {
-            self.banner = Some(format!("Can't add a folder: {why}."));
-            cx.notify();
-            return;
-        }
-        let parent = parent.unwrap_or_else(|| self.new_folder_parent());
-        if !self.sidebar_open {
-            self.sidebar_open = true;
-        }
-        if !self.filter.is_empty() {
-            self.set_filter(String::new(), cx);
-        }
-        self.begin_edit(EditTarget::NewFolder(parent), "New folder", window, cx);
+        self.open_tag_settings(window, cx);
     }
 
     /// F2: rename the cursor's folder or saved session inline.
     pub(super) fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(&self.tree.cursor, Some(Key::Folder(p)) if is_section(p)) {
+            self.open_tag_settings(window, cx);
+            return;
+        }
         if let Some(why) = self.tree_lock_reason() {
             self.banner = Some(format!("Can't rename: {why}."));
             cx.notify();
@@ -1749,11 +1765,6 @@ impl Workspace {
         let blur = cx.on_blur(&fh, window, |ws, window, cx| {
             ws.commit_edit(true, window, cx)
         });
-        if let EditTarget::NewFolder(p) = &target
-            && !p.is_empty()
-        {
-            self.set_collapsed(p, false);
-        }
         self.tree.edit = Some(TreeEdit {
             target,
             input,
@@ -1771,11 +1782,6 @@ impl Workspace {
     fn edit_row(&self) -> Option<usize> {
         let edit = self.tree.edit.as_ref()?;
         match &edit.target {
-            EditTarget::NewFolder(_) => self
-                .tree
-                .rows
-                .iter()
-                .position(|r| matches!(r, Row::NewFolder { .. })),
             EditTarget::RenameFolder(p) => self.row_of(&Key::Folder(p.clone())),
             EditTarget::RenameSession(id) => self
                 .row_of(&Key::Session(id.clone()))
@@ -1785,6 +1791,15 @@ impl Workspace {
 
     pub(super) fn row_of(&self, key: &Key) -> Option<usize> {
         let (ix, entries) = (&self.tree.index, self.saved_entries());
+        let hint = self.tree.cursor_hint;
+        if self
+            .tree
+            .rows
+            .get(hint)
+            .is_some_and(|r| st::row_is(r, key, ix, entries))
+        {
+            return Some(hint);
+        }
         self.tree
             .rows
             .iter()
@@ -1823,25 +1838,6 @@ impl Workspace {
                 }
             };
         match target {
-            EditTarget::NewFolder(parent) => {
-                if name.is_empty() {
-                    return self.end_edit(from_blur, window, cx);
-                }
-                if let Err(why) = jettyterm_sessions::validate_folder_name(&name) {
-                    return fail(self, why, window, cx);
-                }
-                let mut path = parent.clone();
-                path.push(name);
-                let done = format!("Created folder {}.", place(&path));
-                match self.tree_apply(Op::CreateFolder(path.clone()), done, cx) {
-                    Ok(_) => {
-                        self.end_edit(from_blur, window, cx);
-                        self.set_cursor(Some(Key::Folder(path)));
-                        self.scroll_to_cursor();
-                    }
-                    Err(why) => fail(self, why, window, cx),
-                }
-            }
             EditTarget::RenameFolder(path) => {
                 if name.is_empty() || path.last() == Some(&name) {
                     return self.end_edit(from_blur, window, cx);
@@ -1973,6 +1969,7 @@ impl Workspace {
         let mut folders = Vec::new();
         for k in keys {
             match k {
+                Key::Folder(p) if is_section(p) => {}
                 Key::Folder(p) => folders.push(p.clone()),
                 Key::Session(id) | Key::Favorite(id) => {
                     if let Some(e) = by_id.get(id.as_str()) {
@@ -1998,6 +1995,10 @@ impl Workspace {
             cx.notify();
             return;
         }
+        if folders.iter().any(|p| is_section(p)) {
+            self.open_tag_settings(window, cx);
+            return;
+        }
         if sessions.is_empty() && folders.is_empty() {
             return;
         }
@@ -2020,7 +2021,7 @@ impl Workspace {
             .filter(|id| {
                 by_id
                     .get(id.as_str())
-                    .and_then(|e| e.environment.as_deref())
+                    .and_then(|e| e.primary_environment())
                     .is_some_and(jettyterm_sessions::is_prod_env)
             })
             .count();
@@ -2197,13 +2198,125 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The folder menu's items (R1 §1.5 verbs; every item has an access key).
+    /// Editing or deleting a tag always goes through the tag settings page.
+    fn tag_settings_item(&self, items: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        items.child(
+            Self::menu_item(
+                "manage-tags",
+                "",
+                text(cx, "sessions-tag-create", "Create tag"),
+                false,
+            )
+            .on_click(cx.listener(|ws, _, window, cx| {
+                ws.menu = None;
+                ws.open_tag_settings(window, cx);
+            })),
+        )
+    }
+
+    pub(super) fn session_tag_menu_items(
+        &self,
+        items: gpui::Div,
+        entry: &Entry,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let locked = self.tree_lock_reason().is_some();
+        let current = entry.primary_environment().map(str::to_owned);
+        let names = self.all_tag_names();
+        let mut list = div()
+            .id("session-tags")
+            .max_w(px(280.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.0))
+            .px_2()
+            .py_1();
+        if !locked {
+            for (i, tag) in names.into_iter().enumerate() {
+                let id = entry.id.clone();
+                let selected = current
+                    .as_deref()
+                    .is_some_and(|current| current.eq_ignore_ascii_case(&tag));
+                let labels = jettyterm_sessions::env_labels::installed();
+                let colour = labels
+                    .get(&tag)
+                    .map(|label| crate::workspace::label_role(label.colour))
+                    .or_else(|| crate::workspace::env_style(Some(&tag)).map(|(colour, _)| colour))
+                    .unwrap_or(color::TEXT_TERTIARY);
+                let tag_label = crate::workspace::env_label(&tag);
+                let action_label = if selected {
+                    text(cx, "sessions-tag-remove", "Clear tag · $tag")
+                } else {
+                    text(cx, "sessions-tag-add", "Set tag · $tag")
+                }
+                .replace("$tag", &tag_label);
+                list = list.child(focusable(
+                    div()
+                        .id(("session-tag", i))
+                        .role(gpui::Role::Button)
+                        .aria_label(action_label)
+                        .size(px(22.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_2()
+                        .border_color(c(color::TEXT).opacity(if selected { 1.0 } else { 0.0 }))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c(color::HOVER)))
+                        .tooltip(crate::files_panel::tip(tag_label, &[]))
+                        .on_click(cx.listener(move |ws, _, window, cx| {
+                            ws.menu = None;
+                            ws.change_session_tags(&[id.clone()], &tag, !selected, window, cx);
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .size(px(10.0))
+                                .flex_none()
+                                .rounded_full()
+                                .bg(c(colour)),
+                        ),
+                ));
+            }
+        }
+        let manage_label = text(cx, "sessions-tag-manage", "Create, edit or delete tags…");
+        list = list.child(focusable(
+            div()
+                .id("session-tag-add")
+                .role(gpui::Role::Button)
+                .aria_label(manage_label.clone())
+                .size(px(22.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(c(color::CONTROL_BORDER))
+                .cursor_pointer()
+                .hover(|s| s.bg(c(color::HOVER)))
+                .tooltip(crate::files_panel::tip(manage_label, &[]))
+                .on_click(cx.listener(|ws, _, window, cx| {
+                    ws.menu = None;
+                    ws.open_tag_settings(window, cx);
+                }))
+                .child(icon("plus", 12.0, color::TEXT_SECONDARY)),
+        ));
+        items.child(list)
+    }
+
     pub(super) fn folder_menu_items(
         &self,
         mut items: gpui::Div,
         path: &[String],
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        if is_section(path) {
+            return self.tag_settings_item(items, cx);
+        }
         let n = self.store.as_ref().map_or(0, |s| s.in_folder(path).len());
         let lock = self.tree_lock_reason();
         let sep = || div().h(px(1.0)).my_1().bg(c(color::SEPARATOR));
@@ -2431,7 +2544,7 @@ pub(super) struct DropTarget {
 impl DropTarget {
     fn line(&self) -> Option<String> {
         let to = self.to.as_ref().filter(|_| self.valid)?;
-        Some(format!("→ {}", place(to)))
+        Some(format!("→ {}", st::section_tag(to)?))
     }
 
     /// The highlighted destination: a folder path, or the empty path for the top level ("Saved" header).
@@ -2453,7 +2566,6 @@ pub(super) struct MovePicker {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum PickItem {
-    Top,
     Folder(Vec<String>),
     /// No folder matches the typed path: create it there and move.
     Create(Vec<String>),
@@ -2470,9 +2582,10 @@ impl Workspace {
     pub(super) fn selected_keys(&self) -> Vec<Key> {
         if self.tree.sel.len() > 1 {
             // In row order (one pass over the rows), then any selected rows a collapse or filter hid.
+            let mut seen = HashSet::new();
             let mut out: Vec<Key> = (0..self.tree.rows.len())
                 .filter_map(|i| self.key_at(i))
-                .filter(|k| self.tree.sel.contains(k))
+                .filter(|k| self.tree.sel.contains(k) && seen.insert(k.clone()))
                 .collect();
             if out.len() < self.tree.sel.len() {
                 let shown: HashSet<&Key> = out.iter().collect();
@@ -2508,6 +2621,7 @@ impl Workspace {
         let Some(key) = self.key_at(i) else {
             return;
         };
+        self.tree.cursor_hint = i;
         if m.shift {
             let anchor = self
                 .tree
@@ -2621,13 +2735,13 @@ impl Workspace {
     }
 
     /// Cmd/Ctrl+V: move the cut rows into the cursor's folder.
-    pub(super) fn tree_paste(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn tree_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tree.cut.is_empty() {
             return;
         }
         let to = self.new_folder_parent();
         let keys = std::mem::take(&mut self.tree.cut);
-        self.move_keys(&keys, &to, cx);
+        self.move_keys(&keys, &to, window, cx);
         cx.notify();
     }
 
@@ -2636,8 +2750,16 @@ impl Workspace {
         &mut self,
         keys: &[Key],
         to: &[String],
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if is_section(to) {
+            let Some(tag) = st::section_tag(to) else {
+                return false;
+            };
+            let (ids, _) = self.payload_of(keys);
+            return self.change_session_tags(&ids, tag, true, window, cx);
+        }
         let (sessions, folders) = self.payload(keys);
         if folders.iter().any(|f| to.starts_with(f)) {
             self.banner = Some("Can't move a folder into itself or one of its sub-folders.".into());
@@ -2774,26 +2896,15 @@ impl Workspace {
 
     /// Where a drop on row `row` (`None` = below the last row) would go, and whether it would move anything.
     fn drop_target(&self, row: Option<usize>, payload: &DragPayload) -> DropTarget {
-        let to: Option<Vec<String>> = match row.and_then(|i| self.tree.rows.get(i)) {
-            None => Some(Vec::new()),
-            Some(Row::Group(Group::Saved, _)) => Some(Vec::new()),
-            Some(Row::Folder { folder, .. }) => {
+        let to = row.and_then(|i| match self.tree.rows.get(i)? {
+            Row::Folder { folder, .. } => {
                 Some(self.tree.index.folders[*folder as usize].path.clone())
             }
-            Some(Row::Session { entry, .. }) => self
-                .saved_entries()
-                .get(*entry as usize)
-                .map(|e| e.folder.clone()),
-            // Local, Favorites and the edit row take no drop in v1 (R1 §2.2).
-            Some(_) => None,
-        };
-        let valid = to.as_ref().is_some_and(|to| {
-            let (sessions, folders) = (&payload.1, &payload.2);
-            let into_itself = folders.iter().any(|f| to.starts_with(f));
-            let moves = sessions.iter().any(|(_, f)| f != to)
-                || folders.iter().any(|f| f[..f.len() - 1] != to[..]);
-            !into_itself && moves
+            _ => None,
         });
+        let valid = self.tree_lock_reason().is_none()
+            && !payload.1.is_empty()
+            && to.as_deref().and_then(st::section_tag).is_some();
         DropTarget { to, valid }
     }
 
@@ -2938,7 +3049,12 @@ impl Workspace {
     }
 
     /// Drop on the tree: the target recorded by the last drag move (so highlight and drop always agree).
-    pub(super) fn tree_drop(&mut self, d: &DraggedNodes, cx: &mut Context<Self>) {
+    pub(super) fn tree_drop(
+        &mut self,
+        d: &DraggedNodes,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let target = self.tree.drag.take();
         self.tree.drag_payload = None;
         self.disarm_expand();
@@ -2949,7 +3065,7 @@ impl Workspace {
         }) = target
         {
             let keys = self.drag_keys(&d.origin);
-            self.move_keys(&keys, &to, cx);
+            self.move_keys(&keys, &to, window, cx);
         }
         cx.notify();
     }
@@ -3016,50 +3132,17 @@ impl Workspace {
             return;
         };
         let text = p.input.read(cx).text();
-        let (_, moving) = self.payload_of(&p.keys);
-        let w: Vec<String> = text
-            .to_lowercase()
-            .split_whitespace()
-            .filter(|w| *w != "/")
-            .map(str::to_string)
+        let query = text.trim().to_lowercase();
+        let mut items: Vec<_> = self
+            .all_tag_names()
+            .into_iter()
+            .filter(|name| name.to_lowercase().contains(&query))
+            .map(|name| PickItem::Folder(vec![name]))
             .collect();
-        let mut items = Vec::new();
-        if w.is_empty() || "top level".contains(&text.trim().to_lowercase()) {
-            items.push(PickItem::Top);
-        }
-        let mut folders: Vec<&st::Folder> = self
-            .tree
-            .index
-            .folders
-            .iter()
-            .filter(|f| !moving.iter().any(|m| f.path.starts_with(m)))
-            .collect();
-        folders.sort_by(|a, b| {
-            let (x, y) = (a.path.join("\u{1}"), b.path.join("\u{1}"));
-            st::natural_cmp(&x, &y)
-        });
-        for f in folders {
-            let hay = f.path.join(" / ").to_lowercase();
-            if w.iter().all(|w| hay.contains(w.as_str())) {
-                items.push(PickItem::Folder(f.path.clone()));
-            }
-        }
-        let typed: Vec<String> = text
-            .split('/')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        let exact = items
-            .iter()
-            .any(|i| matches!(i, PickItem::Folder(p) if *p == typed));
-        if !typed.is_empty()
-            && !exact
-            && typed
-                .iter()
-                .all(|n| jettyterm_sessions::validate_folder_name(n).is_ok())
-            && items.iter().all(|i| !matches!(i, PickItem::Folder(_)))
+        if items.is_empty()
+            && let Ok(tag) = jettyterm_sessions::env_labels::check_name(text.trim())
         {
-            items.push(PickItem::Create(typed));
+            items.push(PickItem::Create(vec![tag]));
         }
         if let Some(p) = self.tree.picker.as_mut() {
             p.cursor = p.cursor.min(items.len().saturating_sub(1));
@@ -3082,37 +3165,11 @@ impl Workspace {
         };
         let keys = p.keys.clone();
         self.close_picker(window, cx);
-        match item {
-            PickItem::Top => {
-                self.move_keys(&keys, &[], cx);
-            }
-            PickItem::Folder(to) => {
-                self.move_keys(&keys, &to, cx);
-            }
-            PickItem::Create(to) => {
-                // Create the missing levels and move, in one undoable write.
-                let (ids, folders) = self.payload_of(&keys);
-                let index = &self.tree.index;
-                let mut ops: Vec<Op> = (1..=to.len())
-                    .map(|n| to[..n].to_vec())
-                    .filter(|p| index.folder(p).is_none())
-                    .map(Op::CreateFolder)
-                    .collect();
-                ops.extend(folders.iter().map(|f| Op::MoveFolder {
-                    path: f.clone(),
-                    parent: to.clone(),
-                }));
-                if !ids.is_empty() {
-                    ops.push(Op::Move {
-                        ids,
-                        folder: to.clone(),
-                    });
-                }
-                let done = format!("Moved to the new folder {}.", place(&to));
-                self.tree_apply_or_say(Op::Batch(ops), done, cx);
-            }
+        let (PickItem::Folder(path) | PickItem::Create(path)) = item;
+        if let Some(tag) = path.first() {
+            let (ids, _) = self.payload_of(&keys);
+            self.change_session_tags(&ids, tag, true, window, cx);
         }
-        cx.notify();
     }
 
     fn picker_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -3177,7 +3234,7 @@ impl Workspace {
                                 .text_size(px(size::CAPTION))
                                 .text_color(c(color::TEXT_TERTIARY))
                                 .child(
-                                    text(cx, "sessions-move-selection", "Move $selection to…")
+                                    text(cx, "sessions-move-selection", "Tag $selection…")
                                         .replace("$selection", &what),
                                 ),
                         )
@@ -3218,7 +3275,7 @@ impl Workspace {
                                 .child(text(
                                     cx,
                                     "sessions-move-shortcuts",
-                                    "↑↓ choose · ↩ move · esc cancel",
+                                    "↑↓ choose · ↩ set · esc cancel",
                                 )),
                         ),
                 ),
@@ -3236,7 +3293,6 @@ impl Workspace {
         };
         let on = p.cursor == i;
         let (icon_name, label, count) = match item {
-            PickItem::Top => ("home", text(cx, "sessions-top-level", "Top level"), None),
             PickItem::Folder(path) => (
                 "folder",
                 path.join(" / "),
@@ -3244,12 +3300,8 @@ impl Workspace {
             ),
             PickItem::Create(path) => (
                 "folder-plus",
-                text(
-                    cx,
-                    "sessions-create-folder-here",
-                    "Create folder “$folder” here",
-                )
-                .replace("$folder", &path.join(" / ")),
+                text(cx, "sessions-create-folder-here", "Create tag “$folder”")
+                    .replace("$folder", &path.join(" / ")),
                 None,
             ),
         };

@@ -20,6 +20,7 @@ tunnels-ssh-server = SSH 服务器
 tunnels-placeholder-name = 例如：通过堡垒机访问 Grafana
 tunnels-placeholder-target-host = 从 SSH 服务器访问的目标主机，例如 127.0.0.1
 tunnels-placeholder-carrier-query = 搜索已保存的 SSH 会话，或输入 user@host
+tunnels-select-carrier = 选择 SSH 会话或输入 user@host
 tunnels-change-carrier = 更换
 tunnels-use-saved-session = 使用已保存的会话
 tunnels-use-destination = 直接使用 %destination%

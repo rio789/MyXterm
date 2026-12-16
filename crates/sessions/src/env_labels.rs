@@ -1,7 +1,8 @@
 //! Custom environment labels (discussion #86): a name, a colour and a "production-like" flag, kept in
 //! `environments.toml` next to the profile database.
 //!
-//! - **PROD stays built in**: `prod` / `production` (and the built-in `staging` / `lab` words) can't be redefined.
+//! - **Default tags**: `PROD`, `DEV` and `TEST` are ordinary editable labels. Legacy staging and lab environment
+//!   names retain their display meanings.
 //!   A custom label marked production-like gets every PROD guard, because [`crate::is_prod_env`] asks the installed
 //!   labels ([`install`]); the app draws it with PROD's red so what is enforced and what is seen agree.
 //! - **Validated**: names are 1–[`MAX_NAME`] characters (letters, digits, space, `-`, `_`, `.`), unique ignoring
@@ -15,19 +16,19 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 /// Most labels in the file.
-pub const MAX_LABELS: usize = 32;
+pub const MAX_LABELS: usize = 35;
 /// Longest name, in characters.
 pub const MAX_NAME: usize = 24;
 /// Largest file read (import or load).
 const MAX_FILE: u64 = 64 * 1024;
 /// File format version.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
-/// The colours a label can take. The app maps each to a theme role with dark, light and high-contrast values; red
-/// is not offered (red means PROD only).
+/// The colours a label can take. Red always means production and enables PROD guards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EnvColour {
+    Red,
     Blue,
     Violet,
     Green,
@@ -36,7 +37,8 @@ pub enum EnvColour {
 }
 
 impl EnvColour {
-    pub const ALL: [EnvColour; 5] = [
+    pub const ALL: [EnvColour; 6] = [
+        EnvColour::Red,
         EnvColour::Blue,
         EnvColour::Violet,
         EnvColour::Green,
@@ -46,6 +48,7 @@ impl EnvColour {
 
     pub fn name(self) -> &'static str {
         match self {
+            EnvColour::Red => "Red",
             EnvColour::Blue => "Blue",
             EnvColour::Violet => "Violet",
             EnvColour::Green => "Green",
@@ -72,7 +75,6 @@ pub enum LabelError {
     Empty,
     TooLong,
     BadCharacter(char),
-    BuiltIn(String),
     Duplicate(String),
     TooMany,
     File(String),
@@ -88,9 +90,6 @@ impl std::fmt::Display for LabelError {
                 "\u{201c}{}\u{201d} can't be in a label name (letters, digits, spaces, - _ . only)",
                 c.escape_default()
             ),
-            LabelError::BuiltIn(n) => {
-                write!(f, "\u{201c}{n}\u{201d} is built in and can't be redefined")
-            }
             LabelError::Duplicate(n) => write!(f, "there is already a label \u{201c}{n}\u{201d}"),
             LabelError::TooMany => write!(f, "at most {MAX_LABELS} labels"),
             LabelError::File(why) => write!(f, "{why}"),
@@ -99,18 +98,6 @@ impl std::fmt::Display for LabelError {
 }
 
 impl std::error::Error for LabelError {}
-
-/// Words with a built-in meaning: PROD (and its long form), staging and lab (see the app's environment styles).
-const BUILT_IN: [&str; 8] = [
-    "prod",
-    "production",
-    "staging",
-    "stage",
-    "stg",
-    "lab",
-    "dev",
-    "test",
-];
 
 /// The comparison key of a name: trimmed, lower case.
 fn key(name: &str) -> String {
@@ -124,11 +111,6 @@ fn same(a: &str, b: &str) -> bool {
         .chars()
         .flat_map(char::to_lowercase)
         .eq(b.trim().chars().flat_map(char::to_lowercase))
-}
-
-/// Whether `name` is a built-in environment word.
-pub fn is_built_in(name: &str) -> bool {
-    BUILT_IN.contains(&key(name).as_str())
 }
 
 /// Checks a name and returns it trimmed.
@@ -146,18 +128,19 @@ pub fn check_name(name: &str) -> Result<String, LabelError> {
     {
         return Err(LabelError::BadCharacter(bad));
     }
-    if is_built_in(n) {
-        return Err(LabelError::BuiltIn(n.to_string()));
-    }
     Ok(n.to_string())
 }
 
 /// A label named with one of production's other names ([`crate::PROD_ALIASES`]: `prd`, `live`) is PROD wherever it is
-/// used ([`crate::is_prod_env`]), so it is production-like whatever was ticked. Such a name stays allowed rather than
-/// built-in: a labels file saved before these words meant PROD still loads, whole (SESS-002).
+/// used ([`crate::is_prod_env`]), so it is production-like whatever was ticked. Such names stay editable, and older
+/// labels files migrate them without losing their guards (SESS-002).
 fn prod_alias_is_production_like(label: &mut EnvLabel) {
     if crate::is_prod_alias(&label.name) {
         label.production_like = true;
+        label.colour = EnvColour::Red;
+    } else if label.production_like || label.colour == EnvColour::Red {
+        label.production_like = true;
+        label.colour = EnvColour::Red;
     }
 }
 
@@ -176,6 +159,28 @@ struct File {
 }
 
 impl EnvLabels {
+    /// Default environment labels. They are persisted as ordinary labels on the next edit.
+    pub fn defaults() -> EnvLabels {
+        EnvLabels::new(vec![
+            EnvLabel {
+                name: "PROD".into(),
+                colour: EnvColour::Red,
+                production_like: true,
+            },
+            EnvLabel {
+                name: "DEV".into(),
+                colour: EnvColour::Green,
+                production_like: false,
+            },
+            EnvLabel {
+                name: "TEST".into(),
+                colour: EnvColour::Green,
+                production_like: false,
+            },
+        ])
+        .expect("the default labels are valid")
+    }
+
     /// Validates every label (names trimmed); refused whole on the first problem.
     pub fn new(labels: Vec<EnvLabel>) -> Result<EnvLabels, LabelError> {
         let mut out = EnvLabels::default();
@@ -285,7 +290,7 @@ impl EnvLabels {
                 e.message().lines().next().unwrap_or("unreadable")
             ))
         })?;
-        if file.version != VERSION {
+        if !matches!(file.version, 1 | VERSION) {
             return Err(LabelError::File(format!(
                 "labels file version {} (this MyXterm reads version {VERSION})",
                 file.version
@@ -294,16 +299,24 @@ impl EnvLabels {
         if file.labels.len() > MAX_LABELS {
             return Err(LabelError::TooMany);
         }
-        EnvLabels::new(file.labels)
+        let mut labels = EnvLabels::new(file.labels)?;
+        if file.version == 1 {
+            let old = labels.clone();
+            let defaults = EnvLabels::defaults();
+            let mut migrated = defaults;
+            migrated.merge(&old)?;
+            labels = migrated;
+        }
+        Ok(labels)
     }
 
-    /// Loads `path`; a missing file is no labels. A file that is too large or invalid is an error (and the caller
+    /// Loads `path`; a missing file gets the default environment labels. A file that is too large or invalid is an error (and the caller
     /// keeps whatever it had: nothing is half-loaded).
     pub fn load(path: &Path) -> Result<EnvLabels, LabelError> {
         let meta = match std::fs::metadata(path) {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(EnvLabels::default());
+                return Ok(EnvLabels::defaults());
             }
             Err(e) => return Err(LabelError::File(format!("can't read labels: {e}"))),
         };
@@ -344,10 +357,10 @@ pub fn install(labels: EnvLabels) {
 
 static FAIL_CLOSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The labels file couldn't be read: until labels are installed again, every tag that isn't a built-in word is
-/// treated as production-like, so a production-like label never silently loses its PROD guards (fail closed).
+/// The labels file couldn't be read: until labels are installed again, every non-PROD-alias tag is treated as
+/// production-like, so a production-like label never silently loses its PROD guards (fail closed).
 pub fn install_fail_closed() {
-    install(EnvLabels::default());
+    install(EnvLabels::defaults());
     FAIL_CLOSED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -360,7 +373,7 @@ pub fn failed_closed() -> bool {
 pub fn installed_production_like(name: &str) -> bool {
     if failed_closed() {
         let n = name.trim();
-        return !n.is_empty() && !BUILT_IN.iter().any(|b| same(b, n));
+        return !n.is_empty() && !crate::is_prod_alias(n);
     }
     let g = installed_cell().read().unwrap_or_else(|p| p.into_inner());
     !g.labels.is_empty() && g.is_production_like(name)
@@ -394,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn names_are_checked_and_prod_stays_built_in() {
+    fn default_environment_names_are_valid_ordinary_labels() {
         assert_eq!(check_name("  QA  ").unwrap(), "QA");
         assert_eq!(check_name("Acme DR-2.east_1").unwrap(), "Acme DR-2.east_1");
         assert_eq!(check_name("Zürich").unwrap(), "Zürich");
@@ -410,18 +423,19 @@ mod tests {
                 "{bad:?}"
             );
         }
-        for b in [
-            "prod",
-            "PROD",
-            " Production ",
-            "staging",
-            "STG",
-            "lab",
-            "dev",
-            "Test",
-        ] {
-            assert!(matches!(check_name(b), Err(LabelError::BuiltIn(_))), "{b}");
+        for name in ["prod", "PROD", " Production ", "dev", "Test"] {
+            assert!(check_name(name).is_ok(), "{name}");
         }
+        let labels = EnvLabels::defaults();
+        assert_eq!(
+            labels
+                .labels()
+                .iter()
+                .map(|l| l.name.as_str())
+                .collect::<Vec<_>>(),
+            ["PROD", "DEV", "TEST"]
+        );
+        assert!(labels.is_production_like("prod"));
     }
 
     /// SESS-002: "prd" and "live" mean PROD everywhere now. A label of that name (saved before, or made now) still
@@ -497,8 +511,8 @@ mod tests {
         let p = dir.join("environments.toml");
         assert_eq!(
             EnvLabels::load(&p).unwrap(),
-            EnvLabels::default(),
-            "missing = none"
+            EnvLabels::defaults(),
+            "missing file gets ordinary defaults"
         );
         l.save(&p).unwrap();
         assert_eq!(EnvLabels::load(&p).unwrap(), l);
@@ -512,19 +526,15 @@ mod tests {
     #[test]
     fn bad_files_are_refused_whole_with_a_reason() {
         let cases = [
-            ("version = 2\n", "version 2"),
+            ("version = 3\n", "version 3"),
             ("nonsense", "not a MyXterm labels file"),
             (
-                "version = 1\n[[label]]\nname = \"QA\"\ncolour = \"red\"\n",
+                "version = 2\n[[label]]\nname = \"QA\"\ncolour = \"pink\"\n",
                 "not a MyXterm labels file",
             ),
             (
                 "version = 1\n[[label]]\nname = \"QA\"\ncolour = \"blue\"\nextra = 1\n",
                 "not a MyXterm labels file",
-            ),
-            (
-                "version = 1\n[[label]]\nname = \"prod\"\ncolour = \"blue\"\n",
-                "built in",
             ),
             (
                 "version = 1\n[[label]]\nname = \"QA\"\ncolour = \"blue\"\n[[label]]\nname = \"qa\"\ncolour = \"slate\"\n",
@@ -535,13 +545,24 @@ mod tests {
             let e = EnvLabels::from_toml(text).unwrap_err().to_string();
             assert!(e.contains(why), "{text:?}: {e}");
         }
-        let mut many = String::from("version = 1\n");
+        let mut many = String::from("version = 2\n");
         for i in 0..=MAX_LABELS {
             many.push_str(&format!("[[label]]\nname = \"L{i}\"\ncolour = \"blue\"\n"));
         }
         assert_eq!(EnvLabels::from_toml(&many), Err(LabelError::TooMany));
-        // An empty file of the right version is no labels.
-        assert!(EnvLabels::from_toml("version = 1\n").unwrap().is_empty());
+        // An empty v1 file migrates defaults; an empty v2 file records an intentional empty list.
+        assert_eq!(
+            EnvLabels::from_toml("version = 1\n").unwrap(),
+            EnvLabels::defaults()
+        );
+        assert!(EnvLabels::from_toml("version = 2\n").unwrap().is_empty());
+        let migrated =
+            EnvLabels::from_toml("version = 1\n[[label]]\nname = \"vpn\"\ncolour = \"blue\"\n")
+                .unwrap();
+        assert!(migrated.get("PROD").is_some());
+        assert!(migrated.get("DEV").is_some());
+        assert!(migrated.get("TEST").is_some());
+        assert!(migrated.get("vpn").is_some());
     }
 
     /// A production-like custom label gets every PROD guard: the one PROD test says so, and only while installed.
@@ -558,21 +579,17 @@ mod tests {
         assert!(crate::is_prod_env(name));
         assert!(crate::is_prod_env(" guard test prd "));
         assert!(!crate::is_prod_env("Guard Test QA"));
-        assert!(crate::is_prod_env("PROD"), "PROD stays built in");
+        assert!(crate::is_prod_env("PROD"), "PROD keeps its safeguards");
         l.update(name, label(name, EnvColour::Orange, false))
             .unwrap();
         install(l);
         assert!(!crate::is_prod_env(name));
-        // A labels file that can't be read: every custom tag is PROD until labels are installed again; built-in
-        // words keep their meaning.
+        // A labels file that can't be read: every non-PROD-alias tag is PROD until labels are installed again.
         install_fail_closed();
         assert!(crate::is_prod_env(name));
         assert!(crate::is_prod_env("anything"));
-        assert!(
-            !crate::is_prod_env("staging")
-                && !crate::is_prod_env(" LAB ")
-                && !crate::is_prod_env("")
-        );
+        assert!(crate::is_prod_env("staging") && crate::is_prod_env(" LAB "));
+        assert!(!crate::is_prod_env(""));
         install(EnvLabels::default());
         assert!(!crate::is_prod_env("anything"));
     }

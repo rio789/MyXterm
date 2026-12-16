@@ -620,7 +620,7 @@ impl VncView {
     /// The saved session was edited (review VNC-VIEW-R1 minor 8). The next attempt (Reconnect) uses its host, port
     /// and Require TLS; a live connection keeps the identity it dialled. The environment applies at once.
     pub fn set_entry(&mut self, entry: &Entry, cx: &mut Context<Self>) {
-        let environment = entry.environment.clone();
+        let environment = entry.primary_environment().map(str::to_owned);
         self.entry = Entry {
             environment: self.entry.environment.clone(),
             ..entry.clone()

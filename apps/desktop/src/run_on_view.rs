@@ -734,7 +734,7 @@ impl RunOnView {
                     .items_center()
                     .gap_2()
                     .min_h(px(24.0))
-                    .child(Self::env_tag(&run_on::env_of(e.environment.as_deref())))
+                    .child(Self::env_tag(&run_on::env_of(e.primary_environment())))
                     .child(div().flex_1().min_w_0().truncate().child(e.name.clone()))
                     .child(Self::caption(e.label()))
                     .child(
@@ -782,7 +782,7 @@ impl RunOnView {
                     .child(icon("plus", 12.0, color::TEXT_TERTIARY))
                     .child(div().flex_1().min_w_0().truncate().child(e.name.clone()))
                     .when_some(
-                        crate::workspace::env_marker(e.environment.as_deref()),
+                        crate::workspace::env_marker(e.primary_environment()),
                         |d, m| d.child(m),
                     )
                     .child(Self::caption(e.label())),

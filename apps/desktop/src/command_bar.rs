@@ -1,14 +1,14 @@
 //! The command bar (DES-006): one 34 px row across the top of the window, the same on every OS.
 //!
 //! Left to right: the macOS traffic lights (macOS) or the menu titles Session · Edit · View · Pane · Tools · Help
-//! (Windows/Linux; macOS has them in the native menu bar), four labelled buttons in two groups, empty space that drags
-//! the window, the command search, the pin button, and — only when the compositor wants client-side decorations
+//! (Windows/Linux; macOS has them in the native menu bar), empty space that drags the window, the command search, the
+//! pin button, and — only when the compositor wants client-side decorations
 //! (GNOME Wayland) — minimize / maximize / close.
 //!
 //! Pinned, it is a layout row. Unpinned, it takes no space and appears as an overlay only on an explicit request
 //! (☰ in the tab bar, the palette or the View menu): it never resizes a terminal and never takes focus on its own.
-//! Narrow windows never wrap, clip or ellipsise it: [`fit`] drops the search text, then labels group by group, then
-//! folds the menu titles into ☰, then moves buttons into "»".
+//! Split, multi-input, Files, and Find live at the right end of the tab bar.
+//! Narrow windows never wrap, clip or ellipsise the command bar: [`fit`] drops the search text, then folds menu titles.
 
 use super::*;
 use crate::i18n::{revision, text};
@@ -141,6 +141,16 @@ const NAV_BOTTOM_BUTTONS: [Btn; 3] = [
     },
 ];
 
+fn next_theme_choice(choice: crate::app_settings::ThemeChoice) -> crate::app_settings::ThemeChoice {
+    use crate::app_settings::ThemeChoice;
+    match choice {
+        ThemeChoice::System => ThemeChoice::Dark,
+        ThemeChoice::Dark => ThemeChoice::Light,
+        ThemeChoice::Light => ThemeChoice::HighContrast,
+        ThemeChoice::HighContrast => ThemeChoice::System,
+    }
+}
+
 /// APP_REVIEW_R1 #7: the field names its scope; the tooltip adds "or type user@host to connect".
 const SEARCH_LABEL: &str = "Search tabs, hosts or commands";
 const SEARCH_LABEL_KEY: &str = "menus-bar-search";
@@ -167,7 +177,6 @@ fn search_field_w(text_w: f32) -> f32 {
 /// Measured text widths (UI font, 12 px), cached for the current language and language pack.
 pub(super) struct Metrics {
     revision: u64,
-    labels: [f32; BUTTONS.len()],
     menus: [f32; 6],
     search: f32,
 }
@@ -321,6 +330,50 @@ impl Workspace {
         {
             if index == NAV_BUTTONS.len() {
                 rail = rail.child(div().flex_1().min_h_0());
+                let choice = self.theme_choice;
+                let (theme_icon, theme_label) = match choice {
+                    crate::app_settings::ThemeChoice::System => ("monitor", "System"),
+                    crate::app_settings::ThemeChoice::Dark => ("moon", "Dark"),
+                    crate::app_settings::ThemeChoice::Light => ("sun", "Light"),
+                    crate::app_settings::ThemeChoice::HighContrast => ("contrast", "High contrast"),
+                };
+                let theme_label = text(
+                    cx,
+                    match choice {
+                        crate::app_settings::ThemeChoice::System => "menus-theme-system",
+                        crate::app_settings::ThemeChoice::Dark => "menus-theme-dark",
+                        crate::app_settings::ThemeChoice::Light => "menus-theme-light",
+                        crate::app_settings::ThemeChoice::HighContrast => {
+                            "menus-theme-high-contrast"
+                        }
+                    },
+                    theme_label,
+                );
+                let tip = format!("{}: {}", text(cx, "navigation-theme", "Theme"), theme_label);
+                rail = rail.child(
+                    focusable(div().id("nav-theme").debug_selector(|| "nav-theme".into()))
+                        .w(px(super::NAV_RAIL_W - 8.0))
+                        .h(px(item_height))
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(4.0))
+                        .rounded(px(size::R_MD))
+                        .text_size(px(10.0))
+                        .text_color(c(color::TEXT_SECONDARY))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c(color::HOVER)).text_color(c(color::TEXT)))
+                        .tooltip(crate::files_panel::tip(tip, &[]))
+                        .child(icon(theme_icon, 18.0, color::TEXT_SECONDARY))
+                        .when(self.navigation_labels, |item| {
+                            item.child(div().w_full().text_center().child(theme_label))
+                        })
+                        .on_click(cx.listener(|ws, _, window, cx| {
+                            ws.set_theme_choice(next_theme_choice(ws.theme_choice), window, cx);
+                        })),
+                );
             }
             let Some(cmd) = cmds.iter().find(|cmd| cmd.id == button.cmd) else {
                 continue;
@@ -472,15 +525,6 @@ impl Workspace {
             };
             Metrics {
                 revision,
-                labels: std::array::from_fn(|i| {
-                    let label = BUTTONS[i].label(cx);
-                    let width = measure(&label, FontWeight::MEDIUM);
-                    if BUTTONS[i].cmd == "a-multi" {
-                        width.max(measure(&format!("{label} · 99"), FontWeight::SEMIBOLD))
-                    } else {
-                        width
-                    }
-                }),
                 menus: std::array::from_fn(|i| {
                     measure(
                         &menu_label(crate::palette::MENUS[i], cx),
@@ -509,38 +553,23 @@ impl Workspace {
         let mac = crate::platform::IS_MAC;
         let csd = Self::csd(window);
         let avail = f32::from(window.viewport_size().width);
-        let labels_on = self.bar_labels;
         let m = self.metrics(window, cx);
-        let label_w = m.labels;
         let menu_w: f32 = m.menus.iter().map(|w| w + MENU_PAD).sum();
         let search_w = m.search;
-        let groups: Vec<usize> = BUTTONS.iter().map(|b| b.group).collect();
         let controls = if csd { self.caption_count(window) } else { 0 };
         let f = fit(&FitInput {
             avail,
             lead: if mac { TRAFFIC_LIGHTS_W } else { 0.0 },
             menus: (!mac).then_some(menu_w),
-            label_w: &label_w,
-            groups: &groups,
+            label_w: &[],
+            groups: &[],
             search_text_w: search_w,
-            trailing: 2.0 * ICON_BTN + controls as f32 * CAPTION_BTN, // theme + pin
-            labels_on,
+            trailing: ICON_BTN + controls as f32 * CAPTION_BTN,
+            labels_on: false,
         });
 
         let cmds = crate::palette::commands();
         let find = |id: &str| cmds.iter().find(|c| c.id == id);
-        let term = match self.tabs.get(self.active) {
-            Some(Tab::Terminal(t)) => Some(t),
-            _ => None,
-        };
-        let panes = term.map_or(0, |t| t.panes.len());
-        let receiving = term.map_or(0, |t| {
-            t.panes.iter().filter(|p| self.pane_receives(t, p)).count()
-        });
-        let broadcast = term.is_some_and(|t| t.broadcast);
-        let focused_label = term.map(|t| t.pane().view.read(cx).title().to_string());
-        let focused_prod = term.is_some_and(|t| self.pane_is_prod(t.pane()));
-
         let mut row = div()
             .id(if overlay {
                 "command-bar-peek"
@@ -609,135 +638,6 @@ impl Workspace {
                 }
             }
             row = row.child(Self::bar_sep());
-        }
-
-        // Buttons.
-        for (i, b) in BUTTONS.iter().enumerate().take(f.visible) {
-            if i > 0 && BUTTONS[i - 1].group != b.group {
-                row = row.child(Self::bar_sep());
-            }
-            let Some(cmd) = find(b.cmd) else { continue };
-            // One rule for "can't act now" with the menus and the palette (command_blocked), and its reason is the
-            // tooltip (R3 C4). Files (APP_REVIEW_R1 #11) is greyed unless the focused pane is SSH or the panel is
-            // open (so it can always be closed); its tooltip names the focused pane's own target.
-            let blocked = self.command_blocked(b.cmd, cx);
-            let dock_open = b.cmd == "a-files" && self.dock_visible(cx);
-            let files = (b.cmd == "a-files").then(|| {
-                let target = self.focused_ssh_target(cx);
-                files_button(
-                    target.as_ref().map(|(l, prod)| (l.as_str(), *prod)),
-                    dock_open,
-                    cmd.shortcut,
-                )
-            });
-            let enabled = match &files {
-                Some((on, _)) => *on,
-                None => blocked.is_none(),
-            };
-            let multi_on = b.cmd == "a-multi" && broadcast;
-            let active = dock_open;
-            let selector = b.id;
-            let short_label = b.label(cx);
-            let label: SharedString = if multi_on {
-                format!("{short_label} · {receiving}").into()
-            } else {
-                short_label.clone().into()
-            };
-            // Tooltips name what the button acts on (DES-006 Q7).
-            let tip_text: SharedString = match (b.cmd, blocked) {
-                ("a-files", _) => files.map(|(_, tip)| tip).unwrap_or_default(),
-                (_, Some(why)) => format!("{short_label}: {}", why.to_lowercase()),
-                ("a-connect", _) => format!(
-                    "Connect: user@host, an ssh command, or a saved name  {}",
-                    crate::platform::key("⌘K", "Ctrl+Shift+K")
-                ),
-                ("a-split-r", _) => match &focused_label {
-                    Some(l) => format!(
-                        "Split right: a new connection to {l}{}  {}",
-                        if focused_prod { " (PROD)" } else { "" },
-                        cmd.shortcut
-                    ),
-                    None => "Split right: open a terminal first".to_string(),
-                },
-                ("a-multi", _) if multi_on => format!(
-                    "Multi-input is on: typing goes to {receiving} of {panes} panes in this tab. PROD panes are \
-                     left out unless you include them in the strip. Click to turn off.  {}",
-                    cmd.shortcut
-                ),
-                ("a-multi", _) => format!(
-                    "Multi-input: type in every pane of this tab (PROD panes left out)  {}",
-                    cmd.shortcut
-                ),
-                _ => format!("{}  {}", command_label(cmd, cx), cmd.shortcut),
-            }
-            .into();
-            let action = cmd.action;
-            let show_label = f.labels[b.group];
-            // DES-007 §5.2: ghost buttons. Labels secondary, icons tertiary; a checked toggle is an accent tint;
-            // multi-input on stays loud.
-            let fg = match (enabled, multi_on, active) {
-                (false, _, _) => color::TEXT_TERTIARY,
-                (true, true, _) => color::ON_FILL,
-                (true, false, true) => color::ACCENT,
-                (true, false, false) => color::TEXT_SECONDARY,
-            };
-            row = row.child(
-                focusable(div().id(b.id).debug_selector(move || selector.to_string()))
-                    .h(px(26.0))
-                    .px(px(7.0))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(LABEL_GAP))
-                    .rounded(px(size::R_MD))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(c(fg))
-                    // Disabled must read as disabled in every theme (HC tertiary is near white).
-                    .when(!enabled, |d| d.opacity(0.45))
-                    .when(multi_on, |d| {
-                        d.bg(c(color::BROADCAST)).font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(active, |d| d.bg(c(color::SELECTED)))
-                    .when(enabled, |d| {
-                        d.cursor_pointer()
-                            .when(!multi_on && !active, |d| {
-                                d.hover(|s| s.bg(c(color::HOVER)).text_color(c(color::TEXT)))
-                            })
-                            .on_click(cx.listener(move |ws, _, window, cx| {
-                                ws.bar_peek = false;
-                                // A bar click never leaves the keyboard nowhere: back to the pane, then act.
-                                ws.refocus_active(window, cx);
-                                window.dispatch_action(action(), cx);
-                                cx.notify();
-                            }))
-                    })
-                    .tooltip(crate::files_panel::tip(tip_text, &[]))
-                    .child(icon(
-                        cmd.icon,
-                        16.0,
-                        if multi_on {
-                            color::ON_FILL
-                        } else if active {
-                            color::ACCENT
-                        } else {
-                            color::TEXT_TERTIARY
-                        },
-                    ))
-                    .when(show_label, |d| d.child(label)),
-            );
-        }
-        if f.visible < BUTTONS.len() {
-            let hidden = f.visible;
-            row = row.child(
-                Self::bar_icon_button(
-                    "cb-more",
-                    "chevron-right",
-                    text(cx, "menus-bar-more", "More commands"),
-                )
-                .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, _, cx| {
-                    ws.open_menu(MenuTarget::Overflow(hidden), menu_anchor(ev), cx)
-                })),
-            );
         }
 
         // Empty space: drags the window; double-click zooms (macOS title-bar setting) or maximizes (Linux).
@@ -814,24 +714,6 @@ impl Workspace {
                 })),
         );
 
-        // Theme picker (owner request 2026-11-28: light/dark one click away; overrides DES-006 "Theme not a button").
-        row = row.child(
-            Self::bar_icon_button(
-                "cb-theme",
-                "theme",
-                text(
-                    cx,
-                    "menus-bar-theme-tip",
-                    "Theme: follow system, dark, light, high contrast",
-                ),
-            )
-            .on_click(cx.listener(|ws, ev: &gpui::ClickEvent, _, cx| {
-                let mut at = menu_anchor(ev);
-                at.x -= px(160.0); // right end of the window: open leftwards
-                ws.open_menu(MenuTarget::Theme, at, cx)
-            })),
-        );
-
         // Pin / unpin.
         let pin_tip = if self.bar_pinned {
             text(
@@ -852,12 +734,19 @@ impl Workspace {
         row
     }
 
-    /// The tab bar's right end: ☰ (shows the bar) while unpinned, and the drawn window controls when the bar that
-    /// would hold them is unpinned.
-    /// The least width [`Self::tab_bar_tail`] takes (its 8 px minimum, the ☰ button while unpinned, drawn window
-    /// controls), so the tab bar knows how many tabs fit (APP_REVIEW_R1 #6).
-    pub(super) fn tab_bar_tail_w(&self, window: &Window) -> f32 {
-        let mut w = 8.0 + 4.0; // min width + right padding
+    /// The tab bar's right end holds the moved command buttons and any unpinned window controls.
+    pub(super) fn tab_bar_tail_w(&self, window: &Window, cx: &App) -> f32 {
+        let show_labels = self.bar_labels && f32::from(window.viewport_size().width) >= 1200.0;
+        let labels_w = if show_labels {
+            BUTTONS
+                .iter()
+                .map(|button| button.label(cx).chars().count() as f32 * 12.0 + LABEL_GAP)
+                .sum()
+        } else {
+            0.0
+        };
+        let mut w =
+            BUTTONS.len() as f32 * (ICON_BTN - 2.0) + labels_w + SEP + 4.0 * ROW_GAP + 8.0 + 4.0;
         if !self.bar_pinned {
             w += ICON_BTN;
             if Self::csd(window) {
@@ -867,11 +756,124 @@ impl Workspace {
         w
     }
 
+    pub(super) fn tab_bar_commands(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let show_labels = self.bar_labels && f32::from(window.viewport_size().width) >= 1200.0;
+        let cmds = crate::palette::commands();
+        let term = match self.tabs.get(self.active) {
+            Some(Tab::Terminal(t)) => Some(t),
+            _ => None,
+        };
+        let panes = term.map_or(0, |t| t.panes.len());
+        let receiving = term.map_or(0, |t| {
+            t.panes.iter().filter(|p| self.pane_receives(t, p)).count()
+        });
+        let broadcast = term.is_some_and(|t| t.broadcast);
+        let focused_label = term.map(|t| t.pane().view.read(cx).title().to_string());
+        let focused_prod = term.is_some_and(|t| self.pane_is_prod(t.pane()));
+        let mut row = div().flex().flex_none().items_center().gap(px(ROW_GAP));
+        for (i, b) in BUTTONS.iter().enumerate() {
+            if i > 0 && BUTTONS[i - 1].group != b.group {
+                row = row.child(Self::bar_sep());
+            }
+            let Some(cmd) = cmds.iter().find(|cmd| cmd.id == b.cmd) else {
+                continue;
+            };
+            let blocked = self.command_blocked(b.cmd, cx);
+            let dock_open = b.cmd == "a-files" && self.dock_visible(cx);
+            let files = (b.cmd == "a-files").then(|| {
+                let target = self.focused_ssh_target(cx);
+                files_button(
+                    target.as_ref().map(|(label, prod)| (label.as_str(), *prod)),
+                    dock_open,
+                    cmd.shortcut,
+                )
+            });
+            let enabled = files
+                .as_ref()
+                .map_or(blocked.is_none(), |(enabled, _)| *enabled);
+            let multi_on = b.cmd == "a-multi" && broadcast;
+            let active = dock_open;
+            let label = b.label(cx);
+            let label_width = label.chars().count() as f32 * 12.0;
+            let tip = match (b.cmd, blocked) {
+                ("a-files", _) => files.map(|(_, tip)| tip).unwrap_or_default(),
+                (_, Some(why)) => format!("{label}: {}", why.to_lowercase()),
+                ("a-split-r", _) => match &focused_label {
+                    Some(name) => format!(
+                        "Split right: a new connection to {name}{}  {}",
+                        if focused_prod { " (PROD)" } else { "" },
+                        cmd.shortcut
+                    ),
+                    None => format!("{label}  {}", cmd.shortcut),
+                },
+                ("a-multi", _) if multi_on => format!(
+                    "Multi-input is on: typing goes to {receiving} of {panes} panes in this tab. Click to turn off.  {}",
+                    cmd.shortcut
+                ),
+                ("a-multi", _) => format!(
+                    "Multi-input: type in every pane of this tab (PROD panes left out)  {}",
+                    cmd.shortcut
+                ),
+                _ => format!("{}  {}", command_label(cmd, cx), cmd.shortcut),
+            };
+            let fg = if !enabled {
+                color::TEXT_TERTIARY
+            } else if multi_on {
+                color::ON_FILL
+            } else if active {
+                color::ACCENT
+            } else {
+                color::TEXT_SECONDARY
+            };
+            let action = cmd.action;
+            let id = b.id;
+            row = row.child(
+                focusable(div().id(b.id).debug_selector(move || id.to_string()))
+                    .h(px(28.0))
+                    .w(px(if show_labels {
+                        ICON_BTN - 2.0 + LABEL_GAP + label_width
+                    } else {
+                        ICON_BTN - 2.0
+                    }))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(LABEL_GAP))
+                    .rounded(px(size::R_MD))
+                    .text_color(c(fg))
+                    .when(!enabled, |d| d.opacity(0.45))
+                    .when(multi_on, |d| d.bg(c(color::BROADCAST)))
+                    .when(active, |d| d.bg(c(color::SELECTED)))
+                    .when(enabled, |d| {
+                        d.cursor_pointer()
+                            .when(!multi_on && !active, |d| {
+                                d.hover(|s| s.bg(c(color::HOVER)).text_color(c(color::TEXT)))
+                            })
+                            .on_click(cx.listener(move |ws, _, window, cx| {
+                                ws.bar_peek = false;
+                                ws.refocus_active(window, cx);
+                                window.dispatch_action(action(), cx);
+                                cx.notify();
+                            }))
+                    })
+                    .tooltip(crate::files_panel::tip(tip, &[]))
+                    .child(icon(cmd.icon, 16.0, fg))
+                    .when(show_labels, |d| d.child(label)),
+            );
+        }
+        row
+    }
+
     pub(super) fn tab_bar_tail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let unpinned = !self.bar_pinned;
         div()
             .flex_1()
-            .min_w(px(8.0))
+            .min_w(px(self.tab_bar_tail_w(window, cx)))
             .h_full()
             // A tab dropped on the strip's empty end goes last (a drop outside the strip does nothing).
             .drag_over::<super::tab_menu_view::DraggedTab>(|style, _, _, _| {
@@ -893,7 +895,9 @@ impl Workspace {
             .flex()
             .items_center()
             .justify_end()
+            .gap(px(ROW_GAP))
             .pr_1()
+            .child(self.tab_bar_commands(window, cx))
             .when(unpinned, |d| {
                 d.child(
                     Self::bar_icon_button(
@@ -1059,11 +1063,6 @@ impl Workspace {
         )
     }
 
-    /// The "»" menu: the buttons that didn't fit, in bar order.
-    pub(super) fn overflow_items(&self, from: usize) -> Vec<&'static str> {
-        BUTTONS.iter().skip(from).map(|b| b.cmd).collect()
-    }
-
     fn bar_icon_button(
         id: &'static str,
         icon_name: &'static str,
@@ -1105,6 +1104,15 @@ fn menu_anchor(ev: &gpui::ClickEvent) -> gpui::Point<gpui::Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_button_cycles_through_all_choices() {
+        use crate::app_settings::ThemeChoice as T;
+        assert_eq!(next_theme_choice(T::System), T::Dark);
+        assert_eq!(next_theme_choice(T::Dark), T::Light);
+        assert_eq!(next_theme_choice(T::Light), T::HighContrast);
+        assert_eq!(next_theme_choice(T::HighContrast), T::System);
+    }
 
     fn input(avail: f32, menus: Option<f32>) -> (Vec<f32>, Vec<usize>, f32, Option<f32>) {
         let labels: Vec<f32> = BUTTONS.iter().map(|b| b.label.len() as f32 * 7.0).collect();

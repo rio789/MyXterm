@@ -25,7 +25,7 @@ pub(crate) struct SettingDef {
     pub needs: Needs,
 }
 
-pub(crate) const SETTINGS: [SettingDef; 34] = [
+pub(crate) const SETTINGS: [SettingDef; 35] = [
     SettingDef {
         id: "theme",
         section: "Appearance",
@@ -275,10 +275,15 @@ pub(crate) const SETTINGS: [SettingDef; 34] = [
     SettingDef {
         id: "environment_labels",
         section: "Hosts",
-        label: "Environment labels",
-        help: "Your own environments beside PROD, STG and LAB: a name and a colour. Production-like ones get every PROD guard. Edited below.",
+        label: "Manage tags",
+        help: "Manage session tags and legacy groups. Production tags enable all PROD guards. Import and export include tag definitions only.",
         synonyms: &[
             "environment",
+            "环境标签",
+            "分组",
+            "标签管理",
+            "颜色",
+            "生产",
             "label",
             "tag",
             "prod",
@@ -357,6 +362,14 @@ pub(crate) const SETTINGS: [SettingDef; 34] = [
         needs: Needs::Reconnect,
     },
     // WS-001 / SESS-102 (WORKSPACES_R1): PROD never connects by itself; that is not a setting.
+    SettingDef {
+        id: "show_more_session_types",
+        section: "Workspaces",
+        label: "Show more session types",
+        help: "Show Local, Mosh, Telnet and Serial in New Session. Saved sessions remain available when hidden.",
+        synonyms: &["local", "mosh", "telnet", "serial", "protocol"],
+        needs: Needs::Now,
+    },
     SettingDef {
         id: "restore_last_session",
         section: "Workspaces",
@@ -447,6 +460,12 @@ const SECTIONS: [(&str, &str); 9] = [
 
 impl SettingDef {
     fn localized_copy(&self, cx: &App) -> (String, String) {
+        if self.id == "environment_labels" {
+            return (
+                text(cx, "tags-title", self.label),
+                text(cx, "tags-help", self.help),
+            );
+        }
         let key = format!("settings-row-{}", self.id.replace('_', "-"));
         let platform = if self.id == "option_as_meta" && !crate::platform::IS_MAC {
             "-alt"
@@ -494,6 +513,18 @@ impl Policy {
 }
 
 impl Workspace {
+    pub(super) fn open_tag_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(window, cx);
+        let query = text(cx, "tags-title", "Manage tags");
+        if let Some(search) = &self.settings_search {
+            search.update(cx, |i, cx| i.set_text(&query, cx));
+        }
+        if let Some(input) = &self.envl.name {
+            window.focus(&input.focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.env_labels_init(cx);
@@ -596,6 +627,7 @@ impl Workspace {
             "rdp_client" => self.rdp_client != d.rdp_client,
             "vnc_client" => self.vnc_client != d.vnc_client,
             "rdp_clipboard" => self.rdp_clipboard != d.rdp_clipboard,
+            "show_more_session_types" => self.show_more_session_types != d.show_more_session_types,
             "restore_last_session" => self.restore_last != d.restore_last_session,
             "option_as_meta" => self.option_as_meta != d.option_as_meta,
             "connect_restored" => self.connect_restored != d.connect_restored,
@@ -639,6 +671,7 @@ impl Workspace {
                 self.rdp_clipboard = d.rdp_clipboard;
                 crate::rdp_view::set_clipboard_allowed(self.rdp_clipboard);
             }
+            "show_more_session_types" => self.show_more_session_types = d.show_more_session_types,
             "restore_last_session" => self.set_restore_last(d.restore_last_session),
             "option_as_meta" => {
                 self.option_as_meta = d.option_as_meta;
@@ -1096,6 +1129,19 @@ impl Workspace {
                     },
                 )
                 .into_any_element(),
+            "show_more_session_types" => self
+                .switch(
+                    "set-more-session-types",
+                    self.show_more_session_types,
+                    locked.is_none(),
+                    cx,
+                    |ws, _, cx| {
+                        ws.show_more_session_types = !ws.show_more_session_types;
+                        ws.save_settings();
+                        cx.notify();
+                    },
+                )
+                .into_any_element(),
             "restore_last_session" => self
                 .switch(
                     "set-restore-last",
@@ -1417,10 +1463,12 @@ impl Workspace {
             "environment_labels" => div()
                 .text_color(c(color::TEXT_SECONDARY))
                 .child(
-                    match jettyterm_sessions::env_labels::installed().labels().len() {
-                        0 => text(cx, "settings-environment-none", "None of your own"),
-                        1 => text(cx, "settings-environment-one", "1 label"),
-                        n => text(cx, "settings-environment-count", "%count% labels")
+                    match jettyterm_sessions::env_labels::installed().labels().len()
+                        + self.session_tag_names().len()
+                    {
+                        0 => text(cx, "tags-none", "No tags yet"),
+                        1 => text(cx, "tags-one", "1 tag"),
+                        n => text(cx, "tags-count", "%count% tags")
                             .replace("%count%", &n.to_string()),
                     },
                 )
@@ -1748,7 +1796,7 @@ impl Workspace {
 }
 
 /// Element ids of the per-row Reset buttons, in [`SETTINGS`] order.
-const SETTING_RESET_IDS: [&str; 34] = [
+const SETTING_RESET_IDS: [&str; 35] = [
     "reset-theme",
     "reset-language",
     "reset-toast-seconds",
@@ -1777,6 +1825,7 @@ const SETTING_RESET_IDS: [&str; 34] = [
     "reset-rdp-tab",
     "reset-vnc-client",
     "reset-rdp-clipboard",
+    "reset-more-session-types",
     "reset-restore-last",
     "reset-connect-restored",
     "reset-open-cold",

@@ -61,11 +61,7 @@ pub fn palette_host_scores(query: &str, hosts: &[&Entry]) -> Vec<(i32, u32)> {
     let best = |xs: [Option<i32>; 3]| xs.into_iter().flatten().max();
     let mut scored = Vec::new();
     for (i, e) in hosts.iter().enumerate() {
-        let rest = format!(
-            "{} {}",
-            e.folder.join(" "),
-            e.environment.as_deref().unwrap_or("")
-        );
+        let rest = e.tag_names().join(" ");
         if let Some(sc) = best([
             fz(query, &e.name).map(|s| s + 2),
             fz(query, &e.label()),

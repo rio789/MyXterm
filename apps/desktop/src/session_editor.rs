@@ -86,9 +86,10 @@ enum Field {
     PwSecret,
     PwAgain,
     Name,
-    /// The custom environment's name (shown after "Custom…" is picked).
-    EnvCustom,
+    /// Filter existing tags or create a new one.
+    TagSearch,
     Key,
+    KeyPass,
     RemoteCmd,
     Keepalive,
     Jump,
@@ -100,7 +101,6 @@ enum Field {
     BreakMs,
     LogFolder,
     LogTemplate,
-    Folder,
     Notes,
 }
 
@@ -118,7 +118,8 @@ enum Group {
     Via,
     OpenIn,
     SignIn,
-    Env,
+    AuthMethod,
+    Tags,
     Pages,
     Presets,
     ProxyMode,
@@ -127,7 +128,6 @@ enum Group {
     LogExists,
     LogFormat,
     LogStamps,
-    Folders,
 }
 
 impl Group {
@@ -144,7 +144,8 @@ impl Group {
             Group::Via => "g-via",
             Group::OpenIn => "g-open-in",
             Group::SignIn => "g-sign-in",
-            Group::Env => "g-env",
+            Group::AuthMethod => "g-auth-method",
+            Group::Tags => "g-tags",
             Group::Pages => "g-pages",
             Group::Presets => "g-presets",
             Group::ProxyMode => "g-proxy-mode",
@@ -153,7 +154,6 @@ impl Group {
             Group::LogExists => "g-log-exists",
             Group::LogFormat => "g-log-format",
             Group::LogStamps => "g-log-stamps",
-            Group::Folders => "g-folders",
         }
     }
 }
@@ -200,7 +200,9 @@ enum Button {
     PwSave,
     PwCancel,
     TlsForget,
+    LoginHelp,
     EngineHint,
+    StoreKey,
     PickKey,
     PickLogFolder,
     LogPutty,
@@ -259,29 +261,37 @@ struct Shape {
     x11: bool,
     builtin: bool,
     proxy: ProxyMode,
-    folders: bool,
     putty: bool,
     raw_log: bool,
     /// The footer shows the command preview with its Copy button.
     copy_cmd: bool,
-    /// "Custom…" is the environment: its name field shows after the chips.
-    env_custom: bool,
     /// VNC: the tab can open the session, so Require TLS shows.
     vnc_tls: bool,
     /// VNC: something is recorded for this host and port and the session isn't PROD: "Forget TLS record…" shows.
     tls_forget: bool,
 }
 
-/// The editor's Tab order: every control of the visible form in visual order (header, type row, basic settings,
-/// sign-in, name and environment, page tabs, the page, footer). Tab wraps from the last to the first.
+fn name_first(kind: Kind) -> bool {
+    matches!(kind, Kind::Ssh | Kind::Rdp | Kind::Vnc)
+}
+
+/// The editor's Tab order: every control of the visible form in visual order (header, type row,
+/// the selected protocol’s fields, page tabs, the page, footer). Tab wraps from the last to the first.
 fn tab_order(s: &Shape) -> Vec<Stop> {
     use Button as B;
     use Check as C;
     use Field as F;
     use Group as G;
     let mut o: Vec<Stop> = vec![B::Close.into(), G::Kind.into()];
+    let add_name = |o: &mut Vec<Stop>| {
+        o.extend([Stop::from(F::Name), F::TagSearch.into(), G::Tags.into()]);
+    };
+    if name_first(s.kind) {
+        add_name(&mut o);
+    }
     match s.kind {
-        Kind::Ssh | Kind::Mosh => o.extend([Stop::from(F::Host), F::User.into(), F::Port.into()]),
+        Kind::Ssh => o.extend([Stop::from(F::Host), F::Port.into()]),
+        Kind::Mosh => o.extend([Stop::from(F::Host), F::User.into(), F::Port.into()]),
         Kind::Telnet => o.extend([Stop::from(F::Host), F::TelnetPort.into()]),
         Kind::Rdp | Kind::Vnc => {
             let rdp = s.kind == Kind::Rdp;
@@ -329,7 +339,15 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
         }
     }
     if matches!(s.kind, Kind::Ssh | Kind::Rdp | Kind::Telnet | Kind::Serial) {
-        o.push(G::SignIn.into());
+        if s.kind == Kind::Ssh {
+            o.extend([
+                Stop::from(G::AuthMethod),
+                Stop::from(B::LoginHelp),
+                Stop::from(G::SignIn),
+            ]);
+        } else {
+            o.extend([Stop::from(B::LoginHelp), G::SignIn.into()]);
+        }
         if s.pw_listed {
             if !s.pw_fields {
                 o.push(B::PwChange.into());
@@ -348,17 +366,20 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
             o.push(B::EngineHint.into());
         }
     }
-    o.extend([Stop::from(F::Name), G::Env.into()]);
-    if s.env_custom {
-        o.push(F::EnvCustom.into());
+    if !name_first(s.kind) {
+        add_name(&mut o);
     }
     o.push(G::Pages.into());
     match s.page {
         Page::Advanced => {
-            o.extend([Stop::from(F::Key), B::PickKey.into()]);
             if s.kind == Kind::Ssh {
                 o.extend([
-                    Stop::from(F::RemoteCmd),
+                    Stop::from(F::User),
+                    F::Key.into(),
+                    B::PickKey.into(),
+                    Stop::from(F::KeyPass),
+                    B::StoreKey.into(),
+                    F::RemoteCmd.into(),
                     F::Keepalive.into(),
                     C::Compress.into(),
                     C::X11.into(),
@@ -368,6 +389,8 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
                     o.push(C::X11Trusted.into());
                 }
                 o.push(C::Engine.into());
+            } else {
+                o.extend([Stop::from(F::Key), B::PickKey.into()]);
             }
         }
         Page::Network => {
@@ -404,10 +427,6 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
             }
         }
         Page::Bookmark => {
-            o.push(F::Folder.into());
-            if s.folders {
-                o.push(G::Folders.into());
-            }
             o.extend([Stop::from(F::Notes), C::Favorite.into()]);
         }
     }
@@ -416,6 +435,12 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
     }
     o.extend([Stop::from(B::Cancel), B::Save.into(), B::Connect.into()]);
     o
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SshAuthMode {
+    Password,
+    Credential,
 }
 
 /// The settings pages of a session type, in tab order.
@@ -541,12 +566,14 @@ fn kind_name(k: Kind) -> &'static str {
 
 fn editor_label(cx: &App, label: &str) -> String {
     let key = match label {
+        "Authentication" => "session-authentication",
         "Remote host" => "session-label-remote-host",
         "Sign in with" => "session-label-sign-in-with",
         "Username" => "session-label-username",
         "Port" => "session-label-port",
         "Session name" => "session-label-session-name",
-        "Environment" => "session-label-environment",
+        "Tag" => "session-label-tags",
+        "Key passphrase" => "session-label-key-pass",
         "Private key" => "session-label-private-key",
         "Remote command" => "session-label-remote-command",
         "Keepalive (s)" => "session-label-keepalive",
@@ -578,16 +605,17 @@ fn editor_label(cx: &App, label: &str) -> String {
 fn editor_placeholder(cx: &App, field: Field) -> String {
     let (key, fallback) = match field {
         Field::Host => ("session-placeholder-host", "server.example or 192.0.2.10"),
+        Field::TagSearch => ("session-tag-search", "Search or create a tag"),
         Field::User => ("session-placeholder-username", "login (optional)"),
         Field::Port => ("session-placeholder-port", "22"),
         Field::Name => ("session-placeholder-name", "defaults to user@host"),
         Field::Key => (
             "session-placeholder-key",
-            "agent keys by default, or ~/.ssh/id_ed25519",
+            "Drop a private key or enter its path",
         ),
         Field::RemoteCmd => (
             "session-placeholder-remote-command",
-            "e.g. sudo -i   (runs instead of the login shell)",
+            "Enter a command or drop a shell script",
         ),
         Field::Keepalive => ("session-placeholder-keepalive", "off"),
         _ => return String::new(),
@@ -615,7 +643,57 @@ fn engine_hint_text(cx: &App, engine: Engine) -> String {
     i18n_text(cx, key, fallback)
 }
 
-const ENVIRONMENTS: [Option<&str>; 4] = [None, Some("prod"), Some("staging"), Some("lab")];
+// RemoteCommand is a single line. Preserve shell syntax, comments and here-docs across line breaks.
+fn script_command(source: &str) -> Option<String> {
+    let normalized = source.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let script = normalized.trim_end_matches('\n');
+    if script.trim().is_empty()
+        || script.contains("PRIVATE KEY-----")
+        || script
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
+    {
+        return None;
+    }
+    let cmd = if script.contains(['\n', '\t', '%']) || script.starts_with("#!") {
+        let shell = if script.lines().next().is_some_and(|l| {
+            l.starts_with("#!") && l.ends_with("/bash") || l == "#!/usr/bin/env bash"
+        }) {
+            "bash"
+        } else {
+            "sh"
+        };
+        let escaped = script
+            .replace('\\', "\\\\")
+            .replace('\'', "\\047")
+            .replace('%', "\\045")
+            .replace('\n', "\\n")
+            .replace('\t', "\\t");
+        format!("printf '{escaped}\\n' | {shell}")
+    } else {
+        script.to_owned()
+    };
+    (cmd.len() <= 1024).then_some(cmd)
+}
+
+fn visible_kinds(show_more: bool, current: Kind) -> &'static [Kind] {
+    let basic = &KINDS[..3];
+    if show_more || !basic.contains(&current) {
+        &KINDS
+    } else {
+        basic
+    }
+}
+
+const KINDS: [Kind; 7] = [
+    Kind::Ssh,
+    Kind::Rdp,
+    Kind::Vnc,
+    Kind::Local,
+    Kind::Mosh,
+    Kind::Telnet,
+    Kind::Serial,
+];
 
 /// Two environment tags are the same chip: case and surrounding spaces ignored, and a built-in's other spellings
 /// (`production`, `prd`, `live`, `stage`, `stg`) are that built-in.
@@ -624,53 +702,37 @@ fn same_env(a: &str, b: &str) -> bool {
         if jettyterm_sessions::is_prod_alias(e) {
             return "prod".into();
         }
-        match e.trim().to_lowercase().as_str() {
-            "stage" | "stg" => "staging".into(),
-            other => other.to_string(),
-        }
+        e.trim().to_lowercase()
     }
     canon(a) == canon(b)
 }
 
-/// The longest custom environment name, in characters: it is a tag on the identity strip and in the tree.
-pub(crate) const ENV_CUSTOM_MAX: usize = 12;
-
-/// Whether `env` has a chip of its own: a built-in environment (any of its spellings) or an installed custom label.
-fn env_has_chip(env: &str) -> bool {
-    ENVIRONMENTS.iter().flatten().any(|b| same_env(b, env))
-        || jettyterm_sessions::env_labels::installed()
-            .get(env)
-            .is_some()
+fn primary_tag(tags: &[String]) -> Option<&str> {
+    tags.iter()
+        .find(|tag| jettyterm_sessions::is_prod_env(tag))
+        .or_else(|| tags.first())
+        .map(String::as_str)
 }
 
-/// A session's environment opens as "Custom…" when it is set and has no chip (typed in the editor before, imported
-/// as "dev" or "qa", or a label since removed from Settings): kept as it is, never dropped.
-fn opens_as_custom(env: Option<&str>) -> bool {
-    env.is_some_and(|e| !e.trim().is_empty() && !env_has_chip(e))
-}
-
-/// The custom environment the name field holds: trimmed, `None` when empty. The editor checks it at Save
-/// ([`check_custom_env`]); a name that is one of the production words is PROD everywhere (`is_prod_env`).
-fn custom_env(text: &str) -> Option<String> {
-    let t = text.trim();
-    (!t.is_empty()).then(|| t.to_string())
-}
-
-/// A custom environment name: at most [`ENV_CUSTOM_MAX`] characters, letters, digits, spaces, `-`, `_` and `.`.
-fn check_custom_env(name: &str) -> Result<(), String> {
-    if name.chars().count() > ENV_CUSTOM_MAX {
-        return Err(format!("environment: at most {ENV_CUSTOM_MAX} characters"));
-    }
-    if !name
-        .chars()
-        .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+fn tag_options(tags: &[String], available: Vec<Vec<String>>) -> Vec<String> {
+    let labels = jettyterm_sessions::env_labels::installed();
+    let mut options: Vec<String> = Vec::new();
+    for name in labels
+        .labels()
+        .iter()
+        .map(|l| l.name.as_str())
+        .chain(available.iter().flatten().chain(tags).map(String::as_str))
     {
-        return Err("environment: letters, digits, spaces, - _ and . only".into());
+        let name = name.trim();
+        if !name.is_empty() && !options.iter().any(|t| same_env(t, name)) {
+            options.push(name.to_owned());
+        }
     }
-    Ok(())
+    options
 }
 
 pub struct SessionEditor {
+    pub(crate) show_more_session_types: bool,
     base: Entry,
     is_new: bool,
     kind: Kind,
@@ -691,7 +753,6 @@ pub struct SessionEditor {
     proxy_cmd: Entity<TextInput>,
     proxy_credential: Option<String>,
     name: Entity<TextInput>,
-    folder: Entity<TextInput>,
     notes: Entity<TextInput>,
     workdir: Entity<TextInput>,
     serial_port: Entity<TextInput>,
@@ -745,14 +806,22 @@ pub struct SessionEditor {
     /// Which SSH implementation opens the terminal (ADR-0004).
     engine: Engine,
     favorite: bool,
-    env: Option<String>,
-    /// "Custom…" is picked: `env` is what `env_text` holds.
-    env_custom: bool,
-    env_text: Entity<TextInput>,
-    folders: Vec<String>,
+    tags: Vec<String>,
+    tag_options: Vec<String>,
+    tag_search: Entity<TextInput>,
+    tag_cursor: usize,
+    tags_open: bool,
     /// Named credentials (id, label) for the picker; `credential` is the chosen id.
+    login_help: bool,
+    login_open: bool,
+    login_query: Entity<TextInput>,
+    login_cursor: usize,
+    login_scroll: gpui::ScrollHandle,
+    key_pass: Entity<SecureInput>,
+    importing_key: bool,
     credentials: Vec<(String, String)>,
     credential: Option<String>,
+    ssh_auth_mode: SshAuthMode,
     /// "Change password" fields for the chosen credential, while open.
     pw_change: Option<PasswordChange>,
     /// "Forget password" pressed once: the next press deletes it.
@@ -854,12 +923,7 @@ pub(crate) fn confirm_text(risky: &[String]) -> String {
 
 /// Changes to an existing PROD session that change *where* or *how* it connects, or lower its environment.
 pub(crate) fn risky_changes(old: &Entry, new: &Entry, is_new: bool) -> Vec<String> {
-    let is_prod = |e: &Entry| {
-        e.environment
-            .as_deref()
-            .is_some_and(jettyterm_sessions::is_prod_env)
-    };
-    if is_new || !is_prod(old) {
+    if is_new || !old.is_prod() {
         return Vec::new();
     }
     let show = |v: Option<&str>| v.filter(|s| !s.is_empty()).unwrap_or("(none)").to_string();
@@ -906,11 +970,11 @@ pub(crate) fn risky_changes(old: &Entry, new: &Entry, is_new: bool) -> Vec<Strin
         (None, true) => None,
     };
     diff("proxy", proxy(old).as_deref(), proxy(new).as_deref());
-    if !is_prod(new) {
+    if !new.is_prod() {
         diff(
             "environment",
-            old.environment.as_deref(),
-            new.environment.as_deref(),
+            primary_tag(&old.tag_names()),
+            primary_tag(&new.tag_names()),
         );
     }
     diff(
@@ -995,20 +1059,22 @@ fn if_exists_name(m: LogIfExists) -> &'static str {
 }
 
 impl SessionEditor {
-    /// `entry`: `None` for a new session; `folder` preselects a folder for new sessions.
+    /// New sessions inherit the tags of the active filter.
     pub fn new(
         entry: Option<&Entry>,
-        folder: Vec<String>,
-        folders: Vec<Vec<String>>,
+        initial_tags: Vec<String>,
+        available: Vec<Vec<String>>,
         credentials: Vec<(String, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> SessionEditor {
         let is_new = entry.is_none();
-        let base = entry.cloned().unwrap_or_else(|| Entry {
-            folder,
-            ..Entry::default()
-        });
+        let mut base = entry.cloned().unwrap_or_default();
+        if is_new {
+            base.set_tags(initial_tags);
+        }
+        let tags = base.tag_names();
+        let tag_options = tag_options(&tags, available);
         let mut subs = Vec::new();
         let mut field = |ph: &str, v: &str, mono: bool, max: usize, cx: &mut Context<Self>| {
             let input = cx.new(|cx| {
@@ -1031,14 +1097,14 @@ impl SessionEditor {
         let user = field("login (optional)", opt(&e.user), true, 1024, cx);
         let port = field("22", &num(e.port), true, 5, cx);
         let key = field(
-            "agent keys by default, or ~/.ssh/id_ed25519",
+            "Drop a private key or enter its path",
             opt(&e.identity_file),
             true,
             1024,
             cx,
         );
         let remote_cmd = field(
-            "e.g. sudo -i   (runs instead of the login shell)",
+            "Enter a command or drop a shell script",
             opt(&e.ssh.remote_command),
             true,
             1024,
@@ -1083,26 +1149,7 @@ impl SessionEditor {
             cx,
         );
         let name = field("defaults to user@host", &e.name, false, 128, cx);
-        let env_custom = opens_as_custom(e.environment.as_deref());
-        // Bytes: 12 characters of any script fit; the character count is checked at Save.
-        let env_text = field(
-            "e.g. QA",
-            if env_custom {
-                e.environment.as_deref().unwrap_or("")
-            } else {
-                ""
-            },
-            false,
-            ENV_CUSTOM_MAX * 4,
-            cx,
-        );
-        let folder = field(
-            "e.g. DC-East/Firewalls   (empty = top level)",
-            &e.folder.join("/"),
-            false,
-            256,
-            cx,
-        );
+        let tag_search = field("", "", false, 256, cx);
         let notes = field("optional", opt(&e.notes), false, 1024, cx);
         let workdir = field("home folder", opt(&e.working_dir), true, 1024, cx);
         let via_query = field("Tunnel through a saved SSH session…", "", false, 128, cx);
@@ -1165,14 +1212,31 @@ impl SessionEditor {
         };
         let rdp_port = field("3389", &kind_port(Kind::Rdp), true, 5, cx);
         let vnc_port = field("5900", &kind_port(Kind::Vnc), true, 5, cx);
-        // While "Custom…" is the environment, the environment is what its field holds (`None` while empty).
+        let placeholder = i18n_text(cx, "session-login-search", "Search login methods…");
+        let login_query = cx.new(|cx| TextInput::new(&placeholder, "", cx).max_len(128));
         subs.push(
-            cx.subscribe(&env_text, |this: &mut Self, input, _: &InputEvent, cx| {
-                if this.env_custom {
-                    this.env = custom_env(&input.read(cx).text());
+            cx.subscribe(&login_query, |this: &mut Self, _, _: &InputEvent, cx| {
+                this.login_cursor = 0;
+                this.login_scroll.set_offset(Default::default());
+                cx.notify();
+            }),
+        );
+        subs.push(
+            cx.subscribe(&tag_search, |this: &mut Self, _, _: &InputEvent, cx| {
+                this.tag_cursor = 0;
+                if !this.tag_search.read(cx).text().is_empty() {
+                    this.tags_open = true;
                 }
             }),
         );
+        subs.push(cx.on_focus(
+            &tag_search.focus_handle(cx),
+            window,
+            |this: &mut Self, _, cx| {
+                this.tags_open = true;
+                cx.notify();
+            },
+        ));
         let focus = cx.focus_handle();
         let first = match base.kind {
             Kind::Local => &workdir,
@@ -1190,6 +1254,7 @@ impl SessionEditor {
         let base_log = base.log.clone();
         let mut editor = SessionEditor {
             is_new,
+            show_more_session_types: false,
             kind: base.kind,
             page: match base.kind {
                 Kind::Ssh | Kind::Mosh => Page::Advanced,
@@ -1220,10 +1285,7 @@ impl SessionEditor {
             }),
             tls_forget_armed: false,
             vnc_tab_possible: false,
-            saved_prod: base
-                .environment
-                .as_deref()
-                .is_some_and(jettyterm_sessions::is_prod_env),
+            saved_prod: base.is_prod(),
             tls_note: None,
             tunnel_via: base.desktop.tunnel_via.clone(),
             tunnel_hosts: Vec::new(),
@@ -1252,16 +1314,29 @@ impl SessionEditor {
                 base.ssh.engine
             },
             favorite: base.favorite,
-            env: base.environment.clone(),
-            env_custom,
-            env_text,
-            folders: folders.into_iter().map(|f| f.join("/")).collect(),
+            tags,
+            tag_options,
+            tag_search,
+            tag_cursor: 0,
+            tags_open: false,
             credential: base.credential.clone(),
+            ssh_auth_mode: if base.credential.is_some() {
+                SshAuthMode::Credential
+            } else {
+                SshAuthMode::Password
+            },
             pw_change: None,
             pw_forget_armed: false,
             pw_busy: None,
             pw_notice: None,
             _pw_task: None,
+            login_help: false,
+            login_open: false,
+            login_query,
+            login_cursor: 0,
+            login_scroll: gpui::ScrollHandle::new(),
+            importing_key: false,
+            key_pass: cx.new(|cx| SecureInput::new("", cx)),
             credentials,
             base,
             host,
@@ -1279,7 +1354,6 @@ impl SessionEditor {
             proxy_user,
             proxy_cmd,
             name,
-            folder,
             notes,
             workdir,
             error: None,
@@ -1467,22 +1541,10 @@ impl SessionEditor {
     fn build(&self, cx: &App) -> Result<Entry, String> {
         let mut e = self.base.clone();
         e.kind = self.kind;
-        if self.env_custom
-            && let Some(env) = &self.env
-        {
-            check_custom_env(env)?;
-        }
-        e.environment = self.env.clone();
+        e.set_tags(self.tags.clone());
         e.credential = self.credential.clone();
         e.favorite = self.favorite;
         e.notes = none_if_empty(self.text(&self.notes, cx));
-        e.folder = self
-            .text(&self.folder, cx)
-            .split('/')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect();
         e.log = if logs(self.kind) {
             self.build_log(cx)?
         } else {
@@ -1701,6 +1763,15 @@ impl SessionEditor {
     }
 
     fn save(&mut self, connect: bool, cx: &mut Context<Self>) {
+        if self.importing_key || !self.key_pass.read(cx).is_empty() {
+            self.error = Some(i18n_text(
+                cx,
+                "session-key-pending",
+                "Store the key in Credentials first, or clear its passphrase.",
+            ));
+            cx.notify();
+            return;
+        }
         match self.build(cx) {
             Ok(entry) => {
                 let risky = self.risky_changes(&entry);
@@ -1728,12 +1799,30 @@ impl SessionEditor {
         let k = &ev.keystroke;
         match k.key.as_str() {
             // The Change password fields take Enter and Escape while they are open.
+            "escape" if self.tags_open => {
+                self.tags_open = false;
+                self.tag_search
+                    .update(cx, |input, cx| input.set_text("", cx));
+                cx.notify();
+            }
+            "escape" if self.login_help => {
+                self.login_help = false;
+                cx.notify();
+            }
+            "escape" if self.login_open => self.toggle_login(window, cx),
             "escape" if self.pw_change.is_some() => self.close_password_change(window, cx),
             "enter" if self.pw_change.is_some() && !k.modifiers.secondary(cx) => {
                 self.save_password(window, cx)
             }
             "escape" => cx.emit(EditorEvent::Cancel),
             "enter" if k.modifiers.secondary(cx) => self.save(k.modifiers.shift, cx),
+            "enter" if self.tag_search.focus_handle(cx).is_focused(window) => {
+                if !self.tag_search.read(cx).text().trim().is_empty()
+                    && let Some((name, _)) = self.tag_matches(cx).first()
+                {
+                    self.toggle_tag(name.clone(), cx);
+                }
+            }
             "tab" => self.move_focus(!k.modifiers.shift, window, cx),
             _ => return,
         }
@@ -1776,11 +1865,9 @@ impl SessionEditor {
             x11: self.x11,
             builtin: self.engine == Engine::Builtin,
             proxy: self.proxy_mode,
-            folders: !self.folders.is_empty(),
             putty: jettyterm_sessionlog::has_putty_codes(&self.text(&self.log_template, cx)),
             raw_log,
             copy_cmd: self.error.is_none() && self.confirm.is_none() && self.preview(cx).is_some(),
-            env_custom: self.env_custom,
             vnc_tls: self.vnc_security_shown(),
             tls_forget: self.tls_forget_shown(cx),
         }
@@ -1796,9 +1883,7 @@ impl SessionEditor {
     }
 
     fn editor_prod(&self) -> bool {
-        self.env
-            .as_deref()
-            .is_some_and(jettyterm_sessions::is_prod_env)
+        self.tags.iter().any(|t| jettyterm_sessions::is_prod_env(t))
     }
 
     /// The chosen tunnel session, when it still exists.
@@ -1947,9 +2032,9 @@ impl SessionEditor {
             Field::Baud => &self.baud,
             Field::ViaQuery => &self.via_query,
             // Secret fields are not text inputs: see `secret_entity`.
-            Field::PwSecret | Field::PwAgain => return None,
+            Field::KeyPass | Field::PwSecret | Field::PwAgain => return None,
             Field::Name => &self.name,
-            Field::EnvCustom => &self.env_text,
+            Field::TagSearch => &self.tag_search,
             Field::Key => &self.key,
             Field::RemoteCmd => &self.remote_cmd,
             Field::Keepalive => &self.keepalive,
@@ -1962,13 +2047,15 @@ impl SessionEditor {
             Field::BreakMs => &self.break_ms,
             Field::LogFolder => &self.log_folder,
             Field::LogTemplate => &self.log_template,
-            Field::Folder => &self.folder,
             Field::Notes => &self.notes,
         })
     }
 
-    /// The two Change password fields.
+    /// Secret fields always use wiped buffers.
     fn secret_entity(&self, f: Field) -> Option<&Entity<SecureInput>> {
+        if f == Field::KeyPass {
+            return Some(&self.key_pass);
+        }
         let p = self.pw_change.as_ref()?;
         match f {
             Field::PwSecret => Some(&p.secret),
@@ -2034,6 +2121,7 @@ impl SessionEditor {
     fn refresh_placeholders(&self, cx: &mut Context<Self>) {
         for field in [
             Field::Host,
+            Field::TagSearch,
             Field::User,
             Field::Port,
             Field::Name,
@@ -2055,6 +2143,10 @@ impl SessionEditor {
     /// Tab / Shift+Tab (S14.01): the next stop of [`tab_order`] that the last frame drew, wrapping within the sheet,
     /// then scrolled into view.
     fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.login_help = false;
+        if self.login_open {
+            self.toggle_login(window, cx);
+        }
         let order: Vec<Stop> = {
             let drawn = self.rendered.borrow();
             tab_order(&self.shape(cx))
@@ -2069,6 +2161,10 @@ impl SessionEditor {
         let Some(next) = step(order.len(), at, forward).map(|i| order[i]) else {
             return;
         };
+        self.tags_open = matches!(
+            next,
+            Stop::Group(Group::Tags) | Stop::Field(Field::TagSearch)
+        );
         if let Some(h) = self.stop_handle(next, cx) {
             window.focus(&h, cx);
         }
@@ -2248,7 +2344,7 @@ impl SessionEditor {
     }
 
     /// `compact` (a small window, [`editor_fit`]): only the selected type keeps its name; the others are icons with
-    /// the name as a tooltip, so the types stay on screen.
+    /// the name as a tooltip, so all seven stay on screen.
     fn type_tile(
         &self,
         kind: Kind,
@@ -2277,7 +2373,7 @@ impl SessionEditor {
         let icon_name = crate::workspace::kind_icon(kind);
         let on = self.kind == kind;
         let named = on || !compact;
-        // DES-007 §5.9: one segmented control (icon + name) for the connection type.
+        // DES-007 §5.9: one segmented control (icon + name) instead of seven outlined two-line tiles.
         let tile = div()
             .id(id)
             .when(named, |d| d.flex_1().min_w_0())
@@ -2331,9 +2427,12 @@ impl SessionEditor {
 
     /// Switches the session type and the settings page that goes with it.
     fn set_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
+        self.login_help = false;
         if self.kind == kind {
             return;
         }
+        self.login_open = false;
+        self.key_pass.update(cx, |input, cx| input.clear(cx));
         if kind != Kind::Ssh && self.uses_named_key() {
             self.credential = None;
         }
@@ -2372,7 +2471,7 @@ impl SessionEditor {
         }
     }
 
-    /// A click on a type tile goes on to that type's first field (the arrow keys stay on the type row).
+    /// A click on a type tile goes on to that type's connection field (the arrow keys stay on the type row).
     fn focus_first_field(&self, window: &mut Window, cx: &mut Context<Self>) {
         let f = match self.kind {
             Kind::Local => &self.workdir,
@@ -2418,6 +2517,138 @@ impl SessionEditor {
         (tab, on, pick(move |this, _, _| this.page = page))
     }
 
+    fn drop_field(&self, field: Field, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .id(if field == Field::Key {
+                "key-drop"
+            } else {
+                "script-drop"
+            })
+            .drag_over::<gpui::ExternalPaths>(|d, _, _, _| {
+                d.border_1().border_color(c(color::ACCENT))
+            })
+            .on_drop(
+                cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| {
+                    this.receive_file(field, paths.paths(), cx)
+                }),
+            )
+            .child(self.input(field))
+    }
+
+    fn receive_file(&mut self, field: Field, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        let [path] = paths else {
+            self.error = Some(i18n_text(cx, "session-drop-one", "Drop exactly one file."));
+            cx.notify();
+            return;
+        };
+        if field == Field::Key {
+            if let Some(value) = path
+                .to_str()
+                .filter(|v| v.len() <= 1024 && !v.chars().any(char::is_control) && path.is_file())
+            {
+                self.key_pass.update(cx, |p, cx| p.clear(cx));
+                self.key.update(cx, |v, cx| v.set_text(value, cx));
+                self.error = None;
+            } else {
+                self.error = Some(i18n_text(
+                    cx,
+                    "session-bad-path",
+                    "Choose a valid key file.",
+                ));
+            }
+            cx.notify();
+            return;
+        }
+        let path = path.clone();
+        let old = self.text(&self.remote_cmd, cx);
+        let task = cx.background_executor().spawn(async move {
+            let bytes = jettyterm_ssh::keys::read_small_file(&path, 1024).ok()?;
+            script_command(std::str::from_utf8(&bytes).ok()?)
+        });
+        cx.spawn(async move |this, cx| {
+            let cmd = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.text(&this.remote_cmd, cx) != old {
+                    return;
+                }
+                if let Some(cmd) = cmd {
+                    this.remote_cmd.update(cx, |v, cx| v.set_text(&cmd, cx));
+                    this.error = None;
+                } else {
+                    this.error = Some(i18n_text(
+                        cx,
+                        "session-bad-script",
+                        "Drop a UTF-8 shell script. File and command must each fit in 1024 bytes.",
+                    ));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn store_key(&mut self, cx: &mut Context<Self>) {
+        if self.importing_key || self.pw_busy.is_some() {
+            return;
+        }
+        let file = self.text(&self.key, cx);
+        if file.trim().is_empty() || self.key_pass.read(cx).is_empty() {
+            self.error = Some(i18n_text(
+                cx,
+                "session-key-required",
+                "Choose an encrypted private key and enter its passphrase.",
+            ));
+            cx.notify();
+            return;
+        }
+        let path = connect::expand_home(file.trim());
+        let label = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let username = none_if_empty(self.text(&self.user, cx));
+        let pass = self.key_pass.update(cx, |p, cx| {
+            p.take_with(cx, |s| jettyterm_vault::Secret::from_slice(s.as_bytes()))
+        });
+        let name = label.clone();
+        self.importing_key = true;
+        self.error = None;
+        let rx = crate::vault_io::spawn(move || {
+            crate::credentials_view::store_session_key(path, name, username, pass)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = rx.await;
+            let _ = this.update(cx, |this, cx| {
+                this.importing_key = false;
+                match result {
+                    Ok(Ok(id)) => {
+                        this.credentials.push((id.clone(), label));
+                        if this.kind == Kind::Ssh && this.text(&this.key, cx) == file {
+                            this.credential = Some(id);
+                            this.engine = Engine::Builtin;
+                            this.key.update(cx, |v, cx| v.set_text("", cx));
+                            this.confirm = None;
+                            this.login_open = false;
+                        }
+                        this.error = None;
+                        cx.emit(EditorEvent::CredentialsChanged);
+                    }
+                    _ => {
+                        this.error = Some(i18n_text(
+                            cx,
+                            "session-store-failed",
+                            "Could not store key. Check the key, passphrase and credential store.",
+                        ))
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn pick_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -2440,6 +2671,7 @@ impl SessionEditor {
                 _ => path.to_string_lossy().into_owned(),
             };
             let _ = this.update(cx, |this, cx| {
+                this.key_pass.update(cx, |p, cx| p.clear(cx));
                 this.key.update(cx, |k, cx| k.set_text(&shown, cx))
             });
         })
@@ -2450,12 +2682,15 @@ impl SessionEditor {
         let body = div().flex().flex_col().gap_1().pt_3();
         match self.page {
             Page::Advanced => body
+                .when(self.kind == Kind::Ssh, |d| {
+                    d.child(Self::row("Username", self.input(Field::User), None, cx))
+                })
                 .child(Self::row(
                     "Private key",
                     div()
                         .flex()
                         .gap_2()
-                        .child(div().flex_1().min_w_0().child(self.input(Field::Key)))
+                        .child(div().flex_1().min_w_0().child(self.drop_field(Field::Key,cx)))
                         .child(
                             self.stop(Button::PickKey.into(), Workspace::button_kind("pick-key", "key", i18n_text(cx, "session-choose", "Choose…"), crate::workspace::ButtonKind::Secondary), cx)
                                 .h(px(28.0))
@@ -2475,7 +2710,10 @@ impl SessionEditor {
                     )
                 })
                 .when(self.kind == Kind::Ssh, |d| d
-                .child(Self::row("Remote command", self.input(Field::RemoteCmd), None, cx))
+                .child(Self::row("Key passphrase",div().flex().gap_2().child(div().flex_1().min_w_0().child(self.input(Field::KeyPass)))
+                    .child(self.stop(Button::StoreKey.into(),Workspace::button_kind("store-session-key","key",i18n_text(cx,"session-store-key","Store in Credentials"),crate::workspace::ButtonKind::Secondary),cx)
+                    .on_click(cx.listener(|this,_,_,cx| this.store_key(cx)))),None,cx))
+                .child(Self::row("Remote command", self.drop_field(Field::RemoteCmd,cx), None, cx))
                 .child(Self::row("Keepalive (s)", div().w(px(96.0)).child(self.input(Field::Keepalive)), Some("sends a probe when idle"), cx))
                 .child(
                     div()
@@ -2607,37 +2845,7 @@ impl SessionEditor {
             }
             Page::Logging => self.logging_page(cx),
             Page::Bookmark => {
-                let folder = self.text(&self.folder, cx);
-                let mut chips = Vec::new();
-                for f in self.folders.iter().take(12) {
-                    let f2 = f.clone();
-                    chips.push((
-                        div()
-                            .id(gpui::SharedString::from(format!("fold-{f}")))
-                            .h(px(22.0))
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .rounded(px(size::R_SM))
-                            .bg(c(color::RAISED))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(c(color::HOVER)))
-                            .text_size(px(size::UI_SECONDARY))
-                            .text_color(c(color::TEXT_SECONDARY))
-                            .child(icon("folder", 12.0, color::TEXT_TERTIARY))
-                            .child(f.clone()),
-                        folder.trim() == f,
-                        pick(move |this, _, cx| {
-                            this.folder.update(cx, |i, cx| i.set_text(&f2, cx));
-                        }),
-                    ));
-                }
-                let chips = (!chips.is_empty()).then(|| {
-                    self.choices(Group::Folders, div().flex().flex_wrap().gap_1(), chips, cx)
-                });
-                body.child(Self::row("Folder", self.input(Field::Folder), None, cx))
-                    .children(chips.map(|g| div().pl(px(162.0)).pt_1().child(g)))
+body
                     .child(Self::row("Notes", self.input(Field::Notes), None, cx))
                     .child(div().pl(px(162.0)).child(self.checkbox(
                         Check::Favorite,
@@ -2652,16 +2860,54 @@ impl SessionEditor {
         }
     }
 
-    /// Environment chips. They live in Basic settings (DES-005): the environment is part of what the host is.
-    /// Environment as a segmented control (DES-007 §5.7): the chosen environment takes its own tint, so picking
-    /// PROD visibly turns the control red.
-    fn env_chips(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        // Built-ins first, then the custom labels (Settings > Hosts > Environment labels), then "Custom…": any other
-        // name, typed in the field it reveals (a tag this session already has that is neither opens there, kept).
-        let mut choices: Vec<Option<String>> =
-            ENVIRONMENTS.iter().map(|e| e.map(str::to_string)).collect();
-        let labels = jettyterm_sessions::env_labels::installed();
-        choices.extend(labels.labels().iter().map(|l| Some(l.name.clone())));
+    fn tag_matches(&self, cx: &App) -> Vec<(String, bool)> {
+        let text = self.tag_search.read(cx).text();
+        let query = text.trim();
+        let lower = query.to_lowercase();
+        let mut results = Vec::new();
+        let mut exact = None;
+        for name in &self.tag_options {
+            if same_env(name, query) {
+                exact = Some((name.clone(), false));
+            } else if name.to_lowercase().contains(&lower)
+                || crate::workspace::env_label(name)
+                    .to_lowercase()
+                    .contains(&lower)
+            {
+                results.push((name.clone(), false));
+            }
+        }
+        if let Some(first) = exact.or_else(|| {
+            jettyterm_sessions::env_labels::check_name(query)
+                .ok()
+                .map(|n| (n, true))
+        }) {
+            results.insert(0, first);
+        }
+        results
+    }
+
+    fn toggle_tag(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.tags.iter().any(|t| same_env(t, &name)) {
+            self.tags.clear();
+        } else {
+            if !self.tag_options.iter().any(|t| same_env(t, &name)) {
+                self.tag_options.push(name.clone());
+            }
+            self.tags.clear();
+            self.tags.push(name);
+        }
+        self.confirm = None;
+        self.tag_search
+            .update(cx, |input, cx| input.set_text("", cx));
+        cx.notify();
+    }
+
+    fn tag_chips(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let options = self.tag_matches(cx);
+        let focused = self
+            .stop_handle(Group::Tags.into(), cx)
+            .is_some_and(|h| h.is_focused(window));
         let envs = div()
             .flex()
             .flex_wrap()
@@ -2674,30 +2920,27 @@ impl SessionEditor {
                 color::APP
             }));
         let mut items = Vec::new();
-        let custom_at = choices.len();
-        // One chip lit: the first that matches (a label named "Live" is also the PROD chip's word).
-        let mut lit = self.env_custom;
-        for (i, env) in choices.into_iter().enumerate() {
-            let on = !lit
-                && match (self.env.as_deref(), env.as_deref()) {
-                    (None, None) => true,
-                    (Some(a), Some(b)) => same_env(a, b),
-                    _ => false,
-                };
-            lit |= on;
-            let col = env
-                .as_deref()
-                .and_then(|e| crate::workspace::env_style(Some(e)))
-                .map(|(col, _)| col);
+        for (i, (name, create)) in options.into_iter().enumerate() {
+            let on = self.tags.iter().any(|t| same_env(t, &name));
+            let col = crate::workspace::env_style(Some(&name)).map(|(col, _)| col);
             let text_col = match col {
                 Some(color::PROD) => color::PROD_TEXT,
                 Some(cl) => cl,
                 None => color::TEXT,
             };
-            let label = env.as_deref().map_or_else(
-                || i18n_text(cx, "session-environment-none", "None"),
-                crate::workspace::env_label,
-            );
+            let label = if create {
+                format!(
+                    "＋ {} “{}”",
+                    i18n_text(cx, "session-tag-create", "Create"),
+                    name
+                )
+            } else {
+                format!(
+                    "{}{}",
+                    if on { "✓ " } else { "" },
+                    crate::workspace::env_label(&name)
+                )
+            };
             let chip = div()
                 .id(("env-chip", i))
                 .h(px(24.0))
@@ -2719,76 +2962,17 @@ impl SessionEditor {
                         .text_color(c(color::TEXT_SECONDARY))
                         .hover(|s| s.text_color(c(color::TEXT))),
                 })
+                .when(focused && self.tag_cursor == i, |d| {
+                    d.shadow(theme::focus_ring())
+                })
                 .child(label);
             items.push((
                 chip,
-                on,
-                pick(move |this, _, _| {
-                    this.env = env.clone();
-                    this.env_custom = false;
-                    // Like a typed edit: a pending "Save again to confirm" was about the old choice.
-                    this.confirm = None;
-                }),
+                self.tag_cursor == i,
+                pick(move |this, _, cx| this.toggle_tag(name.clone(), cx)),
             ));
         }
-        // "Custom…" takes the tint of what its field holds: PROD red for "live", neutral for "QA".
-        let custom_col = self
-            .env
-            .as_deref()
-            .filter(|_| self.env_custom)
-            .and_then(|e| crate::workspace::env_style(Some(e)))
-            .map(|(col, _)| col);
-        let on = self.env_custom;
-        let chip = div()
-            .id(("env-chip", custom_at))
-            .h(px(24.0))
-            .px(px(10.0))
-            .flex()
-            .items_center()
-            .rounded(px(size::R_MD))
-            .cursor_pointer()
-            .text_size(px(size::UI_SECONDARY))
-            .font_weight(FontWeight::MEDIUM)
-            .map(|d| match (on, custom_col) {
-                (true, Some(color::PROD)) => d
-                    .bg(theme::tint(color::PROD))
-                    .text_color(c(color::PROD_TEXT)),
-                (true, _) => d
-                    .bg(c(color::RAISED))
-                    .border_1()
-                    .border_color(c(color::BORDER))
-                    .text_color(c(color::TEXT)),
-                (false, _) => d
-                    .text_color(c(color::TEXT_SECONDARY))
-                    .hover(|s| s.text_color(c(color::TEXT))),
-            })
-            .child(i18n_text(cx, "session-environment-custom", "Custom…"));
-        items.push((
-            chip,
-            on,
-            pick(|this, window, cx| {
-                if !this.env_custom {
-                    this.env_custom = true;
-                    this.env = custom_env(&this.env_text.read(cx).text());
-                    this.confirm = None;
-                }
-                // Straight to the name; arrow keys put focus back on the chips (`choices`).
-                window.focus(&this.env_text.focus_handle(cx), cx);
-            }),
-        ));
-        self.choices(Group::Env, envs, items, cx)
-    }
-
-    /// Under the environment chips while "Custom…" is picked and its name is one of the production words: that name
-    /// is PROD everywhere (red plate, every PROD guard), so the editor says so.
-    fn env_custom_note(&self) -> Option<gpui::Div> {
-        let env = self.env.as_deref().filter(|_| self.env_custom)?;
-        jettyterm_sessions::is_prod_env(env).then(|| {
-            div()
-                .text_size(px(size::UI_SECONDARY))
-                .text_color(c(color::PROD_TEXT))
-                .child("Counts as PROD")
-        })
+        self.choices(Group::Tags, envs, items, cx)
     }
 
     /// The chosen credential's index row (no keychain access): id, label, a password (not a key passphrase), held by a
@@ -3094,101 +3278,518 @@ impl SessionEditor {
         Some(col.into_any_element())
     }
 
-    /// "Sign in with": SSH keys/agent (default) or a named credential from the Credentials tab.
-    fn credential_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let chip = |id: Option<String>, label: String, on: bool| {
-            let key = gpui::SharedString::from(format!("cred-{}", id.as_deref().unwrap_or("-")));
-            let chip = div()
-                .id(key)
-                .h(px(26.0))
-                .px_2()
+    fn toggle_login_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.login_open = false;
+        self.login_help = !self.login_help;
+        if let Some(h) = self.stop_handle(Button::LoginHelp.into(), cx) {
+            window.focus(&h, cx);
+        }
+        cx.notify();
+    }
+
+    fn login_help_text(&self, cx: &App) -> String {
+        if self.uses_named_key() {
+            i18n_text(
+                cx,
+                "session-key-binding-hint",
+                "The built-in SSH engine uses only this key. The private key file in Advanced SSH is ignored.",
+            )
+        } else if self.kind == Kind::Rdp {
+            i18n_text(
+                cx,
+                "session-login-rdp",
+                "In an RDP tab, the password is sent during Network Level Authentication after certificate verification. The system client asks for the password separately.",
+            )
+        } else if self.kind != Kind::Ssh {
+            i18n_text(cx, "session-login-plain", TELNET_SAVED_HINT)
+        } else if self.credentials.is_empty() {
+            editor_label(
+                cx,
+                "Add named logins in Shell > Credentials. Secrets stay in the system store.",
+            )
+        } else if self.engine == Engine::Builtin {
+            i18n_text(
+                cx,
+                "session-login-builtin",
+                "Built-in SSH uses the saved login when Username is blank. It sends the password once at the destination’s password prompt. Jump hosts use their own saved credentials. Without a credential, you can choose “Remember this password” when signing in.",
+            )
+        } else if cfg!(unix) {
+            i18n_text(
+                cx,
+                "session-login-openssh",
+                "System OpenSSH uses the saved login when Username is blank. With OpenSSH 8.4 or later, if the host key is already in known_hosts, the saved password is sent once at this host’s SSH password prompt. You can also choose “Remember this password” there. Jump host and keyboard-interactive prompts stay in the terminal and their answers are never saved.",
+            )
+        } else {
+            i18n_text(
+                cx,
+                "session-login-windows",
+                "Windows OpenSSH uses the saved login when Username is blank. Enter the password in the terminal. To use saved passwords, enable the built-in SSH engine under Advanced SSH.",
+            )
+        }
+    }
+
+    fn toggle_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.login_help = false;
+        self.login_open = !self.login_open;
+        if self.login_open {
+            let placeholder = i18n_text(cx, "session-login-search", "Search login methods…");
+            self.login_query.update(cx, |input, cx| {
+                input.set_placeholder(&placeholder);
+                input.set_text("", cx);
+            });
+            window.focus(&self.login_query.focus_handle(cx), cx);
+        } else if let Some(handle) = self.stop_handle(Group::SignIn.into(), cx) {
+            window.focus(&handle, cx);
+        }
+        cx.notify();
+    }
+
+    fn ssh_auth_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let password = self.ssh_auth_mode == SshAuthMode::Password;
+        let items = [
+            (
+                SshAuthMode::Password,
+                "lock",
+                "session-auth-password",
+                "Password",
+                "session-auth-password-hint",
+                "Enter a password in the terminal when SSH asks.",
+            ),
+            (
+                SshAuthMode::Credential,
+                "key",
+                "session-auth-credential",
+                "Existing credential",
+                "session-auth-credential-hint",
+                "Use a saved password, SSH key, or agent credential.",
+            ),
+        ]
+        .into_iter()
+        .map(|(mode, glyph, title_key, title, hint_key, hint)| {
+            let selected = self.ssh_auth_mode == mode;
+            let card = div()
+                .id(SharedString::from(format!("ssh-auth-{}", title_key)))
+                .flex_1()
+                .min_w_0()
+                .min_h(px(64.0))
+                .p_3()
                 .flex()
                 .items_center()
-                .gap_1()
+                .gap_3()
                 .rounded(px(size::R_MD))
+                .border_1()
+                .border_color(c(if selected {
+                    color::ACCENT
+                } else {
+                    color::BORDER
+                }))
+                .when(selected, |d| d.bg(c(color::SELECTED)))
+                .when(!selected, |d| d.hover(|s| s.bg(c(color::HOVER))))
                 .cursor_pointer()
-                .bg(c(if on { color::SELECTED } else { color::HOVER }))
-                .hover(|s| s.bg(c(color::HOVER)))
-                .text_size(px(size::UI_SECONDARY))
-                .text_color(c(color::TEXT))
                 .child(icon(
-                    if on { "check" } else { "key" },
-                    12.0,
-                    color::TEXT_SECONDARY,
+                    glyph,
+                    18.0,
+                    if selected {
+                        color::ACCENT
+                    } else {
+                        color::TEXT_SECONDARY
+                    },
                 ))
-                .child(label);
-            let pick = pick(move |this, window, cx| {
-                if this.credential != id {
-                    this.close_password_change(window, cx);
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(px(size::UI_TEXT))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(c(if selected { color::ACCENT } else { color::TEXT }))
+                                .child(i18n_text(cx, title_key, title)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(size::UI_SECONDARY))
+                                .text_color(c(color::TEXT_TERTIARY))
+                                .child(i18n_text(cx, hint_key, hint)),
+                        ),
+                );
+            let pick = pick(move |this, _, cx| {
+                this.ssh_auth_mode = mode;
+                this.login_open = false;
+                if mode == SshAuthMode::Password {
+                    if let Some(change) = this.pw_change.take() {
+                        change.clear(cx);
+                    }
+                    this.credential = None;
                     this.pw_forget_armed = false;
                     this.pw_notice = None;
                 }
-                this.credential = id.clone();
-                if this.uses_named_key() {
-                    this.engine = Engine::Builtin;
-                }
                 this.confirm = None;
+                cx.notify();
             });
-            (chip, on, pick)
-        };
+            (card, selected, pick)
+        })
+        .collect();
+        let auth_cards = self.choices(
+            Group::AuthMethod,
+            div().flex().flex_wrap().gap_2(),
+            items,
+            cx,
+        );
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(Self::label("Authentication", cx)),
+            )
+            .child(auth_cards);
+        if !password {
+            section = section.child(self.credential_picker(cx));
+        }
+        section
+    }
+
+    /// "Sign in with": a named credential from the Credentials tab, or the existing protocol default.
+    fn credential_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        const HEIGHT: f32 = 28.;
+        const GAP: f32 = 2.;
+        const STEP: f32 = HEIGHT + GAP;
+        const LIMIT: usize = 5;
         let ssh = self.kind == Kind::Ssh;
         let rdp = self.kind == Kind::Rdp;
-        let mut items = vec![chip(
-            None,
+        let default = editor_label(
+            cx,
             if ssh {
-                editor_label(cx, "SSH keys / agent")
+                "SSH keys / agent"
             } else if rdp {
-                editor_label(cx, "Type the password")
+                "Type the password"
             } else {
-                editor_label(cx, "None (type it)")
+                "None (type it)"
             },
-            self.credential.is_none(),
-        )];
+        );
+        let default_hint = i18n_text(cx, "session-login-default", "Default");
+        let key_hint = editor_label(cx, "Private key");
+        let saved_hint = i18n_text(cx, "session-login-saved", "Saved credential");
+        let credentials_only = ssh && self.ssh_auth_mode == SshAuthMode::Credential;
+        let mut options = if credentials_only {
+            Vec::new()
+        } else {
+            vec![(None, default, default_hint)]
+        };
         for (id, label) in &self.credentials {
-            if !ssh && jettyterm_vault::is_ssh_key_id(id) {
+            let key = jettyterm_vault::is_ssh_key_id(id);
+            if key && !ssh {
                 continue;
             }
-            let on = self.credential.as_deref() == Some(id.as_str());
-            let text = if jettyterm_vault::is_ssh_key_id(id) {
-                format!("SSH · {label}")
+            let hint = if key { &key_hint } else { &saved_hint };
+            let detail = if self.login_open {
+                crate::vault_io::cached(id)
+                    .and_then(|c| c.username)
+                    .filter(|u| !u.is_empty())
+                    .unwrap_or_else(|| hint.clone())
             } else {
-                label.clone()
+                String::new()
             };
-            items.push(chip(Some(id.clone()), text, on));
+            options.push((Some(id.clone()), label.clone(), detail));
         }
-        let row = self.choices(Group::SignIn, div().flex().flex_wrap().gap_2(), items, cx);
+        let at = options.iter().position(|(id, _, _)| id == &self.credential);
+        let selected = at
+            .map(|i| options[i].1.clone())
+            .or_else(|| self.credential.clone())
+            .unwrap_or_else(|| {
+                if credentials_only {
+                    i18n_text(cx, "session-auth-choose-credential", "Choose a credential")
+                } else {
+                    String::new()
+                }
+            });
+        if self.login_open {
+            let q = self.login_query.read(cx).text();
+            if !q.trim().is_empty() {
+                let mut ranked: Vec<_> = options
+                    .into_iter()
+                    .filter_map(|option| {
+                        let (id, label, detail) = &option;
+                        let kind = if id.as_deref().is_some_and(jettyterm_vault::is_ssh_key_id) {
+                            "SSH"
+                        } else {
+                            ""
+                        };
+                        crate::palette::fuzzy_score(&q, &format!("{label} {detail} {kind}"))
+                            .map(|score| (score, option))
+                    })
+                    .collect();
+                ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                options = ranked.into_iter().map(|(_, option)| option).collect();
+            }
+        }
+        let picks: Rc<[Pick]> = options
+            .iter()
+            .map(|(id, _, _)| {
+                let id = id.clone();
+                pick(move |this, window, cx| {
+                    this.login_open = false;
+                    if this.credential != id {
+                        this.close_password_change(window, cx);
+                        this.pw_forget_armed = false;
+                        this.pw_notice = None;
+                    }
+                    this.credential = id.clone();
+                    if this.uses_named_key() {
+                        this.engine = Engine::Builtin;
+                    }
+                    this.confirm = None;
+                    if let Some(h) = this.stop_handle(Group::SignIn.into(), cx) {
+                        window.focus(&h, cx);
+                    }
+                    cx.notify();
+                })
+            })
+            .collect();
+        let shortcuts = picks.clone();
+        let header = div()
+            .id("login-toggle")
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .px_2()
+            .h(px(30.))
+            .rounded(px(size::R_MD))
+            .border_1()
+            .border_color(c(color::CONTROL_BORDER))
+            .bg(c(crate::text_input::field_fill(theme::theme())))
+            .hover(|s| s.bg(c(color::HOVER)))
+            .child(icon("key", 14., color::TEXT_SECONDARY))
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_ellipsis()
+                    .overflow_hidden()
+                    .text_size(px(size::UI_TEXT))
+                    .child(selected),
+            )
+            .child(icon("chevron-down", 12., color::TEXT_SECONDARY))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_login(window, cx)))
+            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                let key = &ev.keystroke;
+                if key.modifiers.modified() {
+                    return;
+                }
+                if matches!(key.key.as_str(), "enter" | "space") {
+                    this.toggle_login(window, cx);
+                } else if let Some(i) = arrow_target(key.key.as_str(), at, shortcuts.len()) {
+                    shortcuts[i](this, window, cx);
+                } else {
+                    return;
+                }
+                cx.stop_propagation();
+            }));
+        let header = self.stop(Group::SignIn.into(), header, cx);
+        let mut row = div().relative().child(header);
+        if self.login_open {
+            let mut list = div()
+                .id("login-options")
+                .role(gpui::Role::Menu)
+                .gap(px(GAP))
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(&self.login_scroll)
+                .max_h(px(STEP * LIMIT as f32 - GAP));
+            if options.is_empty() {
+                list = list.child(
+                    div()
+                        .p_2()
+                        .text_size(px(size::UI_SECONDARY))
+                        .text_color(c(color::TEXT_SECONDARY))
+                        .child(i18n_text(
+                            cx,
+                            "session-login-empty",
+                            "No matching login methods",
+                        )),
+                );
+            }
+            for (i, (id, label, detail)) in options.into_iter().enumerate() {
+                let on = id == self.credential;
+                let choose = picks[i].clone();
+                list = list.child(
+                    div()
+                        .id(("login-option", i))
+                        .role(gpui::Role::MenuItem)
+                        .h(px(HEIGHT))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .cursor_pointer()
+                        .rounded(px(size::R_SM))
+                        .when(i == self.login_cursor, |d| d.bg(c(color::SELECTED)))
+                        .hover(|d| d.bg(c(color::HOVER)))
+                        .text_size(px(size::UI_TEXT))
+                        .text_color(c(color::TEXT))
+                        .child(icon(
+                            if on { "check" } else { "key" },
+                            14.,
+                            color::TEXT_SECONDARY,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .max_w(gpui::relative(0.48))
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .font_family(theme::MONO_FONT)
+                                .text_size(px(size::UI_SECONDARY))
+                                .text_color(c(color::TEXT_TERTIARY))
+                                .child(detail),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| choose(this, window, cx))),
+                );
+            }
+            let popup = div()
+                .id("login-popup")
+                .absolute()
+                .top(px(34.))
+                .left(px(0.))
+                .right(px(0.))
+                .occlude()
+                .p_2()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .rounded(px(size::R_MD))
+                .border_1()
+                .border_color(c(color::BORDER))
+                .bg(c(color::RAISED))
+                .shadow(theme::elevation(2))
+                .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    if !this
+                        .stop_bounds
+                        .borrow()
+                        .get(&Group::SignIn.into())
+                        .is_some_and(|bounds| bounds.contains(&event.position))
+                    {
+                        this.login_open = false;
+                        cx.notify();
+                    }
+                }))
+                .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                    let key = ev.keystroke.key.as_str();
+                    if ev.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    if key == "enter" {
+                        if let Some(choose) = picks.get(this.login_cursor) {
+                            choose(this, window, cx);
+                        }
+                    } else if matches!(key, "down" | "up" | "home" | "end") {
+                        if let Some(i) = arrow_target(key, Some(this.login_cursor), picks.len()) {
+                            this.login_cursor = i;
+                            let top = -f32::from(this.login_scroll.offset().y);
+                            let y = top
+                                .clamp(i.saturating_sub(LIMIT - 1) as f32 * STEP, i as f32 * STEP);
+                            this.login_scroll.set_offset(gpui::point(px(0.), px(-y)));
+                            cx.notify();
+                        }
+                    } else {
+                        return;
+                    }
+                    cx.stop_propagation();
+                }))
+                .child(self.login_query.clone())
+                .child(list);
+            row = row.child(gpui::deferred(popup).priority(10));
+        }
         let missing = self
             .credential
             .as_ref()
             .is_some_and(|id| !self.credentials.iter().any(|(i, _)| i == id));
-        div()
+        let mut label = div()
+            .relative()
             .flex()
-            .flex_col()
-            .gap(px(4.0))
+            .items_center()
+            .gap_1()
             .child(Self::label("Sign in with", cx))
-            .child(row)
             .child(
-                div()
-                    .text_size(px(size::UI_SECONDARY))
-                    .text_color(c(if missing { color::WARN } else { color::TEXT_TERTIARY }))
-                    .child(if missing {
-                        "This session's credential no longer exists. Pick another or use keys.".to_owned()
-                    } else if self.uses_named_key() {
-                        i18n_text(cx,"session-key-binding-hint","The built-in SSH engine uses only this key. The private key file in Advanced SSH is ignored.")
-                    } else if rdp {
-                        "RDP in a tab only: the credential's password is sent for you inside Network Level Authentication, after the server's certificate is verified. The system client always asks itself.".to_owned()
-                    } else if !ssh {
-                        TELNET_SAVED_HINT.to_owned()
-                    } else if self.credentials.is_empty() {
-                        editor_label(cx, "Add named logins in Shell > Credentials. Secrets stay in the system store.")
-                    } else if self.engine == Engine::Builtin {
-                        "Built-in SSH engine: the credential's login name is used when Username is empty, and its password is sent for you once, at this host's own password prompt (a jump host uses its own saved session's credential, never this one). Without a credential, the sign-in card offers \u{201c}Remember this password\u{201d}.".to_owned()
-                    } else if cfg!(unix) {
-                        "System OpenSSH: the credential's login name is used when Username is empty. With OpenSSH 8.4 or newer its password is sent for you once, at ssh's own password prompt for this host, when the host key was already in known_hosts, and that prompt's card offers \u{201c}Remember this password\u{201d}. Jump hosts and keyboard-interactive questions are asked in the terminal, never stored.".to_owned()
-                    } else {
-                        "System OpenSSH on Windows: the credential's login name is used when Username is empty; ssh asks for the password in the terminal, and stored or remembered passwords aren't used. The built-in SSH engine (Advanced) uses them.".to_owned()
-                    }),
-            )
+                self.stop(Button::LoginHelp.into(), div().id("login-help"), cx)
+                    .role(gpui::Role::Button)
+                    .size(px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(size::R_SM))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(c(color::HOVER)))
+                    .child(icon(
+                        "info",
+                        14.,
+                        if self.login_help {
+                            color::ACCENT
+                        } else {
+                            color::TEXT_SECONDARY
+                        },
+                    ))
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_login_help(window, cx)))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                            && !event.keystroke.modifiers.modified()
+                        {
+                            this.toggle_login_help(window, cx);
+                            cx.stop_propagation();
+                        }
+                    })),
+            );
+        if self.login_help {
+            let bubble = div()
+                .id("login-help-bubble")
+                .absolute()
+                .top(px(22.))
+                .left(px(0.))
+                .right(px(0.))
+                .occlude()
+                .bg(c(color::RAISED))
+                .border_1()
+                .border_color(c(color::BORDER))
+                .rounded(px(size::R_MD))
+                .shadow(theme::elevation(2))
+                .p_3()
+                .text_size(px(size::UI_SECONDARY))
+                .text_color(c(color::TEXT))
+                .child(self.login_help_text(cx))
+                .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    if !this
+                        .stop_bounds
+                        .borrow()
+                        .get(&Button::LoginHelp.into())
+                        .is_some_and(|b| b.contains(&event.position))
+                    {
+                        this.login_help = false;
+                        cx.notify();
+                    }
+                }));
+            label = label.child(gpui::deferred(bubble).priority(10));
+        }
+        div().flex().flex_col().gap(px(4.)).child(label).child(row)
+            .when(missing,|d|d.child(div().text_size(px(size::UI_SECONDARY)).text_color(c(color::WARN))
+                .child(i18n_text(cx,"session-login-missing","This credential no longer exists. Choose another login method."))))
             .children(self.password_actions(cx))
             .when(cfg!(windows) && ssh && self.credential.is_some() && !missing && self.engine == Engine::System, |d| {
                 d.child(
@@ -3200,7 +3801,7 @@ impl SessionEditor {
                             this.page = Page::Advanced;
                             cx.notify();
                         }))
-                        .child("On Windows, stored passwords need the built-in SSH engine: turn it on in Advanced SSH."),
+                        .child(i18n_text(cx,"session-login-windows-action","On Windows, enable the built-in SSH engine under Advanced SSH to use saved passwords.")),
                 )
             })
     }
@@ -3440,10 +4041,21 @@ impl SessionEditor {
                 if !own.is_focused(window) || k.modifiers.modified() {
                     return;
                 }
+                if group == Group::Tags && matches!(k.key.as_str(), "enter" | "space") {
+                    if let Some(pick) = picks.get(this.tag_cursor) {
+                        pick(this, window, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 let Some(i) = arrow_target(k.key.as_str(), at, picks.len()) else {
                     return;
                 };
-                picks[i](this, window, cx);
+                if group == Group::Tags {
+                    this.tag_cursor = i;
+                } else {
+                    picks[i](this, window, cx);
+                }
                 window.focus(&own, cx);
                 cx.notify();
                 cx.stop_propagation();
@@ -4298,7 +4910,7 @@ impl Render for SessionEditor {
         let preview = self.preview(cx);
         let basic = match self.kind {
             Kind::Rdp | Kind::Vnc => self.desktop_basic(cx),
-            Kind::Ssh | Kind::Mosh => div()
+            Kind::Ssh => div()
                 .flex()
                 .gap_3()
                 .child(
@@ -4309,16 +4921,28 @@ impl Render for SessionEditor {
                 )
                 .child(
                     div()
-                        .w(px(180.0))
-                        .flex_none()
-                        .child(self.field("Username", Field::User, cx)),
-                )
-                .child(
-                    div()
                         .w(px(76.0))
                         .flex_none()
                         .child(self.field("Port", Field::Port, cx)),
                 ),
+            Kind::Mosh => div()
+                .flex()
+                .gap_3()
+                .child(div().flex_1().min_w_0().child(self.field(
+                    "Remote host *",
+                    Field::Host,
+                    cx,
+                )))
+                .child(div().w(px(180.0)).flex_none().child(self.field(
+                    "Username",
+                    Field::User,
+                    cx,
+                )))
+                .child(div().w(px(76.0)).flex_none().child(self.field(
+                    "Port",
+                    Field::Port,
+                    cx,
+                ))),
             Kind::Local => div()
                 .flex()
                 .flex_col()
@@ -4361,49 +4985,127 @@ impl Render for SessionEditor {
                         )),
                 ),
         };
-        let picker = matches!(
-            self.kind,
-            Kind::Ssh | Kind::Rdp | Kind::Telnet | Kind::Serial
-        )
-        .then(|| self.credential_picker(cx));
-        let basic = div()
+        let picker = match self.kind {
+            Kind::Ssh => Some(self.ssh_auth_picker(cx).into_any_element()),
+            Kind::Rdp | Kind::Telnet | Kind::Serial => {
+                Some(self.credential_picker(cx).into_any_element())
+            }
+            _ => None,
+        };
+        let mut tags =
+            div()
+                .id("tag-picker")
+                .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    if this.tags_open
+                        && !this
+                            .stop_bounds
+                            .borrow()
+                            .get(&Group::Tags.into())
+                            .is_some_and(|b| b.contains(&event.position))
+                    {
+                        this.tags_open = false;
+                        cx.notify();
+                    }
+                }))
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(Self::label("Tag", cx))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().flex_1().min_w_0().child(self.input(Field::TagSearch)))
+                        .child(
+                            div()
+                                .id("tags-toggle")
+                                .size(px(22.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .child(icon("chevron-down", 14., color::TEXT_SECONDARY))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.tags_open = !this.tags_open;
+                                    if this.tags_open {
+                                        window.focus(&this.tag_search.focus_handle(cx), cx);
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .when(!self.tags.is_empty(), |d| {
+                    d.child(div().flex().flex_wrap().gap_1().children(
+                        self.tags.iter().enumerate().map(|(i, name)| {
+                            let name = name.clone();
+                            div()
+                                .id(("selected-tag", i))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(env_plate(&name, false))
+                                .child(icon("x", 10., color::TEXT_TERTIARY))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_tag(name.clone(), cx)
+                                }))
+                        }),
+                    ))
+                });
+        if self.tags_open {
+            let popup = div()
+                .id("tag-options")
+                .absolute()
+                .top(px(56.))
+                .left(px(0.))
+                .right(px(0.))
+                .occlude()
+                .rounded(px(size::R_MD))
+                .bg(c(color::RAISED))
+                .border_1()
+                .border_color(c(color::BORDER))
+                .shadow(theme::elevation(2))
+                .p_2()
+                .child(
+                    self.tag_chips(window, cx)
+                        .max_h(px(148.))
+                        .overflow_y_scroll(),
+                )
+                .child(
+                    div()
+                        .pt_1()
+                        .text_size(px(size::UI_SECONDARY))
+                        .text_color(c(color::TEXT_TERTIARY))
+                        .child(i18n_text(
+                            cx,
+                            "session-tag-hint",
+                            "Choosing a tag replaces the current one. Edit colors in Settings.",
+                        )),
+                );
+            tags = tags.child(gpui::deferred(popup).priority(10));
+        }
+        let name_row = div()
             .flex()
-            .flex_col()
+            .items_start()
             .gap_3()
-            .child(basic)
-            .children(picker)
             .child(
                 div()
-                    .flex()
-                    .gap_3()
-                    .items_end()
-                    .child(div().flex_1().min_w_0().child(self.field(
-                        "Session name",
-                        Field::Name,
-                        cx,
-                    )))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(Self::label("Environment", cx))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(self.env_chips(cx))
-                                    .when(self.env_custom, |d| {
-                                        d.child(
-                                            div().w(px(112.0)).child(self.input(Field::EnvCustom)),
-                                        )
-                                    }),
-                            )
-                            .children(self.env_custom_note()),
-                    ),
-            );
-        let kind_items = crate::workspace::REMOTE_SESSION_KINDS
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.field("Session name", Field::Name, cx)),
+            )
+            .child(tags);
+        let form = div().flex().flex_col().gap_3();
+        let basic = if name_first(self.kind) {
+            form.child(name_row).child(basic).children(picker)
+        } else {
+            form.child(basic).children(picker).child(name_row)
+        };
+        let kind_items = visible_kinds(self.show_more_session_types, self.kind)
             .iter()
             .map(|&k| self.type_tile(k, !fit.type_labels, cx))
             .collect();
@@ -4547,7 +5249,7 @@ impl Render for SessionEditor {
                     .flex()
                     .flex_col()
                     .font_family(theme::UI_FONT)
-                    .children(band(self.env.as_deref(), false))
+                    .children(band(primary_tag(&self.tags), false))
                     // Header
                     .child(
                         div()
@@ -4570,7 +5272,7 @@ impl Render for SessionEditor {
                                     .text_color(c(color::TEXT))
                                     .child(title),
                             )
-                            .children(self.env.as_deref().map(|e| env_plate(e, true)))
+                            .children(primary_tag(&self.tags).map(|e| env_plate(e, true)))
                             .child(
                                 self.stop(Button::Close.into(), div().id("ed-close"), cx)
                                     .size(px(28.0))
@@ -4823,7 +5525,8 @@ mod tests {
     #[test]
     fn a_tags_other_spellings_are_the_same_chip() {
         assert!(super::same_env("prod", " PRODUCTION "));
-        assert!(super::same_env("Staging", "stg"));
+        assert!(!super::same_env("Staging", "stg"));
+        assert!(super::same_env("Dev", " dev "));
         assert!(super::same_env("Acme DR", " acme dr"));
         assert!(!super::same_env("prod", "Acme DR"));
         assert!(!super::same_env("lab", "staging"));
@@ -4833,39 +5536,20 @@ mod tests {
         assert!(!super::same_env("prod", "preprod"));
     }
 
-    /// SESS-002: a custom environment is the trimmed text (empty = none), at most 12 characters of letters, digits,
-    /// spaces, `-`, `_` and `.`; a set tag with no chip (typed before, imported "qa") opens as "Custom…".
     #[test]
-    fn a_custom_environment_is_short_plain_text_and_opens_as_custom() {
-        use super::{check_custom_env, custom_env, opens_as_custom};
-        assert_eq!(custom_env("  QA-2 "), Some("QA-2".to_string()));
-        assert_eq!(custom_env("   "), None);
-        assert!(check_custom_env("QA-2").is_ok());
-        assert!(check_custom_env("dr site_1.b").is_ok());
-        assert!(check_custom_env("Тест").is_ok());
-        assert!(check_custom_env("abcdefghijkl").is_ok());
-        let long = check_custom_env("abcdefghijklm").unwrap_err();
-        assert!(
-            long.contains("environment") && long.contains("12"),
-            "{long}"
+    fn tag_options_merge_saved_and_available_tags_without_alias_duplicates() {
+        let options = super::tag_options(
+            &["Imported".into()],
+            vec![vec!["QA".into()], vec!["qa".into()], vec!["live".into()]],
         );
-        assert!(check_custom_env("qa/1").is_err());
-        assert!(check_custom_env("a\u{1b}b").is_err());
-        for env in ["qa", "dev", "QA-2", "Preprod"] {
-            assert!(opens_as_custom(Some(env)), "{env}");
-        }
-        for env in [
-            None,
-            Some(""),
-            Some("prod"),
-            Some("PRODUCTION"),
-            Some("live"),
-            Some("prd"),
-            Some("staging"),
-            Some("stg"),
-            Some("lab"),
-        ] {
-            assert!(!opens_as_custom(env), "{env:?}");
+        assert_eq!(&options[..3], ["prod", "dev", "test"]);
+        assert!(!options.iter().any(|t| t.eq_ignore_ascii_case("staging")));
+        assert!(!options.iter().any(|t| t.eq_ignore_ascii_case("lab")));
+        for name in ["prod", "dev", "test", "QA", "Imported"] {
+            assert_eq!(
+                options.iter().filter(|t| super::same_env(t, name)).count(),
+                1
+            );
         }
     }
 
@@ -4911,7 +5595,7 @@ mod tests {
             assert_eq!(crate::workspace::env_label(env), label);
             let (col, _) = crate::workspace::env_style(Some(env)).expect("a tag is styled");
             assert_eq!(col, color::TEXT_TERTIARY, "{env}");
-            for builtin in ["prod", "staging", "lab"] {
+            for builtin in ["prod", "dev", "test"] {
                 assert_ne!(
                     Some(col),
                     crate::workspace::env_style(Some(builtin)).map(|(c, _)| c),
@@ -5000,14 +5684,53 @@ mod tests {
             x11: false,
             builtin: true,
             proxy: ProxyMode::None,
-            folders: false,
             putty: false,
             raw_log: false,
             copy_cmd: false,
-            env_custom: false,
             vnc_tls: kind == Kind::Vnc,
             tls_forget: false,
         }
+    }
+
+    #[test]
+    fn dropped_scripts_preserve_lines_and_reject_invalid_input() {
+        assert_eq!(script_command("whoami\r\n").as_deref(), Some("whoami"));
+        assert_eq!(
+            script_command("#!/bin/bash\r\necho 'a%'\n").as_deref(),
+            Some(r"printf '#!/bin/bash\necho \047a\045\047\n' | bash")
+        );
+        for bad in [
+            "",
+            "x\0y",
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+            &"a".repeat(1025),
+        ] {
+            assert!(script_command(bad).is_none());
+        }
+    }
+
+    #[test]
+    fn session_type_tabs_keep_mosh_telnet_and_serial_at_the_end() {
+        assert_eq!(
+            visible_kinds(false, Kind::Ssh),
+            &[Kind::Ssh, Kind::Rdp, Kind::Vnc]
+        );
+        assert_eq!(visible_kinds(true, Kind::Ssh), &KINDS);
+        for kind in &KINDS[3..] {
+            assert!(visible_kinds(false, *kind).contains(kind));
+        }
+        assert_eq!(
+            KINDS,
+            [
+                Kind::Ssh,
+                Kind::Rdp,
+                Kind::Vnc,
+                Kind::Local,
+                Kind::Mosh,
+                Kind::Telnet,
+                Kind::Serial,
+            ]
+        );
     }
 
     const FOOTER: [Stop; 3] = [
@@ -5039,15 +5762,20 @@ mod tests {
             (
                 Kind::Ssh,
                 stops(&[
-                    f(F::Host),
-                    f(F::User),
-                    f(F::Port),
-                    g(G::SignIn),
                     f(F::Name),
-                    g(G::Env),
+                    f(F::TagSearch),
+                    g(G::Tags),
+                    f(F::Host),
+                    f(F::Port),
+                    g(G::AuthMethod),
+                    b(B::LoginHelp),
+                    g(G::SignIn),
                     g(G::Pages),
+                    f(F::User),
                     f(F::Key),
                     b(B::PickKey),
+                    f(F::KeyPass),
+                    b(B::StoreKey),
                     f(F::RemoteCmd),
                     f(F::Keepalive),
                     c(C::Compress),
@@ -5063,7 +5791,8 @@ mod tests {
                     f(F::User),
                     f(F::Port),
                     f(F::Name),
-                    g(G::Env),
+                    f(F::TagSearch),
+                    g(G::Tags),
                     g(G::Pages),
                     f(F::Key),
                     b(B::PickKey),
@@ -5074,11 +5803,12 @@ mod tests {
                 stops(&[
                     f(F::Host),
                     f(F::TelnetPort),
+                    b(B::LoginHelp),
                     g(G::SignIn),
                     f(F::Name),
-                    g(G::Env),
+                    f(F::TagSearch),
+                    g(G::Tags),
                     g(G::Pages),
-                    f(F::Folder),
                     f(F::Notes),
                     c(C::Favorite),
                 ]),
@@ -5094,9 +5824,11 @@ mod tests {
                     g(G::Parity),
                     g(G::StopBits),
                     g(G::Flow),
+                    b(B::LoginHelp),
                     g(G::SignIn),
                     f(F::Name),
-                    g(G::Env),
+                    f(F::TagSearch),
+                    g(G::Tags),
                     g(G::Pages),
                     g(G::Presets),
                     f(F::BreakMs),
@@ -5105,6 +5837,9 @@ mod tests {
             (
                 Kind::Rdp,
                 stops(&[
+                    f(F::Name),
+                    f(F::TagSearch),
+                    g(G::Tags),
                     f(F::Host),
                     f(F::User),
                     f(F::RdpPort),
@@ -5115,11 +5850,9 @@ mod tests {
                     g(G::OpenIn),
                     c(C::RequireNla),
                     c(C::LegacyGraphics),
+                    b(B::LoginHelp),
                     g(G::SignIn),
-                    f(F::Name),
-                    g(G::Env),
                     g(G::Pages),
-                    f(F::Folder),
                     f(F::Notes),
                     c(C::Favorite),
                 ]),
@@ -5127,16 +5860,16 @@ mod tests {
             (
                 Kind::Vnc,
                 stops(&[
+                    f(F::Name),
+                    f(F::TagSearch),
+                    g(G::Tags),
                     f(F::Host),
                     f(F::VncPort),
                     f(F::ViaQuery),
                     g(G::Via),
                     g(G::OpenIn),
                     c(C::RequireTls),
-                    f(F::Name),
-                    g(G::Env),
                     g(G::Pages),
-                    f(F::Folder),
                     f(F::Notes),
                     c(C::Favorite),
                 ]),
@@ -5147,9 +5880,9 @@ mod tests {
                     f(F::Workdir),
                     g(G::Shell),
                     f(F::Name),
-                    g(G::Env),
+                    f(F::TagSearch),
+                    g(G::Tags),
                     g(G::Pages),
-                    f(F::Folder),
                     f(F::Notes),
                     c(C::Favorite),
                 ]),
@@ -5250,21 +5983,11 @@ mod tests {
             after(&s, Stop::Button(B::PortsRefresh))[0],
             Stop::Group(G::SerialPorts)
         );
-        // "Custom…" environment: its name field is the stop after the chips (SESS-002).
-        let mut s = new_shape(Kind::Ssh);
-        assert!(!tab_order(&s).contains(&Stop::Field(F::EnvCustom)));
-        s.env_custom = true;
-        assert_eq!(
-            after(&s, Stop::Group(G::Env))[..2],
-            [Stop::Field(F::EnvCustom), Stop::Group(G::Pages)]
-        );
-        // Folder suggestions and the copyable command preview.
+        // Copyable command preview.
         let mut s = new_shape(Kind::Local);
-        s.folders = true;
         s.copy_cmd = true;
         let o = tab_order(&s);
         let at = |x: Stop| o.iter().position(|y| *y == x).unwrap();
-        assert_eq!(at(Stop::Group(G::Folders)), at(Stop::Field(F::Folder)) + 1);
         assert_eq!(
             at(Stop::Button(B::CopyCmd)) + 1,
             at(Stop::Button(B::Cancel))
@@ -5276,15 +5999,7 @@ mod tests {
     #[test]
     fn every_form_has_each_stop_once_and_every_control_is_reachable() {
         let mut seen = std::collections::HashSet::new();
-        for kind in [
-            Kind::Ssh,
-            Kind::Rdp,
-            Kind::Vnc,
-            Kind::Local,
-            Kind::Mosh,
-            Kind::Telnet,
-            Kind::Serial,
-        ] {
+        for kind in KINDS {
             for (page, _) in pages_for(kind) {
                 for proxy in [
                     ProxyMode::None,
@@ -5305,11 +6020,9 @@ mod tests {
                             x11: bit(5),
                             builtin: bit(6),
                             proxy,
-                            folders: bit(7),
                             putty: bit(8),
                             raw_log: bit(9),
                             copy_cmd: bit(10),
-                            env_custom: bit(11),
                             // Only VNC reads these; the bits of controls VNC doesn't have are reused.
                             vnc_tls: bit(0),
                             tls_forget: bit(2),
@@ -5324,7 +6037,7 @@ mod tests {
                         assert_eq!(o[o.len() - 3..], FOOTER, "{s:?}");
                         for must in [
                             Stop::Field(Field::Name),
-                            Stop::Group(Group::Env),
+                            Stop::Group(Group::Tags),
                             Stop::Group(Group::Pages),
                         ] {
                             assert!(o.contains(&must), "{s:?}: {must:?}");
@@ -5352,8 +6065,9 @@ mod tests {
             F::PwSecret,
             F::PwAgain,
             F::Name,
-            F::EnvCustom,
+            F::TagSearch,
             F::Key,
+            F::KeyPass,
             F::RemoteCmd,
             F::Keepalive,
             F::Jump,
@@ -5365,7 +6079,6 @@ mod tests {
             F::BreakMs,
             F::LogFolder,
             F::LogTemplate,
-            F::Folder,
             F::Notes,
         ]
         .map(Stop::Field)
@@ -5383,7 +6096,8 @@ mod tests {
                 G::Via,
                 G::OpenIn,
                 G::SignIn,
-                G::Env,
+                G::AuthMethod,
+                G::Tags,
                 G::Pages,
                 G::Presets,
                 G::ProxyMode,
@@ -5392,7 +6106,6 @@ mod tests {
                 G::LogExists,
                 G::LogFormat,
                 G::LogStamps,
-                G::Folders,
             ]
             .map(Stop::Group),
         )
@@ -5421,7 +6134,9 @@ mod tests {
                 B::PwSave,
                 B::PwCancel,
                 B::TlsForget,
+                B::LoginHelp,
                 B::EngineHint,
+                B::StoreKey,
                 B::PickKey,
                 B::PickLogFolder,
                 B::LogPutty,
@@ -5525,10 +6240,7 @@ mod tests {
         let mv = &mv[..mv.find("\n    }\n").unwrap()];
         assert!(mv.contains("tab_order(&self.shape(cx))"));
         assert!(mv.contains("self.reveal(next, cx);"));
-        // Environment is one group, not one stop per chip.
-        let env = &code[code.find("fn env_chips(").unwrap()..];
-        let env = &env[..env.find("\n    }\n").unwrap()];
-        assert!(env.contains("self.choices(Group::Env, envs, items, cx)"));
+        assert!(code.contains("self.choices(Group::Tags, envs, items, cx)"));
     }
 
     #[test]
@@ -5568,6 +6280,15 @@ mod tests {
     /// "Confirm & connect"; the second Save of the same change applies it; any edit in between asks again.
     #[test]
     fn removing_prod_takes_a_visible_second_save() {
+        let mut tagged = jettyterm_sessions::entry("fw", "192.0.2.1", None, None);
+        tagged.set_tags(vec!["qa".into(), "prod".into()]);
+        let mut changed = tagged.clone();
+        changed.set_tags(vec!["qa".into()]);
+        assert_eq!(
+            risky_changes(&tagged, &changed, false),
+            vec!["environment: prod → qa"]
+        );
+
         let mut old = jettyterm_sessions::entry("fw", "192.0.2.1", Some("admin"), None);
         old.environment = Some("prod".into());
         let mut new = old.clone();
@@ -5729,9 +6450,8 @@ mod tests {
     }
 }
 
-/// SESS-002 in the real editor: the "Custom…" chip and its name field by keyboard, and what Save keeps.
 #[cfg(test)]
-mod env_custom_ui_tests {
+mod tag_ui_tests {
     use super::*;
     use gpui::{Entity, TestAppContext, VisualTestContext};
 
@@ -5755,6 +6475,15 @@ mod env_custom_ui_tests {
     ) {
         cx.update(|app| crate::i18n::install_initial_language(crate::i18n::Language::English, app));
         let (ed, cx) = open(cx, None);
+        ed.update(cx, |e, cx| {
+            e.credentials.push(("id".into(), "demo".into()));
+            e.engine = Engine::System;
+            cx.notify();
+        });
+        focus(&ed, Stop::Button(Button::LoginHelp), cx);
+        cx.simulate_keystrokes("enter");
+        assert!(ed.read_with(cx, |e, cx| e.login_help
+            && e.login_help_text(cx).contains("OpenSSH")));
         let host = ed.read_with(cx, |editor, _| editor.host.clone());
         assert_eq!(
             host.read_with(cx, |input, _| input.placeholder().to_owned()),
@@ -5769,6 +6498,10 @@ mod env_custom_ui_tests {
             crate::i18n::change_language_in_memory(crate::i18n::Language::SimplifiedChinese, app)
         });
         cx.run_until_parked();
+        assert!(ed.read_with(cx, |e, cx| e.login_help
+            && e.login_help_text(cx).contains("用户名")));
+        cx.simulate_keystrokes("escape");
+        assert!(!ed.read_with(cx, |e, _| e.login_help));
 
         assert_eq!(
             host.read_with(cx, |input, _| input.placeholder().to_owned()),
@@ -5794,12 +6527,6 @@ mod env_custom_ui_tests {
             window.focus(&h, cx);
         });
         cx.run_until_parked();
-    }
-
-    fn saved_env(ed: &Entity<SessionEditor>, cx: &mut VisualTestContext) -> Option<String> {
-        cx.update(|_, cx| ed.read(cx).build(cx))
-            .expect("the form is valid")
-            .environment
     }
 
     /// Review VNC-VIEW-R1 round 2, E1: Require TLS is offered only where the MyXterm tab can open the session.
@@ -5965,64 +6692,74 @@ mod env_custom_ui_tests {
         assert_eq!(cx.update(|_, cx| ed.read(cx).vnc_identity(cx)), None);
     }
 
-    /// End picks "Custom…" (the last chip), Tab goes to its name field, the typed name is the environment, Tab
-    /// goes on to the page tabs and Shift+Tab comes back; Home (None) hides the field again.
     #[gpui::test]
-    fn the_custom_chip_and_its_field_by_keyboard(cx: &mut TestAppContext) {
+    fn file_drop_sets_path_and_imports_only_valid_scripts(cx: &mut TestAppContext) {
         let (ed, cx) = open(cx, None);
-        let env = Stop::Group(Group::Env);
-        let field = Stop::Field(Field::EnvCustom);
-        focus(&ed, env, cx);
-        cx.simulate_keystrokes("end");
-        assert!(ed.read_with(cx, |e, _| e.env_custom));
-        assert!(focused(&ed, env, cx), "arrow keys stay on the chips");
-        assert_eq!(
-            saved_env(&ed, cx),
-            None,
-            "an empty custom name is no environment"
-        );
-        cx.simulate_keystrokes("tab");
-        assert!(focused(&ed, field, cx));
-        cx.simulate_keystrokes("q a");
-        assert_eq!(saved_env(&ed, cx).as_deref(), Some("qa"));
-        cx.simulate_keystrokes("tab");
-        assert!(focused(&ed, Stop::Group(Group::Pages), cx));
-        cx.simulate_keystrokes("shift-tab");
-        assert!(focused(&ed, field, cx));
-        cx.simulate_keystrokes("shift-tab");
-        assert!(focused(&ed, env, cx));
-        cx.simulate_keystrokes("home");
-        assert!(!ed.read_with(cx, |e, _| e.env_custom));
-        assert_eq!(saved_env(&ed, cx), None);
-        cx.simulate_keystrokes("tab");
-        assert!(
-            focused(&ed, Stop::Group(Group::Pages), cx),
-            "no hidden field in the way"
-        );
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("example.sh");
+        std::fs::write(&path, "echo demo").unwrap();
+        for field in [Field::Key, Field::RemoteCmd] {
+            ed.update(cx, |e, cx| {
+                e.receive_file(field, std::slice::from_ref(&path), cx)
+            });
+            cx.run_until_parked();
+        }
+        ed.read_with(cx, |e, cx| {
+            assert_eq!(e.text(&e.key, cx), path.to_str().unwrap());
+            assert_eq!(e.text(&e.remote_cmd, cx), "echo demo");
+        });
+        std::fs::write(&path, [0xff]).unwrap();
+        ed.update(cx, |e, cx| e.receive_file(Field::RemoteCmd, &[path], cx));
+        cx.run_until_parked();
+        ed.read_with(cx, |e, cx| {
+            assert!(e.error.is_some());
+            assert_eq!(e.text(&e.remote_cmd, cx), "echo demo");
+        });
     }
 
-    /// A session tagged with a value that has no chip (imported "qa") opens on "Custom…" with that value, and Save
-    /// keeps it; "live" typed there is saved as typed and counts as PROD; a too-long name is refused.
     #[gpui::test]
-    fn an_unknown_tag_opens_as_custom_and_save_keeps_what_was_typed(cx: &mut TestAppContext) {
+    fn login_dropdown_opens_and_selects_beyond_five_rows(cx: &mut TestAppContext) {
+        let (ed, cx) = open(cx, None);
+        ed.update(cx, |e, cx| {
+            e.credentials = (0..8)
+                .map(|i| (format!("id{i}"), format!("user{i}")))
+                .collect();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        focus(&ed, Stop::Group(Group::SignIn), cx);
+        cx.simulate_keystrokes("enter");
+        assert!(ed.read_with(cx, |e, _| e.login_open));
+        cx.simulate_keystrokes("escape");
+        assert!(!ed.read_with(cx, |e, _| e.login_open));
+        cx.simulate_keystrokes("enter z z z enter");
+        assert!(ed.read_with(cx, |e, _| e.login_open && e.credential.is_none()));
+        cx.simulate_keystrokes("escape enter u S e r 7 enter");
+        ed.read_with(cx, |e, _| {
+            assert!(!e.login_open);
+            assert_eq!(e.credential.as_deref(), Some("id7"));
+        });
+    }
+
+    #[gpui::test]
+    fn search_create_and_remove_tags_by_keyboard(cx: &mut TestAppContext) {
         let (ed, cx) = open(cx, Some("qa"));
-        assert!(ed.read_with(cx, |e, _| e.env_custom));
-        assert_eq!(saved_env(&ed, cx).as_deref(), Some("qa"));
-        let text = ed.read_with(cx, |e, _| e.env_text.clone());
-        cx.update(|_, cx| text.update(cx, |t, cx| t.set_text("live", cx)));
-        let saved = saved_env(&ed, cx).expect("an environment");
-        assert_eq!(saved, "live");
-        assert!(jettyterm_sessions::is_prod_env(&saved));
-        cx.update(|_, cx| text.update(cx, |t, cx| t.set_text("thirteen-char", cx)));
-        let err = cx.update(|_, cx| ed.read(cx).build(cx)).unwrap_err();
-        assert!(err.contains("environment"), "{err}");
-    }
-
-    /// A built-in tag in another spelling opens on its own chip, the custom field hidden, and Save keeps it as it is.
-    #[gpui::test]
-    fn a_builtin_spelling_opens_on_its_chip(cx: &mut TestAppContext) {
-        let (ed, cx) = open(cx, Some("PRODUCTION"));
-        assert!(!ed.read_with(cx, |e, _| e.env_custom));
-        assert_eq!(saved_env(&ed, cx).as_deref(), Some("PRODUCTION"));
+        focus(&ed, Stop::Field(Field::TagSearch), cx);
+        cx.simulate_keystrokes("enter");
+        assert!(!ed.read_with(cx, |e, _| e.editor_prod()));
+        cx.simulate_keystrokes("d r enter");
+        let saved = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| ed.read(cx).build(cx))
+                .unwrap()
+                .tag_names()
+        };
+        assert_eq!(saved(cx), vec!["dr"]);
+        cx.simulate_keystrokes("l i v e enter");
+        assert!(ed.read_with(cx, |e, _| e.editor_prod()));
+        cx.simulate_keystrokes("q a enter");
+        assert_eq!(saved(cx), vec!["qa"]);
+        assert!(!ed.read_with(cx, |e, _| e.editor_prod()));
+        cx.simulate_keystrokes("tab");
+        assert!(focused(&ed, Stop::Group(Group::Tags), cx));
     }
 }

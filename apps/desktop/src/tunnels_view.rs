@@ -9,10 +9,11 @@ use crate::assets::icon;
 use crate::i18n::{revision, text};
 use crate::text_input::TextInput;
 use crate::theme::{self, c, color, size};
-use crate::workspace::{Workspace, env_plate, keycap, plate};
+use crate::workspace::toasts::ToastLevel;
+use crate::workspace::{Workspace, keycap, plate};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, Window, div,
-    prelude::*, px,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent, Window,
+    div, prelude::*, px,
 };
 use jettyterm_sessions::{Entry, Kind as SessionKind};
 use jettyterm_tunnels::{
@@ -33,6 +34,7 @@ struct Form {
     carrier_query: Entity<TextInput>,
     /// The user chose an explicit user@host instead of a saved session.
     other: bool,
+    carrier_open: bool,
     kind: Kind,
     /// Chosen saved session id (None = explicit destination).
     session: Option<String>,
@@ -124,8 +126,6 @@ impl FormError {
 }
 
 enum Notice {
-    Saved(String),
-    Updated(String),
     InvalidCarrier(ValidationError),
     Start(StartError),
     Delete(StoreError),
@@ -134,12 +134,6 @@ enum Notice {
 impl Notice {
     fn message(&self, cx: &App) -> String {
         match self {
-            Self::Saved(name) => {
-                text(cx, "tunnels-notice-saved", "Saved “%name%”.").replace("%name%", name)
-            }
-            Self::Updated(name) => {
-                text(cx, "tunnels-notice-updated", "Updated “%name%”.").replace("%name%", name)
-            }
             Self::InvalidCarrier(error) => validation_message(error, cx),
             Self::Start(error) => match error {
                 StartError::Invalid(error) => validation_message(error, cx),
@@ -279,6 +273,13 @@ pub struct TunnelsView {
     _events: gpui::Task<()>,
     _query_sub: Option<gpui::Subscription>,
 }
+
+/// Reports tunnel confirmations to the workspace notification stack.
+pub(crate) enum TunnelsEvent {
+    Notification(ToastLevel, String),
+}
+
+impl EventEmitter<TunnelsEvent> for TunnelsView {}
 
 impl Focusable for TunnelsView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -449,6 +450,7 @@ impl TunnelsView {
             target_host: Self::field("", t.target_host.as_deref().unwrap_or(""), cx),
             target_port: Self::field("80", &num(t.target_port), cx),
             other: !destination.is_empty(),
+            carrier_open: false,
             destination: Self::field("user@ssh-server[:port]", &destination, cx),
             carrier_query: Self::field("", "", cx),
             kind: t.kind,
@@ -520,17 +522,24 @@ impl TunnelsView {
         })();
         let result = built.and_then(|t| {
             let name = t.name.clone();
-            if t.id.is_empty() {
-                store.add(t).map(|_| Notice::Saved(name))
+            let added = t.id.is_empty();
+            if added {
+                store.add(t).map(|_| (name, added))
             } else {
-                store.update(t).map(|_| Notice::Updated(name))
+                store.update(t).map(|_| (name, added))
             }
             .map_err(FormError::Save)
         });
         match result {
-            Ok(msg) => {
+            Ok((name, added)) => {
                 self.form = None;
-                self.notice = Some(msg);
+                let message = if added {
+                    crate::i18n::text(cx, "tunnels-notice-saved", "Saved “%name%”.")
+                } else {
+                    crate::i18n::text(cx, "tunnels-notice-updated", "Updated “%name%”.")
+                }
+                .replace("%name%", &name);
+                cx.emit(TunnelsEvent::Notification(ToastLevel::Success, message));
                 window.focus(&self.focus, cx);
             }
             Err(e) => f.error = Some(e),
@@ -558,10 +567,22 @@ impl TunnelsView {
         if self.form.is_none() {
             return;
         }
+        let carrier_open = self.form.as_ref().is_some_and(|f| f.carrier_open);
         match ev.keystroke.key.as_str() {
             "escape" => {
-                self.form = None;
-                window.focus(&self.focus, cx);
+                if carrier_open {
+                    if let Some(f) = self.form.as_mut() {
+                        f.carrier_open = false;
+                    }
+                } else {
+                    self.form = None;
+                    window.focus(&self.focus, cx);
+                }
+            }
+            "enter" if carrier_open => {
+                if let Some(f) = self.form.as_mut() {
+                    f.carrier_open = false;
+                }
             }
             "enter" => self.save(window, cx),
             "tab" if ev.keystroke.modifiers.shift => window.focus_prev(cx),
@@ -598,63 +619,12 @@ impl TunnelsView {
             .child(label.into())
     }
 
-    /// "Through SSH": the chosen carrier as a summary with Change, or a search over saved SSH sessions.
+    /// "Through SSH": a dropdown for choosing a saved SSH session or entering user@host.
     fn carrier_picker(&self, f: &Form, cx: &mut Context<Self>) -> gpui::Div {
-        if let Some(e) = f
+        let selected = f
             .session
             .as_deref()
-            .and_then(|id| self.sessions.iter().find(|e| e.id == id))
-        {
-            return div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(icon("server", 14.0, color::TEXT_SECONDARY))
-                .child(div().text_color(c(color::TEXT)).child(e.name.clone()))
-                .children(e.environment.as_deref().map(|env| env_plate(env, true)))
-                .child(
-                    div()
-                        .font_family(theme::MONO_FONT)
-                        .text_size(px(size::UI_SECONDARY))
-                        .text_color(c(color::TEXT_SECONDARY))
-                        .child(e.label()),
-                )
-                .child(
-                    Self::chip(
-                        "via-change",
-                        false,
-                        text(cx, "tunnels-change-carrier", "Change"),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(f) = this.form.as_mut() {
-                            f.session = None;
-                            f.other = false;
-                            window.focus(&f.carrier_query.focus_handle(cx), cx);
-                        }
-                        cx.notify();
-                    })),
-                );
-        }
-        if f.other {
-            return div().flex().items_center().gap_2().child(
-                Self::chip(
-                    "via-saved",
-                    false,
-                    text(
-                        cx,
-                        "tunnels-use-saved-session",
-                        "Use a saved session instead",
-                    ),
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if let Some(f) = this.form.as_mut() {
-                        f.other = false;
-                        window.focus(&f.carrier_query.focus_handle(cx), cx);
-                    }
-                    cx.notify();
-                })),
-            );
-        }
+            .and_then(|id| self.sessions.iter().find(|e| e.id == id));
         let q = f.carrier_query.read(cx).text();
         let mut ranked: Vec<(i32, &Entry)> = self
             .ssh_sessions()
@@ -665,11 +635,19 @@ impl TunnelsView {
             })
             .collect();
         ranked.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
-        let mut list = div().flex().flex_col().gap(px(2.0)).pt_1();
+        let mut list = div()
+            .id("tunnel-carrier-options")
+            .role(gpui::Role::Menu)
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .max_h(px(160.0))
+            .overflow_y_scroll();
         for (row, (_, e)) in ranked.iter().take(6).enumerate() {
             let id = e.id.clone();
             list = list.child(
                 crate::workspace::focusable(div().id(("via", row)))
+                    .role(gpui::Role::MenuItem)
                     .h(px(28.0))
                     .px_2()
                     .flex()
@@ -682,13 +660,16 @@ impl TunnelsView {
                         if let Some(f) = this.form.as_mut() {
                             f.session = Some(id.clone());
                             f.other = false;
+                            f.carrier_open = false;
+                            f.carrier_query
+                                .update(cx, |input, cx| input.set_text("", cx));
                         }
                         cx.notify();
                     }))
                     .child(icon("server", 14.0, color::TEXT_SECONDARY))
                     .child(div().text_color(c(color::TEXT)).child(e.name.clone()))
                     // ENV_COLOUR_R1 §2.1: the list form (PROD plate, quiet marker, label), as in every list.
-                    .children(crate::workspace::env_marker(e.environment.as_deref()))
+                    .children(crate::workspace::env_marker(e.primary_environment()))
                     .child(
                         div()
                             .flex_1()
@@ -714,6 +695,7 @@ impl TunnelsView {
                     if let Some(f) = this.form.as_mut() {
                         f.other = true;
                         f.session = None;
+                        f.carrier_open = false;
                         let t = typed.clone();
                         f.destination.update(cx, |d, cx| d.set_text(&t, cx));
                     }
@@ -732,11 +714,83 @@ impl TunnelsView {
                     )),
             );
         }
-        div()
+        let summary = if let Some(e) = selected {
+            format!("{} · {}", e.name, e.label())
+        } else if f.other {
+            f.destination.read(cx).text().to_string()
+        } else {
+            text(
+                cx,
+                "tunnels-select-carrier",
+                "Select an SSH session or enter user@host",
+            )
+        };
+        let open = f.carrier_open;
+        let trigger = crate::workspace::focusable(div().id("tunnel-carrier-select"))
+            .h(px(30.0))
+            .w_full()
+            .px_2()
             .flex()
-            .flex_col()
-            .child(f.carrier_query.clone())
-            .child(list)
+            .items_center()
+            .gap_2()
+            .rounded(px(size::R_MD))
+            .border_1()
+            .border_color(c(color::CONTROL_BORDER))
+            .bg(c(crate::text_input::field_fill(theme::theme())))
+            .cursor_pointer()
+            .hover(|s| s.bg(c(color::HOVER)))
+            .child(icon("server", 14.0, color::TEXT_SECONDARY))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .text_color(c(if selected.is_some() || f.other {
+                        color::TEXT
+                    } else {
+                        color::TEXT_TERTIARY
+                    }))
+                    .child(summary),
+            )
+            .child(icon("chevron-down", 12.0, color::TEXT_TERTIARY))
+            .on_click(cx.listener(|this, _, window, cx| {
+                if let Some(f) = this.form.as_mut() {
+                    f.carrier_open = !f.carrier_open;
+                    if f.carrier_open {
+                        window.focus(&f.carrier_query.focus_handle(cx), cx);
+                    }
+                }
+                cx.notify();
+                cx.stop_propagation();
+            }));
+        let mut picker = div().relative().child(trigger);
+        if open {
+            picker = picker.child(
+                gpui::deferred(
+                    div()
+                        .id("tunnel-carrier-popover")
+                        .absolute()
+                        .top(px(34.0))
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .p_2()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .rounded(px(size::R_MD))
+                        .border_1()
+                        .border_color(c(color::BORDER))
+                        .bg(c(color::RAISED))
+                        .shadow(theme::elevation(2))
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(f.carrier_query.clone())
+                        .child(list),
+                )
+                .priority(10),
+            );
+        }
+        picker
     }
 
     fn form_view(&self, f: &Form, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -786,6 +840,7 @@ impl TunnelsView {
         let carriers = self.carrier_picker(f, cx);
         let autostart = f.autostart;
         let mut d = div()
+            .id("tunnel-form-content")
             .on_key_down(cx.listener(Self::on_key))
             .p_4()
             .rounded(px(8.0))
@@ -953,9 +1008,6 @@ impl Render for TunnelsView {
                     .child(n.message(cx)),
             );
         }
-        if let Some(f) = &self.form {
-            body = body.child(self.form_view(f, cx));
-        }
         let new_tunnel = text(cx, "tunnels-new", "New tunnel");
         match &self.store {
             Err(error) => {
@@ -971,8 +1023,8 @@ impl Render for TunnelsView {
                 .replace("%reason%", &reason);
                 body = body.child(div().text_color(c(color::WARN)).child(message));
             }
-            Ok(store) if store.tunnels().is_empty() && self.form.is_none() => {
-                // DES-007 §5.12: the empty state carries the action itself (the header button hides meanwhile).
+            Ok(store) if store.tunnels().is_empty() => {
+                // Keep the empty state behind the modal so opening the form does not make the page jump.
                 body = body.child(Workspace::empty_state(
                     "link",
                     text(cx, "tunnels-empty-title", "No tunnels yet"),
@@ -1222,8 +1274,7 @@ impl Render for TunnelsView {
                                     ),
                             )
                             .when(
-                                self.form.is_none()
-                                    && self.store.as_ref().is_ok_and(|st| !st.tunnels().is_empty()),
+                                self.store.as_ref().is_ok_and(|st| !st.tunnels().is_empty()),
                                 |d| {
                                     d.child(
                                         Workspace::button("t-new", "plus", new_tunnel, true)
@@ -1237,7 +1288,53 @@ impl Render for TunnelsView {
                     .child(body),
             );
         // BUG-110: the scroll position and the scrollbar.
-        self.scroll.wrap(page)
+        let page = self.scroll.wrap(page).into_any_element();
+        if let Some(form) = &self.form {
+            let title = if form.editing.is_some() {
+                text(cx, "tunnels-edit-title", "Edit tunnel")
+            } else {
+                text(cx, "tunnels-new", "New tunnel")
+            };
+            div()
+                .size_full()
+                .relative()
+                .child(page)
+                .child(
+                    div()
+                        .id("tunnel-form-scrim")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(f) = this.form.as_mut()
+                                && f.carrier_open
+                            {
+                                f.carrier_open = false;
+                                cx.notify();
+                            }
+                        }))
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(crate::theme::scrim())
+                        .occlude()
+                        .child(
+                            div()
+                                .id("tunnel-form-dialog")
+                                .track_focus(&self.focus)
+                                .role(gpui::Role::Dialog)
+                                .aria_label(title)
+                                .w(px(900.0))
+                                .max_w(gpui::relative(0.92))
+                                .max_h(gpui::relative(0.9))
+                                .overflow_y_scroll()
+                                .shadow(crate::theme::elevation(3))
+                                .child(self.form_view(form, cx)),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            page
+        }
     }
 }
 

@@ -608,7 +608,10 @@ pub struct Entry {
     pub jump: Option<String>,
     #[serde(default)]
     pub identity_file: Option<String>,
-    /// prod | staging | lab | custom tag (≤ 5 chars), UI_SPEC §5.
+    /// Ordered session tags. Legacy entries derive their labels from folder and environment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Primary label for consumers that display a single environment.
     #[serde(default)]
     pub environment: Option<String>,
     #[serde(default)]
@@ -667,9 +670,47 @@ pub fn is_prod_tag(env: Option<&str>) -> bool {
 }
 
 impl Entry {
-    /// The session is production (see [`is_prod_env`]).
+    fn labels(&self) -> impl Iterator<Item = &str> {
+        self.tags
+            .iter()
+            .chain(&self.folder)
+            .chain(&self.environment)
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty())
+    }
+
+    /// The effective tag as a list for consumers that display or iterate over labels.
+    pub fn tag_names(&self) -> Vec<String> {
+        self.primary_environment()
+            .map(str::to_owned)
+            .into_iter()
+            .collect()
+    }
+
+    /// Replace the legacy fields and persist at most one tag.
+    pub fn set_tags(&mut self, tags: Vec<String>) {
+        self.folder.clear();
+        self.environment = None;
+        self.tags = tags;
+        self.tags = self.tag_names();
+        self.environment = self.tags.first().cloned();
+    }
+
+    /// Legacy entries may have several labels. Keep a production label first to preserve safeguards,
+    /// then prefer a configured label, then take the first remaining label.
+    pub fn primary_environment(&self) -> Option<&str> {
+        self.labels()
+            .find(|name| is_prod_env(name))
+            .or_else(|| {
+                let labels = env_labels::installed();
+                self.labels().find(|name| labels.get(name).is_some())
+            })
+            .or_else(|| self.labels().next())
+    }
+
+    /// Any production label makes the session production.
     pub fn is_prod(&self) -> bool {
-        is_prod_tag(self.environment.as_deref())
+        self.labels().any(is_prod_env)
     }
 
     /// `user@host:port` for display; "COM3 · 9600 8N1" for serial, "telnet host:23" for telnet.
@@ -743,7 +784,7 @@ impl Entry {
         s
     }
 
-    /// Case-insensitive match against name, host, user, folder and environment (the sidebar filter).
+    /// Case-insensitive match against name, host, user, folder, environment and tags (the sidebar filter).
     pub fn matches(&self, query: &str) -> bool {
         let q = query.trim().to_lowercase();
         if q.is_empty() {
@@ -756,13 +797,14 @@ impl Entry {
     /// this per entry and calls [`search_text_matches`], instead of building it again for every entry.
     pub fn search_text(&self) -> String {
         format!(
-            "{} {} {} {} {} {}",
+            "{} {} {} {} {} {} {}",
             self.name,
             self.host,
             self.serial.port,
             self.user.as_deref().unwrap_or(""),
             self.folder.join("/"),
-            self.environment.as_deref().unwrap_or("")
+            self.environment.as_deref().unwrap_or(""),
+            self.tag_names().join(" ")
         )
         .to_lowercase()
     }
@@ -881,6 +923,10 @@ fn assign_manual_order(entries: &mut [Entry], folder: &[String]) {
 /// One undoable change to the store. Every operation writes the file once (SESSION_TREE_R1 §1.6, F5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
+    /// Set the session's one tag, or clear it when removing that same tag.
+    TagSession { id: String, tag: String, add: bool },
+    /// Relabel all bindings and explicit legacy groups in a single store write.
+    ReplaceTag { old: String, new: Option<String> },
     /// A new, possibly empty, folder. Its parent must exist (or be the root).
     CreateFolder(Vec<String>),
     /// Rename the last component of a folder; refused if a sibling already has that name.
@@ -1285,6 +1331,58 @@ impl Store {
     fn apply_in_memory(&mut self, op: Op) -> Result<bool, Error> {
         let invalid = |s: &str| Err(Error::Invalid(s.to_string()));
         Ok(match op {
+            Op::TagSession { id, tag, add } => {
+                let Some(e) = self.entries.iter_mut().find(|e| e.id == id) else {
+                    return invalid("Unknown session");
+                };
+                let tag = tag.trim();
+                if tag.is_empty() {
+                    return invalid("Empty tag");
+                }
+                let key = tag.to_lowercase();
+                let same = e
+                    .primary_environment()
+                    .is_some_and(|current| current.to_lowercase() == key);
+                if same == add {
+                    return Ok(false);
+                }
+                e.set_tags(add.then(|| tag.to_owned()).into_iter().collect());
+                true
+            }
+            Op::ReplaceTag { old, new } => {
+                let key = old.trim().to_lowercase();
+                let mut changed = false;
+                let mut replace = |names: &mut Vec<String>| {
+                    if !names.iter().any(|s| s.trim().to_lowercase() == key) {
+                        return false;
+                    }
+                    names.retain_mut(|s| {
+                        if s.trim().to_lowercase() != key {
+                            return true;
+                        }
+                        if let Some(name) = &new {
+                            *s = name.clone();
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    changed = true;
+                    true
+                };
+                for e in &mut self.entries {
+                    let mut names = e.tag_names();
+                    if replace(&mut names) {
+                        e.set_tags(names);
+                    }
+                }
+                let mut seen = std::collections::HashSet::new();
+                self.folders.retain_mut(|f| {
+                    replace(&mut f.path);
+                    !f.path.is_empty() && seen.insert((f.path.clone(), f.explicit))
+                });
+                changed
+            }
             Op::CreateFolder(path) => {
                 let Some((name, parent)) = path.split_last() else {
                     return invalid("Choose where the folder goes.");
@@ -2372,6 +2470,81 @@ mod tests {
                 .expect("read")
                 .starts_with(b"SQLite format 3\0")
         );
+    }
+
+    #[test]
+    fn setting_a_tag_replaces_membership_and_can_be_undone() {
+        let path = tmp("tag-operations");
+        let mut store = Store::load(&path).unwrap();
+        store.apply(Op::CreateFolder(vec!["Empty".into()])).unwrap();
+        let mut e = entry("host", "192.0.2.9", None, None);
+        e.folder = vec!["Region".into(), "VPN".into()];
+        e.environment = Some("prod".into());
+        let id = store.add(e).unwrap();
+        let add = || Op::TagSession {
+            id: id.clone(),
+            tag: "Backup".into(),
+            add: true,
+        };
+        let undo = store.apply(add()).unwrap().unwrap();
+        assert!(store.apply(add()).unwrap().is_none());
+        store.undo(undo).unwrap();
+        assert_eq!(store.get(&id).unwrap().folder, ["Region", "VPN"]);
+        store.apply(add()).unwrap();
+        assert_eq!(store.get(&id).unwrap().tag_names(), ["Backup"]);
+        assert!(!store.get(&id).unwrap().is_prod());
+        for (old, new) in [("Backup", Some("Private")), ("Private", None)] {
+            store
+                .apply(Op::ReplaceTag {
+                    old: old.into(),
+                    new: new.map(str::to_owned),
+                })
+                .unwrap();
+        }
+        let store = Store::load(&path).unwrap();
+        assert_eq!(store.entries().len(), 1);
+        let e = store.get(&id).unwrap();
+        assert!(e.tag_names().is_empty());
+        assert!(!e.is_prod());
+        assert!(e.folder.is_empty());
+        assert_eq!(store.folders(), vec![vec![String::from("Empty")]]);
+    }
+
+    #[test]
+    fn legacy_tags_resolve_to_one_and_round_trip() {
+        let mut e = entry("edge", "192.0.2.7", None, None);
+        e.folder = vec!["East".into(), "Live".into()];
+        e.environment = Some("lab".into());
+        let legacy = serde_json::to_value(&e).unwrap();
+        assert!(legacy.get("tags").is_none());
+        let mut e: Entry = serde_json::from_value(legacy).unwrap();
+        assert!(e.tags.is_empty());
+        assert!(e.is_prod());
+        e.tags = vec![" east ".into(), " ".into(), "Backup".into()];
+        assert_eq!(e.tag_names(), ["Live"]);
+        e.set_tags(vec![
+            " Backup ".into(),
+            "dev".into(),
+            "live".into(),
+            "backup".into(),
+        ]);
+        assert!(e.folder.is_empty());
+        assert_eq!(e.environment.as_deref(), Some("live"));
+        let p = tmp("tags");
+        Store::load(&p).unwrap().add(e).unwrap();
+        let store = Store::load(&p).unwrap();
+        let mut e = store.entries()[0].clone();
+        assert_eq!(e.tags, ["live"]);
+        assert!(!e.matches("backup"));
+        e.environment = Some("dev".into());
+        assert!(e.is_prod());
+        e.set_tags(vec!["East".into(), "dev".into()]);
+        assert_eq!(e.environment.as_deref(), Some("dev"));
+        assert!(!e.is_prod());
+        e.set_tags(vec!["East".into(), "West".into()]);
+        assert_eq!(e.environment.as_deref(), Some("East"));
+        e.set_tags(vec![]);
+        assert!(e.environment.is_none());
     }
 
     /// SESS-002: a custom environment is saved and loaded exactly as typed (case and inner characters kept), and one

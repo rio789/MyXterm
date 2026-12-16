@@ -1,5 +1,6 @@
-//! Settings > Hosts > Environment labels (discussion #86): the user's own environments beside the built-in PROD,
-//! STG and LAB. Each has a name, a colour and a "production-like" switch that gives its sessions every PROD guard.
+//! Settings > Hosts > Manage tags (discussion #86): environment names are ordinary editable labels. Each label has a
+//! name, a colour and a "production-like" switch that gives its sessions every PROD
+//! guard.
 //!
 //! Every change is validated, written atomically to `environments.toml` and only then installed, so what is on
 //! disk, what is drawn and what is enforced never disagree. A change that takes the PROD guards away from sessions
@@ -7,6 +8,7 @@
 //! for a second press within [`ARM`] that names how many sessions it affects.
 
 use super::*;
+use crate::i18n::text as tr;
 use jettyterm_sessions::env_labels::{self, EnvColour, EnvLabel, EnvLabels};
 use std::time::{Duration, Instant};
 
@@ -17,8 +19,10 @@ const ARM: Duration = Duration::from_secs(5);
 #[derive(Default)]
 pub(crate) struct EnvLabelsState {
     pub name: Option<Entity<TextInput>>,
+    rename: Option<(String, Entity<TextInput>)>,
     pub colour: Option<EnvColour>,
     pub production_like: bool,
+    pub production_help_open: bool,
     /// The last outcome: (text, is an error).
     pub notice: Option<(String, bool)>,
     /// A change waiting for its confirming second press: (what it is, when it was armed).
@@ -34,7 +38,7 @@ fn same(a: &str, b: &str) -> bool {
 pub(crate) fn usage(entries: &[Entry], name: &str) -> usize {
     entries
         .iter()
-        .filter(|e| e.environment.as_deref().is_some_and(|t| same(t, name)))
+        .filter(|e| e.tag_names().iter().any(|t| same(t, name)))
         .count()
 }
 
@@ -61,14 +65,26 @@ pub(crate) fn arm_text(names: &[String], n: usize) -> String {
     )
 }
 
+fn tag_error(cx: &App, e: env_labels::LabelError) -> String {
+    use env_labels::LabelError::*;
+    match e {
+        Empty => tr(cx, "tags-empty", "Enter a tag name"),
+        TooLong => tr(cx, "tags-long", "Tag name too long"),
+        BadCharacter(c) => format!("{} {c}", tr(cx, "tags-char", "Invalid character")),
+        Duplicate(n) => format!("{} {n}", tr(cx, "tags-duplicate", "Tag already exists")),
+        TooMany => tr(cx, "tags-limit", "Too many tags"),
+        File(reason) => reason,
+    }
+}
 impl Workspace {
     /// Creates the name field the first time Settings opens.
     pub(super) fn env_labels_init(&mut self, cx: &mut Context<Self>) {
         if self.envl.name.is_some() {
             return;
         }
+        let hint = tr(cx, "tags-hint", "New tag, e.g. QA");
         let input = cx.new(|cx| {
-            TextInput::new("New label, e.g. QA or Acme DR", "", cx)
+            TextInput::new(&hint, "", cx)
                 .first_line_paste()
                 .max_len(env_labels::MAX_NAME)
         });
@@ -94,12 +110,29 @@ impl Workspace {
         key: String,
         next: EnvLabels,
         done: String,
+        binding: Option<(&str, Option<&str>)>,
         cx: &mut Context<Self>,
     ) -> bool {
         let now = env_labels::installed();
-        let lost = guards_lost(&now, &next);
+        let mut lost = guards_lost(&now, &next);
+        if let Some((old, Some(new))) = binding
+            && next.is_production_like(new)
+        {
+            lost.retain(|name| !same(old, name));
+        }
+        let key = format!("{key:?} {binding:?} {}", next.to_toml());
         let entries = self.env_entries();
-        let affected: usize = lost.iter().map(|n| usage(&entries, n)).sum();
+        let affected = entries
+            .iter()
+            .filter(|entry| {
+                let tags = entry.tag_names();
+                tags.iter()
+                    .any(|tag| lost.iter().any(|name| same(name, tag)))
+                    && !tags.iter().any(|tag| {
+                        jettyterm_sessions::is_prod_alias(tag) || next.is_production_like(tag)
+                    })
+            })
+            .count();
         if affected > 0 {
             let armed = self
                 .envl
@@ -108,20 +141,51 @@ impl Workspace {
                 .is_some_and(|(k, at)| *k == key && at.elapsed() <= ARM);
             if !armed {
                 self.envl.armed = Some((key, Instant::now()));
-                self.envl.notice = Some((arm_text(&lost, affected), true));
+                self.envl.notice = Some((
+                    tr(cx, "tags-warning", &arm_text(&lost, affected))
+                        .replace("%count%", &affected.to_string())
+                        .replace("%names%", &lost.join(", ")),
+                    true,
+                ));
                 cx.notify();
                 return false;
             }
         }
         self.envl.armed = None;
-        let result = match (env_labels::path(), jettyterm_sessions::data_writable()) {
-            (_, Err(why)) => Err(why),
-            (None, _) => Err("no data folder".to_string()),
-            (Some(p), Ok(())) => next.save(&p).map_err(|e| e.to_string()),
+        let save = |labels: &EnvLabels| {
+            jettyterm_sessions::data_writable()?;
+            let path = env_labels::path().ok_or_else(|| tr(cx, "tags-path", "No data folder"))?;
+            labels.save(&path).map_err(|e| e.to_string())
         };
+        let changed = binding.is_none() || now.labels() != next.labels();
+        let result = if changed { save(&next) } else { Ok(()) };
         match result {
             Ok(()) => {
-                env_labels::install(next);
+                if let Some((old, new)) = binding {
+                    if let Err(err) = self.replace_session_tag(old, new, cx) {
+                        let mut message = err;
+                        if changed
+                            && let Err(e) = env_labels::path()
+                                .ok_or_else(|| tr(cx, "tags-path", "No data folder"))
+                                .and_then(|path| now.save(&path).map_err(|e| e.to_string()))
+                        {
+                            message.push_str(&format!(
+                                " · {} {e}",
+                                tr(cx, "tags-rollback", "Could not restore tag definitions")
+                            ));
+                            env_labels::install(next);
+                            self.sync_safety(cx);
+                            cx.refresh_windows();
+                        }
+                        self.envl.notice = Some((message, true));
+                        cx.notify();
+                        return false;
+                    }
+                    self.envl.rename = None;
+                }
+                if changed {
+                    env_labels::install(next);
+                }
                 self.envl.notice = Some((done, false));
                 // Plates, bands and guards everywhere follow at once; open panes re-read their PROD state (BUG-072).
                 self.sync_safety(cx);
@@ -130,7 +194,7 @@ impl Workspace {
             }
             Err(e) => {
                 self.envl.notice = Some((
-                    format!("The labels couldn't be saved ({e}); nothing changed."),
+                    format!("{} {e}", tr(cx, "tags-error", "Could not save tags")),
                     true,
                 ));
                 cx.notify();
@@ -152,7 +216,7 @@ impl Workspace {
             production_like: self.envl.production_like,
         };
         if let Err(e) = next.add(label) {
-            self.envl.notice = Some((format!("Not added: {e}."), true));
+            self.envl.notice = Some((tag_error(cx, e), true));
             cx.notify();
             return;
         }
@@ -161,8 +225,8 @@ impl Workspace {
             .last()
             .map(|l| l.name.clone())
             .unwrap_or_default();
-        let done = format!("Added \u{201c}{added}\u{201d}. Pick it in a session's Environment.");
-        if self.env_labels_commit(format!("add {added}"), next, done, cx) {
+        let done = tr(cx, "tags-saved", "Saved %name%").replace("%name%", &added);
+        if self.env_labels_commit(format!("add {added}"), next, done, None, cx) {
             input.update(cx, |i, cx| i.set_text("", cx));
             self.envl.production_like = false;
         }
@@ -175,57 +239,117 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let mut next = (*env_labels::installed()).clone();
-        let Some(mut l) = next.get(&name).cloned() else {
-            return;
-        };
+        let mut l = next.get(&name).cloned().unwrap_or_else(|| EnvLabel {
+            name: name.clone(),
+            colour: EnvColour::Blue,
+            production_like: false,
+        });
         change(&mut l);
-        let done = format!(
-            "\u{201c}{}\u{201d}: {}, {}.",
-            l.name,
-            l.colour.name().to_lowercase(),
-            if l.production_like {
-                "production-like (PROD guards)"
-            } else {
-                "not production-like"
-            }
-        );
-        let key = format!("change {name} {} {}", l.colour.name(), l.production_like);
-        if let Err(e) = next.update(&name, l) {
-            self.envl.notice = Some((format!("Not changed: {e}."), true));
+        let result = if next.get(&name).is_some() {
+            next.update(&name, l)
+        } else {
+            next.add(l)
+        };
+        if let Err(e) = result {
+            self.envl.notice = Some((tag_error(cx, e), true));
             cx.notify();
             return;
         }
-        self.env_labels_commit(key, next, done, cx);
+        self.env_labels_commit(
+            format!("change {name}"),
+            next,
+            tr(cx, "tags-saved", "Saved %name%").replace("%name%", &name),
+            None,
+            cx,
+        );
+    }
+
+    fn env_label_rename(&mut self, cx: &mut Context<Self>) {
+        let Some((old, input)) = self.envl.rename.clone() else {
+            return;
+        };
+        let mut next = (*env_labels::installed()).clone();
+        let result = env_labels::check_name(&input.read(cx).text()).and_then(|new| {
+            if !same(&old, &new)
+                && (next.get(&new).is_some()
+                    || self.session_tag_names().iter().any(|n| same(n, &new)))
+            {
+                return Err(env_labels::LabelError::Duplicate(new));
+            }
+            if let Some(mut label) = next.get(&old).cloned() {
+                label.name = new.clone();
+                next.update(&old, label)?;
+            }
+            Ok(new)
+        });
+        match result {
+            Ok(new) => {
+                self.env_labels_commit(
+                    "rename".into(),
+                    next,
+                    tr(cx, "tags-saved", "Saved %name%").replace("%name%", &new),
+                    Some((&old, Some(&new))),
+                    cx,
+                );
+            }
+            Err(e) => {
+                self.envl.notice = Some((tag_error(cx, e), true));
+                cx.notify();
+            }
+        }
     }
 
     fn env_label_delete(&mut self, name: String, cx: &mut Context<Self>) {
         let mut next = (*env_labels::installed()).clone();
-        if !next.remove(&name) {
-            return;
-        }
-        let n = usage(&self.env_entries(), &name);
-        let done = if n == 0 {
-            format!("Deleted \u{201c}{name}\u{201d}.")
-        } else {
-            format!(
-                "Deleted \u{201c}{name}\u{201d}. {n} session{} keep the tag as plain text.",
-                if n == 1 { "" } else { "s" }
-            )
-        };
-        self.env_labels_commit(format!("delete {name}"), next, done, cx);
+        next.remove(&name);
+        self.env_labels_commit(
+            "delete".into(),
+            next,
+            tr(cx, "tags-deleted", "Deleted %name%").replace("%name%", &name),
+            Some((&name, None)),
+            cx,
+        );
     }
 
     fn env_labels_export(&mut self, cx: &mut Context<Self>) {
-        let body = env_labels::installed().to_toml();
+        let mut labels = (*env_labels::installed()).clone();
+        for name in self.session_tag_names() {
+            let production_like = jettyterm_sessions::is_prod_env(&name);
+            if let Err(err) = labels.add(EnvLabel {
+                name,
+                colour: EnvColour::Blue,
+                production_like,
+            }) {
+                self.envl.notice = Some((tag_error(cx, err), true));
+                cx.notify();
+                return;
+            }
+        }
+        let body = labels.to_toml();
         let dir = crate::platform::home_dir().unwrap_or_else(std::env::temp_dir);
         let rx = cx.prompt_for_new_path(&dir, Some("jettyterm-environment-labels.toml"));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = rx.await else { return };
-            let msg = match jettyterm_paths::store::write_atomic(&path, body.as_bytes(), false) {
-                Ok(()) => (format!("Exported to {}.", path.display()), false),
-                Err(e) => (format!("Couldn't export to {}: {e}.", path.display()), true),
-            };
+            let result = jettyterm_paths::store::write_atomic(&path, body.as_bytes(), false);
             let _ = this.update(cx, |ws, cx| {
+                let msg = match result {
+                    Ok(()) => (
+                        format!(
+                            "{} {}",
+                            tr(cx, "tags-exported", "Exported to"),
+                            path.display()
+                        ),
+                        false,
+                    ),
+                    Err(e) => (
+                        format!(
+                            "{} {}: {e}",
+                            tr(cx, "tags-export-error", "Could not export"),
+                            path.display()
+                        ),
+                        true,
+                    ),
+                };
                 ws.envl.notice = Some(msg);
                 cx.notify();
             });
@@ -262,14 +386,28 @@ impl Workspace {
     ) {
         let imported = match read {
             Ok(l) if l.is_empty() => {
-                self.envl.notice = Some((format!("{} has no labels.", path.display()), true));
+                self.envl.notice = Some((
+                    format!(
+                        "{} {}",
+                        tr(cx, "tags-no-data", "No tags in"),
+                        path.display()
+                    ),
+                    true,
+                ));
                 cx.notify();
                 return;
             }
             Ok(l) => l,
             Err(e) => {
-                self.envl.notice =
-                    Some((format!("Not imported from {}: {e}.", path.display()), true));
+                self.envl.notice = Some((
+                    format!(
+                        "{} {}: {}",
+                        tr(cx, "tags-import-error", "Could not import"),
+                        path.display(),
+                        tag_error(cx, e)
+                    ),
+                    true,
+                ));
                 cx.notify();
                 return;
             }
@@ -277,15 +415,21 @@ impl Workspace {
         let mut next = (*env_labels::installed()).clone();
         match next.merge(&imported) {
             Ok((added, replaced)) => {
-                let done = format!(
-                    "Imported from {}: {added} added, {replaced} updated.",
-                    path.display()
-                );
-                self.env_labels_commit(format!("import {}", path.display()), next, done, cx);
+                let done = tr(cx, "tags-imported", "Added %added%, updated %updated%")
+                    .replace("%added%", &added.to_string())
+                    .replace("%updated%", &replaced.to_string());
+                self.env_labels_commit(format!("import {}", path.display()), next, done, None, cx);
             }
             Err(e) => {
-                self.envl.notice =
-                    Some((format!("Not imported from {}: {e}.", path.display()), true));
+                self.envl.notice = Some((
+                    format!(
+                        "{} {}: {}",
+                        tr(cx, "tags-import-error", "Could not import"),
+                        path.display(),
+                        tag_error(cx, e)
+                    ),
+                    true,
+                ));
                 cx.notify();
             }
         }
@@ -295,24 +439,23 @@ impl Workspace {
     fn env_switch(
         id: impl Into<gpui::ElementId>,
         on: bool,
+        enabled: bool,
         cx: &mut Context<Self>,
         toggle: impl Fn(&mut Workspace, &mut Context<Workspace>) + 'static,
     ) -> gpui::Stateful<gpui::Div> {
-        focusable(div().id(id))
+        let mut switch = focusable(div().id(id))
             .w(px(36.0))
             .h(px(20.0))
             .flex_none()
             .rounded_full()
             .p(px(2.0))
             .flex()
-            .cursor_pointer()
             .when(on, |d| d.justify_end().bg(c(color::ACCENT_FILL)))
             .when(!on, |d| {
                 d.bg(c(color::HOVER))
                     .border_1()
                     .border_color(c(color::CONTROL_BORDER))
             })
-            .on_click(cx.listener(move |ws, _, _, cx| toggle(ws, cx)))
             .child(
                 div()
                     .size(px(if on { 16.0 } else { 14.0 }))
@@ -322,32 +465,48 @@ impl Workspace {
                     } else {
                         color::TEXT_SECONDARY
                     })),
-            )
+            );
+        if enabled {
+            switch = switch
+                .cursor_pointer()
+                .on_click(cx.listener(move |ws, _, _, cx| toggle(ws, cx)));
+        }
+        switch
     }
 
     /// The colour swatches; `pick` gets the chosen colour.
     fn env_swatches(
         id: &str,
-        current: EnvColour,
+        current: Option<EnvColour>,
+        enabled: bool,
         cx: &mut Context<Self>,
         pick: impl Fn(&mut Workspace, EnvColour, &mut Context<Workspace>) + Clone + 'static,
     ) -> gpui::Div {
         let mut row = div().flex().items_center().gap(px(6.0));
         for colour in EnvColour::ALL {
-            let on = colour == current;
+            let on = Some(colour) == current;
             let pick = pick.clone();
-            row = row.child(
+            let mut swatch =
                 focusable(div().id(gpui::SharedString::from(format!("{id}-{}", colour.name()))))
                     .size(px(20.0))
                     .flex_none()
                     .rounded_full()
-                    .cursor_pointer()
                     .bg(c(label_role(colour)))
                     // The chosen one has a ring in the text colour (not colour alone: UI_SPEC §17).
-                    .when(on, |d| d.border_2().border_color(c(color::TEXT)))
-                    .on_click(cx.listener(move |ws, _, _, cx| pick(ws, colour, cx)))
-                    .tooltip(crate::files_panel::tip(colour.name(), &[])),
-            );
+                    .when(on, |d| d.border_2().border_color(c(color::TEXT)));
+            if enabled {
+                swatch = swatch
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |ws, _, _, cx| pick(ws, colour, cx)));
+            }
+            row = row.child(swatch.tooltip(crate::files_panel::tip(
+                tr(
+                    cx,
+                    &format!("tags-{}", colour.name().to_lowercase()),
+                    colour.name(),
+                ),
+                &[],
+            )));
         }
         row
     }
@@ -369,105 +528,16 @@ impl Workspace {
                 .px_4()
                 .py_3()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap_3()
                 .border_b_1()
                 .border_color(c(color::SEPARATOR))
         };
-        // Built in: shown, not editable.
-        card = card.child(
-            row()
-                .child(env_plate("prod", false))
-                .child(env_plate("staging", false))
-                .child(env_plate("lab", false))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_color(c(color::TEXT_SECONDARY))
-                        .child("Built in. PROD always has every production guard."),
-                ),
-        );
-        if env_labels::failed_closed() {
-            card = card.child(row().child(div().text_color(c(color::PROD_TEXT)).child(
-                "environments.toml couldn't be read: every custom-labelled session is treated as PROD until it is fixed or replaced here.",
-            )));
-        }
-        for (i, l) in labels.labels().iter().enumerate() {
-            let name = l.name.clone();
-            let n = usage(&entries, &name);
-            let (n1, n2, n3) = (name.clone(), name.clone(), name.clone());
-            let prod = l.production_like;
-            card =
-                card.child(
-                    row()
-                        .child(
-                            div()
-                                .w(px(150.0))
-                                .flex_none()
-                                .child(env_plate(&name, false)),
-                        )
-                        .child(Self::env_swatches(
-                            &format!("envl-{i}"),
-                            l.colour,
-                            cx,
-                            move |ws, colour, cx| {
-                                ws.env_label_change(n1.clone(), |l| l.colour = colour, cx)
-                            },
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(Self::env_switch(
-                                    ("envl-prod", i),
-                                    prod,
-                                    cx,
-                                    move |ws, cx| {
-                                        ws.env_label_change(
-                                            n2.clone(),
-                                            |l| l.production_like = !l.production_like,
-                                            cx,
-                                        )
-                                    },
-                                ))
-                                .child(div().text_color(c(color::TEXT_SECONDARY)).child(if prod {
-                                    "Production-like: PROD guards"
-                                } else {
-                                    "Production-like"
-                                })),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(c(color::TEXT_SECONDARY))
-                                .child(match n {
-                                    0 => "unused".to_string(),
-                                    1 => "1 session".to_string(),
-                                    n => format!("{n} sessions"),
-                                }),
-                        )
-                        .child(
-                            Self::button_kind(("envl-del", i), "", "Delete", ButtonKind::Ghost)
-                                .on_click(cx.listener(move |ws, _, _, cx| {
-                                    ws.env_label_delete(n3.clone(), cx)
-                                })),
-                        ),
-                );
-        }
-        if labels.is_empty() {
-            card = card.child(
-                row().child(
-                    div()
-                        .text_color(c(color::TEXT_SECONDARY))
-                        .child("No labels of your own yet. Add DEV, QA, DR, a customer name…"),
-                ),
-            );
-        }
         // The add row.
         let colour = self.envl.colour.unwrap_or(EnvColour::Blue);
         let prod = self.envl.production_like;
+        let prod_help_open = self.envl.production_help_open;
         card = card.child(
             row()
                 .children(
@@ -478,7 +548,8 @@ impl Workspace {
                 )
                 .child(Self::env_swatches(
                     "envl-new",
-                    colour,
+                    Some(colour),
+                    true,
                     cx,
                     |ws, colour, cx| {
                         ws.envl.colour = Some(colour);
@@ -491,21 +562,258 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(Self::env_switch("envl-new-prod", prod, cx, |ws, cx| {
+                        .child(Self::env_switch("envl-new-prod", prod, true, cx, |ws, cx| {
                             ws.envl.production_like = !ws.envl.production_like;
                             cx.notify();
                         }))
-                        .child(
-                            div()
-                                .text_color(c(color::TEXT_SECONDARY))
-                                .child("Production-like"),
-                        ),
+                        .child(div().text_color(c(color::TEXT_SECONDARY)).child(tr(
+                            cx,
+                            "tags-prod",
+                            "Production",
+                        )))
+                        .child({
+                            let mut trigger = div()
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    focusable(div().id("envl-prod-help"))
+                                        .size(px(22.0))
+                                        .flex()
+                                        .flex_none()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(size::R_SM))
+                                        .cursor_pointer()
+                                        .hover(|d| d.bg(c(color::HOVER)))
+                                        .tooltip(crate::files_panel::tip(
+                                            tr(cx, "tags-prod-help-title", "Production safeguards"),
+                                            &[],
+                                        ))
+                                        .on_click(cx.listener(|ws, _, _, cx| {
+                                            ws.envl.production_help_open =
+                                                !ws.envl.production_help_open;
+                                            cx.notify();
+                                            cx.stop_propagation();
+                                        }))
+                                        .child(icon("info", 14.0, color::TEXT_SECONDARY)),
+                                );
+                            if prod_help_open {
+                                trigger = trigger.child(gpui::deferred(
+                                    div()
+                                        .id("envl-prod-help-popover")
+                                        .absolute()
+                                        .top(px(26.0))
+                                        .left(px(0.0))
+                                        .w(px(360.0))
+                                        .p_3()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_2()
+                                        .rounded(px(size::R_MD))
+                                        .border_1()
+                                        .border_color(c(color::BORDER))
+                                        .bg(c(color::RAISED))
+                                        .shadow(theme::elevation(2))
+                                        .text_size(px(size::UI_SECONDARY))
+                                        .text_color(c(color::TEXT_SECONDARY))
+                                        .on_click(|_, _, cx| cx.stop_propagation())
+                                        .child(
+                                            div()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(c(color::TEXT))
+                                                .child(tr(
+                                                    cx,
+                                                    "tags-prod-help-title",
+                                                    "Production safeguards",
+                                                )),
+                                        )
+                                        .child(tr(
+                                            cx,
+                                            "tags-prod-help-paste",
+                                            "Multi-line or hidden-character pastes need confirmation. Mouse paste is disabled.",
+                                        ))
+                                        .child(tr(
+                                            cx,
+                                            "tags-prod-help-reconnect",
+                                            "Reconnect needs a second confirmation. Reconnect All skips production sessions.",
+                                        ))
+                                        .child(tr(
+                                            cx,
+                                            "tags-prod-help-files",
+                                            "File changes involving production sessions need confirmation.",
+                                        ))
+                                        .child(tr(
+                                            cx,
+                                            "tags-prod-help-limits",
+                                            "Typed terminal commands are not blocked. Closing a live session warns that remote tasks may stop.",
+                                        )),
+                                ).priority(10));
+                            }
+                            trigger
+                        })
                 )
                 .child(
-                    Self::button_kind("envl-add", "plus", "Add", ButtonKind::Primary)
-                        .on_click(cx.listener(|ws, _, _, cx| ws.env_label_add(cx))),
+                    Self::button_kind(
+                        "envl-add",
+                        "plus",
+                        tr(cx, "tags-add", "Add"),
+                        ButtonKind::Primary,
+                    )
+                    .on_click(cx.listener(|ws, _, _, cx| ws.env_label_add(cx))),
                 ),
         );
+        if env_labels::failed_closed() {
+            card = card.child(row().child(div().text_color(c(color::PROD_TEXT)).child(tr(
+                cx,
+                "tags-failed",
+                "Cannot read environments.toml. All tags receive PROD guards until repaired.",
+            ))));
+        }
+        let extra = self.session_tag_names();
+        let rows = labels
+            .labels()
+            .iter()
+            .cloned()
+            .chain(extra.iter().map(|name| EnvLabel {
+                name: name.clone(),
+                colour: EnvColour::Blue,
+                production_like: false,
+            }));
+        for (i, l) in rows.enumerate() {
+            let name = l.name.clone();
+            let n = usage(&entries, &name);
+            let defined = labels.get(&name).is_some();
+            let edit = name.clone();
+            let (n1, n2, n3) = (name.clone(), name.clone(), name.clone());
+            let prod = l.production_like;
+            let fixed_prod = jettyterm_sessions::is_prod_alias(&name);
+            let colour_editable = !fixed_prod && !prod;
+            card = card.child(
+                row()
+                    .child(
+                        div()
+                            .w(px(150.0))
+                            .flex_none()
+                            .overflow_hidden()
+                            .child(name.clone()),
+                    )
+                    .child(Self::env_swatches(
+                        &format!("envl-{i}"),
+                        defined.then_some(l.colour),
+                        colour_editable || !defined,
+                        cx,
+                        move |ws, colour, cx| {
+                            ws.env_label_change(n1.clone(), |l| l.colour = colour, cx)
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(Self::env_switch(
+                                ("envl-prod", i),
+                                prod,
+                                !fixed_prod,
+                                cx,
+                                move |ws, cx| {
+                                    ws.env_label_change(
+                                        n2.clone(),
+                                        |l| {
+                                            l.production_like = !l.production_like;
+                                            if !l.production_like && l.colour == EnvColour::Red {
+                                                l.colour = EnvColour::Slate;
+                                            }
+                                        },
+                                        cx,
+                                    )
+                                },
+                            ))
+                            .child(div().text_color(c(color::TEXT_SECONDARY)).child(tr(
+                                cx,
+                                "tags-prod",
+                                "Production",
+                            ))),
+                    )
+                    .child(div().text_color(c(color::TEXT_SECONDARY)).child(
+                        if n == 0 && !defined {
+                            tr(cx, "tags-group", "Legacy group")
+                        } else {
+                            tr(cx, "tags-usage", "Sessions %count%")
+                                .replace("%count%", &n.to_string())
+                        },
+                    ))
+                    .child(
+                        Self::button_kind(
+                            ("envl-edit", i),
+                            "",
+                            tr(cx, "tags-rename", "Rename"),
+                            ButtonKind::Ghost,
+                        )
+                        .on_click(cx.listener(move |ws, _, window, cx| {
+                            let input = cx.new(|cx| {
+                                TextInput::new("", &edit, cx)
+                                    .first_line_paste()
+                                    .max_len(env_labels::MAX_NAME)
+                            });
+                            window.focus(&input.focus_handle(cx), cx);
+                            ws.envl.rename = Some((edit.clone(), input));
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        Self::button_kind(
+                            ("envl-del", i),
+                            "",
+                            tr(cx, "tags-delete", "Delete"),
+                            ButtonKind::Ghost,
+                        )
+                        .on_click(
+                            cx.listener(move |ws, _, _, cx| ws.env_label_delete(n3.clone(), cx)),
+                        ),
+                    ),
+            );
+            if let Some((old, input)) = &self.envl.rename
+                && old == &name
+            {
+                card = card.child(
+                    row()
+                        .child(div().w(px(220.)).child(input.clone()))
+                        .child(
+                            Self::button_kind(
+                                "envl-save",
+                                "",
+                                tr(cx, "tags-save", "Save"),
+                                ButtonKind::Primary,
+                            )
+                            .on_click(cx.listener(|ws, _, _, cx| ws.env_label_rename(cx))),
+                        )
+                        .child(
+                            Self::button_kind(
+                                "envl-cancel",
+                                "",
+                                tr(cx, "tags-cancel", "Cancel"),
+                                ButtonKind::Ghost,
+                            )
+                            .on_click(cx.listener(|ws, _, _, cx| {
+                                ws.envl.rename = None;
+                                cx.notify();
+                            })),
+                        ),
+                );
+            }
+        }
+        if labels.is_empty() && extra.is_empty() {
+            card = card.child(
+                row().child(div().text_color(c(color::TEXT_SECONDARY)).child(tr(
+                    cx,
+                    "tags-none",
+                    "No tags yet",
+                ))),
+            );
+        }
         let mut footer = div()
             .px_4()
             .py_3()
@@ -513,12 +821,22 @@ impl Workspace {
             .items_center()
             .gap_3()
             .child(
-                Self::button_kind("envl-import", "", "Import…", ButtonKind::Secondary)
-                    .on_click(cx.listener(|ws, _, _, cx| ws.env_labels_import(cx))),
+                Self::button_kind(
+                    "envl-import",
+                    "",
+                    tr(cx, "tags-import", "Import…"),
+                    ButtonKind::Secondary,
+                )
+                .on_click(cx.listener(|ws, _, _, cx| ws.env_labels_import(cx))),
             )
             .child(
-                Self::button_kind("envl-export", "", "Export…", ButtonKind::Secondary)
-                    .on_click(cx.listener(|ws, _, _, cx| ws.env_labels_export(cx))),
+                Self::button_kind(
+                    "envl-export",
+                    "",
+                    tr(cx, "tags-export", "Export…"),
+                    ButtonKind::Secondary,
+                )
+                .on_click(cx.listener(|ws, _, _, cx| ws.env_labels_export(cx))),
             );
         if let Some((text, err)) = &self.envl.notice {
             footer = footer.child(
@@ -573,7 +891,12 @@ mod tests {
         a.environment = Some(" acme dr ".into());
         let mut b = jettyterm_sessions::entry("b", "h2", None, None);
         b.environment = Some("ACME DR".into());
-        let c = jettyterm_sessions::entry("c", "h3", None, None);
+        a.folder.push("Acme DR".into());
+        let mut c = jettyterm_sessions::entry("c", "h3", None, None);
+        c.tags.push("QA".into());
+        c.folder.push("Legacy".into());
+        assert_eq!(usage(std::slice::from_ref(&c), "qa"), 1);
+        assert_eq!(usage(std::slice::from_ref(&c), "legacy"), 0);
         assert_eq!(usage(&[a, b, c], "Acme DR"), 2);
         let t = arm_text(&["Acme DR".into()], 2);
         assert!(

@@ -59,15 +59,13 @@ pub fn haystack(e: &Entry) -> String {
         e.serial.port,
         e.user.as_deref().unwrap_or(""),
         e.folder.join("/"),
-        e.environment.as_deref().unwrap_or("")
+        e.tag_names().join(" ")
     )
     .to_lowercase()
 }
 
 fn is_prod(e: &Entry) -> bool {
-    e.environment
-        .as_deref()
-        .is_some_and(jettyterm_sessions::is_prod_env)
+    e.is_prod()
 }
 
 /// One folder of the saved sessions.
@@ -105,6 +103,123 @@ pub struct Index {
     hay: Vec<String>,
 }
 
+// A single reserved component keeps sidebar sections separate from persisted folder paths.
+pub const ALL: &str = "\0all";
+pub const UNTAGGED: &str = "\0untagged";
+const TAG: &str = "\0tag:";
+
+pub fn section_tag(path: &[String]) -> Option<&str> {
+    path.first()?.strip_prefix(TAG)
+}
+
+impl Index {
+    fn sort_sessions(&mut self, entries: &[Entry]) {
+        let by_name = |list: &mut [u32]| {
+            list.sort_by(|a, b| {
+                let (a, b) = (&entries[*a as usize], &entries[*b as usize]);
+                match (a.manual_order, b.manual_order) {
+                    (Some(a_order), Some(b_order)) => a_order.cmp(&b_order),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => natural_cmp(&a.name, &b.name),
+                }
+            })
+        };
+        by_name(&mut self.root_sessions);
+        by_name(&mut self.favorites);
+        for f in &mut self.folders {
+            by_name(&mut f.sessions);
+        }
+    }
+
+    pub fn tags(entries: &[Entry], names: Vec<String>) -> Self {
+        let mut ix = Self {
+            hay: entries.iter().map(haystack).collect(),
+            ..Self::default()
+        };
+        let all = ix.ensure(&[ALL.into()]);
+        let mut tags = HashMap::new();
+        let mut ensure_tag = |ix: &mut Self, name: String| {
+            *tags
+                .entry(name.to_lowercase())
+                .or_insert_with(|| ix.ensure(&[format!("{TAG}{name}")]))
+        };
+        for name in names {
+            ensure_tag(&mut ix, name);
+        }
+        let mut untagged = Vec::new();
+        for (i, e) in entries.iter().enumerate() {
+            ix.folders[all as usize].sessions.push(i as u32);
+            let labels = e.tag_names();
+            if labels.is_empty() {
+                untagged.push(i as u32);
+            }
+            for name in labels {
+                let f = ensure_tag(&mut ix, name);
+                ix.folders[f as usize].sessions.push(i as u32);
+            }
+        }
+        let default_folder = ix.ensure(&[UNTAGGED.into()]);
+        ix.folders[default_folder as usize].sessions = untagged;
+        ix.root_folders[1..].sort_by(|a, b| match (*a == default_folder, *b == default_folder) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => natural_cmp(
+                ix.folders[*a as usize].name(),
+                ix.folders[*b as usize].name(),
+            ),
+        });
+        ix.sort_sessions(entries);
+        for f in &mut ix.folders {
+            f.total = f.sessions.len() as u32;
+            f.prod = f
+                .sessions
+                .iter()
+                .filter(|i| is_prod(&entries[**i as usize]))
+                .count() as u32;
+        }
+        ix
+    }
+
+    pub fn tag_rows(&self, o: &ViewOpts<'_>) -> Vec<Row> {
+        let mut out = Vec::new();
+        if o.local {
+            out.push(Row::Local);
+        }
+        let query = words(o.filter);
+        let matches: Vec<_> = self.hay.iter().map(|h| hit(h, &query)).collect();
+        for &folder in &self.root_folders {
+            let f = &self.folders[folder as usize];
+            if f.path.as_slice() == [ALL] {
+                continue;
+            }
+            let visible = f.sessions.iter().copied().filter(|i| matches[*i as usize]);
+            let count = if query.is_empty() {
+                f.total
+            } else {
+                visible.clone().count() as u32
+            };
+            if count == 0
+                && !query.is_empty()
+                && !section_tag(&f.path).is_some_and(|t| hit(&t.to_lowercase(), &query))
+            {
+                continue;
+            }
+            let expanded = !query.is_empty() || !o.collapsed.contains(&f.path);
+            out.push(Row::Folder {
+                folder,
+                depth: 0,
+                expanded,
+                count,
+            });
+            if expanded {
+                out.extend(visible.map(|entry| Row::Session { entry, depth: 1 }));
+            }
+        }
+        out
+    }
+}
+
 impl Index {
     /// `folders` is the store's folder set (explicit records ∪ every prefix of every entry's path).
     pub fn build(entries: &[Entry], folders: &[Vec<String>]) -> Index {
@@ -130,22 +245,7 @@ impl Index {
                 ix.favorites.push(i as u32);
             }
         }
-        let by_name = |list: &mut [u32]| {
-            list.sort_by(|a, b| {
-                let (a, b) = (&entries[*a as usize], &entries[*b as usize]);
-                match (a.manual_order, b.manual_order) {
-                    (Some(a_order), Some(b_order)) => a_order.cmp(&b_order),
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (None, None) => natural_cmp(&a.name, &b.name),
-                }
-            })
-        };
-        by_name(&mut ix.root_sessions);
-        by_name(&mut ix.favorites);
-        for f in &mut ix.folders {
-            by_name(&mut f.sessions);
-        }
+        ix.sort_sessions(entries);
         // Child lists are taken out while they are sorted by the (immutable) folder names, then put back.
         let mut roots = std::mem::take(&mut ix.root_folders);
         let mut children: Vec<Vec<u32>> = ix
@@ -513,6 +613,39 @@ mod tests {
         e.id = format!("id-{name}");
         e.folder = path(folder);
         e
+    }
+
+    #[test]
+    fn tags_include_empty_definitions_and_filter_without_changing_collapse() {
+        let mut host = e("router", &[]);
+        host.tags = vec!["Blue".into(), "West".into()];
+        let ix = Index::tags(
+            &[host, e("plain", &[])],
+            vec!["blue".into(), "Empty".into()],
+        );
+        assert_eq!(
+            ix.root_folders
+                .iter()
+                .map(|i| ix.folders[*i as usize].total)
+                .collect::<Vec<_>>(),
+            [2, 1, 1, 0]
+        );
+        let collapsed = HashSet::from([vec![ALL.into()]]);
+        let rows = |filter: &str| {
+            ix.tag_rows(&ViewOpts {
+                filter,
+                collapsed: &collapsed,
+                local: false,
+                new_folder_in: None,
+            })
+        };
+        assert_eq!(rows("Empty").len(), 1);
+        assert_eq!(rows("router blue").len(), 2);
+        assert_eq!(rows("").len(), 5);
+        assert!(!rows("").iter().any(|row| matches!(
+            row,
+            Row::Folder { folder, .. } if ix.folders[*folder as usize].path.as_slice() == [ALL]
+        )));
     }
 
     fn folders_of(entries: &[Entry], extra: &[Vec<String>]) -> Vec<Vec<String>> {

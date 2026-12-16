@@ -231,7 +231,7 @@ impl Workspace {
             return Some(SavedPane::session(
                 id,
                 e.map_or("", |e| e.name.as_str()),
-                e.and_then(|e| e.environment.as_deref()),
+                e.and_then(|e| e.primary_environment()),
             ));
         }
         let v = p.view.read(cx);
@@ -294,7 +294,7 @@ impl Workspace {
                     panes: vec![SavedPane::session(
                         id,
                         e.map_or("", |e| e.name.as_str()),
-                        e.and_then(|e| e.environment.as_deref()),
+                        e.and_then(|e| e.primary_environment()),
                     )],
                     ..SavedTab::default()
                 }
@@ -499,7 +499,7 @@ impl Workspace {
     pub(super) fn cold_env(&self, t: &ColdTab) -> Option<String> {
         most_severe_env(t.saved.panes.iter().map(|p| {
             match p.session.as_deref().and_then(|id| self.entry_by_id(id)) {
-                Some(e) => e.environment.clone(),
+                Some(e) => e.primary_environment().map(str::to_owned),
                 None => p.environment.clone(),
             }
         }))
@@ -710,7 +710,7 @@ impl Workspace {
     }
 
     /// The panes a saved session opens in (terminal kinds); `Err` with the reason shown on the card.
-    fn plan_pane(&self, p: &SavedPane, cx: &App) -> Result<Plan, String> {
+    fn plan_pane(&self, p: &SavedPane) -> Result<Plan, String> {
         match p.kind {
             PaneKind::Local => Ok(Plan::Local(crate::tab_menu::local_dir(p.cwd.as_deref()))),
             PaneKind::Ssh => p
@@ -729,11 +729,13 @@ impl Workspace {
                         id,
                     ));
                 };
-                if let Some(message) = unsupported_session_message(e.kind, cx) {
-                    return Err(message);
-                }
-                if e.kind == Kind::Ssh {
-                    target_of(&e)?;
+                match e.kind {
+                    Kind::Ssh => target_of(&e).map(|_| ())?,
+                    Kind::Mosh => connect::mosh_session(&e).map(|_| ())?,
+                    Kind::Serial if e.serial.port.trim().is_empty() => {
+                        return Err("No serial port: edit the session and pick one".into());
+                    }
+                    _ => {}
                 }
                 Ok(Plan::Entry(Box::new(e)))
             }
@@ -757,8 +759,38 @@ impl Workspace {
                 self.new_pane(cmd, Identity::Local { shell }, session, window, cx)
                     .map_err(|err| err.to_string())
             }
-            Kind::Mosh | Kind::Serial | Kind::Telnet => {
-                Err(unsupported_session_message(e.kind, cx).expect("unsupported session kind"))
+            Kind::Mosh => {
+                let (cmd, label) = connect::mosh_session(e)?;
+                self.new_pane(
+                    cmd.clone(),
+                    Identity::Mosh { label, launch: cmd },
+                    session,
+                    window,
+                    cx,
+                )
+                .map_err(|err| err.to_string())
+            }
+            Kind::Serial => {
+                let identity = Identity::Serial {
+                    port: jettyterm_serial::preferred_path(e.serial.port.trim()),
+                    settings: e.serial.summary(),
+                    break_len: crate::backends::break_duration(&e.serial),
+                };
+                let spec = crate::backends::serial_spec(&e.serial);
+                TerminalView::open_stream(spec, identity, cx)
+                    .map(|view| self.wire_pane(view, session, window, cx))
+                    .map_err(|err| err.to_string())
+            }
+            Kind::Telnet => {
+                let port = e.port.unwrap_or(jettyterm_sessions::TELNET_PORT);
+                let spec = crate::backends::telnet_spec(&e.host, port, (100, 30));
+                let identity = Identity::Telnet {
+                    host: e.host.trim().to_string(),
+                    port,
+                };
+                TerminalView::open_stream(spec, identity, cx)
+                    .map(|view| self.wire_pane(view, session, window, cx))
+                    .map_err(|err| err.to_string())
             }
             Kind::Ssh => {
                 let target = target_of(e)?;
@@ -830,7 +862,7 @@ impl Workspace {
             return true;
         }
         let plans: Vec<Result<Plan, String>> =
-            saved.panes.iter().map(|p| self.plan_pane(p, cx)).collect();
+            saved.panes.iter().map(|p| self.plan_pane(p)).collect();
         if plans.iter().any(Result::is_err) {
             if let Some(Tab::Cold(t)) = self.tabs.get_mut(i) {
                 t.errors = plans.iter().map(|r| r.as_ref().err().cloned()).collect();
@@ -1131,7 +1163,7 @@ impl Workspace {
                 continue;
             };
             tabs.push(SavedTab {
-                panes: vec![SavedPane::session(&e.id, &e.name, e.environment.as_deref())],
+                panes: vec![SavedPane::session(&e.id, &e.name, e.primary_environment())],
                 ..SavedTab::default()
             });
         }
@@ -1915,7 +1947,7 @@ impl Workspace {
                 .and_then(|e| e.ssh.remote_command.clone())
                 .filter(|c| !c.trim().is_empty());
             let env = match entry {
-                Some(e) => e.environment.clone(),
+                Some(e) => e.primary_environment().map(str::to_owned),
                 None => p.environment.clone(),
             };
             let was_prod = entry.is_some_and(|e| !e.is_prod())

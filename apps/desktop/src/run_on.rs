@@ -93,7 +93,7 @@ pub fn resolve(
         session_id: e.id.clone(),
         name: e.name.clone(),
         folder: e.folder.clone(),
-        env: env_of(e.environment.as_deref()),
+        env: env_of(e.primary_environment()),
         resolved,
     }
 }

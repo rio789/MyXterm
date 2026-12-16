@@ -16,26 +16,14 @@ use crate::splits::Splits;
 use crate::terminal_view::{Identity, PaneAction, TerminalEvent, TerminalView};
 use crate::text_input::TextInput;
 use crate::theme::{self, c, color, size};
-use crate::tunnels_view::TunnelsView;
+use crate::tunnels_view::{TunnelsEvent, TunnelsView};
 use crate::*;
 use gpui::{
     AnyView, App, Context, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
     MouseButton, MouseDownEvent, Subscription, Window, div, prelude::*, px,
 };
 use jettyterm_sessions::{Entry, Kind, Store};
-use jettyterm_terminal::Command;
-#[cfg(test)]
-use jettyterm_terminal::StreamSpec;
-
-pub(crate) const REMOTE_SESSION_KINDS: [Kind; 3] = [Kind::Ssh, Kind::Rdp, Kind::Vnc];
-
-fn unsupported_session_message(kind: Kind, cx: &App) -> Option<String> {
-    (kind != Kind::Local && !REMOTE_SESSION_KINDS.contains(&kind)).then(|| {
-        text(cx, "sessions-unsupported-kind",
-            "%kind% is unavailable in this version. JettyTerm supports SSH, RDP, and VNC connections.",
-        ).replace("%kind%", kind.name())
-    })
-}
+use jettyterm_terminal::{Command, StreamSpec};
 
 /// How long quitting waits for session logs to reach the disk (F-SEC-3).
 const LOG_FLUSH_AT_QUIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -381,10 +369,6 @@ enum MenuTarget {
     Menu(usize),
     /// The menu titles folded into ☰ when the window is too narrow for them.
     Menus,
-    /// The command bar's "»": the buttons from this index on, which didn't fit.
-    Overflow(usize),
-    /// The command bar's theme picker (owner request: light/dark one click away).
-    Theme,
     /// A tab's right-click menu, by the tab's key (`Tab::key`), never its position (TAB_MENU_R1 M1): a tab opened or
     /// closed while the menu is up can't retarget it to another host.
     Tab(u64),
@@ -554,6 +538,7 @@ pub struct Workspace {
     /// Workspaces, cold tabs and bulk connect (WS-001, SESS-102): workspaces_view.rs.
     wsp: workspaces_view::WsState,
     /// Settings → Workspaces (see `app_settings::Settings`).
+    show_more_session_types: bool,
     restore_last: bool,
     connect_restored: bool,
     open_many_cold: bool,
@@ -899,6 +884,7 @@ impl Workspace {
             tab_names: std::collections::HashMap::new(),
             renaming: None,
             wsp: workspaces_view::WsState::new(cx),
+            show_more_session_types: settings.show_more_session_types,
             restore_last: settings.restore_last_session,
             connect_restored: settings.connect_restored,
             open_many_cold: settings.open_many_cold,
@@ -1109,10 +1095,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(message) = unsupported_session_message(entry.kind, cx) {
-            self.notify_user(toasts::ToastLevel::Warning, message, cx);
-            return;
-        }
         if !entry.id.is_empty() {
             crate::app_settings::push_recent(&mut self.recent, &entry.id);
             self.save_settings();
@@ -1236,8 +1218,51 @@ impl Workspace {
                 self.open_remote_desktop(entry, window, cx);
                 return;
             }
-            Kind::Ssh => {}
-            Kind::Local | Kind::Mosh | Kind::Serial | Kind::Telnet => return,
+            Kind::Mosh => {
+                match connect::mosh_session(entry) {
+                    Ok((cmd, label)) => self.open_terminal(
+                        cmd.clone(),
+                        Identity::Mosh { label, launch: cmd },
+                        Some(entry.id.clone()),
+                        window,
+                        cx,
+                    ),
+                    Err(m) => {
+                        self.banner = Some(format!("Can't open \"{}\": {m}", entry.name));
+                        cx.notify();
+                    }
+                }
+                return;
+            }
+            Kind::Serial => {
+                if entry.serial.port.trim().is_empty() {
+                    self.banner = Some(format!(
+                        "\"{}\" has no serial port. Edit the session and pick one.",
+                        entry.name
+                    ));
+                    cx.notify();
+                    return;
+                }
+                let identity = Identity::Serial {
+                    port: jettyterm_serial::preferred_path(entry.serial.port.trim()),
+                    settings: entry.serial.summary(),
+                    break_len: crate::backends::break_duration(&entry.serial),
+                };
+                let spec = crate::backends::serial_spec(&entry.serial);
+                self.open_stream(spec, identity, Some(entry.id.clone()), window, cx);
+                return;
+            }
+            Kind::Telnet => {
+                let port = entry.port.unwrap_or(jettyterm_sessions::TELNET_PORT);
+                let spec = crate::backends::telnet_spec(&entry.host, port, (100, 30));
+                let identity = Identity::Telnet {
+                    host: entry.host.trim().to_string(),
+                    port,
+                };
+                self.open_stream(spec, identity, Some(entry.id.clone()), window, cx);
+                return;
+            }
+            Kind::Ssh | Kind::Local => {}
         }
         let target = match target_of(entry) {
             Ok(t) => t,
@@ -1286,7 +1311,7 @@ impl Workspace {
             .cloned();
         let prod = entry
             .as_ref()
-            .and_then(|e| e.environment.as_deref())
+            .and_then(|e| e.primary_environment())
             .is_some_and(jettyterm_sessions::is_prod_env);
         if entry.as_ref().is_some_and(|e| e.credential.is_some()) {
             // For "used by N sessions" when the card offers to update a refused saved password.
@@ -1649,6 +1674,29 @@ impl Workspace {
         }
     }
 
+    /// Opens a serial or telnet tab (SER-001, PROTO-001). The tab appears at once; connecting happens off the UI
+    /// thread and its outcome is shown in the terminal.
+    fn open_stream(
+        &mut self,
+        spec: StreamSpec,
+        identity: Identity,
+        session: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match TerminalView::open_stream(spec, identity, cx) {
+            Ok(view) => {
+                let pane = self.wire_pane(view, session, window, cx);
+                self.tabs.push(Tab::Terminal(TermTab::single(pane, cx)));
+                self.activate(self.tabs.len() - 1, window, cx);
+            }
+            Err(e) => {
+                self.banner = Some(platform::start_failed_message(&e, self.open_terminals()));
+                cx.notify();
+            }
+        }
+    }
+
     /// Terminal panes open in this window (every split pane holds its own session), for the out-of-descriptors
     /// banner (BUG-045).
     fn open_terminals(&self) -> usize {
@@ -1886,7 +1934,7 @@ impl Workspace {
         p.session
             .as_deref()
             .and_then(|id| self.entry_by_id(id))
-            .and_then(|e| e.environment.as_deref())
+            .and_then(|e| e.primary_environment())
             .is_some_and(jettyterm_sessions::is_prod_env)
     }
 
@@ -2888,7 +2936,7 @@ impl Workspace {
                     p.session
                         .as_deref()
                         .and_then(|id| self.entry_by_id(id))
-                        .and_then(|e| e.environment.as_deref())
+                        .and_then(|e| e.primary_environment())
                         .is_some_and(jettyterm_sessions::is_prod_env)
                 });
                 (live.len(), prod)
@@ -3154,6 +3202,11 @@ impl Workspace {
             }
             None => {
                 let v = cx.new(|cx| TunnelsView::new(sessions, cx));
+                self._subs
+                    .push(cx.subscribe(&v, |ws, _, event: &TunnelsEvent, cx| {
+                        let TunnelsEvent::Notification(level, message) = event;
+                        ws.notify_user(*level, message.clone(), cx);
+                    }));
                 self.tunnels = Some(v.clone());
                 v
             }
@@ -3561,7 +3614,7 @@ impl Workspace {
     fn session_env(&self, session: Option<&str>) -> Option<String> {
         session
             .and_then(|id| self.entry_by_id(id))
-            .and_then(|e| e.environment.clone())
+            .and_then(|e| e.primary_environment().map(str::to_owned))
     }
 
     /// The tab's environment: the most severe one across all its panes, so a split with an unfocused PROD pane still
@@ -3724,6 +3777,9 @@ impl Workspace {
     fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filter_focused = self.filter_focus.is_focused(window);
         let total = self.store.as_ref().map_or(0, |s| s.entries().len());
+        let title_actions_width = self
+            .top_inset()
+            .max(if self.tree.locked { 80.0 } else { 52.0 });
         let list = self.tree_list(cx);
         let has_filter = !self.filter.is_empty();
         div()
@@ -3750,7 +3806,6 @@ impl Workspace {
                 div()
                     .h(px(size::TAB_BAR))
                     .flex_none()
-                    .pl(px(self.top_inset().max(14.0)))
                     .pr_2()
                     .flex()
                     .items_center()
@@ -3759,29 +3814,35 @@ impl Workspace {
                     .border_b_1()
                     .border_color(c(color::SEPARATOR))
                     .bg(c(color::SURFACE))
+                    .child(div().w(px(title_actions_width)).flex_none())
                     .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(px(size::UI_TEXT))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c(color::TEXT))
-                                    .child(text(cx, "sessions-title", "Sessions")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(size::UI_SECONDARY))
-                                    .text_color(c(color::TEXT_TERTIARY))
-                                    .child(total.to_string()),
-                            ),
+                        div().flex_1().min_w_0().flex().justify_center().child(
+                            div()
+                                .flex()
+                                .items_baseline()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_size(px(size::UI_TEXT))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(c(color::TEXT))
+                                        .child(text(cx, "sessions-title", "Sessions")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(size::UI_SECONDARY))
+                                        .text_color(c(color::TEXT_TERTIARY))
+                                        .child(total.to_string()),
+                                ),
+                        ),
                     )
                     .child(
                         div()
+                            .w(px(title_actions_width))
+                            .flex_none()
                             .flex()
                             .items_center()
+                            .justify_end()
                             .gap_1()
                             .when(self.tree.locked, |d| {
                                 d.child(
@@ -3819,7 +3880,7 @@ impl Workspace {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(c(color::HOVER)))
                                     .tooltip(crate::files_panel::tip(
-                                        text(cx, "sessions-new-folder", "New folder"),
+                                        text(cx, "sessions-tag-manage", "Manage tags…"),
                                         if crate::platform::IS_MAC {
                                             &["⌘", "⇧", "N"]
                                         } else {
@@ -3948,7 +4009,7 @@ impl Workspace {
             let fixed = lead
                 + home.map_or(0.0, |_| ov::HOME_W + ov::TAB_GAP)
                 + ov::NEW_TAB_W
-                + self.tab_bar_tail_w(window);
+                + self.tab_bar_tail_w(window, cx);
             ov::plan(n_tabs, home, self.active, avail, fixed)
                 .unwrap_or_else(|| (0..n_tabs).collect())
         };
@@ -4409,7 +4470,7 @@ impl Workspace {
                     .and_then(|id| self.entry_by_id(id))
                 {
                     Some(e) => {
-                        if let Some(env) = &e.environment {
+                        if let Some(env) = e.primary_environment() {
                             left = left.child(env_plate(env, true));
                         }
                         left = left
@@ -4451,7 +4512,7 @@ impl Workspace {
                     })
                     .flatten();
                 if let Some(e) = sel {
-                    let prod = env_style(e.environment.as_deref())
+                    let prod = env_style(e.primary_environment())
                         .is_some_and(|(col, _)| col == color::PROD);
                     return d.child(
                         div()
@@ -4947,11 +5008,14 @@ fn demo_store() -> (Option<Store>, Option<String>) {
     }
 }
 
-/// Loads and installs the custom environment labels. A file that can't be read leaves every custom-labelled session
+/// Loads and installs the environment labels. A file that can't be read leaves every labelled session
 /// treated as PROD (fail closed) and says so; returns that notice.
 pub(crate) fn load_env_labels() -> Option<String> {
     use jettyterm_sessions::env_labels;
-    let path = env_labels::path()?;
+    let Some(path) = env_labels::path() else {
+        env_labels::install(env_labels::EnvLabels::defaults());
+        return None;
+    };
     match env_labels::EnvLabels::load(&path) {
         Ok(l) => {
             env_labels::install(l);
@@ -4977,6 +5041,7 @@ pub(crate) enum Pattern {
 pub(crate) fn label_role(colour: jettyterm_sessions::env_labels::EnvColour) -> u32 {
     use jettyterm_sessions::env_labels::EnvColour;
     match colour {
+        EnvColour::Red => color::PROD,
         EnvColour::Blue => color::ENV_BLUE,
         EnvColour::Violet => color::ENV_VIOLET,
         EnvColour::Green => color::ENV_GREEN,
@@ -5081,6 +5146,11 @@ pub(crate) fn mark_of(col: u32) -> u32 {
     }
 }
 
+/// Display a tag group using its configured spelling or the standard environment abbreviation.
+fn tag_group_label(name: &str) -> String {
+    env_label(name)
+}
+
 pub(crate) fn env_label(env: &str) -> String {
     // A custom label is shown as its owner wrote it ("Acme DR").
     if let Some(l) = jettyterm_sessions::env_labels::installed().get(env) {
@@ -5092,7 +5162,7 @@ pub(crate) fn env_label(env: &str) -> String {
     }
     // Anything else (a custom environment typed in the editor, an imported "qa") in capitals, as typed.
     match env.trim().to_lowercase().as_str() {
-        "staging" | "stage" => "STG".into(),
+        "staging" | "stage" | "stg" => "STG".into(),
         other => other.to_uppercase(),
     }
 }
@@ -5277,7 +5347,7 @@ pub(crate) fn env_summary<'a>(
     entries: impl IntoIterator<Item = &'a Entry>,
 ) -> Vec<(String, u32, usize)> {
     let mut mix: Vec<(String, u32, usize, u8)> = Vec::new();
-    for env in entries.into_iter().filter_map(|e| e.environment.as_deref()) {
+    for env in entries.into_iter().filter_map(|e| e.primary_environment()) {
         let env = env.trim();
         if env.is_empty() {
             continue;
@@ -5292,7 +5362,7 @@ pub(crate) fn env_summary<'a>(
                 label
             }
             label if label == "PROD" => "prod".to_string(),
-            label if label == "STG" => "staging".to_string(),
+            label if matches!(label.as_str(), "STG") => "staging".to_string(),
             label => label.to_lowercase(),
         };
         match mix.iter_mut().find(|(k, ..)| *k == word) {
@@ -5517,7 +5587,7 @@ impl Workspace {
         key: usize,
         e: &Entry,
         show_folder: bool,
-        allow_drag: bool,
+        group: Option<&[String]>,
         width: f32,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -5528,9 +5598,10 @@ impl Workspace {
         let drag_id = e.id.clone();
         let drag_name = e.name.clone();
         let target_id = e.id.clone();
-        let target_folder = e.folder.clone();
+        let target_folder = group.unwrap_or_default().to_vec();
+        let allow_drag = group.is_some();
         let can_drop = allow_drag && self.tree_lock_reason().is_none();
-        let edge = card_edge(e.environment.as_deref());
+        let edge = card_edge(e.primary_environment());
         focusable(div().id(("host-card", key)))
             .debug_selector(move || format!("host-card-{key}"))
             .w(px(width))
@@ -5566,11 +5637,12 @@ impl Workspace {
                 let target_id = target_id.clone();
                 let target_folder = target_folder.clone();
                 d.can_drop(move |_, _, _| can_drop).on_drop(cx.listener(
-                    move |ws, dragged: &HomeDraggedSession, _, cx| {
+                    move |ws, dragged: &HomeDraggedSession, window, cx| {
                         ws.finish_home_drag_at(
                             dragged,
                             target_folder.clone(),
                             Some(target_id.clone()),
+                            window,
                             cx,
                         );
                     },
@@ -5645,7 +5717,7 @@ impl Workspace {
                                     .text_color(c(color::TEXT))
                                     .child(e.name.clone()),
                             )
-                            .children(env_marker(e.environment.as_deref()))
+                            .children(env_marker(e.primary_environment()))
                             .when(open, |d| d.child(open_mark())),
                     )
                     .child(
@@ -5660,7 +5732,7 @@ impl Workspace {
                                 e.jump.as_deref(),
                                 color::TEXT_SECONDARY,
                             ))
-                            .when(show_folder && !e.folder.is_empty(), |d| {
+                            .when(show_folder && !e.tag_names().is_empty(), |d| {
                                 d.child(
                                     div()
                                         .min_w_0()
@@ -5669,7 +5741,7 @@ impl Workspace {
                                         .whitespace_nowrap()
                                         .text_size(px(size::UI_SECONDARY))
                                         .text_color(c(color::TEXT_TERTIARY))
-                                        .child(e.folder.join(" / ")),
+                                        .child(e.tag_names().join(" · ")),
                                 )
                             }),
                     ),
@@ -5842,10 +5914,6 @@ impl Workspace {
             let count = n.to_string();
             let label = match word.as_str() {
                 "prod" => text(cx, "hosts-count-prod", "$count prod").replace("$count", &count),
-                "staging" => {
-                    text(cx, "hosts-count-staging", "$count staging").replace("$count", &count)
-                }
-                "lab" => text(cx, "hosts-count-lab", "$count lab").replace("$count", &count),
                 _ => format!("{n} {word}"),
             };
             summary = summary.child(
@@ -5871,7 +5939,7 @@ impl Workspace {
         let matched = order.len();
         let list_mode = self.home_list_mode();
 
-        // Cards: group by top-level folder; while searching, one flat result grid with the folder path on each
+        // Cards: group sessions by their effective tag; while searching, one flat result grid with the tag on each
         // card. The saved sessions arrive sorted by folder, then name.
         let mut groups = Vec::new();
         if !list_mode {
@@ -5901,38 +5969,33 @@ impl Workspace {
                 if !recent.is_empty() && saved.len() > RECENT_SHORTCUT_MIN {
                     groups.push((text(cx, "hosts-recent", "Recent"), recent, None));
                 }
-                let mut folder_names: Vec<String> = saved
-                    .iter()
-                    .filter_map(|entry| entry.folder.first().cloned())
-                    .collect();
-                if let Some(store) = &self.store {
-                    folder_names.extend(
-                        store
-                            .folders()
-                            .into_iter()
-                            .filter(|path| path.len() == 1)
-                            .filter_map(|path| path.first().cloned()),
-                    );
+                let mut by_tag = std::collections::BTreeMap::<String, (String, Vec<&Entry>)>::new();
+                for name in self.all_tag_names() {
+                    by_tag.insert(name.to_lowercase(), (name, Vec::new()));
                 }
-                folder_names.sort_by(|a, b| crate::session_tree::natural_cmp(a, b));
-                folder_names.dedup();
-                for name in folder_names {
-                    let entries = saved
-                        .iter()
-                        .copied()
-                        .filter(|entry| entry.folder.first() == Some(&name))
-                        .collect();
-                    groups.push((name.clone(), entries, Some(vec![name])));
+                for &entry in &saved {
+                    for tag in entry.tag_names() {
+                        by_tag
+                            .entry(tag.to_lowercase())
+                            .or_insert_with(|| (tag, Vec::new()))
+                            .1
+                            .push(entry);
+                    }
+                }
+                for (name, entries) in by_tag.into_values() {
+                    if !entries.is_empty() {
+                        groups.push((tag_group_label(&name), entries, Some(vec![name])));
+                    }
                 }
                 let unfiled: Vec<&Entry> = saved
                     .iter()
                     .copied()
-                    .filter(|entry| entry.folder.is_empty())
+                    .filter(|entry| entry.tag_names().is_empty())
                     .collect();
                 // Keep the top-level target visible even when every host is in a group.
                 if !unfiled.is_empty() || groups.is_empty() {
                     groups.push((
-                        text(cx, "hosts-other", "Other hosts"),
+                        text(cx, "sessions-tag-untagged", "Untagged"),
                         unfiled,
                         Some(Vec::new()),
                     ));
@@ -6073,10 +6136,10 @@ impl Workspace {
             if key == HOME_CARDS_MAX {
                 break;
             }
-            let allow_drag = folder.is_some() && !searching;
+            let group = folder.as_deref();
             let mut grid = div().flex().flex_wrap().gap_3();
             for e in entries.iter().take(HOME_CARDS_MAX - key) {
-                grid = grid.child(self.host_card(key, e, searching, allow_drag, card_w, cx));
+                grid = grid.child(self.host_card(key, e, searching, group, card_w, cx));
                 key += 1;
             }
             body = body.child(
@@ -6093,9 +6156,17 @@ impl Workspace {
                         let can_drop = !searching && self.tree_lock_reason().is_none();
                         d.debug_selector(move || selector)
                             .can_drop(move |_, _, _| can_drop)
-                            .on_drop(cx.listener(move |ws, dragged: &HomeDraggedSession, _, cx| {
-                                ws.finish_home_drag_at(dragged, folder.clone(), None, cx);
-                            }))
+                            .on_drop(cx.listener(
+                                move |ws, dragged: &HomeDraggedSession, window, cx| {
+                                    ws.finish_home_drag_at(
+                                        dragged,
+                                        folder.clone(),
+                                        None,
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            ))
                     })
                     .child(Self::section_header(title, &entries, cx))
                     .child(grid)
@@ -6145,25 +6216,37 @@ impl Workspace {
         dragged: &HomeDraggedSession,
         folder: Vec<String>,
         before: Option<String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let destination = if folder.is_empty() {
-            text(cx, "sessions-top-level", "Top level")
-        } else {
-            folder.join(" / ")
+        let Some(entry) = self.entry_by_id(&dragged.id) else {
+            return;
         };
-        let done =
-            text(cx, "hosts-moved-to-group", "Moved to $group.").replace("$group", &destination);
-        self.tree_apply_or_say(
-            jettyterm_sessions::Op::PlaceSession {
-                id: dragged.id.clone(),
-                folder,
-                before,
-            },
-            done,
-            cx,
-        );
-        cx.notify();
+        if let Some(tag) = folder.first() {
+            if !entry
+                .tag_names()
+                .iter()
+                .any(|name| name.to_lowercase() == tag.to_lowercase())
+            {
+                self.change_session_tags(std::slice::from_ref(&dragged.id), tag, true, window, cx);
+                return;
+            }
+        } else if !entry.tag_names().is_empty() {
+            return;
+        }
+        if let Some(other) = before.as_ref().and_then(|id| self.entry_by_id(id))
+            && other.folder == entry.folder
+        {
+            self.tree_apply_or_say(
+                jettyterm_sessions::Op::PlaceSession {
+                    id: dragged.id.clone(),
+                    folder: entry.folder.clone(),
+                    before,
+                },
+                text(cx, "sessions-reordered", "Session reordered"),
+                cx,
+            );
+        }
     }
 
     /// The Hosts tab around its body: title, search, view switch and actions.
@@ -6408,7 +6491,7 @@ impl Workspace {
                             .h(px(20.0))
                             .flex_none()
                             .rounded(px(1.0))
-                            .when_some(card_edge(e.environment.as_deref()), |d, col| d.bg(c(col))),
+                            .when_some(card_edge(e.primary_environment()), |d, col| d.bg(c(col))),
                     )
                     .child(
                         div()
@@ -6447,7 +6530,7 @@ impl Workspace {
                             .text_ellipsis()
                             .text_size(px(size::UI_SECONDARY))
                             .text_color(c(color::TEXT_SECONDARY))
-                            .child(e.folder.join(" / ")),
+                            .child(e.tag_names().join(" · ")),
                     )
                     .child(
                         div()
@@ -6455,7 +6538,7 @@ impl Workspace {
                             .flex_none()
                             .flex()
                             .justify_end()
-                            .children(env_marker(e.environment.as_deref())),
+                            .children(env_marker(e.primary_environment())),
                     )
                     .into_any_element()
             })
@@ -6464,6 +6547,135 @@ impl Workspace {
 }
 
 impl Workspace {
+    /// Names which exist only on saved sessions or in legacy groups, including empty ones.
+    fn session_tag_names(&self) -> Vec<String> {
+        let Some(store) = &self.store else {
+            return Vec::new();
+        };
+        let definitions = jettyterm_sessions::env_labels::installed();
+        let mut seen = std::collections::HashSet::new();
+        let mut names: Vec<_> = store
+            .entries()
+            .iter()
+            .flat_map(Entry::tag_names)
+            .chain(store.folders().into_iter().flatten())
+            .filter(|n| definitions.get(n).is_none() && seen.insert(n.to_lowercase()))
+            .collect();
+        names.sort_by(|a, b| crate::session_tree::natural_cmp(a, b));
+        names
+    }
+
+    fn all_tag_names(&self) -> Vec<String> {
+        let mut names: Vec<_> = jettyterm_sessions::env_labels::installed()
+            .labels()
+            .iter()
+            .map(|l| l.name.clone())
+            .collect();
+        names.extend(self.session_tag_names());
+        names
+    }
+
+    fn change_session_tags(
+        &mut self,
+        ids: &[String],
+        tag: &str,
+        add: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if ids.is_empty() || self.tree_lock_reason().is_some() {
+            return false;
+        }
+        let op = jettyterm_sessions::Op::Batch(
+            ids.iter()
+                .map(|id| jettyterm_sessions::Op::TagSession {
+                    id: id.clone(),
+                    tag: tag.into(),
+                    add,
+                })
+                .collect(),
+        );
+        let done = if add {
+            text(cx, "sessions-tag-added", "Set tag $tag")
+        } else {
+            text(cx, "sessions-tag-removed", "Cleared tag $tag")
+        }
+        .replace("$tag", tag);
+        let prod = if add && jettyterm_sessions::is_prod_env(tag) {
+            0
+        } else {
+            ids.iter()
+                .filter(|id| {
+                    self.entry_by_id(id).is_some_and(|e| {
+                        e.is_prod()
+                            && (add
+                                || e.primary_environment().is_some_and(|current| {
+                                    current.to_lowercase() == tag.trim().to_lowercase()
+                                }))
+                    })
+                })
+                .count()
+        };
+        if prod > 0 {
+            self.ask(
+                sidebar_tree::Confirm {
+                    title: text(cx, "sessions-tag-confirm-title", "Change production tag?"),
+                    lines: vec![
+                        text(
+                            cx,
+                            "sessions-tag-confirm-body",
+                            "$sessions will lose PROD safeguards.",
+                        )
+                        .replace("$sessions", &sidebar_tree::session_count(cx, prod)),
+                    ],
+                    prod,
+                    button: text(cx, "sessions-tag-confirm-button", "Change tag"),
+                    action: sidebar_tree::ConfirmAction::ChangeSessionTags { op, done },
+                    on_confirm: false,
+                },
+                window,
+                cx,
+            );
+            return false;
+        }
+        self.apply_session_tag_change(op, done, cx)
+    }
+
+    fn apply_session_tag_change(
+        &mut self,
+        op: jettyterm_sessions::Op,
+        done: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let changed = self.tree_apply_or_say(op, done, cx);
+        if changed {
+            self.sync_safety(cx);
+            cx.notify();
+        }
+        changed
+    }
+
+    fn replace_session_tag(
+        &mut self,
+        old: &str,
+        new: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if let Some(reason) = self.tree_lock_reason() {
+            return Err(reason.to_owned());
+        }
+        self.store
+            .as_mut()
+            .ok_or_else(|| "Saved sessions are unavailable.".to_owned())?
+            .apply(jettyterm_sessions::Op::ReplaceTag {
+                old: old.into(),
+                new: new.map(str::to_owned),
+            })
+            .map_err(|e| e.to_string())?;
+        cx.notify();
+        Ok(())
+    }
+
     /// Edits the selected session, or starts a new session in `folder`.
     fn open_editor(
         &mut self,
@@ -6481,7 +6693,11 @@ impl Workspace {
             return;
         }
         let entry = id.as_deref().and_then(|id| self.entry_by_id(id)).cloned();
-        let folders = self.store.as_ref().map(|s| s.folders()).unwrap_or_default();
+        let folders = self
+            .all_tag_names()
+            .into_iter()
+            .map(|tag| vec![tag])
+            .collect();
         // Saved SSH sessions that can carry an RDP/VNC tunnel (SESS-111).
         let ssh_hosts: Vec<crate::session_editor::TunnelHost> = self
             .store
@@ -6502,6 +6718,7 @@ impl Workspace {
         let editor = cx.new(|cx| {
             let creds = crate::credentials_view::labels();
             let mut ed = SessionEditor::new(entry.as_ref(), folder, folders, creds, window, cx);
+            ed.show_more_session_types = self.show_more_session_types;
             ed.set_tunnel_hosts(ssh_hosts, cx);
             ed.set_app_log(log_settings);
             ed.set_vnc_tab_possible(vnc_tab_possible);
@@ -6866,6 +7083,7 @@ impl Workspace {
             rdp_client: self.rdp_client,
             vnc_client: self.vnc_client,
             rdp_clipboard: self.rdp_clipboard,
+            show_more_session_types: self.show_more_session_types,
             restore_last_session: self.restore_last,
             option_as_meta: self.option_as_meta,
             connect_restored: self.connect_restored,
@@ -7089,11 +7307,13 @@ impl Workspace {
         let m = self.menu.as_ref()?;
         // The tab and strip menus own the keyboard (TAB_MENU_R1 M3); the others keep their row-focus model.
         let owns_keys = matches!(m.target, MenuTarget::Tab(_) | MenuTarget::Strip);
+        let compact_hosts_menu = matches!(m.target, MenuTarget::Hosts(_));
         // DES-007 §5.8 / R3 M1: as wide as its rows, 200 to 320 px.
         let mut items = div()
-            .min_w(px(200.0))
+            .min_w(px(if compact_hosts_menu { 150.0 } else { 200.0 }))
             .max_w(px(320.0))
             .p_1()
+            .when(compact_hosts_menu, |d| d.py(px(9.0)))
             .bg(c(color::RAISED))
             .border_1()
             .border_color(c(color::BORDER))
@@ -7180,7 +7400,7 @@ impl Workspace {
                         Self::menu_item(
                             "m-new-group",
                             "folder-plus",
-                            text(cx, "hosts-new-group", "New group…"),
+                            text(cx, "sessions-tag-create", "Create tag"),
                             false,
                         )
                         .on_click(cx.listener({
@@ -7321,8 +7541,7 @@ impl Workspace {
                         })),
                     );
                 }
-                let (id1, id2, id3, id4, id5) =
-                    (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
+                let (id1, id2, id3, id4) = (id.clone(), id.clone(), id.clone(), id.clone());
                 let fav = e.favorite;
                 items = items.child(
                     Self::menu_item(
@@ -7381,49 +7600,29 @@ impl Workspace {
                             ws.session_menu_key(&id4, "r", window, cx);
                         }))
                         .into_any_element(),
-                    })
-                    .child(match self.tree_lock_reason() {
-                        Some(why) => sidebar_tree::menu_disabled(
-                            "m-move",
-                            "arrow-right",
-                            text(cx, "sessions-move-to", "Move to…"),
-                            why,
-                        ),
-                        None => sidebar_tree::with_access_key(
-                            Self::menu_item(
-                                "m-move",
-                                "arrow-right",
-                                text(cx, "sessions-move-to", "Move to…"),
-                                false,
-                            ),
-                            "m",
-                        )
-                        .on_click(cx.listener(move |ws, _, window, cx| {
-                            ws.session_menu_key(&id5, "m", window, cx);
-                        }))
-                        .into_any_element(),
-                    })
-                    .child(match self.tree_lock_reason() {
-                        Some(why) => sidebar_tree::menu_disabled(
+                    });
+                items = self.session_tag_menu_items(items, &e, cx);
+                items = items.child(match self.tree_lock_reason() {
+                    Some(why) => sidebar_tree::menu_disabled(
+                        "m-delete",
+                        "trash",
+                        text(cx, "sessions-delete", "Delete…"),
+                        why,
+                    ),
+                    None => sidebar_tree::with_access_key(
+                        Self::menu_item(
                             "m-delete",
                             "trash",
                             text(cx, "sessions-delete", "Delete…"),
-                            why,
+                            true,
                         ),
-                        None => sidebar_tree::with_access_key(
-                            Self::menu_item(
-                                "m-delete",
-                                "trash",
-                                text(cx, "sessions-delete", "Delete…"),
-                                true,
-                            ),
-                            "d",
-                        )
-                        .on_click(cx.listener(move |ws, _, window, cx| {
-                            ws.session_menu_key(&id2, "d", window, cx);
-                        }))
-                        .into_any_element(),
-                    });
+                        "d",
+                    )
+                    .on_click(cx.listener(move |ws, _, window, cx| {
+                        ws.session_menu_key(&id2, "d", window, cx);
+                    }))
+                    .into_any_element(),
+                });
             }
             MenuTarget::Tab(_) | MenuTarget::Strip => {
                 items = self.tab_menu_items(items, &m.target, cx);
@@ -7475,85 +7674,6 @@ impl Workspace {
                             cx.notify();
                         })),
                     });
-                }
-            }
-            MenuTarget::Overflow(from) => {
-                let cmds = crate::palette::commands();
-                for id in self.overflow_items(*from) {
-                    let Some(cmd) = cmds.iter().find(|c| c.id == id) else {
-                        continue;
-                    };
-                    let action = cmd.action;
-                    items = items.child(
-                        // The bar's own icons: they are what the hidden buttons looked like.
-                        Self::menu_item(cmd.id, cmd.icon, cmd.label.into(), false)
-                            .child(Self::menu_shortcut(cmd.shortcut))
-                            .on_click(cx.listener(move |ws, _, window, cx| {
-                                ws.menu = None;
-                                ws.bar_peek = false;
-                                ws.refocus_active(window, cx);
-                                window.dispatch_action(action(), cx);
-                                cx.notify();
-                            })),
-                    );
-                }
-            }
-            MenuTarget::Theme => {
-                // DES-007 §7 #7: "Appearance", real icons, the check in the left column.
-                items = items.child(
-                    div()
-                        .px_2()
-                        .h(px(24.0))
-                        .flex()
-                        .items_center()
-                        .text_size(px(size::UI_SECONDARY))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(c(color::TEXT_TERTIARY))
-                        .child("Appearance"),
-                );
-                for (id, ic, label) in [
-                    ("a-theme-system", "monitor", "System"),
-                    ("a-theme-dark", "moon", "Dark"),
-                    ("a-theme-light", "sun", "Light"),
-                    ("a-theme-hc", "contrast", "High contrast"),
-                ] {
-                    let Some(cmd) = crate::palette::commands().into_iter().find(|c| c.id == id)
-                    else {
-                        continue;
-                    };
-                    let action = cmd.action;
-                    let checked = self.command_checked(id, cx);
-                    items = items.child(
-                        focusable(div().id(id))
-                            .h(px(28.0))
-                            .px_2()
-                            .mx_1()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .rounded(px(size::R_MD))
-                            .cursor_pointer()
-                            .text_size(px(size::UI_TEXT))
-                            .text_color(c(color::TEXT))
-                            .hover(|s| s.bg(c(color::HOVER)))
-                            .child(
-                                div()
-                                    .w(px(16.0))
-                                    .flex_none()
-                                    .flex()
-                                    .justify_center()
-                                    .when(checked, |d| d.child(icon("check", 14.0, color::ACCENT))),
-                            )
-                            .child(icon(ic, 16.0, color::TEXT_TERTIARY))
-                            .child(label)
-                            .on_click(cx.listener(move |ws, _, window, cx| {
-                                ws.menu = None;
-                                ws.bar_peek = false;
-                                ws.refocus_active(window, cx);
-                                window.dispatch_action(action(), cx);
-                                cx.notify();
-                            })),
-                    );
                 }
             }
             MenuTarget::Menus => {
@@ -7874,7 +7994,7 @@ impl Workspace {
     fn palette_preselect(&self, query: &str, cx: &App) -> Option<usize> {
         let prod = |id: &str| {
             self.entry_by_id(id).is_some_and(|e| {
-                env_style(e.environment.as_deref()).is_some_and(|(col, _)| col == color::PROD)
+                env_style(e.primary_environment()).is_some_and(|(col, _)| col == color::PROD)
             })
         };
         crate::palette::preselect(&self.palette_items(query, cx).0, query, &prod)
@@ -8033,7 +8153,7 @@ impl Workspace {
                 _ => None,
             })
             .is_some_and(|e| {
-                env_style(e.environment.as_deref()).is_some_and(|(col, _)| col == color::PROD)
+                env_style(e.primary_environment()).is_some_and(|(col, _)| col == color::PROD)
             });
         let cmds = crate::palette::commands();
         // DES-007 §5.13: list padding 6, rows 34 high, at most 12 at a time.
@@ -8106,7 +8226,7 @@ impl Workspace {
                                 kind_icon(e.kind),
                                 e.name.clone(),
                                 e.label(),
-                                e.environment.clone(),
+                                e.primary_environment().map(str::to_owned),
                             )
                         }
                         None => continue,
@@ -8384,7 +8504,7 @@ impl Safety {
     pub(crate) fn of(entry: &Entry) -> Safety {
         Safety {
             prod: entry.is_prod(),
-            env: entry.environment.clone(),
+            env: entry.primary_environment().map(str::to_owned),
         }
     }
 
@@ -8409,7 +8529,7 @@ impl Workspace {
     fn session_is_prod(&self, session: Option<&str>) -> bool {
         session
             .and_then(|id| self.entry_by_id(id))
-            .and_then(|e| e.environment.as_deref())
+            .and_then(|e| e.primary_environment())
             .is_some_and(jettyterm_sessions::is_prod_env)
     }
 
@@ -8484,7 +8604,7 @@ impl Workspace {
                         .get(&v.entity_id())
                         .and_then(|id| self.entry_by_id(id));
                     if let Some(e) = entry {
-                        desktops.push((v.clone(), e.environment.clone()));
+                        desktops.push((v.clone(), e.primary_environment().map(str::to_owned)));
                     }
                 }
                 Tab::Vnc(v) => {
@@ -9549,7 +9669,7 @@ mod tests {
             (
                 "editor header",
                 code(include_str!("session_editor.rs")),
-                "self.env.as_deref().map(|e| env_plate(e, true))",
+                "primary_tag(&self.tags).map(|e| env_plate(e, true))",
             ),
         ];
         for (what, src, needle) in sites {
@@ -9680,35 +9800,6 @@ mod hosts_ui_tests {
         cx.simulate_resize(gpui::size(px(1024.0), px(700.0)));
         cx.run_until_parked();
         (ws, cx)
-    }
-
-    #[test]
-    fn only_supported_remote_sessions_can_start() {
-        in_profile("workspace::hosts_ui_tests::limited_connection_scope");
-    }
-
-    #[gpui::test]
-    #[ignore = "runs in a throw-away profile via only_supported_remote_sessions_can_start"]
-    fn limited_connection_scope(cx: &mut TestAppContext) {
-        let (ws, cx) = open(cx, 0);
-        ws.update_in(cx, |ws, window, cx| {
-            assert_eq!(REMOTE_SESSION_KINDS, [Kind::Ssh, Kind::Rdp, Kind::Vnc]);
-            let tab_count = ws.tabs.len();
-            for kind in [Kind::Mosh, Kind::Serial, Kind::Telnet] {
-                let entry = Entry {
-                    id: format!("disabled-{}", kind.name()),
-                    kind,
-                    host: "host.example".into(),
-                    ..Entry::default()
-                };
-                ws.open_entry(&entry, true, window, cx);
-                assert_eq!(ws.tabs.len(), tab_count);
-                assert!(!ws.recent.contains(&entry.id));
-                let message = ws.toasts.last().expect("unsupported session warning");
-                assert_eq!(message.level, toasts::ToastLevel::Warning);
-                assert!(message.text.contains(kind.name()));
-            }
-        });
     }
 
     #[test]
@@ -9873,6 +9964,7 @@ mod hosts_ui_tests {
             "nav-tunnels",
             "nav-network",
             "nav-credentials",
+            "nav-theme",
             "nav-settings",
             "nav-about",
             "nav-sidebar",
@@ -9921,7 +10013,7 @@ mod hosts_ui_tests {
         assert!(cx.debug_bounds("cb-network").is_none());
         assert!(cx.debug_bounds("cb-creds").is_none());
 
-        let navigation_labels = |expected: [&str; 9], app: &App| {
+        let navigation_labels = |expected: [&str; 10], app: &App| {
             for (key, fallback, expected) in [
                 ("navigation-new-session", "New session", expected[0]),
                 ("navigation-connect", "Connect", expected[1]),
@@ -9929,12 +10021,13 @@ mod hosts_ui_tests {
                 ("navigation-tunnels", "Tunnels", expected[3]),
                 ("navigation-network", "Network", expected[4]),
                 ("navigation-credentials", "Credentials", expected[5]),
-                ("navigation-settings", "Settings", expected[6]),
-                ("navigation-about", "About", expected[7]),
+                ("menus-theme-system", "System", expected[6]),
+                ("navigation-settings", "Settings", expected[7]),
+                ("navigation-about", "About", expected[8]),
                 (
                     "navigation-hide-sidebar",
                     "Hide sessions sidebar",
-                    expected[8],
+                    expected[9],
                 ),
             ] {
                 assert_eq!(crate::i18n::text(app, key, fallback), expected);
@@ -9973,6 +10066,7 @@ mod hosts_ui_tests {
                     "Tunnels",
                     "Network",
                     "Credentials",
+                    "System",
                     "Settings",
                     "About",
                     "Hide sessions sidebar",
@@ -9993,6 +10087,7 @@ mod hosts_ui_tests {
                     "隧道",
                     "网络",
                     "凭据",
+                    "跟随系统",
                     "设置",
                     "关于",
                     "隐藏会话",
@@ -10187,7 +10282,7 @@ mod hosts_ui_tests {
                 .iter()
                 .find(|entry| entry.name == "Beta")
                 .expect("Beta remains saved");
-            assert_eq!(moved.folder, ["222"]);
+            assert_eq!(moved.tag_names(), ["222"]);
         });
         let persisted =
             Store::load(data.join(jettyterm_sessions::PROFILE_DB_FILE)).expect("reloaded store");
@@ -10196,7 +10291,48 @@ mod hosts_ui_tests {
             .iter()
             .find(|entry| entry.name == "Beta")
             .expect("Beta remains persisted");
-        assert_eq!(moved.folder, ["222"]);
+        assert_eq!(moved.tag_names(), ["222"]);
+    }
+
+    #[test]
+    fn changing_a_production_session_tag_requires_confirmation() {
+        in_profile("workspace::hosts_ui_tests::confirm_production_tag_change");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by changing_a_production_session_tag_requires_confirmation"]
+    fn confirm_production_tag_change(cx: &mut TestAppContext) {
+        profile(0);
+        let data = jettyterm_sessions::data_dir().expect("data dir");
+        let mut store = Store::load(data.join(jettyterm_sessions::PROFILE_DB_FILE)).unwrap();
+        let mut entry = jettyterm_sessions::entry("Production", "192.0.2.10", None, None);
+        entry.environment = Some("prod".into());
+        let id = store.add(entry).unwrap();
+        let (ws, cx) = cx.add_window_view(Workspace::new);
+        cx.simulate_resize(gpui::size(px(1024.0), px(700.0)));
+        cx.run_until_parked();
+        let request = |cx: &mut VisualTestContext| {
+            ws.update_in(cx, |ws, window, cx| {
+                assert!(!ws.change_session_tags(
+                    std::slice::from_ref(&id),
+                    "lab",
+                    true,
+                    window,
+                    cx
+                ));
+            });
+            cx.run_until_parked();
+        };
+        let tag = |cx: &mut VisualTestContext| {
+            ws.read_with(cx, |ws, _| ws.entry_by_id(&id).unwrap().tag_names())
+        };
+        request(cx);
+        assert_eq!(tag(cx), ["prod"]);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(tag(cx), ["prod"]);
+        request(cx);
+        cx.simulate_keystrokes("tab enter");
+        assert_eq!(tag(cx), ["lab"]);
     }
 
     fn drag_host_card(

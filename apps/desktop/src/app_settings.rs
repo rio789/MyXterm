@@ -161,6 +161,8 @@ pub struct Settings {
     /// "Clipboard in RDP tabs" (docs/design/RDP_CLIPBOARD.md §6). Off: the clipboard channel isn't registered.
     #[serde(default = "yes")]
     pub rdp_clipboard: bool,
+    #[serde(default)]
+    pub show_more_session_types: bool,
     /// Workspaces (WS-001): reopen the tabs of the last run as cold tabs (nothing connects). Off by default; turning it
     /// off deletes `last-session.toml`.
     #[serde(default)]
@@ -388,6 +390,7 @@ impl Default for Settings {
             mouse_paste: MousePaste::Off,
             rdp_clipboard: true,
             restore_last_session: false,
+            show_more_session_types: false,
             option_as_meta: OptionAsMeta::Off,
             connect_restored: false,
             open_many_cold: false,

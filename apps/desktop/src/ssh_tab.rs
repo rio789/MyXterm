@@ -294,7 +294,7 @@ pub(crate) fn sign_in(
 
 fn is_prod(entry: Option<&Entry>) -> bool {
     entry
-        .and_then(|e| e.environment.as_deref())
+        .and_then(|e| e.primary_environment())
         .is_some_and(jettyterm_sessions::is_prod_env)
 }
 

@@ -160,14 +160,7 @@ impl PaletteHosts {
         for e in hosts {
             push(self, &e.name);
             push(self, &e.label());
-            push(
-                self,
-                &format!(
-                    "{} {}",
-                    e.folder.join(" "),
-                    e.environment.as_deref().unwrap_or("")
-                ),
-            );
+            push(self, &e.tag_names().join(" "));
         }
     }
 

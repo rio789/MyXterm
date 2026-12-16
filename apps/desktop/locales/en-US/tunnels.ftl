@@ -20,6 +20,7 @@ tunnels-ssh-server = SSH server
 tunnels-placeholder-name = e.g. Grafana via bastion
 tunnels-placeholder-target-host = host as seen from the SSH server, e.g. 127.0.0.1
 tunnels-placeholder-carrier-query = Find a saved SSH session, or type user@host
+tunnels-select-carrier = Select an SSH session or enter user@host
 tunnels-change-carrier = Change
 tunnels-use-saved-session = Use a saved session instead
 tunnels-use-destination = Use %destination% directly

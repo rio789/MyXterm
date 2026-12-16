@@ -45,6 +45,11 @@ menus-command-a-theme-system = 主题：跟随系统
 menus-command-a-theme-dark = 主题：深色
 menus-command-a-theme-light = 主题：浅色
 menus-command-a-theme-hc = 主题：高对比度
+navigation-theme = 主题
+menus-theme-system = 跟随系统
+menus-theme-dark = 深色
+menus-theme-light = 浅色
+menus-theme-high-contrast = 高对比度
 
 menus-command-a-split-r = 向右拆分窗格
 menus-command-a-split-d = 向下拆分窗格
