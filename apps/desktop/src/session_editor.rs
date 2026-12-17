@@ -1379,6 +1379,11 @@ impl SessionEditor {
         f.read(cx).text()
     }
 
+    fn ssh_username(&self, cx: &App) -> Result<String, String> {
+        none_if_empty(self.text(&self.user, cx))
+            .ok_or_else(|| i18n_text(cx, "session-ssh-username-required", "Enter a username"))
+    }
+
     /// The entry the form describes, validated. The error names the field.
     fn build(&self, cx: &App) -> Result<Entry, String> {
         let mut e = self.base.clone();
@@ -1535,7 +1540,7 @@ impl SessionEditor {
                 e.user = if self.ssh_auth_mode == SshAuthMode::Vault {
                     None
                 } else {
-                    none_if_empty(self.text(&self.user, cx))
+                    Some(self.ssh_username(cx)?)
                 };
                 e.port = parse_num("port", &self.text(&self.port, cx))?.filter(|p| *p != 22);
                 e.identity_file = (self.ssh_auth_mode == SshAuthMode::Key)
@@ -2038,7 +2043,11 @@ impl SessionEditor {
             Field::AuthPassword,
             Field::KeyPass,
         ] {
-            let placeholder = editor_placeholder(cx, field);
+            let placeholder = if field == Field::User && self.kind == Kind::Ssh {
+                i18n_text(cx, "session-ssh-username-required", "Enter a username")
+            } else {
+                editor_placeholder(cx, field)
+            };
             if let Some(input) = self.secret_entity(field) {
                 input.update(cx, |input, cx| {
                     if input.set_placeholder(placeholder) {
@@ -2503,7 +2512,14 @@ impl SessionEditor {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let username = none_if_empty(self.text(&self.user, cx));
+        let username = match self.ssh_username(cx) {
+            Ok(user) => Some(user),
+            Err(error) => {
+                self.error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
         let pass = self.key_pass.update(cx, |p, cx| {
             p.take_with(cx, |s| jettyterm_vault::Secret::from_slice(s.as_bytes()))
         });
@@ -6635,6 +6651,26 @@ mod tag_ui_tests {
         });
         cx.simulate_keystrokes("enter");
         ed.read_with(cx, |e, _| assert!(e.tags.is_empty()));
+    }
+
+    #[gpui::test]
+    fn ssh_manual_auth_requires_a_username(cx: &mut TestAppContext) {
+        let (ed, cx) = open(cx, None);
+        ed.update(cx, |e, cx| {
+            let message = i18n_text(cx, "session-ssh-username-required", "Enter a username");
+            assert_eq!(e.user.read(cx).placeholder(), message);
+            for mode in [SshAuthMode::Password, SshAuthMode::Key] {
+                e.ssh_auth_mode = mode;
+                for blank in ["", "   "] {
+                    e.user.update(cx, |input, cx| input.set_text(blank, cx));
+                    assert_eq!(e.build(cx).err(), Some(message.clone()));
+                    e.save(false, cx);
+                    assert_eq!(e.error.as_ref(), Some(&message));
+                }
+                e.user.update(cx, |input, cx| input.set_text(" admin ", cx));
+                assert_eq!(e.build(cx).unwrap().user.as_deref(), Some("admin"));
+            }
+        });
     }
 
     #[gpui::test]

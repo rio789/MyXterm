@@ -85,6 +85,7 @@ session-engine-hint-system = Off: your system ssh uses the settings of this sess
 session-mosh-description = Mosh signs in with ssh (keys, agent, or a password typed in the tab), then switches to UDP 60000–61000. The host needs mosh-server; jump hosts aren't supported.
 session-x11-hint = Untrusted (the default) limits what remote X programs can see and needs the xauth program; some programs only work trusted. Needs a local X server: XQuartz on macOS, VcXsrv or X410 on Windows.
 session-placeholder-host = server.example or 192.0.2.10
+session-ssh-username-required = Enter a username
 session-placeholder-username = login (optional)
 session-placeholder-password = Enter your login password
 session-placeholder-key-pass = Enter the key passphrase (if set)

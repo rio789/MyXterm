@@ -85,6 +85,7 @@ session-engine-hint-system = 关闭后使用系统 ssh，并按此会话的设�
 session-mosh-description = Mosh 先通过 ssh 登录（密钥、代理或在标签页中输入密码），再切换到 UDP 60000–61000。主机需要安装 mosh-server，暂不支持跳板机。
 session-x11-hint = 默认的非信任模式会限制远程 X 程序可查看的内容，并需要 xauth；部分程序只能在信任模式下运行。此电脑还需安装本地 X 服务器，例如 macOS 上的 XQuartz，或 Windows 上的 VcXsrv、X410。
 session-placeholder-host = 请输入 IP 地址或主机名
+session-ssh-username-required = 请输入用户名
 session-placeholder-username = 请输入用户名（可选）
 session-placeholder-password = 请输入登录密码
 session-placeholder-key-pass = 请输入私钥密码（未设置可留空）
