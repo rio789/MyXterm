@@ -1,6 +1,8 @@
 //! Where a built-in-engine tab connects: an explicit, validated description built by the app from a saved session.
 
-use jettyterm_ssh::{AgentSource, ConnectConfig, HopConfig, Keepalive, Proxy, X11Mode};
+use jettyterm_ssh::{
+    AgentSource, AuthMethods, ConnectConfig, HopConfig, Keepalive, Proxy, X11Mode,
+};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -48,6 +50,8 @@ impl Hop {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub hop: Hop,
+    /// Authentication methods allowed for the target hop.
+    pub auth_methods: AuthMethods,
     pub jumps: Vec<Hop>,
     /// known_hosts files consulted for every hop; the first one is where "Trust and save" appends.
     pub known_hosts: Vec<PathBuf>,
@@ -68,6 +72,7 @@ impl Target {
     pub fn new(hop: Hop, known_hosts: Vec<PathBuf>) -> Target {
         Target {
             hop,
+            auth_methods: AuthMethods::default(),
             jumps: Vec::new(),
             known_hosts,
             agent: AgentSource::Env,
@@ -103,6 +108,7 @@ impl Target {
     /// The engine configuration. Validation of hosts and users happens in `jettyterm_ssh::connect`.
     pub fn connect_config(&self) -> ConnectConfig {
         let mut c = ConnectConfig::new(self.hop.config(), self.known_hosts.clone());
+        c.target.methods = self.auth_methods;
         c.jumps = self.jumps.iter().map(Hop::config).collect();
         c.agent = self.agent.clone();
         c.proxy = self.proxy.clone();
@@ -156,6 +162,18 @@ mod tests {
         assert_eq!(c.known_hosts, vec![PathBuf::from("/tmp/kh")]);
         assert_eq!(t.save_file(), Some(&PathBuf::from("/tmp/kh")));
         assert!(c.proxy.is_none());
+    }
+
+    #[test]
+    fn target_auth_methods_reach_connection_config() {
+        let mut target = Target::new(Hop::new("db.example", 22, "root"), vec!["/tmp/kh".into()]);
+        target.auth_methods = AuthMethods {
+            agent: false,
+            key_files: false,
+            password: true,
+            keyboard_interactive: false,
+        };
+        assert_eq!(target.connect_config().target.methods, target.auth_methods);
     }
 
     #[test]

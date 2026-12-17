@@ -1,4 +1,4 @@
-# MyXterm requirements (T1.5 freeze)
+# JettyTerm requirements (T1.5 freeze)
 
 Status: **FROZEN 2026-11-27** after design review ARCH-001; all its recommendations adopted (§6).
 Machine-readable truth: `docs/features.toml` (200 features, each P0 row with acceptance criteria and a delivery wave) and `docs/bugs.toml` (59 regression requirements, 140 MobaXterm defects).
@@ -27,6 +27,7 @@ if the schedule slips. Wave 1 must be verified on all three platforms before wav
 - **Terminal**: PTY and shells (TERM-001, TERM-111), GPU renderer + software fallback (TERM-002), tabs, splits, scrollback, search, selection, links, paste guard, marks, OSC 7, IME, screen reader on macOS, logging, highlighting, special keys, identity strip, hardening, fonts (TERM-003…019), xterm baseline (TERM-102), zoom (TERM-103), paste pacing (TERM-104), close guards (TERM-105), auto-detected links/paths/IPs (TERM-107), bell (TERM-109), synchronized output (TERM-114), keyboard copy mode and hints (TERM-117).
 - **SSH**: state machine, diagnostics, all auth methods incl. FIDO and certificates, host keys, jump hosts, proxies, config import, reconnect, auth broker, key manager UI, legacy opt-in, OpenSSH fallback, agent forwarding (SSH-001…017), startup command / exec mode (SSH-101), algorithm preferences incl. post-quantum hybrids (SSH-106).
 - **Vault**: OS keychain (VAULT-001), opt-in encrypted fallback (VAULT-002), locking (VAULT-003), named reusable credentials (VAULT-101). The Credentials tab offers temporary local display of system-stored login passwords on request.
+  - **Planned change (2026-12-17)** — [VAULT-105](architecture/adr/ADR-0015-device-credentials.md) will keep one JettyTerm master key per OS user and device in the keychain and encrypt each local credential independently in SQLite. Existing credentials must migrate without changing session references.
 - **Files**: SFTP engine, SCP fallback, identity-bound Files panel, file operations, dual pane, external-editor safe save (SFTP-001…006), transfer queue and integrity (XFER-001/002), conflict policy (XFER-102).
 - **Tunnels, serial**: TUN-001, SER-001.
 - **Sessions and workspaces**: store, folders, linked TOML folders, paste-to-connect, MobaXterm/PuTTY/CSV/JSON import (SESS-001…007), open-state in the tree (SESS-104), duplicate/clone (SESS-106), workspaces (WS-001).

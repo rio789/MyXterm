@@ -118,8 +118,9 @@ pub fn effective(global: &LogSettings, per: Option<&LogOptions>, forced: bool) -
     Effective { auto, settings: s }
 }
 
-/// The full path a log would get now with `settings` (the editor's preview). Uses the same template expansion and
+/// The full path a log would get now with `settings`. Uses the same template expansion and
 /// folder rules as a real log; a file that exists gets a number (or is appended to) when the log starts.
+#[cfg(test)]
 pub fn preview_path(settings: &LogSettings, names: &Names) -> Result<PathBuf, String> {
     let root = settings.root()?;
     let rel = jettyterm_sessionlog::expand(

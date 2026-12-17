@@ -428,8 +428,21 @@ pub fn open(
     prod: bool,
     cx: &mut App,
 ) -> Result<(Entity<TerminalView>, EngineLink), String> {
+    open_with_password(target, entry, sessions, prod, None, cx)
+}
+
+/// Opens a built-in SSH tab with an optional one-time password supplied by the session editor.
+pub fn open_with_password(
+    target: &SshTarget,
+    entry: Option<&Entry>,
+    sessions: &[Entry],
+    prod: bool,
+    password: Option<jettyterm_ssh::Secret>,
+    cx: &mut App,
+) -> Result<(Entity<TerminalView>, EngineLink), String> {
     let link = EngineLink::default();
-    let (target, spec, requests) = prepare(target, entry, sessions, (100, 30), link.clone())?;
+    let (target, spec, requests) =
+        prepare_with_password(target, entry, sessions, (100, 30), link.clone(), password)?;
     let view = TerminalView::open_engine(spec, Identity::Ssh(target), requests, prod, cx)
         .map_err(|e| e.to_string())?;
     Ok((view, link))
@@ -454,6 +467,24 @@ pub fn prepare(
     ),
     String,
 > {
+    prepare_with_password(target, entry, sessions, size, link, None)
+}
+
+fn prepare_with_password(
+    target: &SshTarget,
+    entry: Option<&Entry>,
+    sessions: &[Entry],
+    size: (u16, u16),
+    link: EngineLink,
+    password: Option<jettyterm_ssh::Secret>,
+) -> Result<
+    (
+        SshTarget,
+        jettyterm_terminal::StreamSpec,
+        tokio::sync::mpsc::Receiver<jettyterm_sshterm::Request>,
+    ),
+    String,
+> {
     let plan = entry.and_then(plan_for);
     let mut target = target.clone();
     if target.user.is_none() {
@@ -461,9 +492,22 @@ pub fn prepare(
         target.user = plan.as_ref().and_then(|p| p.username.clone());
     }
     let mut t = target.builtin(connect::local_user().as_deref())?;
+    if password.is_some() {
+        t.hop.identity_files.clear();
+        t.hop.default_identity_files.clear();
+        t.auth_methods = jettyterm_ssh::AuthMethods {
+            agent: false,
+            key_files: false,
+            password: true,
+            keyboard_interactive: false,
+        };
+    }
     let vault: Arc<dyn Vault> = Arc::new(AppVault);
     let plan = sign_in(&t, entry, plan, sessions, is_prod(entry));
-    let (broker, requests) = UiBroker::with_sign_in(&t, plan, Some(vault));
+    let (broker, requests) = match password {
+        Some(password) => UiBroker::with_sign_in_and_password(&t, plan, Some(vault), password),
+        None => UiBroker::with_sign_in(&t, plan, Some(vault)),
+    };
     // Proxy sign-in with a stored credential goes through the broker's gates (SSH_PROXIES_R1 B6); any refusal stops
     // the connection here, before anything is sent.
     if let Some(p) = &target.options.proxy

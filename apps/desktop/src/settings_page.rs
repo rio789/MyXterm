@@ -1674,14 +1674,14 @@ impl Workspace {
     }
 
     fn language_picker(&self, enabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let options = [Language::English, Language::SimplifiedChinese];
+        let options = [Language::SimplifiedChinese, Language::English];
         self.segmented_control(
             "set-language",
             &[
-                text(cx, "settings-language-english", "English"),
                 text(cx, "settings-language-simplified-chinese", "简体中文"),
+                text(cx, "settings-language-english", "English"),
             ],
-            usize::from(language(cx) == Language::SimplifiedChinese),
+            usize::from(language(cx) == Language::English),
             enabled,
             cx,
             move |ws, i, cx| ws.set_settings_language(options[i], cx),

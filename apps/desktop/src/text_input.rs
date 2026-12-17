@@ -109,6 +109,8 @@ pub struct TextInput {
 
 /// Gap between the caret and the placeholder's first glyph (R3 P9: the caret must not sit on the "T" of "Type").
 pub(crate) const PLACEHOLDER_INSET: f32 = 4.0;
+const FIELD_PADDING: f32 = 10.0;
+pub(crate) const PLACEHOLDER_LEFT: f32 = FIELD_PADDING + PLACEHOLDER_INSET;
 
 impl TextInput {
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
@@ -903,7 +905,7 @@ where
     E: Styled + InteractiveElement + gpui::prelude::FluentBuilder,
 {
     d.h(px(30.0))
-        .px(px(10.0))
+        .px(px(FIELD_PADDING))
         .rounded(px(size::R_MD))
         .bg(c(field_fill(theme::theme())))
         .border_1()

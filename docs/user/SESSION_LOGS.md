@@ -26,23 +26,11 @@ Pane › **Start or stop logging** starts or stops the log of the pane you are i
 identity strip shows **LOG**. If writing fails, it shows **LOG FAILED** with Retry and Stop, and a warning stays on
 screen until you dismiss it.
 
-## One session's own logging: the Logging tab
+## Saved sessions
 
-In the session editor (New session or Edit session), SSH, Telnet, Serial, Mosh and Local sessions have a **Logging**
-tab. Every field there starts as **App setting**, which means the value from Settings › Logging is used. Change a
-field only when this session needs something different.
-
-- **Log automatically**: App setting / Always / Never. *Never* only stops the automatic start. Pane › Start or stop
-  logging still works on that session and uses the settings below.
-- **Folder**: a folder inside the app's log folder (for example `DC-East/Core`), or a full path or `~/…`. Choose…
-  keeps a folder relative when it is inside the log folder.
-- **File name**: a template. The line under it shows the exact file the next connection would write.
-- **If the file exists**, **Format** and **Timestamps**: the same as in Settings, for this session only.
-
-Changes apply to the next connection. A pane that is already logging keeps the settings it started with.
-
-On a PROD session, setting Log automatically to Never, or changing the folder, the file name or "If the file exists",
-asks for a second Save, like other risky changes to production sessions.
+The session editor uses **Settings › Logging** for new sessions. Saving an existing session there also makes it
+follow the app settings on the next connection. Existing session files keep their log overrides until saved in
+the editor. A pane that is already logging keeps the settings it started with.
 
 When you import sessions from a file, a log folder outside the app's log folder and "Append" are dropped from the
 imported sessions. The rest of their log settings are kept.
@@ -61,8 +49,8 @@ imported sessions. The rest of their log settings are kept.
 | `{year}` `{month}` `{day}` | `2026` `11` `30` | `&Y` `&M` `&D` |
 | `{pid}` | MyXterm's process id | |
 
-A PuTTY log file name such as `&H-&Y&M&D-&T.log` isn't read as a template, because a literal `&` stays a `&`. If you
-type one, the editor shows **Convert PuTTY codes**, which rewrites it as `{host}-{year}{month}{day}-{time}.log`.
+Use the placeholder column for app templates. For example, the PuTTY name `&H-&Y&M&D-&T.log` becomes
+`{host}-{year}{month}{day}-{time}.log`.
 
 Characters the operating system can't use in a file name become `_`. Non-ASCII text is kept. Nothing in a template or
 a session name can point outside the log folder. A log's name always ends in `.log` or `.txt`, and `.log` is added

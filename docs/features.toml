@@ -1,4 +1,4 @@
-# MyXterm feature matrix (machine-readable source of truth).
+# JettyTerm feature matrix (machine-readable source of truth).
 # `cargo xtask status` validates this file and regenerates the numbers in docs/PROJECT_STATUS.md.
 # Seeded 2026-11-27 (T0.3) from docs/design/UI_SPEC.md §8 and the master prompt. M01 (T1.1) adds MobaXterm-derived rows
 # with source URLs, reference versions and editions.
@@ -2927,6 +2927,21 @@ acceptance = '''
 notes = "macOS arm64 automated coverage includes local SSH sign-in, saved and prompted passphrases, pinned-key authentication with a test OpenSSH agent, scoped reuse, storage rollback and the 64 KiB limit. Named-key sign-in uses the built-in SSH engine. Native drag-and-drop, file dialogs, the three vendor agents and cross-platform runtime remain to be checked manually."
 
 # Added 2026-11-28 from docs/research/ROYAL_TSX_GAP_2026-11-28.md (SESS-115 and AUTO-107 were proposed in GAP_ANALYSIS_2026-11-28.md §5).
+[[feature]]
+id = "VAULT-105"
+name = "JettyTerm device master key and individually encrypted SQLite credentials"
+area = "vault"
+tier = "P1"
+status = "planned"
+test_status = "none"
+source = "2026-12-17 owner request, docs/architecture/adr/ADR-0015-device-credentials.md"
+acceptance = '''
+1. After migration and cleanup, 100 distinct saved passwords and a 64 KiB SSH key with passphrase use one JettyTerm master key item per OS user and device. Listing sessions makes no keychain request. [all]
+2. Decrypt only requested records. Preserve shared IDs, provider and host restrictions, consent and encrypted-only release. Updating one credential leaves unrelated ciphertext unchanged. Concurrent edits cannot silently lose data. [all]
+3. Interrupt and resume migration before and after cutover without losing secrets, duplicating entries or restoring stale credentials. Verify committed data before legacy cleanup. [all]
+4. Denied access, missing keys, modified or swapped records fail closed without key replacement. No plaintext secrets or raw master key in SQLite, journals, logs, backups or exports. A different device cannot unlock copied data. [all]
+'''
+
 [[feature]]
 id = "SESS-115"
 name = "External tools: run a user-defined local program for the selected session with ${host}/${port}/${user}/${session} variables (structured argv, no secret variables)"

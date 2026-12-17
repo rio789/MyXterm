@@ -27,9 +27,9 @@ const MAX_PACK_BYTES: u64 = 256 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) enum Language {
-    #[default]
     #[serde(rename = "en-US")]
     English,
+    #[default]
     #[serde(rename = "zh-CN")]
     SimplifiedChinese,
 }

@@ -601,7 +601,7 @@ impl Render for SecureInput {
             .items_center()
             .gap_1()
             .text_size(px(size::UI_TEXT))
-            .font_family(theme::MONO_FONT)
+            .when(n > 0, |d| d.font_family(theme::MONO_FONT))
             .cursor(gpui::CursorStyle::IBeam)
             .relative()
             .child({

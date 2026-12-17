@@ -115,6 +115,9 @@ pub struct Settings {
     /// Preferred session tree width in logical pixels. Follow the window until the first drag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<u16>,
+    /// Whether the session sidebar is shown.
+    #[serde(default = "yes")]
+    pub session_sidebar_open: bool,
     /// Ids of the sessions opened most recently, newest first (at most [`RECENT_MAX`]). Ids only, no secrets.
     #[serde(default)]
     pub recent: Vec<String>,
@@ -376,6 +379,7 @@ impl Default for Settings {
             command_bar_labels: true,
             navigation_labels: true,
             sidebar_width: None,
+            session_sidebar_open: true,
             files_auto_open: true,
             files_seen: Vec::new(),
             highlight_output: true,
@@ -695,7 +699,7 @@ mod tests {
         let path = dir.path().join(profile_db::FILE_NAME);
         write_record(&path, br#"{"theme":"dark"}"#);
         let (mut file, mut settings, notice) = SettingsFile::open(path.clone());
-        assert_eq!(settings.language, Language::English);
+        assert_eq!(settings.language, Language::SimplifiedChinese);
         assert!(notice.is_none());
 
         write_record(
@@ -718,7 +722,7 @@ mod tests {
 
         write_record(&path, br#"{"language":"unknown","theme":"light"}"#);
         let (_, settings, notice) = SettingsFile::open(path);
-        assert_eq!(settings.language, Language::English);
+        assert_eq!(settings.language, Language::SimplifiedChinese);
         assert_eq!(settings.theme, ThemeChoice::Light);
         assert!(notice.expect("invalid value notice").contains("language"));
     }
@@ -829,6 +833,29 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&hidden).expect("serialize"))
                 .expect("deserialize");
         assert_eq!(back, hidden);
+    }
+
+    #[test]
+    fn session_sidebar_visibility_defaults_open_and_round_trips() {
+        let old: Settings = serde_json::from_str(r#"{"theme":"dark"}"#).expect("old settings");
+        assert!(old.session_sidebar_open);
+        assert_eq!(old.language, crate::i18n::Language::SimplifiedChinese);
+
+        let hidden = Settings {
+            session_sidebar_open: false,
+            ..Settings::default()
+        };
+        let back: Settings =
+            serde_json::from_str(&serde_json::to_string(&hidden).expect("serialize settings"))
+                .expect("deserialize settings");
+        assert_eq!(back, hidden);
+
+        let dir = tempfile::tempdir().expect("temp settings directory");
+        let path = dir.path().join(profile_db::FILE_NAME);
+        let (mut file, _, _) = SettingsFile::open(path.clone());
+        file.save(&hidden).expect("save hidden sidebar state");
+        let (_, stored, _) = SettingsFile::open(path);
+        assert!(!stored.session_sidebar_open);
     }
 
     #[test]

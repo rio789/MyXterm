@@ -902,7 +902,7 @@ impl Workspace {
             usage_seen: None,
             demo,
             focus: cx.focus_handle(),
-            sidebar_open: true,
+            sidebar_open: settings.session_sidebar_open,
             sidebar_width: settings.sidebar_width.map(f32::from),
             sidebar_width_dirty: false,
             files_open: false,
@@ -1275,6 +1275,61 @@ impl Workspace {
         self.open_ssh(target, Some(entry.id.clone()), window, cx);
     }
 
+    fn open_entry_with_password(
+        &mut self,
+        entry: Entry,
+        password: jettyterm_ssh::Secret,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let jumps = self.jump_sessions(entry.jump.as_deref());
+        let unread = crate::vault_io::uncached_for(&entry, &jumps);
+        if unread.is_empty() {
+            self.open_password_entry_ready(&entry, password, window, cx);
+        } else {
+            self.read_credentials_then(entry, unread, window, cx, move |ws, entry, window, cx| {
+                ws.open_password_entry_ready(entry, password, window, cx)
+            });
+        }
+    }
+
+    fn open_password_entry_ready(
+        &mut self,
+        entry: &Entry,
+        password: jettyterm_ssh::Secret,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut target = match target_of(entry) {
+            Ok(target) => target,
+            Err(message) => {
+                self.banner = Some(format!("Can't open \"{}\": {message}", entry.name));
+                cx.notify();
+                return;
+            }
+        };
+        target.options.engine = jettyterm_sessions::Engine::Builtin;
+        match self.ssh_pane_with_password(
+            target,
+            Some(entry.id.clone()),
+            Some(password),
+            window,
+            cx,
+        ) {
+            Ok(pane) => {
+                self.tabs.push(Tab::Terminal(TermTab::single(pane, cx)));
+                self.activate(self.tabs.len() - 1, window, cx);
+            }
+            Err(error) => {
+                self.banner = Some(platform::start_failed_message(
+                    &error,
+                    self.open_terminals(),
+                ));
+                cx.notify();
+            }
+        }
+    }
+
     /// Opens an SSH tab on the session's engine: the system ssh in a PTY, or the built-in engine with in-pane
     /// sign-in (SSH-013).
     fn open_ssh(
@@ -1302,6 +1357,17 @@ impl Workspace {
         &mut self,
         target: SshTarget,
         session: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<Pane> {
+        self.ssh_pane_with_password(target, session, None, window, cx)
+    }
+
+    fn ssh_pane_with_password(
+        &mut self,
+        target: SshTarget,
+        session: Option<String>,
+        password: Option<jettyterm_ssh::Secret>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> std::io::Result<Pane> {
@@ -1345,8 +1411,18 @@ impl Workspace {
             return Ok(self.wire_pane(view, session, window, cx));
         }
         let sessions = self.jump_sessions(target.jump.as_deref());
-        let (view, link) = crate::ssh_tab::open(&target, entry.as_ref(), &sessions, prod, cx)
-            .map_err(std::io::Error::other)?;
+        let opened = match password {
+            Some(password) => crate::ssh_tab::open_with_password(
+                &target,
+                entry.as_ref(),
+                &sessions,
+                prod,
+                Some(password),
+                cx,
+            ),
+            None => crate::ssh_tab::open(&target, entry.as_ref(), &sessions, prod, cx),
+        };
+        let (view, link) = opened.map_err(std::io::Error::other)?;
         let mut pane = self.wire_pane(view, session, window, cx);
         pane.link = Some(link.clone());
         self.auto_files(&pane.view, Some(link), window, cx);
@@ -4842,6 +4918,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
             .on_action(cx.listener(|ws, _: &ToggleSidebar, _, cx| {
                 ws.sidebar_open = !ws.sidebar_open;
+                ws.save_settings();
                 cx.notify();
             }))
             .on_action(cx.listener(|ws, _: &ToggleFiles, window, cx| {
@@ -6712,7 +6789,6 @@ impl Workspace {
                 via: jettyterm_vnc::records::via_addr(&e.host, e.port.unwrap_or(22)),
             })
             .collect();
-        let log_settings = self.log_settings.clone();
         let vnc_tab_possible = self.vnc_client == crate::app_settings::VncClient::Builtin
             && jettyterm_vnc::engine_path().is_some();
         let editor = cx.new(|cx| {
@@ -6720,7 +6796,6 @@ impl Workspace {
             let mut ed = SessionEditor::new(entry.as_ref(), folder, folders, creds, window, cx);
             ed.show_more_session_types = self.show_more_session_types;
             ed.set_tunnel_hosts(ssh_hosts, cx);
-            ed.set_app_log(log_settings);
             ed.set_vnc_tab_possible(vnc_tab_possible);
             ed
         });
@@ -6730,7 +6805,11 @@ impl Workspace {
             |ws, _, ev: &EditorEvent, window, cx| match ev {
                 EditorEvent::Cancel => ws.close_editor(window, cx),
                 EditorEvent::CredentialsChanged => ws.credentials_changed(cx),
-                EditorEvent::Save { entry, connect } => {
+                EditorEvent::Save {
+                    entry,
+                    connect,
+                    password,
+                } => {
                     let entry = (**entry).clone();
                     let Some(store) = ws.store.as_mut() else {
                         return;
@@ -6749,7 +6828,17 @@ impl Workspace {
                             }
                             ws.close_editor(window, cx);
                             if *connect && let Some(e) = ws.entry_by_id(&id).cloned() {
-                                ws.open_entry(&e, false, window, cx);
+                                let password = password.as_ref().and_then(|password| {
+                                    password
+                                        .lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                        .take()
+                                });
+                                if let Some(password) = password {
+                                    ws.open_entry_with_password(e, password, window, cx);
+                                } else {
+                                    ws.open_entry(&e, false, window, cx);
+                                }
                             }
                         }
                         Err(e) => {
@@ -7070,6 +7159,7 @@ impl Workspace {
             command_bar_labels: self.bar_labels,
             navigation_labels: self.navigation_labels,
             sidebar_width: self.sidebar_width.map(|w| w.round() as u16),
+            session_sidebar_open: self.sidebar_open,
             files_auto_open: self.files_auto,
             files_seen: self.files_seen.clone(),
             highlight_output: self.highlight,
@@ -9957,6 +10047,14 @@ mod hosts_ui_tests {
         use crate::i18n::{Language, change_language_in_memory};
 
         let (ws, cx) = open(cx, 0);
+        ws.read_with(cx, |ws, _| {
+            assert!(
+                !ws.tree
+                    .rows
+                    .iter()
+                    .any(|row| matches!(row, crate::session_tree::Row::Local))
+            );
+        });
         let ids = [
             "nav-new",
             "nav-connect",
@@ -10057,6 +10155,9 @@ mod hosts_ui_tests {
                 }
             );
         };
+        cx.update(|_, app| change_language_in_memory(Language::English, app));
+        cx.refresh().expect("refresh navigation rail in English");
+        cx.run_until_parked();
         ws.read_with(cx, |_, app| {
             navigation_labels(
                 [
@@ -10109,6 +10210,10 @@ mod hosts_ui_tests {
         cx.simulate_mouse_up(sidebar_toggle, MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
         ws.read_with(cx, |ws, _| assert!(!ws.sidebar_open));
+        let reopened = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+        reopened.read_with(cx, |ws, _| {
+            assert!(!ws.sidebar_open, "hidden sidebar state survives reopening")
+        });
         let closed_content_x = cx
             .debug_bounds("new-tab-control")
             .expect("new tab control with sidebar closed")

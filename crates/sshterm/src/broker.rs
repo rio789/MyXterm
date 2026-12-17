@@ -634,6 +634,7 @@ pub struct UiBroker {
     plan: SignIn,
     vault: Option<Arc<dyn Vault>>,
     save_file: Option<PathBuf>,
+    initial_password: Mutex<Option<Secret>>,
     state: Mutex<State>,
 }
 
@@ -688,9 +689,26 @@ impl UiBroker {
             plan,
             vault,
             save_file: target.save_file().cloned(),
+            initial_password: Mutex::new(None),
             state: Mutex::new(State::default()),
         };
         (Arc::new(broker), rx)
+    }
+
+    /// A broker for one connection with a password typed in the session editor. The password is used only for the
+    /// target's first password prompt after a previously trusted host key, and is never retained or retried.
+    pub fn with_sign_in_and_password(
+        target: &crate::Target,
+        plan: SignIn,
+        vault: Option<Arc<dyn Vault>>,
+        password: Secret,
+    ) -> (Arc<UiBroker>, mpsc::Receiver<Request>) {
+        let (broker, rx) = Self::with_sign_in(target, plan, vault);
+        *broker
+            .initial_password
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(password);
+        (broker, rx)
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -1459,6 +1477,19 @@ impl Broker for UiBroker {
 
     async fn prompt(&self, p: Prompt) -> Answer {
         let tag = p.kind.tag();
+        if tag == PromptKindTag::Password
+            && p.hop.is_target()
+            && let Some(secret) = self
+                .initial_password
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+        {
+            if p.may_release_stored_secret() {
+                return Answer::Secret(secret);
+            }
+            drop(secret);
+        }
         // Keyboard-interactive: is this the first question of the attempt? A later one means a second prompt (a
         // one-time code, or the server asking again): a held answer of this attempt is never stored, and a released
         // one's failure is no longer unambiguous.
@@ -1914,6 +1945,90 @@ mod tests {
                 "{tag}: went to the card"
             );
             let _ = pane.join();
+        }
+    }
+
+    #[test]
+    fn editor_password_is_used_once_only_for_a_trusted_target() {
+        let rt = rt();
+        let target = Target::new(
+            Hop::new("db.lab", 22, "root"),
+            vec!["/nonexistent/kh".into()],
+        );
+        let (broker, rx) = UiBroker::with_sign_in_and_password(
+            &target,
+            SignIn::default(),
+            None,
+            Secret::new(CANARY),
+        );
+        match rt.block_on(broker.prompt(prompt(0, 1, 1))) {
+            Answer::Secret(secret) => assert_eq!(secret.expose(), CANARY),
+            other => panic!("expected one-time password, got {other:?}"),
+        }
+        let pane = cancel_next(rx);
+        assert!(matches!(
+            rt.block_on(broker.prompt(prompt(0, 1, 1))),
+            Answer::Cancel
+        ));
+        let _ = pane.join();
+        assert!(!format!("{broker:?}").contains(CANARY));
+    }
+
+    #[test]
+    fn editor_password_is_discarded_on_untrusted_target_or_retry() {
+        let rt = rt();
+        for (tag, mut p) in [
+            ("first-use", prompt(0, 1, 1)),
+            ("unknown-key", prompt(0, 1, 1)),
+            ("retry", prompt(0, 1, 2)),
+        ] {
+            if tag == "first-use" {
+                p.host_key_first_use = true;
+                p.host_key_status = Some(HostKeyStatus::AcceptedFirstUse);
+            } else if tag == "unknown-key" {
+                p.host_key_status = None;
+            }
+            let target = Target::new(
+                Hop::new("db.lab", 22, "root"),
+                vec!["/nonexistent/kh".into()],
+            );
+            let (broker, rx) = UiBroker::with_sign_in_and_password(
+                &target,
+                SignIn::default(),
+                None,
+                Secret::new(CANARY),
+            );
+            let pane = cancel_next(rx);
+            assert!(
+                matches!(rt.block_on(broker.prompt(p)), Answer::Cancel),
+                "{tag}"
+            );
+            let _ = pane.join();
+        }
+    }
+
+    #[test]
+    fn editor_password_waits_for_target_instead_of_being_offered_to_jump() {
+        let rt = rt();
+        let target = Target::new(
+            Hop::new("db.lab", 22, "root"),
+            vec!["/nonexistent/kh".into()],
+        );
+        let (broker, rx) = UiBroker::with_sign_in_and_password(
+            &target,
+            SignIn::default(),
+            None,
+            Secret::new(CANARY),
+        );
+        let pane = answer_next(rx, |_| typed("jump-password", false));
+        assert!(matches!(
+            rt.block_on(broker.prompt(prompt(0, 2, 1))),
+            Answer::Secret(secret) if secret.expose() == "jump-password"
+        ));
+        let (_, _, _rx) = pane.join().unwrap();
+        match rt.block_on(broker.prompt(prompt(1, 2, 1))) {
+            Answer::Secret(secret) => assert_eq!(secret.expose(), CANARY),
+            other => panic!("expected target-only password, got {other:?}"),
         }
     }
 

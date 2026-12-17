@@ -262,8 +262,7 @@ impl Workspace {
             }
             self.tree.index_of = Some(revision);
         }
-        let f = self.filter.trim().to_lowercase();
-        let local = f.is_empty() || "local terminal".contains(&f) || shell_name().contains(&f);
+        let local = false;
         let new_in: Option<Vec<String>> = None;
         let rows_key = (
             revision,
