@@ -2005,11 +2005,15 @@ impl RdpView {
         };
         if self.prod && !prod_confirmed(self.armed, std::time::Instant::now()) {
             self.armed = Some(std::time::Instant::now());
-            self.card_error = Some(format!(
-                "PROD: press Connect again within {} s to connect to {}.",
-                PROD_ARM.as_secs(),
-                self.address()
-            ));
+            self.card_error = Some(
+                tr(
+                    cx,
+                    "rdp-confirm",
+                    "PROD: press Connect again within %seconds% s to connect to %host%.",
+                )
+                .replace("%seconds%", &PROD_ARM.as_secs().to_string())
+                .replace("%host%", &self.address()),
+            );
             cx.notify();
             return;
         }
@@ -2061,7 +2065,7 @@ impl RdpView {
                 !self.password.read(cx).is_empty()
             };
             if user.is_empty() || !have_secret {
-                self.card_error = Some("Type the user name and password.".into());
+                self.card_error = Some(tr(cx, "rdp-missing", "Type the user name and password."));
                 cx.notify();
                 return;
             }
@@ -3293,6 +3297,22 @@ impl RdpView {
     }
 
     fn sign_in_card(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let username = tr(
+            cx,
+            "rdp-username",
+            "User name (DOMAIN\\user or user@domain)",
+        );
+        self.user.update(cx, |input, cx| {
+            if input.set_placeholder(&username) {
+                cx.notify();
+            }
+        });
+        let password = tr(cx, "credentials-password", "Password");
+        self.password.update(cx, |input, cx| {
+            if input.set_placeholder(password) {
+                cx.notify();
+            }
+        });
         let mut body = div().flex().flex_col().gap_2();
         {
             body = body.child(self.user.clone());
@@ -3302,7 +3322,23 @@ impl RdpView {
                 let typed = self.user.read(cx).text();
                 let who = cred_user.clone().unwrap_or(typed);
                 body = body.child(Self::note(
-                    jettyterm_vault::remember::refused_text(&who),
+                    {
+                        let who: String = who.trim().chars().filter(|c| !c.is_control()).collect();
+                        if who.is_empty() {
+                            tr(
+                                cx,
+                                "rdp-refused-password",
+                                "The saved password was refused. Type the new password.",
+                            )
+                        } else {
+                            tr(
+                                cx,
+                                "rdp-refused-user",
+                                "The saved password for %user% was refused. Type the new password.",
+                            )
+                            .replace("%user%", &who)
+                        }
+                    },
                     color::WARN,
                 ));
             }
@@ -3313,7 +3349,8 @@ impl RdpView {
                         "rdp-use-cred",
                         &self.card_focus.use_credential,
                         on,
-                        format!("Use the saved credential \u{201c}{label}\u{201d}"),
+                        tr(cx, "rdp-use-saved", "Use the saved credential “%label%”")
+                            .replace("%label%", label),
                         |this, _| this.use_credential = !this.use_credential,
                         cx,
                     ));
@@ -3335,7 +3372,7 @@ impl RdpView {
                                 .text_size(px(size::UI_SECONDARY))
                                 .text_color(c(color::TEXT_TERTIARY))
                                 .hover(|s| s.border_color(c(color::TEXT_TERTIARY)))
-                                .child(SAVED_PASSWORD_HINT)
+                                .child(tr(cx, "rdp-saved-hint", SAVED_PASSWORD_HINT))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, window, cx| {
@@ -3359,16 +3396,22 @@ impl RdpView {
                     // Shown in Remember's place, so it takes Remember's Tab stop.
                     &self.card_focus.remember,
                     self.update_saved,
-                    format!(
-                        "Update the saved password \u{201c}{label}\u{201d} in the {} (after a successful sign-in)",
-                        crate::credentials_view::store_name()
-                    ),
+                    tr(
+                        cx,
+                        "rdp-update",
+                        "Update the saved password “%label%” in %store% after a successful sign-in",
+                    )
+                    .replace(
+                        "%store%",
+                        &crate::credentials_view::localized_store_name(cx),
+                    )
+                    .replace("%label%", label),
                     |this, _| this.update_saved = !this.update_saved,
                     cx,
                 ));
-                if let Some(n) = jettyterm_vault::remember::shared_text(self.credential_users) {
+                if self.credential_users > 1 {
                     body = body.child(Self::note(
-                        format!("It is {n}: all of them sign in with the new password."),
+                        tr(cx, "rdp-shared", "All %count% sessions using this credential will sign in with the new password.").replace("%count%", &self.credential_users.to_string()),
                         color::TEXT_SECONDARY,
                     ));
                 }
@@ -3378,48 +3421,71 @@ impl RdpView {
                     "rdp-remember",
                     &self.card_focus.remember,
                     on,
-                    format!(
-                        "Remember this password in the {} (after a successful sign-in)",
-                        crate::credentials_view::store_name()
+                    tr(
+                        cx,
+                        "rdp-remember",
+                        "Remember this password in %store% after a successful sign-in",
+                    )
+                    .replace(
+                        "%store%",
+                        &crate::credentials_view::localized_store_name(cx),
                     ),
                     |this, _| this.remember = !this.remember,
                     cx,
                 ));
             }
             let stored = if self.use_credential && self.credential.is_some() {
-                "The saved credential's password is released from the keychain for this connection only."
+                tr(
+                    cx,
+                    "rdp-stored",
+                    "The saved credential's password is released from the keychain for this connection only.",
+                )
             } else if refused.is_some() && self.update_saved {
-                "It replaces the saved password only if the sign-in succeeds (with NLA), never in the sessions file."
+                tr(
+                    cx,
+                    "rdp-replace",
+                    "It replaces the saved password only if the sign-in succeeds (with NLA), never in the sessions file.",
+                )
             } else if self.remember && self.can_remember() {
-                "It is stored in the keychain only if the sign-in succeeds, never in the sessions file."
+                tr(
+                    cx,
+                    "rdp-save",
+                    "It is stored in the keychain only if the sign-in succeeds, never in the sessions file.",
+                )
             } else {
-                "It is not stored."
+                tr(cx, "rdp-unsaved", "It is not stored.")
             };
             let how = match self.policy {
-                NlaPolicy::Require => {
-                    "The password goes only to this computer, inside Network Level Authentication, after its \
-                     certificate is verified."
-                }
-                NlaPolicy::Prefer => {
-                    "The password goes only to this computer after its certificate is verified, inside Network \
-                     Level Authentication when the server offers it; a server without NLA gets it only after you \
-                     agree for this host. Leave it empty to sign in on the server's own screen (servers without \
-                     NLA)."
-                }
+                NlaPolicy::Require => tr(
+                    cx,
+                    "rdp-require-info",
+                    "The password goes only to this computer, inside Network Level Authentication, after its certificate is verified.",
+                ),
+                NlaPolicy::Prefer => tr(
+                    cx,
+                    "rdp-prefer-info",
+                    "The password goes only to this computer after its certificate is verified, inside Network Level Authentication when the server offers it; a server without NLA gets it only after you agree for this host. Leave it empty to sign in on the server's own screen (servers without NLA).",
+                ),
             };
             if self.legacy_once {
                 body = body.child(Self::note(
-                    "The next connection uses legacy bitmap graphics (this time only).",
+                    tr(
+                        cx,
+                        "rdp-legacy-once",
+                        "The next connection uses legacy bitmap graphics (this time only).",
+                    ),
                     color::TEXT_SECONDARY,
                 ));
             }
             body = body.child(Self::note(format!("{how} {stored}"), color::TEXT_TERTIARY));
             if self.prod {
                 body = body.child(Self::note(
-                    format!(
-                        "PROD: the password is sent to the production host {}.",
-                        self.address()
-                    ),
+                    tr(
+                        cx,
+                        "rdp-prod",
+                        "PROD: the password is sent to the production host %host%.",
+                    )
+                    .replace("%host%", &self.address()),
                     color::PROD_TEXT,
                 ));
             }
@@ -3430,7 +3496,14 @@ impl RdpView {
         }
         if let Some(e) = &self.card_error {
             body = body.child(Self::note(
-                e.clone(),
+                match e.as_str() {
+                    NLA_NEEDS_CREDENTIALS => tr(cx, "rdp-needs-login", NLA_NEEDS_CREDENTIALS),
+                    crate::secure_input::COMPOSING_TEXT => {
+                        tr(cx, "credentials-secret-composing", e)
+                    }
+                    crate::secure_input::DROPPED_TEXT => tr(cx, "credentials-secret-dropped", e),
+                    _ => e.clone(),
+                },
                 if self.armed.is_some() {
                     color::PROD_TEXT
                 } else {
@@ -3446,9 +3519,14 @@ impl RdpView {
                 .gap_2()
                 .when(tunnel.is_none(), |d| {
                     d.child(
-                        crate::workspace::Workspace::button("rdp-connect", "plug", "Connect", true)
-                            .track_focus(&self.card_focus.connect)
-                            .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
+                        crate::workspace::Workspace::button(
+                            "rdp-connect",
+                            "plug",
+                            tr(cx, "rdp-connect", "Connect"),
+                            true,
+                        )
+                        .track_focus(&self.card_focus.connect)
+                        .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
                     )
                 })
                 .child(

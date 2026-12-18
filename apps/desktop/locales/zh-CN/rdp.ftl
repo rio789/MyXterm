@@ -30,3 +30,25 @@ rdp-gfx-required = 服务器要求使用图形管线（GFX）。请在会话设�
 rdp-gfx = 无法处理服务器的图形数据。请使用传统图形模式重连或使用系统客户端。
 rdp-memory = RDP 引擎已达到内存上限。请缩小窗口、使用传统图形模式重连或使用系统客户端。
 rdp-refused = 已拒绝服务器的重定向请求，未发送凭据。请使用系统客户端或直接连接目标计算机。
+
+# RDP sign-in
+rdp-username = 用户名（域名\用户名 或 用户名@域名）
+rdp-use-saved = 使用已保存的凭据“%label%”
+rdp-saved-hint = 正在使用已保存的凭据，点击此处改为手动输入密码
+rdp-refused-password = 已保存的密码被拒绝，请输入新密码。
+rdp-refused-user = 用户 %user% 已保存的密码被拒绝，请输入新密码。
+rdp-update = 登录成功后更新%store%中“%label%”的密码
+rdp-remember = 登录成功后将密码保存到%store%
+rdp-shared = 共 %count% 个会话使用此凭据，更新后都将使用新密码登录。
+rdp-stored = 仅为本次连接从钥匙串读取已保存的密码。
+rdp-replace = 仅在 NLA 登录成功后更新已保存的密码，密码不会写入会话文件。
+rdp-save = 仅在登录成功后将密码保存到钥匙串，密码不会写入会话文件。
+rdp-unsaved = 不会保存密码。
+rdp-require-info = 验证服务器证书后，仅通过网络级别身份验证（NLA）向此计算机发送密码。
+rdp-prefer-info = 验证服务器证书后，密码仅发送给此计算机。服务器支持网络级别身份验证（NLA）时将使用 NLA。若不支持，需经你同意才会发送密码，也可留空密码，在远程登录界面输入。
+rdp-legacy-once = 仅下次连接使用传统位图模式。
+rdp-connect = 连接
+rdp-prod = 生产环境：密码将发送至生产主机 %host%。
+rdp-confirm = 生产环境：请在 %seconds% 秒内再次点击“连接”以连接到 %host%。
+rdp-missing = 请输入用户名和密码。
+rdp-needs-login = 此服务器使用网络级别身份验证（NLA）。请输入用户名和密码，然后点击“连接”。尚未发送任何信息。

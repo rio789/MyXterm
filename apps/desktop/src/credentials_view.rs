@@ -2663,6 +2663,10 @@ pub(crate) fn store_name() -> &'static str {
     }
 }
 
+pub(crate) fn localized_store_name(cx: &App) -> String {
+    localized_store().render(cx)
+}
+
 fn localized_store() -> Message {
     if std::env::var_os("MYXTERM_DEMO").is_some() {
         message!("store-demo", "the demo memory store (discarded on quit)")

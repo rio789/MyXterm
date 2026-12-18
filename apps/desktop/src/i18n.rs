@@ -361,6 +361,23 @@ mod tests {
     #[test]
     fn rdp_connection_card_has_both_languages() {
         for (key, en, zh) in [
+            ("rdp-connect", "Connect", "连接"),
+            (
+                "rdp-use-saved",
+                "Use the saved credential “%label%”",
+                "使用已保存的凭据“%label%”",
+            ),
+            (
+                "rdp-saved-hint",
+                "Saved credential in use",
+                "正在使用已保存的凭据",
+            ),
+            (
+                "rdp-prefer-info",
+                "The password goes only",
+                "验证服务器证书后",
+            ),
+            ("rdp-stored", "The saved credential", "仅为本次连接"),
             ("rdp-title", "Remote Desktop", "远程桌面"),
             ("rdp-unreachable", "Connection:", "无法连接到远程计算机"),
             ("rdp-details", "Details", "详细信息"),

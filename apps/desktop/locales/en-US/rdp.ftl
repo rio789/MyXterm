@@ -18,3 +18,25 @@ rdp-hide = Hide details
 rdp-rejected = The server rejected the saved credential. Reconnect and enter the new password to update it.
 rdp-unreachable = Connection: couldn't reach the computer. Check the address, the port and that the computer is on and reachable.
 rdp-interrupted = The connection was interrupted. Check the network and reconnect.
+
+# RDP sign-in
+rdp-username = User name (DOMAIN\user or user@domain)
+rdp-use-saved = Use the saved credential “%label%”
+rdp-saved-hint = Saved credential in use — click to type a password instead
+rdp-refused-password = The saved password was refused. Type the new password.
+rdp-refused-user = The saved password for %user% was refused. Type the new password.
+rdp-update = Update the saved password “%label%” in %store% after a successful sign-in
+rdp-remember = Remember this password in %store% after a successful sign-in
+rdp-shared = All %count% sessions using this credential will sign in with the new password.
+rdp-stored = The saved credential's password is released from the keychain for this connection only.
+rdp-replace = It replaces the saved password only if the sign-in succeeds (with NLA), never in the sessions file.
+rdp-save = It is stored in the keychain only if the sign-in succeeds, never in the sessions file.
+rdp-unsaved = It is not stored.
+rdp-require-info = The password goes only to this computer, inside Network Level Authentication, after its certificate is verified.
+rdp-prefer-info = The password goes only to this computer after its certificate is verified, inside Network Level Authentication when the server offers it; a server without NLA gets it only after you agree for this host. Leave it empty to sign in on the server's own screen (servers without NLA).
+rdp-legacy-once = The next connection uses legacy bitmap graphics (this time only).
+rdp-connect = Connect
+rdp-prod = PROD: the password is sent to the production host %host%.
+rdp-confirm = PROD: press Connect again within %seconds% s to connect to %host%.
+rdp-missing = Type the user name and password.
+rdp-needs-login = This server signs in with Network Level Authentication (NLA): type the user name and password, then press Connect. Nothing was sent.
