@@ -95,7 +95,7 @@ impl SecretStore for SecretServiceStore {
     fn set(&self, id: &str, secret: &Secret) -> Result<()> {
         check_id(id)?;
         check_secret(secret)?;
-        let label = format!("MyXterm credential {id}");
+        let label = crate::device::label(id);
         self.with_collection("secret write", |c| {
             c.create_item(
                 &label,

@@ -1,8 +1,11 @@
 //! Session editor (New / Edit session). Structure follows MobaXterm's editor, as the owner asked: a session-type
 //! row, "Basic settings", then settings pages (Advanced SSH, Network). The look follows MyXterm's tokens
 //! (DES-004). It adds a live, copyable preview of the equivalent OpenSSH command and field-level validation.
-//! Reusable credentials come from the vault (VAULT-001). A typed SSH password can be handed to one connection only.
+//! Reusable credentials come from the vault (VAULT-001). Typed SSH passwords are single-use unless explicitly added to Credentials.
 
+mod advanced;
+mod preview;
+mod proxy;
 use crate::assets::icon;
 use crate::connect;
 use crate::i18n::text as i18n_text;
@@ -10,6 +13,7 @@ use crate::secure_input::SecureInput;
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme::{self, c, color, size};
 use crate::workspace::{Workspace, band, env_plate, keycap};
+use advanced::{Jump, Keepalive};
 use gpui::{
     App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
     KeyDownEvent, SharedString, Subscription, Task, Window, div, prelude::*, px,
@@ -112,6 +116,7 @@ enum Group {
     Tags,
     Pages,
     Presets,
+    Keep,
     ProxyMode,
     ProxyCred,
 }
@@ -135,6 +140,7 @@ impl Group {
             Group::Tags => "g-tags",
             Group::Pages => "g-pages",
             Group::Presets => "g-presets",
+            Group::Keep => "g-keep",
             Group::ProxyMode => "g-proxy-mode",
             Group::ProxyCred => "g-proxy-cred",
         }
@@ -152,7 +158,6 @@ enum Check {
     X11,
     Agent,
     X11Trusted,
-    Engine,
 }
 
 impl Check {
@@ -167,7 +172,6 @@ impl Check {
             Check::X11 => "o-x11",
             Check::Agent => "o-agent",
             Check::X11Trusted => "o-x11-trusted",
-            Check::Engine => "o-engine",
         }
     }
 }
@@ -183,8 +187,17 @@ enum Button {
     TlsForget,
     LoginHelp,
     EngineHint,
+    StorePassword,
     StoreKey,
     PickKey,
+    Advanced,
+    More,
+    Help,
+    Engine,
+    AddHop,
+    SavedHop,
+    RemoveHop(usize),
+    TogglePreview,
     CopyCmd,
     Cancel,
     Save,
@@ -231,7 +244,7 @@ struct Shape {
     ports_listed: bool,
     /// RDP/VNC: no tunnel host chosen, so the search field shows.
     via_search: bool,
-    /// The chosen credential is in the index: Change / Forget password show.
+    /// The chosen password is listed and the editor offers Change / Forget.
     pw_listed: bool,
     /// The Change password fields are open.
     pw_fields: bool,
@@ -242,6 +255,7 @@ struct Shape {
     proxy: ProxyMode,
     /// The footer shows the command preview with its Copy button.
     copy_cmd: bool,
+    hop_count: usize,
     /// VNC: the tab can open the session, so Require TLS shows.
     vnc_tls: bool,
     /// VNC: something is recorded for this host and port and the session isn't PROD: "Forget TLS record…" shows.
@@ -279,24 +293,28 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
         Kind::Rdp | Kind::Vnc => {
             let rdp = s.kind == Kind::Rdp;
             o.push(F::Host.into());
-            if rdp {
-                o.push(F::User.into());
-            }
             o.push(if rdp { F::RdpPort } else { F::VncPort }.into());
-            if s.via_search {
+            if rdp {
+                o.push(G::AuthMethod.into());
+                if s.auth == SshAuthMode::Vault {
+                    o.extend([Stop::from(B::LoginHelp), G::SignIn.into()]);
+                } else {
+                    o.extend([
+                        Stop::from(F::User),
+                        F::AuthPassword.into(),
+                        B::StorePassword.into(),
+                    ]);
+                }
+            }
+            if rdp {
+                o.push(B::Advanced.into());
+            }
+            if !rdp && s.via_search {
                 o.push(F::ViaQuery.into());
             }
             o.push(G::Via.into());
-            if rdp {
-                o.extend([
-                    Stop::from(C::Fullscreen),
-                    C::Tofu.into(),
-                    G::OpenIn.into(),
-                    C::RequireNla.into(),
-                    C::LegacyGraphics.into(),
-                ]);
-            } else {
-                o.push(G::OpenIn.into());
+            o.push(G::OpenIn.into());
+            if !rdp {
                 if s.vnc_tls {
                     o.push(C::RequireTls.into());
                 }
@@ -321,7 +339,7 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
             ]);
         }
     }
-    if matches!(s.kind, Kind::Ssh | Kind::Rdp | Kind::Telnet | Kind::Serial) {
+    if matches!(s.kind, Kind::Ssh | Kind::Telnet | Kind::Serial) {
         if s.kind == Kind::Ssh {
             o.push(G::AuthMethod.into());
         }
@@ -352,6 +370,7 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
         }
         if s.auth == SshAuthMode::Password {
             o.push(F::AuthPassword.into());
+            o.push(B::StorePassword.into());
         } else if s.auth == SshAuthMode::Key {
             o.extend([
                 Stop::from(F::Key),
@@ -364,6 +383,17 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
     if !name_first(s.kind) {
         add_name(&mut o);
     }
+    if s.kind == Kind::Ssh {
+        o.push(B::Advanced.into());
+    }
+    if s.kind == Kind::Rdp {
+        o.extend([
+            Stop::from(C::Fullscreen),
+            C::Tofu.into(),
+            C::RequireNla.into(),
+            C::LegacyGraphics.into(),
+        ]);
+    }
     if s.page.is_some() {
         o.push(G::Pages.into());
     }
@@ -371,22 +401,32 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
         Some(Page::Advanced) => {
             if s.kind == Kind::Ssh {
                 o.extend([
-                    Stop::from(F::RemoteCmd),
+                    Stop::from(B::Engine),
+                    B::Help.into(),
+                    F::RemoteCmd.into(),
+                    G::Keep.into(),
                     Stop::from(F::Keepalive),
                     Stop::from(C::Compress),
+                    B::More.into(),
                     Stop::from(C::X11),
                     Stop::from(C::Agent),
                 ]);
                 if s.x11 {
                     o.push(C::X11Trusted.into());
                 }
-                o.push(C::Engine.into());
             } else {
                 o.extend([Stop::from(F::Key), B::PickKey.into()]);
             }
         }
         Some(Page::Network) => {
-            o.extend([Stop::from(F::Jump), F::Timeout.into(), G::ProxyMode.into()]);
+            o.push(F::Timeout.into());
+            o.extend((0..s.hop_count).map(|i| Stop::Button(B::RemoveHop(i))));
+            o.extend([
+                Stop::from(F::Jump),
+                B::AddHop.into(),
+                B::SavedHop.into(),
+                G::ProxyMode.into(),
+            ]);
             match s.proxy {
                 ProxyMode::None => {}
                 ProxyMode::Command => o.push(F::ProxyCmd.into()),
@@ -404,6 +444,9 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
         }
         Some(Page::Serial) => o.extend([Stop::from(G::Presets), F::BreakMs.into()]),
         None => {}
+    }
+    if s.kind == Kind::Ssh {
+        o.push(B::TogglePreview.into());
     }
     if s.copy_cmd {
         o.push(B::CopyCmd.into());
@@ -524,10 +567,8 @@ fn kind_blurb(k: Kind) -> &'static str {
         Kind::Mosh => "SSH that survives roaming and sleep (needs mosh on both ends).",
         Kind::Telnet => "Plain-text terminal for legacy devices. Unencrypted.",
         Kind::Serial => "A console port on this computer (USB or built-in).",
-        Kind::Rdp => {
-            "Remote desktop (Windows, xrdp, GNOME): in a JettyTerm tab or the system RDP client, as set in \u{201c}Open in\u{201d} below."
-        }
-        Kind::Vnc => "Remote screen, opened in the system VNC viewer.",
+        Kind::Rdp => "Remote desktop for Windows, xrdp and GNOME.",
+        Kind::Vnc => "View a remote screen in JettyTerm or a system VNC viewer.",
         Kind::Local => "A shell on this computer.",
     }
 }
@@ -548,8 +589,30 @@ fn editor_label(cx: &App, label: &str) -> String {
         "Tag" => "session-label-tags",
         "Key passphrase" => "session-label-key-pass",
         "Private key" => "session-label-private-key",
+        "Private key content" => "credentials-key-content",
+        "SSH engine" => "session-engine",
+        "Jump hosts" => "session-jumps",
+        "Connect timeout (s)" => "session-timeout",
         "Remote command" => "session-label-remote-command",
         "Keepalive (s)" => "session-label-keepalive",
+        "SSH Tunnel" => "session-label-connect-route",
+        "RDP Engine" => "session-rdp-engine",
+        "Open in" => "session-label-open-in",
+        "Security" => "session-vnc-security",
+        "Require TLS" => "session-vnc-require-tls",
+        "System client" => "session-rdp-system-client",
+        "Built-in client" => "session-rdp-builtin-client",
+        "Full screen" => "session-rdp-fullscreen",
+        "FreeRDP: trust the certificate on first use" => "session-rdp-trust-certificate",
+        "only the first certificate is trusted" => "session-rdp-trust-certificate-hint",
+        jettyterm_rdp::REQUIRE_NLA_SETTING => "session-rdp-require-nla",
+        "servers without NLA (xrdp, for example) are refused; off, JettyTerm asks once per host before TLS without NLA" => {
+            "session-rdp-require-nla-hint"
+        }
+        jettyterm_rdp::LEGACY_GRAPHICS_SETTING => "session-rdp-legacy-graphics",
+        "uses less memory and CPU in the RDP engine but more network traffic (on xrdp: 4-6x less memory, a third less CPU, 1.5x the bytes for scrolling text); GNOME Remote Desktop has no other graphics and refuses the connection" => {
+            "session-rdp-legacy-graphics-hint"
+        }
         "sends a probe when idle" => "session-hint-keepalive",
         "SSH keys / agent" => "session-signin-ssh-keys",
         "Type the password" => "session-signin-type-password",
@@ -579,13 +642,18 @@ fn editor_placeholder(cx: &App, field: Field) -> String {
     let (key, fallback) = match field {
         Field::Host => ("session-placeholder-host", "server.example or 192.0.2.10"),
         Field::TagSearch => ("session-tag-search", "Search or create a tag"),
+        Field::ViaQuery => ("session-route-search", "Search SSH sessions"),
         Field::User => ("session-placeholder-username", "login (optional)"),
         Field::AuthPassword => ("session-placeholder-password", "Enter your login password"),
+        Field::PwSecret => ("credentials-placeholder-rotate", "Enter new password"),
+        Field::PwAgain => ("session-password-again", "Enter new password again"),
         Field::KeyPass => (
             "session-placeholder-key-pass",
             "Enter the key passphrase (if set)",
         ),
         Field::Port => ("session-placeholder-port", "22"),
+        Field::RdpPort => ("session-placeholder-rdp-port", "3389"),
+        Field::VncPort => ("session-placeholder-vnc-port", "5900"),
         Field::Name => ("session-placeholder-name", "defaults to user@host"),
         Field::Key => (
             "session-placeholder-key",
@@ -595,7 +663,13 @@ fn editor_placeholder(cx: &App, field: Field) -> String {
             "session-placeholder-remote-command",
             "Enter a command or drop a shell script",
         ),
-        Field::Keepalive => ("session-placeholder-keepalive", "off"),
+        Field::Keepalive => ("session-placeholder-keepalive", "Seconds"),
+        Field::Jump => ("session-jump-example", "user@host:port"),
+        Field::Timeout => ("session-default-timeout", "System default"),
+        Field::ProxyHost => ("session-px-host-placeholder", "Hostname or IP address"),
+        Field::ProxyUser => ("session-px-user-placeholder", "Optional"),
+        Field::ProxyCmd => ("session-px-command-placeholder", "Example: nc %h %p"),
+        Field::ProxyPort => ("session-px-socks-port-placeholder", "1080"),
         _ => return String::new(),
     };
     i18n_text(cx, key, fallback)
@@ -662,6 +736,29 @@ fn visible_kinds(show_more: bool, current: Kind) -> &'static [Kind] {
         basic
     }
 }
+
+const RDP_ENGINES: [(Option<bool>, &str, &str); 2] = [
+    (
+        Some(true),
+        "session-rdp-engine-builtin",
+        "JettyTerm Built-in Engine",
+    ),
+    (
+        Some(false),
+        "session-rdp-engine-system",
+        "System RDP Client",
+    ),
+];
+
+const DESKTOP_CLIENTS: [(Option<bool>, &str, &str); 3] = [
+    (None, "session-open-in-settings", "Follow Settings"),
+    (
+        Some(true),
+        "session-open-in-tab",
+        "JettyTerm tab (built-in)",
+    ),
+    (Some(false), "session-open-in-system", "System app"),
+];
 
 const KINDS: [Kind; 7] = [
     Kind::Ssh,
@@ -752,13 +849,14 @@ pub struct SessionEditor {
     /// VNC: what was recorded for (via, host, port) when the editor opened, when the tunnel hosts arrived or after
     /// Forget.
     vnc_tls_known: Option<(VncIdentity, crate::vnc_view::TlsKnown)>,
-    tls_forget_armed: bool,
+    tls_forget_armed: Option<VncIdentity>,
     /// See [`Self::set_vnc_tab_possible`].
     vnc_tab_possible: bool,
+    pub(crate) rdp_default_tab: bool,
     /// The saved session is PROD (Forget is never offered for it, whatever the unsaved chip says).
     saved_prod: bool,
-    /// The result of "Forget TLS record…" (text, error).
-    tls_note: Option<(String, bool)>,
+    /// The target and result of "Forget TLS record…", rendered in the current language.
+    tls_note: Option<(VncIdentity, Result<(), String>)>,
     tunnel_via: Option<String>,
     /// Saved SSH sessions offered as tunnel carriers.
     tunnel_hosts: Vec<TunnelHost>,
@@ -789,15 +887,21 @@ pub struct SessionEditor {
     tags_open: bool,
     /// Named credentials (id, label) for the picker; `credential` is the chosen id.
     login_help: bool,
-    login_open: bool,
+    search_picker: Option<Group>,
     login_query: Entity<TextInput>,
     login_cursor: usize,
     login_scroll: gpui::ScrollHandle,
     key_pass: Entity<SecureInput>,
     auth_password: Entity<SecureInput>,
+    pasted_key: Option<jettyterm_vault::Secret>,
     importing_key: bool,
+    storing_password: bool,
+    #[cfg(test)]
+    password_test_store: Option<crate::credentials_view::Store>,
     credentials: Vec<(String, String)>,
     credential: Option<String>,
+    /// Inactive vault selection for this editor and protocol only. Never serialized.
+    inactive_credential: Option<String>,
     ssh_auth_mode: SshAuthMode,
     /// "Change password" fields for the chosen credential, while open.
     pw_change: Option<PasswordChange>,
@@ -811,7 +915,21 @@ pub struct SessionEditor {
     error: Option<String>,
     /// Risky PROD changes awaiting a second, explicit Save (DES-005 M9 / UI_SPEC §5).
     confirm: Option<Vec<String>>,
-    copied: bool,
+    copied: Option<(String, bool)>,
+    preview_open: bool,
+    advanced_open: bool,
+    more_open: bool,
+    help_open: bool,
+    engine_open: bool,
+    desktop_client_cursor: Option<usize>,
+    keep_mode: Keepalive,
+    jump_sessions: Vec<Entry>,
+    hops: Vec<Jump>,
+    jump_open: bool,
+    jump_cursor: usize,
+    jump_scroll: gpui::ScrollHandle,
+    pending_focus: Option<Stop>,
+    validation_key: Option<&'static str>,
     focus: FocusHandle,
     /// The scrolling body between the header and the footer (Tab keeps the focused field in view).
     body_scroll: gpui::ScrollHandle,
@@ -832,7 +950,6 @@ impl Focusable for SessionEditor {
     }
 }
 
-/// One line under the engine checkbox: what the choice means.
 /// Under the X11 options (SSH-018).
 const X11_HINT: &str = "Untrusted (the default) limits what remote X programs can see and needs the xauth program; some programs only work trusted. Needs a local X server: XQuartz on macOS, VcXsrv or X410 on Windows.";
 
@@ -886,6 +1003,68 @@ pub(crate) fn confirm_text(risky: &[String]) -> String {
     format!(
         "{what}: {}. Nothing is saved yet: press Confirm save (or Confirm & connect) to apply.",
         risky.join("; ")
+    )
+}
+
+fn localized_confirmation(risky: &[String], cx: &App) -> String {
+    if crate::i18n::language(cx) == crate::i18n::Language::English {
+        return confirm_text(risky);
+    }
+    let heading = if risky.iter().any(|r| r.starts_with("environment: ")) {
+        "session-prod-remove"
+    } else {
+        "session-prod-change"
+    };
+    let details = risky
+        .iter()
+        .map(|line| {
+            let Some((name, values)) = line.split_once(": ") else {
+                return line.clone();
+            };
+            let key = match name {
+                "host" => "session-label-remote-host",
+                "user" => "session-label-username",
+                "port" => "session-label-port",
+                "jump hosts" => "session-jumps",
+                "jump references" => "session-prod-refs",
+                "key file" => "session-label-private-key",
+                "credential" => "session-login-saved",
+                "tunnel via" => "session-label-connect-route",
+                "type" => "session-prod-type",
+                "remote command" => "session-label-remote-command",
+                "proxy" => "session-px-mode",
+                "environment" => "session-label-tags",
+                "agent forwarding" => "session-option-agent",
+                "X11 forwarding" => "session-option-x11",
+                _ => return line.clone(),
+            };
+            let value = |v: &str| match (name, v) {
+                (_, "(none)") => i18n_text(cx, "session-prod-none", v),
+                ("agent forwarding" | "X11 forwarding", "off") => {
+                    i18n_text(cx, "session-keep-off", v)
+                }
+                ("agent forwarding", "on") => i18n_text(cx, "session-prod-on", v),
+                ("X11 forwarding", "trusted") => i18n_text(cx, "session-prod-trusted", v),
+                ("X11 forwarding", "untrusted") => i18n_text(cx, "session-prod-untrusted", v),
+                _ => v.to_owned(),
+            };
+            format!(
+                "{} {}",
+                i18n_text(cx, key, name),
+                values
+                    .split(" → ")
+                    .map(value)
+                    .collect::<Vec<_>>()
+                    .join(" → ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("，");
+    format!(
+        "{}。{}。{}",
+        i18n_text(cx, heading, heading),
+        details,
+        i18n_text(cx, "session-prod-apply", "Confirm save")
     )
 }
 
@@ -955,6 +1134,22 @@ pub(crate) fn risky_changes(old: &Entry, new: &Entry, is_new: bool) -> Vec<Strin
         old.desktop.tunnel_via.as_deref(),
         new.desktop.tunnel_via.as_deref(),
     );
+    if old.ssh.jump_refs != new.ssh.jump_refs {
+        let refs = |entry: &Entry| {
+            entry
+                .ssh
+                .jump_refs
+                .iter()
+                .map(|id| id.as_deref().unwrap_or("—"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        out.push(format!(
+            "jump references: {} → {}",
+            show(Some(&refs(old))),
+            show(Some(&refs(new)))
+        ));
+    }
     if old.kind != new.kind {
         out.push(format!(
             "type: {} → {}",
@@ -1040,6 +1235,7 @@ impl SessionEditor {
         let mut base = entry.cloned().unwrap_or_default();
         if is_new {
             base.set_tags(initial_tags);
+            base.ssh.engine = Engine::Builtin;
         }
         let tags = base.tag_names();
         let tag_options = tag_options(&tags, available);
@@ -1050,10 +1246,13 @@ impl SessionEditor {
                 if mono { t.mono() } else { t }
             });
             subs.push(
-                cx.subscribe(&input, |this: &mut Self, _, _: &InputEvent, cx| {
+                cx.subscribe(&input, |this: &mut Self, input, _: &InputEvent, cx| {
+                    if input == this.host || input == this.vnc_port {
+                        this.tls_forget_armed = None;
+                    }
                     this.error = None;
                     this.confirm = None;
-                    this.copied = false;
+                    this.copied = None;
                     cx.notify();
                 }),
             );
@@ -1081,7 +1280,7 @@ impl SessionEditor {
         let keepalive = field("off", &num(e.ssh.keepalive_secs), true, 4, cx);
         let jump = field(
             "user@bastion:22, user@inner   (in order)",
-            opt(&e.jump),
+            "",
             true,
             1024,
             cx,
@@ -1119,7 +1318,7 @@ impl SessionEditor {
         let name = field("defaults to user@host", &e.name, false, 128, cx);
         let tag_search = field("", "", false, 256, cx);
         let workdir = field("home folder", opt(&e.working_dir), true, 1024, cx);
-        let via_query = field("Tunnel through a saved SSH session…", "", false, 128, cx);
+        let via_query = field(&editor_placeholder(cx, Field::ViaQuery), "", false, 128, cx);
         let serial_port = field(
             if cfg!(windows) {
                 "COM3"
@@ -1231,8 +1430,9 @@ impl SessionEditor {
                 let k = crate::vnc_view::tls_known(None, &host, port);
                 ((None, host, port), k)
             }),
-            tls_forget_armed: false,
+            tls_forget_armed: None,
             vnc_tab_possible: false,
+            rdp_default_tab: true,
             saved_prod: base.is_prod(),
             tls_note: None,
             tunnel_via: base.desktop.tunnel_via.clone(),
@@ -1252,24 +1452,17 @@ impl SessionEditor {
             x11: base.ssh.x11,
             x11_trusted: base.ssh.x11_trusted,
             agent: base.ssh.agent_forwarding,
-            engine: if base
-                .credential
-                .as_deref()
-                .is_some_and(jettyterm_vault::is_ssh_key_id)
-            {
-                Engine::Builtin
-            } else {
-                base.ssh.engine
-            },
+            engine: base.ssh.engine,
             tags,
             tag_options,
             tag_search,
             tag_cursor: 0,
             tags_open: false,
             credential: base.credential.clone(),
+            inactive_credential: None,
             ssh_auth_mode: match base.credential.as_deref() {
                 Some(_) => SshAuthMode::Vault,
-                None if base.identity_file.is_some() => SshAuthMode::Key,
+                None if base.kind == Kind::Ssh && base.identity_file.is_some() => SshAuthMode::Key,
                 _ => SshAuthMode::Password,
             },
             pw_change: None,
@@ -1278,15 +1471,18 @@ impl SessionEditor {
             pw_notice: None,
             _pw_task: None,
             login_help: false,
-            login_open: false,
+            search_picker: None,
             login_query,
             login_cursor: 0,
             login_scroll: gpui::ScrollHandle::new(),
+            pasted_key: None,
             importing_key: false,
+            storing_password: false,
+            #[cfg(test)]
+            password_test_store: None,
             key_pass: cx.new(|cx| SecureInput::new("", cx)),
             auth_password: cx.new(|cx| SecureInput::new("", cx)),
             credentials,
-            base,
             host,
             user,
             port,
@@ -1305,7 +1501,22 @@ impl SessionEditor {
             workdir,
             error: None,
             confirm: None,
-            copied: false,
+            copied: None,
+            preview_open: false,
+            advanced_open: false,
+            more_open: false,
+            help_open: false,
+            engine_open: false,
+            desktop_client_cursor: None,
+            keep_mode: Keepalive::new(base.ssh.keepalive_secs),
+            jump_sessions: vec![],
+            hops: Jump::load(&base),
+            base,
+            jump_open: false,
+            jump_cursor: 0,
+            jump_scroll: gpui::ScrollHandle::new(),
+            pending_focus: None,
+            validation_key: None,
             focus,
             body_scroll: gpui::ScrollHandle::new(),
             handles: RefCell::default(),
@@ -1386,6 +1597,14 @@ impl SessionEditor {
 
     /// The entry the form describes, validated. The error names the field.
     fn build(&self, cx: &App) -> Result<Entry, String> {
+        self.build_checked(cx, &mut None)
+    }
+
+    fn build_checked(
+        &self,
+        cx: &App,
+        problem: &mut Option<(Stop, &'static str)>,
+    ) -> Result<Entry, String> {
         let mut e = self.base.clone();
         e.kind = self.kind;
         e.set_tags(self.tags.clone());
@@ -1423,7 +1642,7 @@ impl SessionEditor {
             Kind::Rdp | Kind::Vnc => {
                 let rdp = self.kind == Kind::Rdp;
                 e.host = self.text(&self.host, cx).trim().to_string();
-                e.user = if rdp {
+                e.user = if rdp && self.ssh_auth_mode == SshAuthMode::Password {
                     none_if_empty(self.text(&self.user, cx))
                 } else {
                     None
@@ -1433,7 +1652,17 @@ impl SessionEditor {
                 } else {
                     (&self.vnc_port, jettyterm_sessions::VNC_PORT)
                 };
-                e.port = parse_num::<u16>("port", &self.text(field, cx))?.filter(|p| *p != default);
+                let desktop_issue =
+                    |problem: &mut Option<(Stop, &'static str)>, stop: Stop, key| {
+                        *problem = Some((stop, key));
+                        i18n_text(cx, key, key)
+                    };
+                let port_field = if rdp { Field::RdpPort } else { Field::VncPort };
+                e.port = parse_num::<u16>("port", &self.text(field, cx))
+                    .map_err(|_| {
+                        desktop_issue(problem, port_field.into(), "session-desktop-invalid-port")
+                    })?
+                    .filter(|p| *p != default);
                 e.jump = None;
                 e.identity_file = None;
                 // RDP in a tab can sign in with a named credential (its password goes to NLA only).
@@ -1443,7 +1672,11 @@ impl SessionEditor {
                     tunnel_via: self.tunnel_via.clone(),
                     fullscreen: rdp && self.fullscreen,
                     cert_tofu: rdp && self.cert_tofu,
-                    embed: self.embed,
+                    embed: if rdp {
+                        Some(self.rdp_builtin())
+                    } else {
+                        self.embed
+                    },
                     nla: if rdp && self.require_nla {
                         jettyterm_sessions::RdpNla::Require
                     } else {
@@ -1453,7 +1686,22 @@ impl SessionEditor {
                     // The user's own tick only: a lock derived from PROD or the TLS record is never written here.
                     require_tls: !rdp && self.require_tls,
                 };
-                let t = crate::remote_desktop::target(&e)?;
+                let t = crate::remote_desktop::target(&e).map_err(|_| {
+                    let (stop, key) = if e.host.is_empty() || !connect::valid_host(&e.host) {
+                        (Field::Host.into(), "session-desktop-invalid-host")
+                    } else if e
+                        .user
+                        .as_deref()
+                        .is_some_and(|u| !crate::remote_desktop::valid_desktop_user(u))
+                    {
+                        (Field::User.into(), "session-rdp-invalid-user")
+                    } else if e.port == Some(0) {
+                        (port_field.into(), "session-desktop-invalid-port")
+                    } else {
+                        (Group::Via.into(), "session-desktop-invalid-route")
+                    };
+                    desktop_issue(problem, stop, key)
+                })?;
                 e.name = none_if_empty(self.text(&self.name, cx))
                     .unwrap_or_else(|| format!("{} {}", kind_name(self.kind), t.host));
             }
@@ -1546,64 +1794,22 @@ impl SessionEditor {
                 e.identity_file = (self.ssh_auth_mode == SshAuthMode::Key)
                     .then(|| none_if_empty(self.text(&self.key, cx)))
                     .flatten();
-                e.jump = none_if_empty(self.text(&self.jump, cx));
+
                 e.ssh.compression = self.compression;
                 e.ssh.x11 = self.x11;
                 e.ssh.x11_trusted = self.x11 && self.x11_trusted;
                 e.ssh.agent_forwarding = self.agent;
                 e.ssh.engine = self.engine;
                 e.ssh.remote_command = none_if_empty(self.text(&self.remote_cmd, cx));
-                e.ssh.keepalive_secs = parse_num("keepalive", &self.text(&self.keepalive, cx))?;
-                e.ssh.connect_timeout_secs =
-                    parse_num("connect timeout", &self.text(&self.timeout, cx))?;
-                self.build_proxy(&mut e, cx)?;
+                self.apply_settings(&mut e, cx).map_err(|issue| {
+                    *problem = Some(issue);
+                    i18n_text(cx, issue.1, issue.1)
+                })?;
                 let t = connect::from_entry(&e)?;
-                if t.is_builtin()
-                    && let Some(m) = connect::builtin_unsupported(&e.ssh)
-                {
-                    return Err(m);
-                }
                 e.name = none_if_empty(self.text(&self.name, cx)).unwrap_or_else(|| t.label());
             }
         }
         Ok(e)
-    }
-
-    /// The proxy fields into `e.ssh` (validated again by `connect::from_entry`).
-    fn build_proxy(&self, e: &mut Entry, cx: &App) -> Result<(), String> {
-        e.ssh.proxy = None;
-        e.ssh.proxy_command = Vec::new();
-        let kind = match self.proxy_mode {
-            ProxyMode::None => return Ok(()),
-            ProxyMode::Command => {
-                let argv = connect::split_args(&self.text(&self.proxy_cmd, cx))?;
-                if argv.is_empty() {
-                    return Err("proxy command: type the program and its arguments".into());
-                }
-                e.ssh.proxy_command = argv;
-                return Ok(());
-            }
-            ProxyMode::Socks5 => ProxyKind::Socks5,
-            ProxyMode::Http => ProxyKind::Http,
-        };
-        let host = self.text(&self.proxy_host, cx).trim().to_string();
-        if host.is_empty() {
-            return Err("proxy host is required".into());
-        }
-        let port = parse_num::<u16>("proxy port", &self.text(&self.proxy_port, cx))?.unwrap_or(
-            match kind {
-                ProxyKind::Socks5 => 1080,
-                ProxyKind::Http => 3128,
-            },
-        );
-        e.ssh.proxy = Some(Proxy {
-            kind,
-            host,
-            port,
-            username: none_if_empty(self.text(&self.proxy_user, cx).trim().to_string()),
-            credential: self.proxy_credential.clone(),
-        });
-        Ok(())
     }
 
     fn risky_changes(&self, new: &Entry) -> Vec<String> {
@@ -1611,8 +1817,13 @@ impl SessionEditor {
     }
 
     fn save(&mut self, connect: bool, cx: &mut Context<Self>) {
-        let password_mode = self.kind == Kind::Ssh && self.ssh_auth_mode == SshAuthMode::Password;
-        if self.kind == Kind::Ssh
+        self.validation_key = None;
+        if self.storing_password {
+            return;
+        }
+        let password_mode = matches!(self.kind, Kind::Ssh | Kind::Rdp)
+            && self.ssh_auth_mode == SshAuthMode::Password;
+        if matches!(self.kind, Kind::Ssh | Kind::Rdp)
             && self.ssh_auth_mode == SshAuthMode::Vault
             && self.credential.is_none()
         {
@@ -1624,12 +1835,12 @@ impl SessionEditor {
             cx.notify();
             return;
         }
-        if self.kind == Kind::Ssh
+        if matches!(self.kind, Kind::Ssh | Kind::Rdp)
             && self.credential.is_some()
-            && !self
-                .credentials
-                .iter()
-                .any(|(id, _)| Some(id) == self.credential.as_ref())
+            && !self.credentials.iter().any(|(id, _)| {
+                Some(id) == self.credential.as_ref()
+                    && (self.kind != Kind::Rdp || !jettyterm_vault::is_ssh_key_id(id))
+            })
         {
             self.error = Some(i18n_text(
                 cx,
@@ -1644,12 +1855,39 @@ impl SessionEditor {
             self.error = Some(i18n_text(
                 cx,
                 "session-password-connect-only",
-                "Use Save & connect to send this password once. It cannot be saved.",
+                "Choose Store in Credentials or use Save & connect for one-time use.",
             ));
             cx.notify();
             return;
         }
-        if password_mode && connect {
+        let rdp_password = password_mode && self.kind == Kind::Rdp && connect && !password_empty;
+        if rdp_password && !self.rdp_builtin() {
+            self.error = Some(i18n_text(
+                cx,
+                "session-rdp-password-client",
+                "Clear the password and enter it in the system client, or use a direct JettyTerm tab.",
+            ));
+            cx.notify();
+            return;
+        }
+        if password_mode
+            && self.kind == Kind::Ssh
+            && connect
+            && self.engine == Engine::System
+            && !password_empty
+        {
+            let key = "session-password-engine";
+            self.error = Some(i18n_text(cx, key, key));
+            self.locate_error(Button::Engine.into(), key);
+            cx.notify();
+            return;
+        }
+        let one_time_password = rdp_password
+            || (self.kind == Kind::Ssh
+                && password_mode
+                && connect
+                && self.engine == Engine::Builtin);
+        if one_time_password {
             let field = self.auth_password.read(cx);
             if let Some(problem) = field.input_problem() {
                 self.error = Some(crate::secure_input::problem_text(problem).to_string());
@@ -1666,7 +1904,7 @@ impl SessionEditor {
                 return;
             }
         }
-        if self.importing_key || !self.key_pass.read(cx).is_empty() {
+        if self.importing_key || self.pasted_key.is_some() || !self.key_pass.read(cx).is_empty() {
             self.error = Some(i18n_text(
                 cx,
                 "session-key-pending",
@@ -1675,7 +1913,9 @@ impl SessionEditor {
             cx.notify();
             return;
         }
-        match self.build(cx) {
+
+        let mut problem = None;
+        match self.build_checked(cx, &mut problem) {
             Ok(entry) => {
                 let risky = self.risky_changes(&entry);
                 if needs_confirm(&risky, self.confirm.as_deref()) {
@@ -1686,7 +1926,7 @@ impl SessionEditor {
                     cx.notify();
                     return;
                 }
-                let password = (password_mode && connect).then(|| {
+                let password = one_time_password.then(|| {
                     Arc::new(Mutex::new(Some(
                         self.auth_password
                             .update(cx, |input, cx| input.take_secret(cx)),
@@ -1700,6 +1940,9 @@ impl SessionEditor {
             }
             Err(e) => {
                 self.error = Some(e);
+                if let Some((stop, key)) = problem {
+                    self.locate_error(stop, key);
+                }
                 cx.notify();
             }
         }
@@ -1707,6 +1950,20 @@ impl SessionEditor {
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
+        if k.key == "escape" && self.desktop_client_cursor.take().is_some() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if k.key == "escape" && self.tls_forget_armed.take().is_some() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if self.settings_key(ev, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         match k.key.as_str() {
             // The Change password fields take Enter and Escape while they are open.
             "escape" if self.tags_open => {
@@ -1722,7 +1979,9 @@ impl SessionEditor {
                 self.login_help = false;
                 cx.notify();
             }
-            "escape" if self.login_open => self.toggle_login(window, cx),
+            "escape" if self.search_picker.is_some() => {
+                self.toggle_picker(self.search_picker.unwrap(), window, cx)
+            }
             "escape" if self.pw_change.is_some() => self.close_password_change(window, cx),
             "enter" if self.pw_change.is_some() && !k.modifiers.secondary(cx) => {
                 self.save_password(window, cx)
@@ -1764,14 +2023,14 @@ impl SessionEditor {
         let pw_shown = self.credential.is_some() && (pw_listed || self.pw_notice.is_some());
         Shape {
             kind: self.kind,
-            page: self.page,
+            page: self.visible_page(),
             ports_listed: matches!(&self.ports, Some(Ok(p)) if !p.is_empty()),
             via_search: !self
                 .tunnel_via
                 .as_deref()
                 .is_some_and(|id| self.tunnel_hosts.iter().any(|h| h.id == *id)),
-            pw_listed,
-            pw_fields: pw_shown && self.pw_change.is_some(),
+            pw_listed: self.kind != Kind::Ssh && pw_listed,
+            pw_fields: self.kind != Kind::Ssh && pw_shown && self.pw_change.is_some(),
             engine_hint: cfg!(windows)
                 && self.kind == Kind::Ssh
                 && pw_listed
@@ -1779,6 +2038,7 @@ impl SessionEditor {
             x11: self.x11,
             builtin: self.engine == Engine::Builtin,
             proxy: self.proxy_mode,
+            hop_count: self.hops.len(),
             copy_cmd: self.error.is_none() && self.confirm.is_none() && self.preview(cx).is_some(),
             vnc_tls: self.vnc_security_shown(),
             tls_forget: self.tls_forget_shown(cx),
@@ -1866,24 +2126,26 @@ impl SessionEditor {
         let path = self.vnc_path(cx);
         if prod_needs_tls(self.editor_prod() || self.saved_prod, path) {
             return Some(if path == Path::Direct {
-                "always on for PROD on a direct connection"
+                "session-vnc-tls-prod-direct"
             } else {
-                "always on for PROD unless the host is 127.0.0.1, ::1 or localhost on the SSH server"
+                "session-vnc-tls-prod-tunnel"
             });
         }
         let k = self.vnc_known(cx);
         if k.unreadable {
-            Some("on: JettyTerm can't read its TLS record or trusted certificates (see below)")
+            Some("session-vnc-tls-unreadable")
         } else if k.tls {
-            Some(
-                "on: this host and port used TLS before (Forget TLS record\u{2026} to change that)",
-            )
+            Some("session-vnc-tls-known")
         } else if k.pinned {
-            Some(
-                "on: a certificate is trusted for this host and port (Forget TLS record\u{2026} to change that)",
-            )
+            Some("session-vnc-tls-pinned")
         } else {
             None
+        }
+    }
+
+    fn toggle_require_tls(&mut self, cx: &App) {
+        if self.vnc_security_shown() && self.require_tls_lock(cx).is_none() {
+            self.require_tls = !self.require_tls;
         }
     }
 
@@ -1896,39 +2158,23 @@ impl SessionEditor {
 
     /// "Forget TLS record…": the first press arms it (no default), the second removes the record and the pin.
     fn forget_tls(&mut self, cx: &mut Context<Self>) {
-        if !self.tls_forget_armed {
-            self.tls_forget_armed = true;
+        if !self.tls_forget_shown(cx) {
+            return;
+        }
+        let Some(id) = self.vnc_identity(cx) else {
+            return;
+        };
+        if self.tls_forget_armed.take().as_ref() != Some(&id) {
+            self.tls_forget_armed = Some(id);
             self.tls_note = None;
             cx.notify();
             return;
         }
-        self.tls_forget_armed = false;
-        let Some((via, host, port)) = self.vnc_identity(cx) else {
-            return;
-        };
-        if self.editor_prod() || self.saved_prod {
-            return;
-        }
-        self.tls_note = Some(
-            match crate::vnc_view::forget_tls(via.as_deref(), &host, port) {
-                Ok(()) => (
-                    match &via {
-                        None => format!(
-                            "Forgotten: {host}:{port} will be treated as never seen (a connection without TLS asks \
-                         first)."
-                        ),
-                        Some(v) => format!(
-                            "Forgotten: {host}:{port} through {v} will be treated as never seen (other tunnels to \
-                         it keep theirs)."
-                        ),
-                    },
-                    false,
-                ),
-                Err(e) => (format!("Couldn't forget: {e}"), true),
-            },
-        );
-        let k = crate::vnc_view::tls_known(via.as_deref(), &host, port);
-        self.vnc_tls_known = Some(((via, host, port), k));
+        let (via, host, port) = &id;
+        let result = crate::vnc_view::forget_tls(via.as_deref(), host, *port);
+        let known = crate::vnc_view::tls_known(via.as_deref(), host, *port);
+        self.vnc_tls_known = Some((id.clone(), known));
+        self.tls_note = Some((id, result));
         cx.notify();
     }
 
@@ -2034,17 +2280,30 @@ impl SessionEditor {
         for field in [
             Field::Host,
             Field::TagSearch,
+            Field::ViaQuery,
             Field::User,
             Field::Port,
+            Field::RdpPort,
+            Field::VncPort,
             Field::Name,
             Field::Key,
             Field::RemoteCmd,
             Field::Keepalive,
+            Field::Jump,
+            Field::Timeout,
+            Field::ProxyHost,
+            Field::ProxyUser,
+            Field::ProxyCmd,
+            Field::ProxyPort,
             Field::AuthPassword,
             Field::KeyPass,
+            Field::PwSecret,
+            Field::PwAgain,
         ] {
             let placeholder = if field == Field::User && self.kind == Kind::Ssh {
                 i18n_text(cx, "session-ssh-username-required", "Enter a username")
+            } else if field == Field::ProxyPort && self.proxy_mode == ProxyMode::Http {
+                i18n_text(cx, "session-px-http-port-placeholder", "3128")
             } else {
                 editor_placeholder(cx, field)
             };
@@ -2067,9 +2326,12 @@ impl SessionEditor {
     /// Tab / Shift+Tab (S14.01): the next stop of [`tab_order`] that the last frame drew, wrapping within the sheet,
     /// then scrolled into view.
     fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.engine_open = false;
+        self.desktop_client_cursor = None;
+        self.jump_open = false;
         self.login_help = false;
-        if self.login_open {
-            self.toggle_login(window, cx);
+        if let Some(group) = self.search_picker {
+            self.toggle_picker(group, window, cx);
         }
         let order: Vec<Stop> = {
             let drawn = self.rendered.borrow();
@@ -2107,7 +2369,12 @@ impl SessionEditor {
         if matches!(
             stop,
             Stop::Button(
-                Button::Close | Button::CopyCmd | Button::Cancel | Button::Save | Button::Connect
+                Button::Close
+                    | Button::TogglePreview
+                    | Button::CopyCmd
+                    | Button::Cancel
+                    | Button::Save
+                    | Button::Connect
             )
         ) {
             return;
@@ -2180,6 +2447,15 @@ impl SessionEditor {
         hint: Option<&'static str>,
         cx: &App,
     ) -> gpui::Div {
+        Self::labeled_row(editor_label(cx, label), control, hint, cx)
+    }
+
+    fn labeled_row(
+        label: impl IntoElement,
+        control: impl IntoElement,
+        hint: Option<&'static str>,
+        cx: &App,
+    ) -> gpui::Div {
         div()
             .flex()
             .items_center()
@@ -2191,7 +2467,7 @@ impl SessionEditor {
                     .flex_none()
                     .text_size(px(size::UI_TEXT))
                     .text_color(c(color::TEXT_SECONDARY))
-                    .child(editor_label(cx, label)),
+                    .child(label),
             )
             // DES-007 §5.9: the hint sits under its control, not in a far-right third column.
             .child(
@@ -2234,7 +2510,11 @@ impl SessionEditor {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 toggle(this);
-                this.copied = false;
+                if this.kind == Kind::Ssh {
+                    this.error = None;
+                    this.confirm = None;
+                }
+                this.copied = None;
                 cx.notify();
             }))
             .child(
@@ -2360,12 +2640,27 @@ impl SessionEditor {
         if self.kind == kind {
             return;
         }
-        self.login_open = false;
+        self.search_picker = None;
+        self.auth_password.update(cx, |input, cx| input.clear(cx));
+        self.pasted_key = None;
+        self.pw_change = None;
+        self.pw_forget_armed = false;
+        self.pw_notice = None;
         self.key_pass.update(cx, |input, cx| input.clear(cx));
+        self.inactive_credential = None;
         if kind != Kind::Ssh && self.uses_named_key() {
             self.credential = None;
         }
+        if kind == Kind::Rdp {
+            self.ssh_auth_mode = if self.credential.is_some() {
+                SshAuthMode::Vault
+            } else {
+                SshAuthMode::Password
+            };
+        }
         self.kind = kind;
+        self.desktop_client_cursor = None;
+        self.tls_forget_armed = None;
         self.error = None;
         let pages = pages_for(kind);
         if !pages.iter().any(|(page, _)| Some(*page) == self.page) {
@@ -2419,7 +2714,15 @@ impl SessionEditor {
             .border_color(c(if on { color::ACCENT } else { color::SURFACE }))
             .hover(|s| s.text_color(c(color::TEXT)))
             .child(text);
-        (tab, on, pick(move |this, _, _| this.page = Some(page)))
+        (
+            tab,
+            on,
+            pick(move |this, _, _| {
+                this.page = Some(page);
+                this.engine_open = false;
+                this.jump_open = false;
+            }),
+        )
     }
 
     fn drop_field(&self, field: Field, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -2452,6 +2755,7 @@ impl SessionEditor {
                 .filter(|v| v.len() <= 1024 && !v.chars().any(char::is_control) && path.is_file())
             {
                 self.key_pass.update(cx, |p, cx| p.clear(cx));
+                self.pasted_key = None;
                 self.key.update(cx, |v, cx| v.set_text(value, cx));
                 self.error = None;
             } else {
@@ -2492,26 +2796,165 @@ impl SessionEditor {
         .detach();
     }
 
-    fn store_key(&mut self, cx: &mut Context<Self>) {
-        if self.importing_key || self.pw_busy.is_some() {
+    fn store_password(&mut self, cx: &mut Context<Self>) {
+        if self.storing_password || self.importing_key || self.pw_busy.is_some() {
             return;
         }
-        let file = self.text(&self.key, cx);
-        if file.trim().is_empty() || self.key_pass.read(cx).is_empty() {
+        let host = self.text(&self.host, cx).trim().to_owned();
+        let user = self.ssh_username(cx);
+        let field = self.auth_password.read(cx);
+        let error = if host.is_empty() || host.contains('*') {
+            Some(i18n_text(
+                cx,
+                "session-store-host",
+                "Enter an exact host name or IP address.",
+            ))
+        } else if let Some(problem) = field.input_problem() {
+            Some(crate::secure_input::problem_text(problem).to_string())
+        } else if field.is_empty() {
+            Some(i18n_text(
+                cx,
+                "session-password-required",
+                "Enter the password for this connection.",
+            ))
+        } else {
+            user.as_ref().err().cloned()
+        };
+        if let Some(error) = error {
+            self.error = Some(error);
+            cx.notify();
+            return;
+        }
+        let Ok(user) = user else {
+            return;
+        };
+        let kind = self.kind;
+        let (port_field, default_port) = if kind == Kind::Rdp {
+            if !crate::remote_desktop::valid_desktop_user(&user) {
+                self.error = Some(i18n_text(
+                    cx,
+                    "session-rdp-invalid-user",
+                    "Invalid username",
+                ));
+                cx.notify();
+                return;
+            }
+            (&self.rdp_port, jettyterm_sessions::RDP_PORT)
+        } else {
+            (&self.port, 22)
+        };
+        let port = self.text(port_field, cx);
+        if kind == Kind::Rdp
+            && !port.trim().is_empty()
+            && !matches!(port.trim().parse::<u16>(), Ok(1..))
+        {
             self.error = Some(i18n_text(
                 cx,
-                "session-key-required",
-                "Choose an encrypted private key and enter its passphrase.",
+                "session-desktop-invalid-port",
+                "Invalid port",
             ));
             cx.notify();
             return;
         }
+        let label = jettyterm_vault::default_label(
+            Some(&user),
+            &host,
+            port.trim().parse().ok().filter(|p| *p != default_port),
+        );
+        let mut cred = jettyterm_vault::Credential::new(&label, jettyterm_vault::Kind::Password);
+        cred.username = Some(user.clone());
+        cred.hosts = vec![host.clone()];
+        let secret = self.auth_password.update(cx, |p, cx| {
+            p.take_with(cx, |v| jettyterm_vault::Secret::from_slice(v.as_bytes()))
+        });
+        self.storing_password = true;
+        self.error = None;
+        #[cfg(test)]
+        let test_store = self.password_test_store.take();
+        let rx = crate::vault_io::spawn(move || {
+            let _guard = crate::vault_io::write_lock();
+            #[cfg(not(test))]
+            let mut store = crate::credentials_view::open_store()?;
+            #[cfg(test)]
+            let mut store = test_store.expect("isolated store");
+            let id = store.add(cred, &secret).map_err(|e| e.to_string())?;
+            if let Ok(details) = store.details(&id) {
+                crate::vault_io::remember_details(&details);
+            }
+            Ok::<_, String>(id)
+        });
+        // GPUI's deterministic test scheduler cannot be woken by the vault OS thread.
+        #[cfg(test)]
+        let rx = futures::future::ready(futures::executor::block_on(rx));
+        cx.spawn(async move |this, cx| {
+            let result = rx.await;
+            let _ = this.update(cx, |this, cx| {
+                this.storing_password = false;
+                if let Ok(Ok(id)) = result {
+                    this.credentials.push((id.clone(), label));
+                    if this.kind == kind
+                        && this.ssh_auth_mode == SshAuthMode::Password
+                        && this.text(&this.host, cx).trim() == host
+                        && this.text(&this.user, cx).trim() == user
+                        && this.text(
+                            if kind == Kind::Rdp {
+                                &this.rdp_port
+                            } else {
+                                &this.port
+                            },
+                            cx,
+                        ) == port
+                        && this.auth_password.read(cx).is_empty()
+                    {
+                        this.credential = Some(id);
+                        this.ssh_auth_mode = SshAuthMode::Vault;
+                        this.confirm = None;
+                        this.search_picker = None;
+                        this.error = None;
+                    }
+                    cx.emit(EditorEvent::CredentialsChanged);
+                } else {
+                    this.error = Some(i18n_text(
+                        cx,
+                        "session-store-password-failed",
+                        "Check the host and credential store, then re-enter the password.",
+                    ));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn store_key(&mut self, cx: &mut Context<Self>) {
+        if self.storing_password || self.importing_key || self.pw_busy.is_some() {
+            return;
+        }
+        let file = self.text(&self.key, cx);
+        if file.trim().is_empty() && self.pasted_key.is_none() {
+            self.error = Some(i18n_text(
+                cx,
+                "credentials-key-paste",
+                "Paste a private key or drop a key file",
+            ));
+            cx.notify();
+            return;
+        }
+        if let Some(problem) = self.key_pass.read(cx).input_problem() {
+            self.error = Some(crate::secure_input::problem_text(problem).to_string());
+            cx.notify();
+            return;
+        }
         let path = connect::expand_home(file.trim());
-        let label = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
+        let label = if self.pasted_key.is_some() {
+            format!("SSH · {}", self.text(&self.host, cx))
+        } else {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string()
+        };
         let username = match self.ssh_username(cx) {
             Ok(user) => Some(user),
             Err(error) => {
@@ -2523,11 +2966,15 @@ impl SessionEditor {
         let pass = self.key_pass.update(cx, |p, cx| {
             p.take_with(cx, |s| jettyterm_vault::Secret::from_slice(s.as_bytes()))
         });
+        let pasted = self
+            .pasted_key
+            .as_ref()
+            .map(|k| jettyterm_vault::Secret::from_slice(k.expose()));
         let name = label.clone();
         self.importing_key = true;
         self.error = None;
         let rx = crate::vault_io::spawn(move || {
-            crate::credentials_view::store_session_key(path, name, username, pass)
+            crate::credentials_view::store_session_key(path, pasted, name, username, pass)
         });
         cx.spawn(async move |this, cx| {
             let result = rx.await;
@@ -2543,9 +2990,10 @@ impl SessionEditor {
                             this.ssh_auth_mode = SshAuthMode::Vault;
                             this.credential = Some(id);
                             this.engine = Engine::Builtin;
+                            this.pasted_key = None;
                             this.key.update(cx, |v, cx| v.set_text("", cx));
                             this.confirm = None;
-                            this.login_open = false;
+                            this.search_picker = None;
                         }
                         this.error = None;
                         cx.emit(EditorEvent::CredentialsChanged);
@@ -2588,6 +3036,7 @@ impl SessionEditor {
             };
             let _ = this.update(cx, |this, cx| {
                 this.key_pass.update(cx, |p, cx| p.clear(cx));
+                this.pasted_key = None;
                 this.key.update(cx, |k, cx| k.set_text(&shown, cx))
             });
         })
@@ -2597,6 +3046,7 @@ impl SessionEditor {
     fn page_body(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let body = div().flex().flex_col().gap_1().pt_3();
         match self.page {
+            Some(Page::Advanced) if self.kind==Kind::Ssh => self.advanced(cx).into_any_element(),
             Some(Page::Advanced) => body
                 .when(self.kind == Kind::Mosh, |d| d.child(Self::row(
                     "Private key",
@@ -2618,80 +3068,8 @@ impl SessionEditor {
                             .child(i18n_text(cx, "session-mosh-description", "Mosh signs in with ssh (keys, agent, or a password typed in the tab), then switches to UDP 60000–61000. The host needs mosh-server; jump hosts aren't supported.")),
                     )
                 })
-                .child(Self::row("Remote command", self.drop_field(Field::RemoteCmd,cx), None, cx))
-                .child(Self::row("Keepalive (s)", div().w(px(96.0)).child(self.input(Field::Keepalive)), Some("sends a probe when idle"), cx))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_x_6()
-                        .pl(px(162.0))
-                        .child(self.checkbox(Check::Compress, self.compression, "Compression", None, |t| t.compression = !t.compression, cx))
-                        .child(self.checkbox(Check::X11, self.x11, "X11 forwarding", None, |t| t.x11 = !t.x11, cx))
-                        .child(self.checkbox(
-                            Check::Agent,
-                            self.agent,
-                            "Agent forwarding",
-                            Some("the remote host can use your keys while connected"),
-                            |t| t.agent = !t.agent,
-                            cx,
-                        )),
-                )
-                .when(self.x11, |d| {
-                    d.child(
-                        div()
-                            .pl(px(162.0))
-                            .flex()
-                            .flex_col()
-                            .child(self.checkbox(
-                                Check::X11Trusted,
-                                self.x11_trusted,
-                                "Trusted X11",
-                                Some("remote X programs get full access to your display: other windows, keystrokes, screen"),
-                                |t| t.x11_trusted = !t.x11_trusted,
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .text_size(px(size::UI_SECONDARY))
-                                    .text_color(c(color::TEXT_TERTIARY))
-                                    .child(i18n_text(cx, "session-x11-hint", X11_HINT)),
-                            ),
-                    )
-                })
-                .child(
-                    div()
-                        .pl(px(162.0))
-                        .pt_2()
-                        .flex()
-                        .flex_col()
-                        .child(self.checkbox(
-                            Check::Engine,
-                            self.engine == Engine::Builtin,
-                            "Use JettyTerm's SSH engine (instead of system ssh)",
-                            None,
-                            |t| {
-                                if t.uses_named_key(){return;}
-                                t.engine = match t.engine {
-                                    Engine::Builtin => Engine::System,
-                                    Engine::System => Engine::Builtin,
-                                }
-                            },
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .text_size(px(size::UI_SECONDARY))
-                                .text_color(c(color::TEXT_TERTIARY))
-                                .child(engine_hint_text(cx, self.engine)),
-                        ),
-                )
                 .into_any_element(),
-            Some(Page::Network) => body
-                .child(Self::row("Jump hosts", self.input(Field::Jump), Some("ProxyJump, in order"), cx))
-                .child(Self::row("Connect timeout (s)", div().w(px(96.0)).child(self.input(Field::Timeout)), None, cx))
-                .child(self.proxy_group(cx))
-                .into_any_element(),
+            Some(Page::Network) => body.child(self.network(cx)).child(self.proxy_group(cx)).into_any_element(),
             Some(Page::Serial) => {
                 let mut presets = Vec::new();
                 for (i, p) in jettyterm_serial::PRESETS.iter().enumerate() {
@@ -2790,13 +3168,14 @@ impl SessionEditor {
             self.tags.push(name);
         }
         self.confirm = None;
+        self.tls_forget_armed = None;
         self.tag_search
             .update(cx, |input, cx| input.set_text("", cx));
         cx.notify();
     }
 
     fn toggle_tags(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.login_open = false;
+        self.search_picker = None;
         self.login_help = false;
         self.tags_open = !self.tags_open;
         if self.tags_open {
@@ -2935,36 +3314,53 @@ impl SessionEditor {
         let secret = match p.take(cx) {
             Ok(s) => s,
             Err(why) => {
-                self.pw_notice = Some((why.into(), true));
+                let key = match why {
+                    crate::password_change::EMPTY => "session-password-new-required",
+                    crate::password_change::MISMATCH => "credentials-secret-mismatch",
+                    crate::secure_input::COMPOSING_TEXT => "credentials-secret-composing",
+                    crate::secure_input::DROPPED_TEXT => "credentials-secret-dropped",
+                    _ => "credentials-save-failed",
+                };
+                self.pw_notice = Some((i18n_text(cx, key, why), true));
                 window.focus(&p.secret.focus_handle(cx), cx);
                 cx.notify();
                 return;
             }
         };
         let Some((id, label, _, external)) = self.chosen_credential() else {
-            self.pw_notice = Some(("This credential no longer exists.".into(), true));
+            self.pw_notice = Some((
+                i18n_text(
+                    cx,
+                    "session-login-missing",
+                    "This credential no longer exists.",
+                ),
+                true,
+            ));
             cx.notify();
             return;
         };
         if external {
             self.pw_notice = Some((
-                "This password lives in a password manager: change it there.".into(),
+                i18n_text(
+                    cx,
+                    "session-password-external",
+                    "Change this password in your password manager.",
+                ),
                 true,
             ));
             cx.notify();
             return;
         }
-        let store = crate::credentials_view::store_name();
         self.run_password_job(
-            format!("Saving the new password of \u{201c}{label}\u{201d} in the {store}\u{2026}"),
+            i18n_text(cx, "session-password-saving", "Saving the new password…"),
             move || crate::password_change::rotate_blocking(&id, &secret),
             move |this, r, window, cx| match r {
                 Ok(()) => {
                     this.close_password_change(window, cx);
                     this.pw_notice =
-                        Some((crate::password_change::saved_text(&label, store), false));
+                        Some((i18n_text(cx, "session-password-saved", "Saved the new password for “$name”. Sessions using this credential will use the new password.").replace("$name", &label), false));
                 }
-                Err(e) => this.pw_notice = Some((crate::password_change::not_saved_text(&e), true)),
+                Err(e) => this.pw_notice = Some((i18n_text(cx, "session-password-not-saved", "Could not change the password. The previous password is still stored. $error").replace("$error", &e), true)),
             },
             window,
             cx,
@@ -2985,14 +3381,20 @@ impl SessionEditor {
         }
         self.pw_forget_armed = false;
         let Some((id, label, _, _)) = self.chosen_credential() else {
-            self.pw_notice = Some(("This credential no longer exists.".into(), true));
+            self.pw_notice = Some((
+                i18n_text(
+                    cx,
+                    "session-login-missing",
+                    "This credential no longer exists.",
+                ),
+                true,
+            ));
             cx.notify();
             return;
         };
-        let store = crate::credentials_view::store_name();
         let job_id = id.clone();
         self.run_password_job(
-            format!("Removing \u{201c}{label}\u{201d} from the {store}\u{2026}"),
+            i18n_text(cx, "session-password-removing", "Removing the saved password…"),
             move || {
                 let _one_at_a_time = crate::vault_io::write_lock();
                 let mut s = crate::credentials_view::open_store()?;
@@ -3008,14 +3410,12 @@ impl SessionEditor {
                         this.credential = None;
                     }
                     this.pw_notice = Some((
-                        format!(
-                            "Forgot \u{201c}{label}\u{201d}: it was removed from the {store}, for every session that used it. Save this session to keep it without a stored password."
-                        ),
+                        i18n_text(cx, "session-password-removed", "Removed “$name” from the credential store. Save this session to keep it without a stored password.").replace("$name", &label),
                         false,
                     ));
                 }
                 Err(e) => {
-                    this.pw_notice = Some((format!("Not forgotten: {e}."), true))
+                    this.pw_notice = Some((i18n_text(cx, "session-password-not-removed", "Could not remove the saved password. $error").replace("$error", &e), true))
                 }
             },
             window,
@@ -3040,8 +3440,10 @@ impl SessionEditor {
             cx,
             job,
             |v: &mut Self, cx| {
-                v.pw_busy = Some(crate::vault_io::slow_text(
-                    crate::credentials_view::store_name(),
+                v.pw_busy = Some(i18n_text(
+                    cx,
+                    "session-password-store-slow",
+                    "Still waiting for the credential store. If a system prompt is open, respond to it.",
                 ));
                 cx.notify();
             },
@@ -3058,14 +3460,13 @@ impl SessionEditor {
 
     /// Change password / Forget password for the chosen stored credential (GitHub Discussion #87), and their state.
     fn password_actions(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if self.uses_named_key() {
+        if self.kind == Kind::Ssh || self.uses_named_key() {
             return None;
         }
         let id = self.credential.as_ref()?;
         if !self.credentials.iter().any(|(i, _)| i == id) && self.pw_notice.is_none() {
             return None;
         }
-        let what = "password";
         let busy = self.pw_busy.is_some();
         let mut col = div().flex().flex_col().gap(px(6.0));
         if self.credentials.iter().any(|(i, _)| i == id) {
@@ -3074,7 +3475,12 @@ impl SessionEditor {
                 row = row.child(
                     self.stop(
                         Button::PwChange.into(),
-                        Workspace::button("pw-change", "refresh", "Change password\u{2026}", false),
+                        Workspace::button(
+                            "pw-change",
+                            "refresh",
+                            i18n_text(cx, "credentials-change-password", "Change password"),
+                            false,
+                        ),
                         cx,
                     )
                     .h(px(26.0))
@@ -3090,9 +3496,13 @@ impl SessionEditor {
                         "pw-forget",
                         "close",
                         if self.pw_forget_armed {
-                            "Forget it everywhere? Click again"
+                            i18n_text(
+                                cx,
+                                "session-password-forget-confirm",
+                                "Click again to forget everywhere",
+                            )
                         } else {
-                            "Forget password"
+                            i18n_text(cx, "session-password-forget", "Forget password")
                         },
                         false,
                     ),
@@ -3108,10 +3518,7 @@ impl SessionEditor {
                     div()
                         .text_size(px(size::UI_SECONDARY))
                         .text_color(c(color::WARN))
-                        .child(format!(
-                            "This removes the stored {what} from the {} for every session that uses it; they ask for it again.",
-                            crate::credentials_view::store_name()
-                        )),
+                        .child(i18n_text(cx, "session-password-forget-warning", "This removes the stored password for every session that uses this credential.")),
                 );
             }
         }
@@ -3132,9 +3539,13 @@ impl SessionEditor {
                                     "pw-save",
                                     "lock",
                                     if busy {
-                                        "Saving\u{2026}"
+                                        i18n_text(
+                                            cx,
+                                            "session-password-saving",
+                                            "Saving the new password…",
+                                        )
                                     } else {
-                                        "Save new password"
+                                        i18n_text(cx, "session-password-save", "Save new password")
                                     },
                                     true,
                                 ),
@@ -3148,7 +3559,12 @@ impl SessionEditor {
                         .child(
                             self.stop(
                                 Button::PwCancel.into(),
-                                Workspace::button("pw-cancel", "close", "Cancel", false),
+                                Workspace::button(
+                                    "pw-cancel",
+                                    "close",
+                                    editor_label(cx, "Cancel"),
+                                    false,
+                                ),
                                 cx,
                             )
                             .h(px(26.0))
@@ -3187,7 +3603,7 @@ impl SessionEditor {
     }
 
     fn toggle_login_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.login_open = false;
+        self.search_picker = None;
         self.login_help = !self.login_help;
         if let Some(h) = self.stop_handle(Button::LoginHelp.into(), cx) {
             window.focus(&h, cx);
@@ -3236,18 +3652,24 @@ impl SessionEditor {
         }
     }
 
-    fn toggle_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_picker(&mut self, group: Group, window: &mut Window, cx: &mut Context<Self>) {
         self.tags_open = false;
         self.login_help = false;
-        self.login_open = !self.login_open;
-        if self.login_open {
-            let placeholder = i18n_text(cx, "session-login-search", "Search login methods…");
+        self.search_picker = (self.search_picker != Some(group)).then_some(group);
+        if self.search_picker.is_some() {
+            self.login_cursor = 0;
+            self.login_scroll.set_offset(Default::default());
+            let placeholder = if group == Group::Via {
+                editor_placeholder(cx, Field::ViaQuery)
+            } else {
+                i18n_text(cx, "session-login-search", "Search login methods…")
+            };
             self.login_query.update(cx, |input, cx| {
                 input.set_placeholder(&placeholder);
                 input.set_text("", cx);
             });
             window.focus(&self.login_query.focus_handle(cx), cx);
-        } else if let Some(handle) = self.stop_handle(Group::SignIn.into(), cx) {
+        } else if let Some(handle) = self.stop_handle(group.into(), cx) {
             window.focus(&handle, cx);
         }
         cx.notify();
@@ -3258,14 +3680,24 @@ impl SessionEditor {
             self.close_password_change(window, cx);
             self.pw_forget_armed = false;
             self.pw_notice = None;
+            self.pasted_key = None;
+            if self.ssh_auth_mode == SshAuthMode::Vault {
+                self.inactive_credential = self.credential.take();
+            } else if mode == SshAuthMode::Vault {
+                self.credential = self.inactive_credential.take().filter(|id| {
+                    self.credentials
+                        .iter()
+                        .any(|(candidate, _)| candidate == id)
+                        && (self.kind == Kind::Ssh || !jettyterm_vault::is_ssh_key_id(id))
+                });
+            }
             self.ssh_auth_mode = mode;
-            self.credential = None;
             self.auth_password.update(cx, |secret, cx| secret.clear(cx));
             self.key_pass.update(cx, |secret, cx| secret.clear(cx));
             self.error = None;
             self.confirm = None;
         }
-        self.login_open = false;
+        self.search_picker = None;
         self.login_help = false;
         self.tags_open = false;
         if let Some(handle) = self.stop_handle(Group::AuthMethod.into(), cx) {
@@ -3273,7 +3705,7 @@ impl SessionEditor {
         }
     }
 
-    fn ssh_auth_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn auth_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
         let cards = [
             (
                 SshAuthMode::Password,
@@ -3301,7 +3733,17 @@ impl SessionEditor {
             ),
         ]
         .into_iter()
+        .filter(|(mode, ..)| self.kind != Kind::Rdp || *mode != SshAuthMode::Key)
         .map(|(mode, glyph, id, title, hint_id, hint)| {
+            let (hint_id, hint) = match (self.kind, mode) {
+                (Kind::Rdp, SshAuthMode::Password) => {
+                    ("session-rdp-password-hint", "Use a one-time password")
+                }
+                (Kind::Rdp, SshAuthMode::Vault) => {
+                    ("session-rdp-vault-hint", "Use a saved password")
+                }
+                _ => (hint_id, hint),
+            };
             let on = self.ssh_auth_mode == mode;
             let card = div()
                 .id(id)
@@ -3366,59 +3808,108 @@ impl SessionEditor {
             )
         })
         .collect();
-        div()
+        let picker = div()
             .flex()
             .flex_col()
             .gap_2()
             .child(Self::label("Authentication", cx))
-            .child(self.choices(Group::AuthMethod, div().flex().gap_2().w_full(), cards, cx))
+            .child(self.choices(Group::AuthMethod, div().flex().gap_2().w_full(), cards, cx));
+        let picker = picker
             .when(self.ssh_auth_mode == SshAuthMode::Vault, |d| {
                 d.child(self.credential_picker(cx))
             })
             .when(self.ssh_auth_mode != SshAuthMode::Vault, |d| {
                 d.child(Self::row("Username", self.input(Field::User), None, cx))
             })
-            .when(self.ssh_auth_mode == SshAuthMode::Key, |d| {
-                d.child(Self::row(
-                    "Private key",
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(self.drop_field(Field::Key, cx)),
-                        )
-                        .child(
-                            self.stop(
-                                Button::PickKey.into(),
-                                Workspace::button_kind(
-                                    "pick-key",
-                                    "key",
-                                    i18n_text(cx, "session-choose", "Choose…"),
-                                    crate::workspace::ButtonKind::Secondary,
-                                ),
-                                cx,
-                            )
-                            .h(px(28.0))
-                            .on_click(cx.listener(|this, _, window, cx| this.pick_key(window, cx))),
-                        ),
-                    None,
-                    cx,
-                ))
-            })
             .when(
                 self.ssh_auth_mode == SshAuthMode::Password && self.credential.is_none(),
                 |d| {
                     d.child(Self::row(
                         "Password",
-                        self.input(Field::AuthPassword),
+                        div()
+                            .opacity(if self.storing_password { 0.6 } else { 1.0 })
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(self.input(Field::AuthPassword)),
+                            )
+                            .child(
+                                self.stop(
+                                    Button::StorePassword.into(),
+                                    Workspace::button_kind(
+                                        "store-session-password",
+                                        "key",
+                                        i18n_text(cx, "session-store-key", "Store in Credentials"),
+                                        crate::workspace::ButtonKind::Secondary,
+                                    ),
+                                    cx,
+                                )
+                                // Keep the layout hint visible until mouse-up so the button stays under the pointer.
+                                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                                    window.prevent_default()
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| this.store_password(cx))),
+                            ),
                         None,
                         cx,
                     ))
                 },
-            )
+            );
+        if self.kind == Kind::Rdp {
+            return picker;
+        }
+        picker
+            .when(self.ssh_auth_mode == SshAuthMode::Key, |d| {
+                use crate::credentials_view::{key_area, key_block, key_clipboard, upload_link};
+                let area = self
+                    .stop(
+                        Field::Key.into(),
+                        key_area(cx, self.pasted_key.is_some(), &self.text(&self.key, cx)),
+                        cx,
+                    )
+                    .on_drop(cx.listener(|v, paths: &gpui::ExternalPaths, _, cx| {
+                        v.receive_file(Field::Key, paths.paths(), cx)
+                    }))
+                    .on_key_down(cx.listener(|v, ev, _, cx| {
+                        let Some(bytes) = key_clipboard(ev, cx) else {
+                            return;
+                        };
+                        cx.stop_propagation();
+                        if v.importing_key {
+                            return;
+                        }
+                        v.key_pass.update(cx, |p, cx| p.clear(cx));
+                        v.key.update(cx, |k, cx| k.set_text("", cx));
+                        v.error = None;
+                        v.pasted_key = if bytes.expose().is_empty() {
+                            None
+                        } else if bytes.len() as u64 <= jettyterm_ssh::keys::MAX_KEY_FILE_BYTES
+                            && jettyterm_ssh::inspect_private_key(bytes.expose(), None).is_ok()
+                        {
+                            Some(bytes)
+                        } else {
+                            v.error = Some(i18n_text(
+                                cx,
+                                "credentials-key-invalid",
+                                "Invalid SSH private key.",
+                            ));
+                            None
+                        };
+                        cx.notify();
+                    }));
+                let pick = self
+                    .stop(Button::PickKey.into(), upload_link(cx), cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.pick_key(window, cx)));
+                d.child(Self::row(
+                    "Private key content",
+                    key_block(area, pick),
+                    None,
+                    cx,
+                ))
+            })
             .when(self.ssh_auth_mode == SshAuthMode::Key, |d| {
                 d.child(Self::row(
                     "Key passphrase",
@@ -3445,67 +3936,36 @@ impl SessionEditor {
             })
     }
 
-    /// "Sign in with": a named credential from the Credentials tab, or the existing protocol default.
-    fn credential_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn searchable_picker(
+        &self,
+        group: Group,
+        mut options: Vec<(Option<String>, String, String)>,
+        selected: String,
+        at: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         const HEIGHT: f32 = 28.;
         const GAP: f32 = 2.;
         const STEP: f32 = HEIGHT + GAP;
         const LIMIT: usize = 5;
-        let ssh = self.kind == Kind::Ssh;
-        let rdp = self.kind == Kind::Rdp;
-        let mut options = Vec::new();
-        if !ssh {
-            let default = editor_label(
-                cx,
-                if rdp {
-                    "Type the password"
-                } else {
-                    "None (type it)"
-                },
-            );
-            options.push((
-                None,
-                default,
-                i18n_text(cx, "session-login-default", "Default"),
-            ));
-        }
-        let key_hint = editor_label(cx, "Private key");
-        let saved_hint = i18n_text(cx, "session-login-saved", "Saved credential");
-        for (id, label) in &self.credentials {
-            let key = jettyterm_vault::is_ssh_key_id(id);
-            if key && !ssh {
-                continue;
-            }
-            let hint = if key { &key_hint } else { &saved_hint };
-            let detail = if self.login_open {
-                crate::vault_io::cached(id)
-                    .and_then(|c| c.username)
-                    .filter(|u| !u.is_empty())
-                    .unwrap_or_else(|| hint.clone())
-            } else {
-                String::new()
-            };
-            options.push((Some(id.clone()), label.clone(), detail));
-        }
-        let at = options.iter().position(|(id, _, _)| id == &self.credential);
-        let selected = at
-            .map(|i| options[i].1.clone())
-            .or_else(|| self.credential.clone())
-            .unwrap_or_else(|| {
-                if ssh {
-                    i18n_text(cx, "session-auth-choose-credential", "Choose a credential")
-                } else {
-                    String::new()
-                }
-            });
-        if self.login_open {
+        let route = group == Group::Via;
+        let current = if route {
+            &self.tunnel_via
+        } else {
+            &self.credential
+        };
+        let glyph = if route { "link" } else { "key" };
+        let placeholder = !route && matches!(self.kind, Kind::Ssh | Kind::Rdp) && current.is_none();
+        if self.search_picker == Some(group) {
             let q = self.login_query.read(cx).text();
             if !q.trim().is_empty() {
                 let mut ranked: Vec<_> = options
                     .into_iter()
                     .filter_map(|option| {
                         let (id, label, detail) = &option;
-                        let kind = if id.as_deref().is_some_and(jettyterm_vault::is_ssh_key_id) {
+                        let kind = if !route
+                            && id.as_deref().is_some_and(jettyterm_vault::is_ssh_key_id)
+                        {
                             "SSH"
                         } else {
                             ""
@@ -3523,26 +3983,31 @@ impl SessionEditor {
             .map(|(id, _, _)| {
                 let id = id.clone();
                 pick(move |this, window, cx| {
-                    this.login_open = false;
-                    if this.credential != id {
-                        this.close_password_change(window, cx);
-                        this.pw_forget_armed = false;
-                        this.pw_notice = None;
-                    }
-                    this.credential = id.clone();
-                    if this.credential.is_some() {
-                        this.ssh_auth_mode = SshAuthMode::Vault;
-                    }
-                    if ssh {
+                    this.search_picker = None;
+                    if route {
+                        this.tunnel_via = id.clone();
                         this.error = None;
-                        this.auth_password.update(cx, |secret, cx| secret.clear(cx));
-                        this.key_pass.update(cx, |secret, cx| secret.clear(cx));
-                    }
-                    if this.uses_named_key() {
-                        this.engine = Engine::Builtin;
+                    } else {
+                        if this.credential != id {
+                            this.close_password_change(window, cx);
+                            this.pw_forget_armed = false;
+                            this.pw_notice = None;
+                        }
+                        this.credential = id.clone();
+                        if this.credential.is_some() {
+                            this.ssh_auth_mode = SshAuthMode::Vault;
+                        }
+                        if matches!(this.kind, Kind::Ssh | Kind::Rdp) {
+                            this.error = None;
+                            this.auth_password.update(cx, |secret, cx| secret.clear(cx));
+                            this.key_pass.update(cx, |secret, cx| secret.clear(cx));
+                        }
+                        if this.uses_named_key() {
+                            this.engine = Engine::Builtin;
+                        }
                     }
                     this.confirm = None;
-                    if let Some(h) = this.stop_handle(Group::SignIn.into(), cx) {
+                    if let Some(h) = this.stop_handle(group.into(), cx) {
                         window.focus(&h, cx);
                     }
                     cx.notify();
@@ -3551,7 +4016,11 @@ impl SessionEditor {
             .collect();
         let shortcuts = picks.clone();
         let header = div()
-            .id("login-toggle")
+            .id(if route {
+                "route-toggle"
+            } else {
+                "login-toggle"
+            })
             .flex()
             .items_center()
             .gap_2()
@@ -3563,13 +4032,13 @@ impl SessionEditor {
             .border_color(c(color::CONTROL_BORDER))
             .bg(c(crate::text_input::field_fill(theme::theme())))
             .hover(|s| s.bg(c(color::HOVER)))
-            .when(ssh && self.credential.is_none(), |d| {
+            .when(placeholder, |d| {
                 d.pl(px(crate::text_input::PLACEHOLDER_LEFT))
                     .text_color(c(color::TEXT_TERTIARY))
                     .font_weight(FontWeight::NORMAL)
             })
-            .when(!ssh || self.credential.is_some(), |d| {
-                d.child(icon("key", 14., color::TEXT_SECONDARY))
+            .when(!placeholder, |d| {
+                d.child(icon(glyph, 14., color::TEXT_SECONDARY))
             })
             .cursor_pointer()
             .child(
@@ -3582,24 +4051,28 @@ impl SessionEditor {
                     .child(selected),
             )
             .child(icon("chevron-down", 12., color::TEXT_SECONDARY))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_login(window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.toggle_picker(group, window, cx)))
             .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
                 let key = &ev.keystroke;
                 if key.modifiers.modified() {
                     return;
                 }
-                if matches!(key.key.as_str(), "enter" | "space") {
-                    this.toggle_login(window, cx);
-                } else if let Some(i) = arrow_target(key.key.as_str(), at, shortcuts.len()) {
+                if matches!(key.key.as_str(), "enter" | "space")
+                    || (route && matches!(key.key.as_str(), "down" | "up"))
+                {
+                    this.toggle_picker(group, window, cx);
+                } else if !route
+                    && let Some(i) = arrow_target(key.key.as_str(), at, shortcuts.len())
+                {
                     shortcuts[i](this, window, cx);
                 } else {
                     return;
                 }
                 cx.stop_propagation();
             }));
-        let header = self.stop(Group::SignIn.into(), header, cx);
+        let header = self.stop(group.into(), header, cx);
         let mut row = div().relative().child(header);
-        if self.login_open {
+        if self.search_picker == Some(group) {
             let mut list = div()
                 .id("login-options")
                 .role(gpui::Role::Menu)
@@ -3617,13 +4090,21 @@ impl SessionEditor {
                         .text_color(c(color::TEXT_SECONDARY))
                         .child(i18n_text(
                             cx,
-                            "session-login-empty",
-                            "No matching login methods",
+                            if route {
+                                "session-route-no-match"
+                            } else {
+                                "session-login-empty"
+                            },
+                            if route {
+                                "No matching SSH sessions"
+                            } else {
+                                "No matching login methods"
+                            },
                         )),
                 );
             }
             for (i, (id, label, detail)) in options.into_iter().enumerate() {
-                let on = id == self.credential;
+                let on = id == *current;
                 let choose = picks[i].clone();
                 list = list.child(
                     div()
@@ -3642,7 +4123,7 @@ impl SessionEditor {
                         .text_size(px(size::UI_TEXT))
                         .text_color(c(color::TEXT))
                         .child(icon(
-                            if on { "check" } else { "key" },
+                            if on { "check" } else { glyph },
                             14.,
                             color::TEXT_SECONDARY,
                         ))
@@ -3683,17 +4164,19 @@ impl SessionEditor {
                 .border_color(c(color::BORDER))
                 .bg(c(color::RAISED))
                 .shadow(theme::elevation(2))
-                .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                    if !this
-                        .stop_bounds
-                        .borrow()
-                        .get(&Group::SignIn.into())
-                        .is_some_and(|bounds| bounds.contains(&event.position))
-                    {
-                        this.login_open = false;
-                        cx.notify();
-                    }
-                }))
+                .on_mouse_down_out(
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                        if !this
+                            .stop_bounds
+                            .borrow()
+                            .get(&group.into())
+                            .is_some_and(|bounds| bounds.contains(&event.position))
+                        {
+                            this.search_picker = None;
+                            cx.notify();
+                        }
+                    }),
+                )
                 .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
                     let key = ev.keystroke.key.as_str();
                     if ev.keystroke.modifiers.modified() {
@@ -3721,6 +4204,52 @@ impl SessionEditor {
                 .child(list);
             row = row.child(gpui::deferred(popup).priority(10));
         }
+        row
+    }
+
+    /// "Sign in with": a named credential from the Credentials tab, or the existing protocol default.
+    fn credential_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let ssh = self.kind == Kind::Ssh;
+        let rdp = self.kind == Kind::Rdp;
+        let mut options = Vec::new();
+        if !ssh && !rdp {
+            let default = editor_label(cx, "None (type it)");
+            options.push((
+                None,
+                default,
+                i18n_text(cx, "session-login-default", "Default"),
+            ));
+        }
+        let key_hint = editor_label(cx, "Private key");
+        let saved_hint = i18n_text(cx, "session-login-saved", "Saved credential");
+        for (id, label) in &self.credentials {
+            let key = jettyterm_vault::is_ssh_key_id(id);
+            if key && !ssh {
+                continue;
+            }
+            let hint = if key { &key_hint } else { &saved_hint };
+            let detail = if self.search_picker == Some(Group::SignIn) {
+                crate::vault_io::cached(id)
+                    .and_then(|c| c.username)
+                    .filter(|u| !u.is_empty())
+                    .unwrap_or_else(|| hint.clone())
+            } else {
+                String::new()
+            };
+            options.push((Some(id.clone()), label.clone(), detail));
+        }
+        let at = options.iter().position(|(id, _, _)| id == &self.credential);
+        let selected = at
+            .map(|i| options[i].1.clone())
+            .or_else(|| self.credential.clone())
+            .unwrap_or_else(|| {
+                if ssh || rdp {
+                    i18n_text(cx, "session-auth-choose-credential", "Choose a credential")
+                } else {
+                    String::new()
+                }
+            });
+        let row = self.searchable_picker(Group::SignIn, options, selected, at, cx);
         let missing = self
             .credential
             .as_ref()
@@ -3763,10 +4292,11 @@ impl SessionEditor {
         if self.login_help {
             let bubble = div()
                 .id("login-help-bubble")
+                .when(ssh || rdp, |d| d.w(px(320.)))
                 .absolute()
                 .top(px(22.))
                 .left(px(0.))
-                .right(px(0.))
+                .when(!ssh && !rdp, |d| d.right(px(0.)))
                 .occlude()
                 .bg(c(color::RAISED))
                 .border_1()
@@ -3790,10 +4320,16 @@ impl SessionEditor {
                 }));
             label = label.child(gpui::deferred(bubble).priority(10));
         }
-        div().flex().flex_col().gap(px(4.)).child(label).child(row)
+        let fields = if ssh || rdp {
+            Self::labeled_row(label, row, None, cx)
+        } else {
+            div().flex().flex_col().gap_1().child(label).child(row)
+        };
+        div().flex().flex_col().gap(px(4.)).child(fields)
             .when(missing,|d|d.child(div().text_size(px(size::UI_SECONDARY)).text_color(c(color::WARN))
                 .child(i18n_text(cx,"session-login-missing","This credential no longer exists. Choose another login method."))))
-            .children(self.password_actions(cx))
+            .when(ssh && self.uses_named_key(), |d|d.child(div().text_size(px(size::UI_SECONDARY)).text_color(c(color::TEXT_SECONDARY)).child(i18n_text(cx,"session-key-binding-hint","SSH keys in Credentials require the built-in engine."))))
+            .when(!rdp, |d| d.children(self.password_actions(cx)))
             .when(cfg!(windows) && ssh && self.credential.is_some() && !missing && self.engine == Engine::System, |d| {
                 d.child(
                     self.stop(Button::EngineHint.into(), div().id("engine-hint"), cx)
@@ -3801,157 +4337,12 @@ impl SessionEditor {
                         .text_color(c(color::WARN))
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.page = Some(Page::Advanced);
+                            this.advanced_open=true; this.page = Some(Page::Advanced);
                             cx.notify();
                         }))
                         .child(i18n_text(cx,"session-login-windows-action","On Windows, enable the built-in SSH engine under Advanced SSH to use saved passwords.")),
                 )
             })
-    }
-
-    /// "Proxy" (SSH-010): None / SOCKS5 / HTTP / Command, then the fields that apply. In front of the first hop.
-    fn proxy_group(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let hint = |text: &'static str, warn: bool| {
-            div()
-                .pl(px(162.0))
-                .text_size(px(size::UI_SECONDARY))
-                .text_color(c(if warn {
-                    color::WARN
-                } else {
-                    color::TEXT_TERTIARY
-                }))
-                .child(text)
-        };
-        let mode = div().pl(px(162.0)).pt_2().child(self.chip_group(
-            Group::ProxyMode,
-            "Proxy",
-            &[
-                (ProxyMode::None, "None"),
-                (ProxyMode::Socks5, "SOCKS5"),
-                (ProxyMode::Http, "HTTP CONNECT"),
-                (ProxyMode::Command, "Command"),
-            ],
-            self.proxy_mode,
-            |t, m| t.proxy_mode = m,
-            cx,
-        ));
-        let mut g = div().flex().flex_col().gap_1().child(mode);
-        match self.proxy_mode {
-            ProxyMode::None => {}
-            ProxyMode::Command => {
-                g = g
-                    .child(Self::row("Proxy command", self.input(Field::ProxyCmd), Some("program and arguments; quote words with spaces; %h %p %r = host, port, user"), cx))
-                    .child(hint(
-                        if self.engine == Engine::Builtin {
-                            "Run directly, never through a shell: each word reaches the program as written. It is stopped when the session closes."
-                        } else {
-                            "System ssh hands it to JettyTerm's helper, which starts it directly: your shell never sees the words. Jump hosts need the built-in engine."
-                        },
-                        false,
-                    ));
-            }
-            ProxyMode::Socks5 | ProxyMode::Http => {
-                g = g
-                    .child(Self::row(
-                        "Proxy host",
-                        self.input(Field::ProxyHost),
-                        None,
-                        cx,
-                    ))
-                    .child(Self::row(
-                        "Proxy port",
-                        div().w(px(96.0)).child(self.input(Field::ProxyPort)),
-                        Some(if self.proxy_mode == ProxyMode::Socks5 {
-                            "empty = 1080"
-                        } else {
-                            "empty = 3128"
-                        }),
-                        cx,
-                    ))
-                    .child(Self::row(
-                        "Proxy user",
-                        self.input(Field::ProxyUser),
-                        None,
-                        cx,
-                    ));
-                if self.engine == Engine::Builtin {
-                    g = g.child(
-                        div()
-                            .pl(px(162.0))
-                            .pt_1()
-                            .child(self.proxy_credential_picker(cx)),
-                    );
-                    g = g.child(hint(
-                        "Proxy sign-in isn't encrypted: the credential must list the proxy host exactly and be marked \"May be sent unencrypted\" in Credentials. Never used for PROD sessions.",
-                        false,
-                    ));
-                } else {
-                    g = g.child(hint(
-                        "Proxy sign-in (user and password) needs the built-in SSH engine: turn it on in Advanced SSH.",
-                        !self.text(&self.proxy_user, cx).trim().is_empty() || self.proxy_credential.is_some(),
-                    ));
-                }
-                g = g.child(hint(
-                    if self.proxy_mode == ProxyMode::Socks5 {
-                        "Host names are resolved by the proxy (no local DNS lookup). With jump hosts (built-in engine only), the proxy carries the first one."
-                    } else {
-                        "With jump hosts (built-in engine only), the proxy carries the first one."
-                    },
-                    false,
-                ));
-            }
-        }
-        g
-    }
-
-    /// The proxy password: none, or a named credential (its secret is read only while connecting).
-    fn proxy_credential_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let choices = std::iter::once((None, "No password".to_string())).chain(
-            self.credentials
-                .iter()
-                .filter(|(id, _)| !jettyterm_vault::is_ssh_key_id(id))
-                .take(12)
-                .map(|(id, label)| (Some(id.clone()), label.clone())),
-        );
-        let mut items = Vec::new();
-        for (i, (id, label)) in choices.enumerate() {
-            let on = self.proxy_credential == id;
-            items.push((
-                Self::chip(SharedString::from(format!("proxy-cred-{i}")), label, on, cx),
-                on,
-                pick(move |this, _, _| {
-                    this.proxy_credential = id.clone();
-                    this.error = None;
-                    this.confirm = None;
-                }),
-            ));
-        }
-        let row = self.choices(
-            Group::ProxyCred,
-            div().flex().flex_wrap().gap_2(),
-            items,
-            cx,
-        );
-        let missing = self
-            .proxy_credential
-            .as_ref()
-            .is_some_and(|id| !self.credentials.iter().any(|(i, _)| i == id));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .child(Self::label("Proxy password", cx))
-            .child(row)
-            .child(
-                div()
-                    .text_size(px(size::UI_SECONDARY))
-                    .text_color(c(if missing { color::WARN } else { color::TEXT_TERTIARY }))
-                    .child(if missing {
-                        "This proxy credential no longer exists. Pick another."
-                    } else {
-                        "Sent only to the proxy, never to an SSH server, and not encrypted. The credential's host list must include the proxy host; its login is used when Proxy user is empty."
-                    }),
-            )
     }
 
     /// A small toggle chip (serial line settings, ports, presets).
@@ -4238,7 +4629,7 @@ impl SessionEditor {
     /// RDP / VNC basic settings: host, user (RDP), port, display options and the optional SSH tunnel (SESS-111).
     fn desktop_basic(&self, cx: &mut Context<Self>) -> gpui::Div {
         let rdp = self.kind == Kind::Rdp;
-        let mut fields = div()
+        let fields = div()
             .flex()
             .gap_3()
             .child(
@@ -4246,20 +4637,28 @@ impl SessionEditor {
                     .flex_1()
                     .min_w_0()
                     .child(self.field("Remote host *", Field::Host, cx)),
-            );
-        if rdp {
-            fields = fields.child(div().w(px(180.0)).flex_none().child(self.field(
-                "Username",
-                Field::User,
+            )
+            .child(div().w(px(76.)).flex_none().child(self.field(
+                "Port",
+                if rdp { Field::RdpPort } else { Field::VncPort },
                 cx,
             )));
-        }
-        fields = fields.child(div().w(px(76.0)).flex_none().child(self.field(
-            "Port",
-            if rdp { Field::RdpPort } else { Field::VncPort },
-            cx,
-        )));
+        let fields = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(fields)
+            .when(rdp, |d| d.child(self.auth_picker(cx)));
 
+        if rdp {
+            return fields;
+        }
+        fields
+            .child(self.desktop_connection(cx))
+            .children(self.vnc_security(cx))
+    }
+
+    fn vnc_route(&self, cx: &mut Context<Self>) -> gpui::Div {
         let chip = |id: Option<String>, label: String, on: bool, cx: &mut Context<Self>| {
             (
                 Self::chip(
@@ -4267,16 +4666,28 @@ impl SessionEditor {
                     label,
                     on,
                     cx,
-                ),
+                )
+                .max_w_full()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis(),
                 on,
                 pick(move |this, _, _| {
+                    if this.tunnel_via != id {
+                        this.tls_forget_armed = None;
+                    }
                     this.tunnel_via = id.clone();
                     this.error = None;
                     this.confirm = None;
                 }),
             )
         };
-        let mut items = vec![chip(None, "Direct".into(), self.tunnel_via.is_none(), cx)];
+        let mut items = vec![chip(
+            None,
+            i18n_text(cx, "session-route-direct", "None (Direct)"),
+            self.tunnel_via.is_none(),
+            cx,
+        )];
         let mut search = None;
         match self
             .tunnel_via
@@ -4284,18 +4695,13 @@ impl SessionEditor {
             .and_then(|id| self.tunnel_hosts.iter().find(|h| h.id == id))
         {
             Some(h) => {
-                items.push(chip(
-                    Some(h.id.clone()),
-                    format!("via {}", h.name),
-                    true,
-                    cx,
-                ));
+                items.push(chip(Some(h.id.clone()), h.name.clone(), true, cx));
             }
             None => {
                 // Search instead of one chip per host: scales to thousands of sessions, never preselects. The field
                 // comes first (S14.01): type, then Tab to the matches and pick one with the arrow keys.
                 let q = self.via_query.read(cx).text();
-                search = Some(div().w(px(260.0)).child(self.input(Field::ViaQuery)));
+                search = Some(div().w_full().child(self.input(Field::ViaQuery)));
                 if !q.trim().is_empty() {
                     let mut ranked: Vec<(i32, &TunnelHost)> = self
                         .tunnel_hosts
@@ -4304,17 +4710,12 @@ impl SessionEditor {
                         .collect();
                     ranked.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
                     for (_, h) in ranked.into_iter().take(5) {
-                        items.push(chip(
-                            Some(h.id.clone()),
-                            format!("via {}", h.name),
-                            false,
-                            cx,
-                        ));
+                        items.push(chip(Some(h.id.clone()), h.name.clone(), false, cx));
                     }
                 }
             }
         }
-        let vias = div()
+        div()
             .flex()
             .flex_wrap()
             .items_center()
@@ -4325,22 +4726,345 @@ impl SessionEditor {
                 div().flex().flex_wrap().items_center().gap_1(),
                 items,
                 cx,
-            ));
+            ))
+    }
+
+    fn desktop_connection(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let rdp = self.kind == Kind::Rdp;
+        let vias = if rdp {
+            let direct = i18n_text(cx, "session-route-direct", "None (Direct)");
+            let mut options = vec![(None, direct.clone(), String::new())];
+            let at = self.tunnel_via.as_ref().map_or(Some(0), |id| {
+                self.tunnel_hosts
+                    .iter()
+                    .position(|h| &h.id == id)
+                    .map(|i| i + 1)
+            });
+            let selected = match at {
+                Some(0) => direct,
+                Some(i) => self.tunnel_hosts[i - 1].name.clone(),
+                None => editor_placeholder(cx, Field::ViaQuery),
+            };
+            if self.search_picker == Some(Group::Via) {
+                options.extend(
+                    self.tunnel_hosts
+                        .iter()
+                        .map(|h| (Some(h.id.clone()), h.name.clone(), h.via.clone())),
+                );
+            }
+            self.searchable_picker(Group::Via, options, selected, at, cx)
+        } else {
+            self.vnc_route(cx)
+        };
         let missing = self
             .tunnel_via
             .as_ref()
             .is_some_and(|id| !self.tunnel_hosts.iter().any(|h| h.id == *id));
         let via_hint = if missing {
-            "This session's tunnel host no longer exists. Pick another or Direct."
+            i18n_text(
+                cx,
+                "session-route-missing",
+                "This session's tunnel host no longer exists. Pick another or select None (Direct).",
+            )
         } else if self.tunnel_hosts.is_empty() {
-            "Save an SSH session first to tunnel through it."
+            i18n_text(
+                cx,
+                "session-route-empty",
+                "Save an SSH session first to tunnel through it.",
+            )
         } else {
-            "Through SSH: a local forward to this host's port, then the client connects to 127.0.0.1. Keys or agent only."
+            i18n_text(
+                cx,
+                "session-route-help",
+                "Connect through an SSH tunnel using a key or SSH agent only.",
+            )
         };
 
-        let mut checks = div().flex().flex_wrap().gap_x_6();
-        if rdp {
-            checks = checks
+        let client = if rdp {
+            let (key, fallback) = if self.rdp_builtin() {
+                (
+                    "session-rdp-engine-hint",
+                    "Open the remote desktop in a JettyTerm tab.",
+                )
+            } else if self.tunnel_via.is_some() {
+                (
+                    "session-rdp-tunnel-system",
+                    "This SSH tunnel requires a system RDP app.",
+                )
+            } else {
+                match crate::remote_desktop::Os::current() {
+                    crate::remote_desktop::Os::Mac => (
+                        "session-rdp-client-mac",
+                        "The system client (Windows App or FreeRDP) handles its own sign-in.",
+                    ),
+                    crate::remote_desktop::Os::Windows => (
+                        "session-rdp-client-windows",
+                        "The system client (Remote Desktop Connection) handles its own sign-in.",
+                    ),
+                    crate::remote_desktop::Os::Linux => (
+                        "session-rdp-client-linux",
+                        "The system client (Remmina or FreeRDP) handles its own sign-in.",
+                    ),
+                }
+            };
+            i18n_text(cx, key, fallback)
+        } else {
+            i18n_text(
+                cx,
+                "session-vnc-password",
+                "Enter the password when the client asks. JettyTerm does not save it for VNC.",
+            )
+        };
+        let route = div().flex().flex_col().gap_1().child(vias).child(
+            div()
+                .text_size(px(size::UI_SECONDARY))
+                .text_color(c(if missing {
+                    color::WARN
+                } else {
+                    color::TEXT_TERTIARY
+                }))
+                .child(via_hint),
+        );
+        let hint = |text, tone| {
+            div()
+                .text_size(px(size::UI_SECONDARY))
+                .text_color(c(tone))
+                .child(text)
+        };
+        let open_in = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(self.desktop_client_picker(cx))
+            .children(self.vnc_client_hint(cx).map(|(message, warn)| {
+                hint(
+                    message,
+                    if warn {
+                        color::WARN
+                    } else {
+                        color::TEXT_TERTIARY
+                    },
+                )
+            }))
+            .child(hint(client, color::TEXT_TERTIARY));
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(Self::row("SSH Tunnel", route, None, cx))
+            .child(Self::row(
+                if rdp { "RDP Engine" } else { "Open in" },
+                open_in,
+                None,
+                cx,
+            ))
+    }
+
+    fn vnc_client_hint(&self, cx: &App) -> Option<(String, bool)> {
+        if self.kind != Kind::Vnc {
+            return None;
+        }
+        let (key, fallback, warn) = if self.tunnel_via.is_some() {
+            (
+                "session-vnc-tunnel-system",
+                "This SSH tunnel uses the system VNC viewer.",
+                false,
+            )
+        } else if self.embed == Some(true) && !self.vnc_tab_possible {
+            if jettyterm_vnc::engine_path().is_some() {
+                (
+                    "session-vnc-enable-builtin",
+                    "Enable the built-in VNC client in Settings to use a JettyTerm tab. Until then, the system viewer opens.",
+                    true,
+                )
+            } else {
+                (
+                    "session-vnc-builtin-unavailable",
+                    "This build does not include the built-in VNC client. The system viewer opens.",
+                    true,
+                )
+            }
+        } else {
+            return None;
+        };
+        Some((i18n_text(cx, key, fallback), warn))
+    }
+
+    fn rdp_builtin(&self) -> bool {
+        self.tunnel_via.is_none() && self.embed.unwrap_or(self.is_new || self.rdp_default_tab)
+    }
+
+    fn desktop_clients(&self) -> &'static [(Option<bool>, &'static str, &'static str)] {
+        match self.kind {
+            Kind::Rdp if self.tunnel_via.is_some() => &RDP_ENGINES[1..],
+            Kind::Rdp => &RDP_ENGINES,
+            _ => &DESKTOP_CLIENTS,
+        }
+    }
+
+    fn select_desktop_client(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.desktop_clients().len() > 1 {
+            self.embed = self.desktop_clients()[index].0;
+        }
+        self.desktop_client_cursor = None;
+        self.error = None;
+        self.confirm = None;
+        cx.notify();
+    }
+
+    /// A fixed set of clients uses the same field and floating menu style as the SSH engine.
+    fn desktop_client_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let clients = self.desktop_clients();
+        let active = if self.kind == Kind::Rdp {
+            Some(self.rdp_builtin())
+        } else {
+            self.embed
+        };
+        let selected = clients
+            .iter()
+            .position(|(value, _, _)| *value == active)
+            .unwrap_or(0);
+        let (_, key, fallback) = clients[selected];
+        let stop = Stop::from(Group::OpenIn);
+        let trigger = self
+            .stop(stop, div().id("desktop-client"), cx)
+            .role(gpui::Role::Button)
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .h(px(30.))
+            .px_2()
+            .rounded(px(size::R_MD))
+            .border_1()
+            .border_color(c(color::CONTROL_BORDER))
+            .bg(c(crate::text_input::field_fill(theme::theme())))
+            .hover(|d| d.bg(c(color::HOVER)))
+            .cursor_pointer()
+            .text_size(px(size::UI_TEXT))
+            .text_color(c(color::TEXT))
+            .child(i18n_text(cx, key, fallback))
+            .child(icon("chevron-down", 12., color::TEXT_SECONDARY))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.desktop_client_cursor =
+                    this.desktop_client_cursor.is_none().then_some(selected);
+                if let Some(handle) = this.stop_handle(stop, cx) {
+                    window.focus(&handle, cx);
+                }
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.modifiers.modified() {
+                    return;
+                }
+                let key = ev.keystroke.key.as_str();
+                if matches!(key, "enter" | "space") {
+                    if let Some(index) = this.desktop_client_cursor {
+                        this.select_desktop_client(index, cx);
+                    } else {
+                        this.desktop_client_cursor = Some(selected);
+                    }
+                } else if let Some(index) = arrow_target(
+                    key,
+                    this.desktop_client_cursor.or(Some(selected)),
+                    clients.len(),
+                ) {
+                    this.desktop_client_cursor = Some(index);
+                } else {
+                    return;
+                }
+                cx.notify();
+                cx.stop_propagation();
+            }));
+        let mut control = div().relative().child(trigger);
+        if let Some(cursor) = self.desktop_client_cursor {
+            let above = self.stop_bounds.borrow().get(&stop).is_some_and(|bounds| {
+                let body = self.body_scroll.bounds();
+                body.bottom() - bounds.bottom() < px(114.) && bounds.top() - body.top() >= px(114.)
+            });
+            let mut popup = div()
+                .id("desktop-client-options")
+                .role(gpui::Role::Menu)
+                .absolute()
+                .left(px(0.))
+                .right(px(0.))
+                .when(above, |d| d.bottom(px(32.)))
+                .when(!above, |d| d.top(px(32.)))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .occlude()
+                .rounded(px(size::R_MD))
+                .border_1()
+                .border_color(c(color::BORDER))
+                .bg(c(color::RAISED))
+                .shadow(theme::elevation(2))
+                .on_mouse_down_out(cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    if !this
+                        .stop_bounds
+                        .borrow()
+                        .get(&stop)
+                        .is_some_and(|b| b.contains(&ev.position))
+                    {
+                        this.desktop_client_cursor = None;
+                        cx.notify();
+                    }
+                }));
+            for (index, (_, key, fallback)) in clients.iter().copied().enumerate() {
+                popup =
+                    popup.child(
+                        div()
+                            .id(key)
+                            .role(gpui::Role::MenuItem)
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .h(px(28.))
+                            .px_2()
+                            .rounded(px(size::R_SM))
+                            .text_size(px(size::UI_TEXT))
+                            .text_color(c(color::TEXT))
+                            .cursor_pointer()
+                            .when(index == cursor, |d| d.bg(c(color::SELECTED)))
+                            .hover(|d| d.bg(c(color::HOVER)))
+                            .child(div().w(px(14.)).when(index == selected, |d| {
+                                d.child(icon("check", 14., color::TEXT_SECONDARY))
+                            }))
+                            .child(i18n_text(cx, key, fallback))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select_desktop_client(index, cx)
+                            })),
+                    );
+            }
+            control = control.child(gpui::deferred(popup).priority(10));
+        }
+        control
+    }
+
+    /// Options for the system client and for the built-in RDP client retain their values when collapsed.
+    fn rdp_advanced(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let hint = |text: &str, cx: &App| {
+            div()
+                .pl(px(28.))
+                .text_size(px(size::UI_SECONDARY))
+                .text_color(c(color::TEXT_TERTIARY))
+                .child(editor_label(cx, text))
+        };
+        let options = if self.rdp_builtin() {
+            let builtin = div().flex().flex_col().gap_1()
+            .child(self.checkbox(Check::RequireNla, self.require_nla, jettyterm_rdp::REQUIRE_NLA_SETTING,
+                None, |t| t.require_nla = !t.require_nla, cx))
+            .child(hint("servers without NLA (xrdp, for example) are refused; off, JettyTerm asks once per host before TLS without NLA", cx))
+            .child(self.checkbox(Check::LegacyGraphics, self.legacy_graphics, jettyterm_rdp::LEGACY_GRAPHICS_SETTING,
+                None, |t| t.legacy_graphics = !t.legacy_graphics, cx))
+            .child(hint("uses less memory and CPU in the RDP engine but more network traffic (on xrdp: 4-6x less memory, a third less CPU, 1.5x the bytes for scrolling text); GNOME Remote Desktop has no other graphics and refuses the connection", cx));
+            Self::row("Built-in client", builtin, None, cx)
+        } else {
+            let system = div()
+                .flex()
+                .flex_col()
+                .gap_1()
                 .child(self.checkbox(
                     Check::Fullscreen,
                     self.fullscreen,
@@ -4353,147 +5077,41 @@ impl SessionEditor {
                     Check::Tofu,
                     self.cert_tofu,
                     "FreeRDP: trust the certificate on first use",
-                    Some("only the first certificate is trusted"),
+                    None,
                     |t| t.cert_tofu = !t.cert_tofu,
                     cx,
-                ));
-        }
-        // PROTO-003/004: where this session opens. "As in Settings" follows Settings > RDP client or VNC client.
-        let open_in = {
-            let chip = |key: &'static str,
-                        label: &'static str,
-                        value: Option<bool>,
-                        cx: &mut Context<Self>| {
-                let on = self.embed == value;
-                (
-                    Self::chip(SharedString::from(key), label.to_string(), on, cx),
-                    on,
-                    pick(move |this, _, _| this.embed = value),
-                )
-            };
-            let items = vec![
-                chip("embed-auto", "As in Settings", None, cx),
-                chip("embed-tab", "JettyTerm tab (built-in)", Some(true), cx),
-                chip("embed-system", "System app", Some(false), cx),
-            ];
-            let open = div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(Self::label("Open in", cx))
-                .child(self.choices(Group::OpenIn, div().flex().flex_wrap().gap_1(), items, cx));
-            if rdp {
-                open.child(self.checkbox(
-                    Check::RequireNla,
-                    self.require_nla,
-                    jettyterm_rdp::REQUIRE_NLA_SETTING,
-                    Some("servers without NLA (xrdp, for example) are refused; off, JettyTerm asks once per host before TLS without NLA"),
-                    |t| t.require_nla = !t.require_nla,
-                    cx,
                 ))
-                .child(self.checkbox(
-                    Check::LegacyGraphics,
-                    self.legacy_graphics,
-                    jettyterm_rdp::LEGACY_GRAPHICS_SETTING,
-                    Some("uses less memory and CPU in the RDP engine but more network traffic (on xrdp: 4-6x less memory, a third less CPU, 1.5x the bytes for scrolling text); GNOME Remote Desktop has no other graphics and refuses the connection"),
-                    |t| t.legacy_graphics = !t.legacy_graphics,
-                    cx,
-                ))
-            } else {
-                self.vnc_security(open, cx)
-            }
-        };
-        let client = match (crate::remote_desktop::Os::current(), rdp) {
-            (crate::remote_desktop::Os::Mac, true) => {
-                "Opens in a JettyTerm tab unless \u{201c}Open in\u{201d} or Settings > RDP client says the system app: Microsoft's Windows App (or FreeRDP from Homebrew), which asks for the password itself. With no such app installed, the tab opens."
-            }
-            (crate::remote_desktop::Os::Mac, false) => {
-                "Opens in Screen Sharing unless \u{201c}Open in\u{201d} or Settings > VNC client says the JettyTerm tab. Screen Sharing asks for the password; JettyTerm never stores or passes one."
-            }
-            (crate::remote_desktop::Os::Windows, true) => {
-                "Opens in a JettyTerm tab unless \u{201c}Open in\u{201d} or Settings > RDP client says the system app: Remote Desktop Connection (mstsc), which asks for the password itself."
-            }
-            (crate::remote_desktop::Os::Windows, false) => {
-                "Opens in TigerVNC, RealVNC, TightVNC or UltraVNC if installed, unless \u{201c}Open in\u{201d} or Settings > VNC client says the JettyTerm tab. The viewer asks for the password."
-            }
-            (crate::remote_desktop::Os::Linux, true) => {
-                "Opens in a JettyTerm tab unless \u{201c}Open in\u{201d} or Settings > RDP client says the system app: Remmina or FreeRDP, which asks for the password itself. With neither installed, the tab opens."
-            }
-            (crate::remote_desktop::Os::Linux, false) => {
-                "Opens in vncviewer (TigerVNC) or Remmina if installed, unless \u{201c}Open in\u{201d} or Settings > VNC client says the JettyTerm tab. The viewer asks for the password."
-            }
+                .child(hint("only the first certificate is trusted", cx));
+            Self::row("System client", system, None, cx)
         };
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(fields)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(Self::label("Connect", cx))
-                    .child(vias)
-                    .child(
-                        div()
-                            .text_size(px(size::UI_SECONDARY))
-                            .text_color(c(if missing {
-                                color::WARN
-                            } else {
-                                color::TEXT_TERTIARY
-                            }))
-                            .child(via_hint),
-                    ),
-            )
-            .when(rdp, |d| d.child(checks))
-            .child(open_in)
-            .child(
-                div()
-                    .text_size(px(size::UI_SECONDARY))
-                    .text_color(c(color::TEXT_TERTIARY))
-                    .child(client),
-            )
-            // VAULT_R1 §5: no embedded VNC yet, and the system viewer takes a password only through its URL or
-            // command line (visible to other processes), so no "Remember this password" is offered for VNC.
-            .when(!rdp, |d| {
-                d.child(
-                    div()
-                        .text_size(px(size::UI_SECONDARY))
-                        .text_color(c(color::TEXT_TERTIARY))
-                        .child(vnc_remember_note()),
-                )
-            })
+            .child(self.desktop_connection(cx))
+            .child(options)
     }
 
     /// VNC in a tab: Require TLS (ticked and locked when PROD or a record decides it) and "Forget TLS record…".
-    fn vnc_security(&self, mut col: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        if self.embed == Some(true) && !self.vnc_tab_possible {
-            col = col.child(
-                div()
-                    .text_size(px(size::UI_SECONDARY))
-                    .text_color(c(color::WARN))
-                    .child(if jettyterm_vnc::engine_path().is_some() {
-                        "Opens in the system VNC app until Settings > Remote desktop > VNC client is set to Built-in tab (experimental)."
-                    } else {
-                        "Opens in the system VNC app: the built-in VNC tab is not included in this build."
-                    }),
-            );
-        } else if self.embed != Some(false) && !self.vnc_tab_possible && self.tunnel_via.is_none() {
-            col = col.child(
-                div()
-                    .text_size(px(size::UI_SECONDARY))
-                    .text_color(c(color::TEXT_TERTIARY))
-                    .child("Require TLS applies in the JettyTerm tab only; the system VNC app decides its own encryption."),
-            );
+    fn vnc_security(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if self.kind != Kind::Vnc {
+            return None;
         }
-        if self.vnc_security_shown() {
-            let lock = self.require_tls_lock(cx);
+        let hint = |text, tone| {
+            div()
+                .text_size(px(size::UI_SECONDARY))
+                .text_color(c(tone))
+                .child(text)
+        };
+        let mut col = div().flex().flex_col().gap_1();
+        let tls_visible = self.vnc_security_shown();
+        let lock = tls_visible.then(|| self.require_tls_lock(cx)).flatten();
+        if tls_visible {
             col = col.child(self.checkbox(
                 Check::RequireTls,
                 self.require_tls || lock.is_some(),
-                "Require TLS (VeNCrypt with a certificate)",
-                lock.or(Some("servers without TLS are refused; off, JettyTerm asks once per host and port before a connection without encryption")),
+                "Require TLS",
+                None,
                 move |t| {
                     if lock.is_none() {
                         t.require_tls = !t.require_tls;
@@ -4501,65 +5119,85 @@ impl SessionEditor {
                 },
                 cx,
             ));
-        } else if self.kind == Kind::Vnc && self.tunnel_via.is_some() {
-            col = col.child(
-                div()
-                    .text_size(px(size::UI_SECONDARY))
-                    .text_color(c(color::TEXT_TERTIARY))
-                    .child("Through an SSH tunnel this session opens in the system VNC app: the JettyTerm tab can't use tunnels yet."),
-            );
+            let (label, tone) = if let Some(key) = lock {
+                (i18n_text(cx, key, key), color::WARN)
+            } else {
+                (
+                    i18n_text(
+                        cx,
+                        "session-vnc-tls-help",
+                        "Require VeNCrypt with a certificate. When off, JettyTerm asks before the first unencrypted connection.",
+                    ),
+                    color::TEXT_TERTIARY,
+                )
+            };
+            col = col.child(hint(label, tone));
+        } else {
+            col = col.child(hint(
+                i18n_text(cx, "session-vnc-tls-system", "The system VNC viewer controls its own encryption. Require TLS applies in a JettyTerm tab."),
+                color::TEXT_TERTIARY,
+            ));
         }
-        let k = self.vnc_known(cx);
-        if k.unreadable {
-            col = col.child(
-                div()
-                    .text_size(px(size::UI_SECONDARY))
-                    .text_color(c(color::WARN))
-                    .child("JettyTerm can't read its VNC TLS record or trusted certificates, so the tab won't connect until the file is repaired or removed."),
-            );
+        if self.vnc_known(cx).unreadable && lock != Some("session-vnc-tls-unreadable") {
+            col = col.child(hint(
+                i18n_text(cx, "session-vnc-tls-unreadable", "JettyTerm cannot read its TLS records or trusted certificates. The built-in client will not connect until the records are repaired."),
+                color::WARN,
+            ));
         }
+        let identity = self.vnc_identity(cx);
         if self.tls_forget_shown(cx) {
+            let armed = self.tls_forget_armed.is_some() && self.tls_forget_armed == identity;
+            let label = if armed {
+                i18n_text(
+                    cx,
+                    "session-vnc-confirm-forget",
+                    "Confirm forgetting TLS record",
+                )
+            } else {
+                i18n_text(cx, "session-vnc-forget", "Forget TLS record…")
+            };
             col = col.child(
                 self.stop(
                     Button::TlsForget.into(),
-                    Workspace::button(
-                        "tls-forget",
-                        "close",
-                        if self.tls_forget_armed {
-                            "Forget it? Click again"
-                        } else {
-                            "Forget TLS record\u{2026}"
-                        },
-                        false,
-                    ),
+                    Workspace::button("tls-forget", "close", label, false),
                     cx,
                 )
                 .h(px(26.0))
-                .when(self.tls_forget_armed, |d| d.text_color(c(color::ERROR)))
+                .when(armed, |d| d.text_color(c(color::ERROR)))
                 .on_click(cx.listener(|this, _, _, cx| this.forget_tls(cx))),
             );
-            if self.tls_forget_armed {
-                col = col.child(
-                    div()
-                        .text_size(px(size::UI_SECONDARY))
-                        .text_color(c(color::WARN))
-                        .child("JettyTerm will forget that this host and port used TLS and its trusted certificate: a server that now offers no TLS is no longer stopped as a downgrade. Only do this if the server was really reconfigured."),
-                );
+            if armed {
+                col = col.child(hint(
+                    i18n_text(cx, "session-vnc-forget-warning", "This removes the TLS history and trusted certificate for this target. Only continue if the server was reconfigured. An unencrypted connection can then be offered again."),
+                    color::WARN,
+                ));
             }
         }
-        if let Some((t, err)) = &self.tls_note {
-            col = col.child(
-                div()
-                    .text_size(px(size::UI_SECONDARY))
-                    .text_color(c(if *err {
-                        color::ERROR
-                    } else {
-                        color::TEXT_SECONDARY
-                    }))
-                    .child(t.clone()),
-            );
+        if let Some((id, result)) = &self.tls_note
+            && identity.as_ref() == Some(id)
+        {
+            let (text, tone) = match result {
+                Ok(()) => (
+                    i18n_text(
+                        cx,
+                        "session-vnc-forgotten",
+                        "TLS record removed for this target. Other connection routes retain their records.",
+                    ),
+                    color::TEXT_SECONDARY,
+                ),
+                Err(error) => (
+                    i18n_text(
+                        cx,
+                        "session-vnc-forget-error",
+                        "Could not forget the TLS record. $error",
+                    )
+                    .replace("$error", error),
+                    color::ERROR,
+                ),
+            };
+            col = col.child(hint(text, tone));
         }
-        col
+        Some(Self::row("Security", col, None, cx))
     }
 
     /// Local shell picker (TERM-111): the platform default, every detected shell, and WSL distributions on Windows.
@@ -4656,24 +5294,6 @@ impl SessionEditor {
                     }),
             )
     }
-
-    fn preview(&self, cx: &App) -> Option<String> {
-        match self.build(cx) {
-            Ok(e) if e.kind == Kind::Ssh => connect::from_entry(&e)
-                .ok()
-                .map(|t| connect::display_command(&t)),
-            Ok(e) if e.kind == Kind::Mosh => connect::mosh_command(
-                &e,
-                std::path::Path::new("mosh"),
-                "ssh",
-                None,
-                &[("LANG", Some("C.UTF-8"))],
-            )
-            .ok()
-            .map(|c| connect::display_mosh(&c)),
-            _ => None,
-        }
-    }
 }
 
 /// The body's new scroll offset (≤ 0, at least `-max`) that shows the field `(top, bottom)` inside the viewport
@@ -4693,6 +5313,14 @@ fn reveal_offset(offset: f32, max: f32, view: (f32, f32), field: (f32, f32)) -> 
 impl Render for SessionEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.rendered.get_mut().clear();
+        if let Some(stop) = self.pending_focus.take() {
+            cx.on_next_frame(window, move |this, window, cx| {
+                if let Some(handle) = this.stop_handle(stop, cx) {
+                    window.focus(&handle, cx);
+                }
+                this.reveal(stop, cx);
+            });
+        }
         self.refresh_placeholders(cx);
         let fit = editor_fit(f32::from(window.viewport_size().width));
         let title = if self.is_new {
@@ -4701,7 +5329,7 @@ impl Render for SessionEditor {
             i18n_text(cx, "session-title-edit", "Edit session · $name")
                 .replace("$name", &self.base.name)
         };
-        let preview = self.preview(cx);
+
         let basic = match self.kind {
             Kind::Rdp | Kind::Vnc => self.desktop_basic(cx),
             Kind::Ssh => div()
@@ -4780,10 +5408,8 @@ impl Render for SessionEditor {
                 ),
         };
         let picker = match self.kind {
-            Kind::Ssh => Some(self.ssh_auth_picker(cx).into_any_element()),
-            Kind::Rdp | Kind::Telnet | Kind::Serial => {
-                Some(self.credential_picker(cx).into_any_element())
-            }
+            Kind::Ssh => Some(self.auth_picker(cx).into_any_element()),
+            Kind::Telnet | Kind::Serial => Some(self.credential_picker(cx).into_any_element()),
             _ => None,
         };
         let selected_tag = self
@@ -4940,7 +5566,7 @@ impl Render for SessionEditor {
             kind_items,
             cx,
         );
-        let tabs = self.page.map(|_| {
+        let tabs = self.visible_page().map(|_| {
             let tab_items = pages_for(self.kind)
                 .into_iter()
                 .map(|(page, text)| self.page_tab(page, text, cx))
@@ -4953,8 +5579,8 @@ impl Render for SessionEditor {
             )
         });
 
-        let footer_left = match (&self.error, preview) {
-            (None, _) if self.confirm.is_some() => div()
+        let footer_left = match &self.error {
+            None if self.confirm.is_some() => div()
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -4965,12 +5591,12 @@ impl Render for SessionEditor {
                 .child(env_plate("prod", true))
                 .child(
                     // Wraps rather than cuts: every change listed must be readable before the second Save.
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(confirm_text(self.confirm.as_deref().unwrap_or_default())),
+                    div().flex_1().min_w_0().child(localized_confirmation(
+                        self.confirm.as_deref().unwrap_or_default(),
+                        cx,
+                    )),
                 ),
-            (Some(e), _) => div()
+            Some(e) => div()
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -4978,50 +5604,12 @@ impl Render for SessionEditor {
                 .gap_2()
                 .text_size(px(size::UI_TEXT))
                 .text_color(c(color::ERROR))
-                .child(e.clone()),
-            (None, Some(p)) => {
-                let p2 = p.clone();
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .font_family(theme::MONO_FONT)
-                            .text_size(px(size::UI_SECONDARY))
-                            .text_color(c(color::TEXT_TERTIARY))
-                            .child(p),
-                    )
-                    .child(
-                        self.stop(Button::CopyCmd.into(), div().id("copy-cmd"), cx)
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .px_1()
-                            .h(px(22.0))
-                            .rounded(px(size::R_SM))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(c(color::HOVER)))
-                            .text_size(px(size::UI_SECONDARY))
-                            .text_color(c(color::TEXT_SECONDARY))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(p2.clone()));
-                                this.copied = true;
-                                cx.notify();
-                            }))
-                            .child(icon("copy", 12.0, color::TEXT_SECONDARY))
-                            .child(if self.copied { "Copied" } else { "Copy" }),
-                    )
-            }
-            (None, None) => div().flex_1(),
+                .child(
+                    self.validation_key
+                        .map(|key| i18n_text(cx, key, key))
+                        .unwrap_or_else(|| e.clone()),
+                ),
+            None => self.render_preview(cx),
         };
 
         div()
@@ -5152,6 +5740,22 @@ impl Render for SessionEditor {
                                     .gap_2()
                                     .child(basic),
                             )
+                            .when(matches!(self.kind, Kind::Ssh | Kind::Rdp), |d| {
+                                d.child(div().flex_none().mx_5().mt_2().flex().flex_col().child(
+                                    self.disclosure(
+                                        Button::Advanced,
+                                        "advanced-settings",
+                                        "session-advanced",
+                                        self.advanced_open,
+                                        cx,
+                                    ),
+                                ))
+                            })
+                            .when(self.kind == Kind::Rdp && self.advanced_open, |d| {
+                                d.child(
+                                    div().flex_none().mx_5().mt_2().child(self.rdp_advanced(cx)),
+                                )
+                            })
                             // Settings pages
                             .when_some(tabs, |d, tabs| {
                                 d.child(
@@ -5181,7 +5785,13 @@ impl Render for SessionEditor {
                             .flex()
                             .flex_col()
                             .gap_2()
-                            .child(div().h(px(22.0)).flex().items_center().child(footer_left))
+                            .child(
+                                div()
+                                    .min_h(px(22.0))
+                                    .flex()
+                                    .items_center()
+                                    .child(footer_left),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -5325,18 +5935,6 @@ impl Render for SessionEditor {
 
 /// Telnet / serial credential hint (VAULT_R1 §5).
 const TELNET_SAVED_HINT: &str = "Never sent by itself. The tab shows Send saved password (one key press, one send) when the credential is marked \u{201c}May be sent unencrypted\u{201d} in Credentials and lists this host (for serial: serial: plus the port name, e.g. serial:ttyUSB0 or serial:COM3). Never on PROD sessions.";
-
-/// Why VNC sessions have no "Remember this password" (the session editor's note).
-fn vnc_remember_note() -> &'static str {
-    match jettyterm_vault::remember::offer(
-        jettyterm_vault::remember::Channel::NoSafePath,
-        true,
-        false,
-    ) {
-        jettyterm_vault::remember::Offer::NotOffered(why) => why,
-        jettyterm_vault::remember::Offer::Offered { .. } => "",
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -5510,6 +6108,7 @@ mod tests {
             x11: false,
             builtin: true,
             proxy: ProxyMode::None,
+            hop_count: 0,
             copy_cmd: false,
             vnc_tls: kind == Kind::Vnc,
             tls_forget: false,
@@ -5596,13 +6195,19 @@ mod tests {
                     g(G::AuthMethod),
                     f(F::User),
                     f(F::AuthPassword),
+                    b(B::StorePassword),
+                    b(B::Advanced),
                     g(G::Pages),
+                    b(B::Engine),
+                    b(B::Help),
                     f(F::RemoteCmd),
+                    g(G::Keep),
                     f(F::Keepalive),
                     c(C::Compress),
+                    b(B::More),
                     c(C::X11),
                     c(C::Agent),
-                    c(C::Engine),
+                    b(B::TogglePreview),
                 ]),
             ),
             (
@@ -5663,17 +6268,18 @@ mod tests {
                     f(F::TagSearch),
                     g(G::Tags),
                     f(F::Host),
-                    f(F::User),
                     f(F::RdpPort),
-                    f(F::ViaQuery),
+                    g(G::AuthMethod),
+                    f(F::User),
+                    f(F::AuthPassword),
+                    b(B::StorePassword),
+                    b(B::Advanced),
                     g(G::Via),
+                    g(G::OpenIn),
                     c(C::Fullscreen),
                     c(C::Tofu),
-                    g(G::OpenIn),
                     c(C::RequireNla),
                     c(C::LegacyGraphics),
-                    b(B::LoginHelp),
-                    g(G::SignIn),
                 ]),
             ),
             (
@@ -5741,7 +6347,7 @@ mod tests {
         s.x11 = true;
         assert_eq!(
             after(&s, Stop::Check(C::Agent)),
-            vec![Stop::Check(C::X11Trusted), Stop::Check(C::Engine)]
+            vec![Stop::Check(C::X11Trusted), Stop::Button(B::TogglePreview)]
         );
 
         s.page = Some(Page::Network);
@@ -5749,13 +6355,16 @@ mod tests {
         assert_eq!(
             after(&s, pages),
             vec![
-                Stop::Field(F::Jump),
                 Stop::Field(F::Timeout),
+                Stop::Field(F::Jump),
+                Stop::Button(B::AddHop),
+                Stop::Button(B::SavedHop),
                 Stop::Group(G::ProxyMode),
                 Stop::Field(F::ProxyHost),
                 Stop::Field(F::ProxyPort),
                 Stop::Field(F::ProxyUser),
                 Stop::Group(G::ProxyCred),
+                Stop::Button(B::TogglePreview),
             ]
         );
         s.builtin = false;
@@ -5763,12 +6372,11 @@ mod tests {
         s.proxy = ProxyMode::Command;
         assert_eq!(
             after(&s, Stop::Group(G::ProxyMode)),
-            vec![Stop::Field(F::ProxyCmd)]
+            vec![Stop::Field(F::ProxyCmd), Stop::Button(B::TogglePreview)]
         );
 
         // Sign-in: a stored credential's buttons, then the Change password fields in place of Change.
-        let mut s = new_shape(Kind::Ssh);
-        s.auth = SshAuthMode::Vault;
+        let mut s = new_shape(Kind::Telnet);
         s.pw_listed = true;
         assert_eq!(
             after(&s, Stop::Group(G::SignIn))[..2],
@@ -5835,6 +6443,7 @@ mod tests {
                             x11: bit(5),
                             builtin: bit(6),
                             proxy,
+                            hop_count: usize::from(bit(3)),
                             copy_cmd: bit(8),
                             // Only VNC reads these; the bits of controls VNC doesn't have are reused.
                             vnc_tls: bit(0),
@@ -5921,6 +6530,7 @@ mod tests {
                 G::TagPicker,
                 G::Tags,
                 G::Pages,
+                G::Keep,
                 G::Presets,
                 G::ProxyMode,
                 G::ProxyCred,
@@ -5938,7 +6548,6 @@ mod tests {
                 C::X11,
                 C::Agent,
                 C::X11Trusted,
-                C::Engine,
             ]
             .map(Stop::Check),
         )
@@ -5953,8 +6562,17 @@ mod tests {
                 B::TlsForget,
                 B::LoginHelp,
                 B::EngineHint,
+                B::StorePassword,
                 B::StoreKey,
                 B::PickKey,
+                B::Advanced,
+                B::Engine,
+                B::Help,
+                B::More,
+                B::AddHop,
+                B::SavedHop,
+                B::RemoveHop(0),
+                B::TogglePreview,
                 B::CopyCmd,
                 B::Cancel,
                 B::Save,
@@ -6317,6 +6935,428 @@ mod tag_ui_tests {
     }
 
     #[gpui::test]
+    fn vault_picker_aligns_with_session_controls(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+        cx.update(|app| install_initial_language(Language::English, app));
+        let (ed, cx) = open(cx, None);
+        for kind in [Kind::Ssh, Kind::Rdp] {
+            ed.update(cx, |e, app| {
+                e.set_kind(kind, app);
+                e.ssh_auth_mode = SshAuthMode::Vault;
+                e.advanced_open = true;
+                app.notify();
+            });
+            for (w, h) in [(480., 300.), (1280., 800.)] {
+                cx.simulate_resize(gpui::size(px(w), px(h)));
+                for lang in [Language::SimplifiedChinese, Language::English] {
+                    cx.update(|_, app| change_language_in_memory(lang, app));
+                    cx.run_until_parked();
+                    ed.read_with(cx, |e, _| {
+                        let controls = e.stop_bounds.borrow();
+                        let picker = controls[&Group::SignIn.into()];
+                        let reference: Stop = if kind == Kind::Ssh {
+                            Button::Engine.into()
+                        } else {
+                            Group::OpenIn.into()
+                        };
+                        let bounds = controls[&reference];
+                        assert_eq!(
+                            (picker.left(), picker.right()),
+                            (bounds.left(), bounds.right())
+                        );
+                    });
+                }
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn rdp_engine_defaults_and_saved_preferences(cx: &mut TestAppContext) {
+        let (ed, cx) = open(cx, None);
+        ed.update(cx, |e, app| {
+            e.set_kind(Kind::Rdp, app);
+            e.rdp_default_tab = false;
+            assert_eq!(e.desktop_clients().len(), 2);
+            assert_eq!(e.build(app).unwrap().desktop.embed, Some(false));
+            e.is_new = true;
+            assert_eq!(e.build(app).unwrap().desktop.embed, Some(true));
+            e.is_new = false;
+            e.embed = Some(true);
+            assert!(e.rdp_builtin());
+            e.embed = Some(false);
+            e.rdp_default_tab = true;
+            assert!(!e.rdp_builtin());
+        });
+    }
+
+    #[gpui::test]
+    fn rdp_settings_layout_language_and_keyboard(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+        cx.update(|app| install_initial_language(Language::English, app));
+        let mut entry = jettyterm_sessions::entry("Workstation", "192.0.2.9", Some("ops"), None);
+        entry.kind = Kind::Rdp;
+        let (ed, cx) = cx.add_window_view(|window, cx| {
+            SessionEditor::new(Some(&entry), Vec::new(), Vec::new(), Vec::new(), window, cx)
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        ed.read_with(cx, |e, _| {
+            let drawn = e.rendered.borrow();
+            assert!(!drawn.contains(&Group::Via.into()));
+            assert!(!drawn.contains(&Group::OpenIn.into()));
+        });
+        focus(&ed, Button::Advanced.into(), cx);
+        cx.simulate_keystrokes("enter");
+        for (w, h) in [(480., 300.), (1280., 800.)] {
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            for lang in [Language::SimplifiedChinese, Language::English] {
+                cx.update(|_, app| change_language_in_memory(lang, app));
+                cx.run_until_parked();
+                ed.read_with(cx, |e, app| {
+                    let en = lang == Language::English;
+                    assert_eq!(
+                        editor_label(app, "RDP Engine"),
+                        if en { "RDP Engine" } else { "RDP 引擎" }
+                    );
+                    assert_eq!(
+                        i18n_text(app, "session-rdp-engine-system", ""),
+                        if en {
+                            "System RDP Client"
+                        } else {
+                            "系统 RDP 客户端"
+                        }
+                    );
+                    assert_eq!(
+                        editor_label(app, jettyterm_rdp::REQUIRE_NLA_SETTING),
+                        if en {
+                            jettyterm_rdp::REQUIRE_NLA_SETTING
+                        } else {
+                            "要求网络级身份验证（NLA）"
+                        }
+                    );
+                    assert_eq!(
+                        editor_label(app, "SSH Tunnel"),
+                        if en { "SSH Tunnel" } else { "SSH 隧道" }
+                    );
+                    assert_eq!(
+                        i18n_text(app, "session-route-direct", ""),
+                        if en {
+                            "None (Direct)"
+                        } else {
+                            "不使用（直连）"
+                        }
+                    );
+                    assert_eq!(
+                        e.via_query.read(app).placeholder(),
+                        if en {
+                            "Search SSH sessions"
+                        } else {
+                            "搜索 SSH 会话"
+                        }
+                    );
+                    let user = e.user.read(app).painted_bounds().unwrap();
+                    let route = e.stop_bounds.borrow()[&Group::Via.into()];
+                    let port = e.rdp_port.read(app).painted_bounds().unwrap();
+                    let client = e.stop_bounds.borrow()[&Group::OpenIn.into()];
+                    assert_eq!(
+                        (route.left(), route.right()),
+                        (client.left(), client.right())
+                    );
+                    assert_eq!(user.left() - client.left(), client.right() - port.right());
+                    assert!(client.right() <= px(w));
+                    assert!(e.rendered.borrow().contains(&Check::RequireNla.into()));
+                });
+            }
+        }
+        let client_point = ed.read_with(cx, |e, _| {
+            e.stop_bounds.borrow()[&Group::OpenIn.into()].center()
+        });
+        cx.simulate_click(client_point, gpui::Modifiers::none());
+        assert!(ed.read_with(cx, |e, _| e.desktop_client_cursor == Some(0)));
+        let user_point = ed.read_with(cx, |e, app| {
+            e.user.read(app).painted_bounds().unwrap().center()
+        });
+        cx.simulate_click(user_point, gpui::Modifiers::none());
+        assert!(ed.read_with(cx, |e, _| e.desktop_client_cursor.is_none()
+            && e.embed.is_none()));
+
+        focus(&ed, Group::OpenIn.into(), cx);
+        cx.simulate_keystrokes("enter down escape");
+        assert!(ed.read_with(cx, |e, _| e.desktop_client_cursor.is_none()
+            && e.embed.is_none()));
+        cx.simulate_keystrokes("enter end enter tab");
+        assert!(ed.read_with(cx, |e, _| e.embed == Some(false)));
+        assert!(focused(&ed, Check::Fullscreen.into(), cx));
+        assert!(!ed.read_with(cx, |e, _| {
+            e.rendered.borrow().contains(&Check::RequireNla.into())
+        }));
+        cx.simulate_keystrokes("space tab space");
+        focus(&ed, Group::OpenIn.into(), cx);
+        cx.simulate_keystrokes("enter home enter tab space tab space");
+        assert!(ed.read_with(cx, |e, _| e.rdp_builtin()
+            && e.require_nla
+            && e.legacy_graphics
+            && !e.rendered.borrow().contains(&Check::Fullscreen.into())));
+
+        ed.update(cx, |e, app| {
+            e.set_tunnel_hosts(
+                vec![TunnelHost {
+                    id: "ops-edge".into(),
+                    name: "Edge".into(),
+                    via: "edge.example:22".into(),
+                }],
+                app,
+            );
+
+            app.notify();
+        });
+        cx.run_until_parked();
+        focus(&ed, Group::Via.into(), cx);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("example");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        assert!(ed.read_with(cx, |e, _| e.search_picker.is_none()));
+        cx.simulate_keystrokes("enter escape");
+        assert!(ed.read_with(cx, |e, _| e.tunnel_via.as_deref() == Some("ops-edge")));
+
+        let route_point = ed.read_with(cx, |e, _| {
+            e.stop_bounds.borrow()[&Group::Via.into()].center()
+        });
+        cx.simulate_click(route_point, gpui::Modifiers::none());
+        assert!(ed.read_with(cx, |e, _| e.search_picker == Some(Group::Via)));
+        cx.simulate_input("zzzzzz");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter escape");
+        assert!(ed.read_with(cx, |e, _| e.tunnel_via.as_deref() == Some("ops-edge")));
+        cx.simulate_keystrokes("enter home enter");
+        assert!(ed.read_with(cx, |e, _| e.tunnel_via.is_none() && e.rdp_builtin()));
+        cx.simulate_keystrokes("enter down enter");
+        assert!(ed.read_with(cx, |e, _| e.tunnel_via.as_deref() == Some("ops-edge")));
+
+        focus(&ed, Group::OpenIn.into(), cx);
+        assert!(ed.read_with(cx, |e, _| !e.rdp_builtin()
+            && e.desktop_clients().len() == 1));
+        cx.simulate_keystrokes("enter home enter tab");
+        assert!(focused(&ed, Check::Fullscreen.into(), cx));
+        ed.read_with(cx, |e, app| {
+            assert!(
+                e.advanced_open
+                    && e.fullscreen
+                    && e.cert_tofu
+                    && e.require_nla
+                    && e.legacy_graphics
+            );
+            let saved = e.build(app).unwrap();
+            assert_eq!(saved.user.as_deref(), Some("ops"));
+            assert_eq!(saved.desktop.tunnel_via.as_deref(), Some("ops-edge"));
+            assert_eq!(saved.desktop.embed, Some(false));
+            assert_eq!(saved.desktop.nla, jettyterm_sessions::RdpNla::Require);
+            assert!(
+                saved.desktop.fullscreen
+                    && saved.desktop.cert_tofu
+                    && saved.desktop.legacy_graphics
+            );
+        });
+
+        focus(&ed, Button::Advanced.into(), cx);
+        cx.simulate_keystrokes("enter");
+        cx.update(|_, app| change_language_in_memory(Language::SimplifiedChinese, app));
+        ed.update(cx, |e, app| {
+            e.rdp_port.update(app, |v, app| v.set_text("0", app));
+        });
+        cx.run_until_parked();
+        ed.update(cx, |e, app| e.save(false, app));
+        cx.run_until_parked();
+        cx.update(|window, app| window.simulate_next_frame(app));
+        cx.run_until_parked();
+        ed.read_with(cx, |e, _| {
+            assert_eq!(e.error.as_deref(), Some("请输入 1 到 65535 之间的端口号。"));
+            assert!(!e.advanced_open && e.require_nla && e.page.is_none());
+            assert_eq!(e.tunnel_via.as_deref(), Some("ops-edge"));
+            assert!(!e.rdp_builtin());
+            assert!(!e.rendered.borrow().contains(&Group::OpenIn.into()));
+        });
+        assert!(focused(&ed, Field::RdpPort.into(), cx));
+        focus(&ed, Group::AuthMethod.into(), cx);
+        cx.simulate_keystrokes("right");
+        ed.update(cx, |e, app| {
+            assert_eq!(e.ssh_auth_mode, SshAuthMode::Vault);
+            assert!(e.rendered.borrow().contains(&Group::SignIn.into()));
+            e.save(false, app);
+            assert_eq!(e.error.as_deref(), Some("请选择凭据"));
+            assert!(!e.rendered.borrow().contains(&Field::User.into()));
+            assert!(!e.rendered.borrow().contains(&Field::AuthPassword.into()));
+            e.credentials.push(("test-id".into(), "RD".into()));
+            e.credential = Some("test-id".into());
+            e.rdp_port.update(app, |v, app| v.set_text("3389", app));
+            assert!(e.build(app).unwrap().user.is_none());
+            assert_eq!(e.build(app).unwrap().credential.as_deref(), Some("test-id"));
+            app.notify();
+        });
+        cx.run_until_parked();
+        ed.read_with(cx, |e, _| {
+            for button in [Button::PwChange, Button::PwForget] {
+                assert!(!e.rendered.borrow().contains(&button.into()));
+            }
+        });
+        focus(&ed, Group::AuthMethod.into(), cx);
+        cx.simulate_keystrokes("left");
+        ed.read_with(cx, |e, app| {
+            assert_eq!(e.ssh_auth_mode, SshAuthMode::Password);
+            assert!(e.rendered.borrow().contains(&Field::User.into()));
+            assert_eq!(e.build(app).unwrap().user.as_deref(), Some("ops"));
+            assert!(e.build(app).unwrap().credential.is_none());
+            assert!(e.credential.is_none());
+            assert!(!e.rendered.borrow().contains(&Group::SignIn.into()));
+        });
+    }
+
+    #[gpui::test]
+    fn ssh_settings_navigation_and_validation(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+        cx.update(|app| install_initial_language(Language::English, app));
+        let (ed, cx) = open(cx, None);
+        assert!(ed.read_with(cx, |e, _| e.visible_page().is_none()
+            && !e.preview_open
+            && !e.more_open));
+        focus(&ed, Button::Advanced.into(), cx);
+        cx.simulate_keystrokes("enter tab");
+        assert!(focused(&ed, Group::Pages.into(), cx));
+        cx.simulate_keystrokes("right tab");
+        assert!(focused(&ed, Field::Timeout.into(), cx));
+        ed.update(cx, |e, cx| {
+            e.timeout.update(cx, |v, cx| v.set_text("3601", cx));
+            e.jump.update(cx, |v, cx| v.set_text("ops@edge:2200", cx));
+            e.advanced_open = false;
+            e.save(false, cx);
+        });
+        cx.run_until_parked();
+        assert!(focused(&ed, Field::Timeout.into(), cx));
+        for (w, h) in [(480., 300.), (1280., 800.)] {
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            for lang in [Language::SimplifiedChinese, Language::English] {
+                cx.update(|_, app| change_language_in_memory(lang, app));
+                cx.run_until_parked();
+                ed.read_with(cx, |e, cx| {
+                    assert_eq!(e.visible_page(), Some(Page::Network));
+                    assert_eq!(e.validation_key, Some("session-timeout-error"));
+                    assert_eq!(
+                        e.timeout.read(cx).placeholder(),
+                        if lang == Language::English {
+                            "System default"
+                        } else {
+                            "系统默认"
+                        }
+                    );
+                    assert_eq!(e.text(&e.jump, cx), "ops@edge:2200");
+                    let a = e.timeout.read(cx).painted_bounds().unwrap();
+                    let b = e.jump.read(cx).painted_bounds().unwrap();
+                    assert_eq!(a.left(), b.left());
+                    assert!(a.size.width >= px(140.) && b.right() <= px(w));
+                    assert!(e.body_scroll.bounds().size.height > px(0.));
+                });
+            }
+        }
+        ed.update(cx, |e, cx| {
+            e.timeout.update(cx, |v, cx| v.set_text("15", cx))
+        });
+        focus(&ed, Group::Pages.into(), cx);
+        cx.simulate_keystrokes("left tab down tab enter");
+        assert!(ed.read_with(cx, |e, _| e.help_open && e.engine == Engine::System));
+        cx.simulate_keystrokes("escape tab tab end tab");
+        assert!(focused(&ed, Field::Keepalive.into(), cx));
+        ed.update(cx, |e, cx| {
+            e.keepalive.update(cx, |v, cx| v.set_text("45", cx));
+            e.advanced_open = false;
+            let saved = e.build(cx).unwrap();
+            assert_eq!(saved.ssh.keepalive_secs, Some(45));
+            assert_eq!(saved.ssh.connect_timeout_secs, Some(15));
+            assert_eq!(saved.jump.as_deref(), Some("ops@edge:2200"));
+            assert!(saved.ssh.jump_refs.is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn ssh_settings_system_password(cx: &mut TestAppContext) {
+        let (ed, cx) = open(cx, None);
+        ed.update(cx, |e, cx| {
+            e.engine = Engine::System;
+            e.ssh_auth_mode = SshAuthMode::Password;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        focus(&ed, Field::AuthPassword.into(), cx);
+        cx.simulate_input("test-only");
+        ed.update(cx, |e, cx| {
+            e.save(true, cx);
+            assert_eq!(e.validation_key, Some("session-password-engine"));
+            assert_eq!(e.visible_page(), Some(Page::Advanced));
+            assert_eq!(e.engine, Engine::System);
+            assert!(!e.auth_password.read(cx).is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn ssh_settings_roundtrip(cx: &mut TestAppContext) {
+        let (ed, cx) = cx.add_window_view(|window, cx| {
+            SessionEditor::new(None, vec![], vec![], vec![], window, cx)
+        });
+        let mut hop = jettyterm_sessions::entry("edge", "edge.example", Some("ops"), Some(2222));
+        hop.id = "edge".into();
+        let saved = ed.update(cx, |e, cx| {
+            assert_eq!(e.engine, Engine::Builtin);
+            assert!(!e.compression && !e.agent && !e.x11);
+            e.host.update(cx, |v, cx| v.set_text("db.example", cx));
+            e.user.update(cx, |v, cx| v.set_text("admin", cx));
+            e.set_jump_sessions(vec![hop.clone()]);
+            e.select_hop(0, cx);
+            e.jump.update(cx, |v, cx| v.set_text("inner", cx));
+            e.keep_mode = Keepalive::Thirty;
+            e.compression = true;
+            e.x11 = true;
+            e.x11_trusted = true;
+            e.proxy_mode = ProxyMode::Http;
+            e.proxy_host
+                .update(cx, |v, cx| v.set_text("proxy.example", cx));
+            e.build(cx).unwrap()
+        });
+        assert_eq!(saved.jump.as_deref(), Some("ops@edge.example:2222,inner"));
+        assert_eq!(saved.ssh.jump_refs, vec![Some("edge".into()), None]);
+        let mut prod = saved.clone();
+        prod.environment = Some("PROD".into());
+        let mut swapped = prod.clone();
+        swapped.ssh.jump_refs[0] = Some("replacement".into());
+        assert!(!risky_changes(&prod, &swapped, false).is_empty());
+        swapped.ssh.jump_refs.pop();
+        cx.update(|window, cx| {
+            let malformed =
+                cx.new(|cx| SessionEditor::new(Some(&swapped), vec![], vec![], vec![], window, cx));
+            malformed.update(cx, |e, cx| {
+                e.set_jump_sessions(vec![hop.clone()]);
+                assert!(e.build(cx).is_err());
+            });
+        });
+        cx.update(|window, cx| {
+            let reopened =
+                cx.new(|cx| SessionEditor::new(Some(&saved), vec![], vec![], vec![], window, cx));
+            reopened.update(cx, |e, cx| {
+                e.set_jump_sessions(vec![hop]);
+                assert_eq!(e.keep_mode, Keepalive::Thirty);
+                assert_eq!(e.build(cx).unwrap().ssh, saved.ssh);
+                e.engine = Engine::System;
+                assert!(e.build(cx).is_err());
+                e.proxy_mode = ProxyMode::None;
+                e.agent = true;
+                e.remote_cmd.update(cx, |v, cx| v.set_text("uptime", cx));
+                assert!(e.build(cx).unwrap().ssh.agent_forwarding);
+                e.engine = Engine::Builtin;
+                assert!(e.build(cx).is_err());
+            });
+        });
+    }
+
+    #[gpui::test]
     fn the_open_editor_updates_labels_and_placeholders_when_language_changes(
         cx: &mut TestAppContext,
     ) {
@@ -6458,6 +7498,150 @@ mod tag_ui_tests {
         (ed, cx)
     }
 
+    #[gpui::test]
+    fn vnc_settings_layout_language_and_controls(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+        cx.update(|app| install_initial_language(Language::English, app));
+        let (ed, cx) = cx.add_window_view(|window, app| {
+            SessionEditor::new(None, Vec::new(), Vec::new(), Vec::new(), window, app)
+        });
+        cx.update(|window, app| {
+            window.activate_window();
+            ed.update(app, |e, app| {
+                e.set_kind(Kind::Vnc, app);
+                e.host.update(app, |v, app| v.set_text("192.0.2.9", app));
+                e.set_tunnel_hosts(vec![tunnel_host("edge", "edge.example", 22)], app);
+                e.set_vnc_tab_possible(true);
+                app.notify();
+            });
+        });
+        cx.run_until_parked();
+        for (w, h) in [(480., 300.), (1280., 800.)] {
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            for lang in [Language::SimplifiedChinese, Language::English] {
+                cx.update(|_, app| change_language_in_memory(lang, app));
+                cx.run_until_parked();
+                ed.read_with(cx, |e, app| {
+                    let english = lang == Language::English;
+                    assert!(e.is_new && e.embed.is_none());
+                    assert_eq!(e.text(&e.host, app), "192.0.2.9");
+                    assert_eq!(e.vnc_port.read(app).placeholder(), "5900");
+                    assert_eq!(
+                        editor_label(app, "Require TLS"),
+                        if english { "Require TLS" } else { "要求 TLS" }
+                    );
+                    assert_eq!(
+                        i18n_text(app, "session-open-in-system", ""),
+                        if english {
+                            "System app"
+                        } else {
+                            "系统应用"
+                        }
+                    );
+                    let controls = e.stop_bounds.borrow();
+                    let route = e.via_query.read(app).painted_bounds().unwrap();
+                    let client = controls[&Group::OpenIn.into()];
+                    let port = e.vnc_port.read(app).painted_bounds().unwrap();
+                    // TextInput records the inner text bounds rather than its outer border.
+                    let inset = route.left() - client.left();
+                    assert!(inset > px(0.) && inset <= px(16.));
+                    assert_eq!(inset, client.right() - route.right());
+                    assert_eq!(inset, client.right() - port.right());
+                    assert!(client.right() <= px(w) && e.body_scroll.bounds().size.height > px(0.));
+                    assert!(
+                        f32::from(controls[&Check::RequireTls.into()].left() - client.left()).abs()
+                            <= 1.0
+                    );
+                });
+            }
+        }
+        let client_point = ed.read_with(cx, |e, _| {
+            e.stop_bounds.borrow()[&Group::OpenIn.into()].center()
+        });
+        cx.simulate_click(client_point, gpui::Modifiers::none());
+        assert!(ed.read_with(cx, |e, _| e.desktop_client_cursor == Some(0)));
+        cx.simulate_keystrokes("down escape");
+        assert!(ed.read_with(cx, |e, _| e.desktop_client_cursor.is_none()
+            && e.embed.is_none()));
+        cx.simulate_keystrokes("enter down enter tab");
+        assert!(focused(&ed, Check::RequireTls.into(), cx));
+        cx.simulate_keystrokes("space");
+        ed.read_with(cx, |e, app| {
+            let saved = e.build(app).unwrap();
+            assert_eq!(saved.kind, Kind::Vnc);
+            assert_eq!(saved.desktop.embed, Some(true));
+            assert!(saved.desktop.require_tls);
+        });
+
+        ed.update(cx, |e, app| {
+            e.via_query.update(app, |v, app| v.set_text("edge", app))
+        });
+        cx.run_until_parked();
+        focus(&ed, Group::Via.into(), cx);
+        cx.simulate_keystrokes("right");
+        cx.update(|_, app| change_language_in_memory(Language::SimplifiedChinese, app));
+        cx.run_until_parked();
+        ed.read_with(cx, |e, app| {
+            assert_eq!(e.tunnel_via.as_deref(), Some("edge"));
+            assert_eq!(
+                e.vnc_client_hint(app).unwrap().0,
+                "通过 SSH 隧道连接时，会在系统 VNC 查看器中打开。"
+            );
+            assert!(!e.rendered.borrow().contains(&Check::RequireTls.into()));
+            let saved = e.build(app).unwrap();
+            assert_eq!(saved.desktop.embed, Some(true));
+            assert!(saved.desktop.require_tls);
+        });
+
+        ed.update(cx, |e, app| {
+            e.vnc_port.update(app, |v, app| v.set_text("0", app))
+        });
+        cx.run_until_parked();
+        ed.update(cx, |e, app| e.save(false, app));
+        cx.run_until_parked();
+        cx.update(|window, app| window.simulate_next_frame(app));
+        cx.run_until_parked();
+        assert!(focused(&ed, Field::VncPort.into(), cx));
+        assert_eq!(
+            ed.read_with(cx, |e, _| e.error.clone()).as_deref(),
+            Some("请输入 1 到 65535 之间的端口号。")
+        );
+    }
+
+    #[gpui::test]
+    fn vnc_tls_lock_preserves_saved_choice_and_forget_can_be_cancelled(cx: &mut TestAppContext) {
+        let (ed, cx) = vnc_editor(cx, None);
+        cx.update(|window, _| window.activate_window());
+        ed.update(cx, |e, app| {
+            e.set_vnc_tab_possible(true);
+            e.vnc_tls_known = Some((
+                e.vnc_identity(app).unwrap(),
+                crate::vnc_view::TlsKnown {
+                    tls: true,
+                    ..Default::default()
+                },
+            ));
+            app.notify();
+        });
+        cx.run_until_parked();
+        focus(&ed, Check::RequireTls.into(), cx);
+        cx.simulate_keystrokes("space tab");
+        assert!(focused(&ed, Button::TlsForget.into(), cx));
+        assert!(
+            ed.read_with(cx, |e, app| !e.build(app).unwrap().desktop.require_tls
+                && e.require_tls_lock(app) == Some("session-vnc-tls-known"))
+        );
+        cx.simulate_keystrokes("enter");
+        assert!(ed.read_with(cx, |e, app| e.tls_forget_armed == e.vnc_identity(app)));
+        cx.simulate_keystrokes("escape");
+        assert!(ed.read_with(cx, |e, _| e.tls_forget_armed.is_none()));
+        cx.simulate_keystrokes("enter");
+        set_host(&ed, "192.0.2.10", cx);
+        cx.run_until_parked();
+        assert!(ed.read_with(cx, |e, app| e.tls_forget_armed.is_none()
+            && !e.tls_forget_shown(app)));
+    }
+
     fn tunnel_host(id: &str, host: &str, port: u16) -> TunnelHost {
         TunnelHost {
             id: id.into(),
@@ -6475,9 +7659,8 @@ mod tag_ui_tests {
     /// tunnel only a loopback literal target leaves it free; the SSH server's own name and any other host lock it.
     #[gpui::test]
     fn require_tls_locks_for_prod_by_the_tunnel_path(cx: &mut TestAppContext) {
-        const DIRECT: &str = "always on for PROD on a direct connection";
-        const TUNNEL: &str =
-            "always on for PROD unless the host is 127.0.0.1, ::1 or localhost on the SSH server";
+        const DIRECT: &str = "session-vnc-tls-prod-direct";
+        const TUNNEL: &str = "session-vnc-tls-prod-tunnel";
         for prod in [false, true] {
             let (ed, cx) = vnc_editor(cx, prod.then_some("prod"));
             ed.update(cx, |e, cx| {
@@ -6654,6 +7837,153 @@ mod tag_ui_tests {
     }
 
     #[gpui::test]
+    fn paste_private_key_keeps_material_out_of_session(cx: &mut TestAppContext) {
+        use jettyterm_ssh::keys::{KeyGenRequest, KeyType, generate_key};
+        let dir = tempfile::tempdir().unwrap();
+        let generated = generate_key(&KeyGenRequest {
+            key_type: KeyType::Ed25519,
+            dir: dir.path().to_owned(),
+            name: "paste-test".into(),
+            comment: String::new(),
+            passphrase: None,
+        })
+        .unwrap();
+        let (ed, cx) = open(cx, None);
+        ed.update(cx, |e, cx| {
+            e.ssh_auth_mode = SshAuthMode::Key;
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                std::fs::read_to_string(generated.private_path).unwrap(),
+            ));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        focus(&ed, Field::Key.into(), cx);
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-v"
+        } else {
+            "ctrl-v"
+        });
+        ed.update(cx, |e, cx| {
+            assert!(e.pasted_key.is_some());
+            assert!(e.build(cx).unwrap().identity_file.is_none());
+            e.save(false, cx);
+            assert!(e.error.is_some());
+        });
+        cx.simulate_keystrokes("backspace");
+        ed.read_with(cx, |e, _| assert!(e.pasted_key.is_none()));
+    }
+
+    #[gpui::test]
+    fn click_store_password_reopens_credential(cx: &mut TestAppContext) {
+        check_password_store(cx, Kind::Ssh);
+    }
+
+    #[gpui::test]
+    fn rdp_external_client_rejects_inline_password(cx: &mut TestAppContext) {
+        let (ed, cx) = open(cx, None);
+        ed.update(cx, |e, cx| {
+            e.set_kind(Kind::Rdp, cx);
+            e.embed = Some(false);
+            e.auth_password.update(cx, |p, cx| {
+                p.prefill(jettyterm_ssh::Secret::new("test-input"), cx)
+            });
+            e.save(true, cx);
+            assert!(e.error.as_deref().unwrap().contains("JettyTerm"));
+            assert!(!e.auth_password.read(cx).is_empty());
+            e.set_kind(Kind::Ssh, cx);
+            assert!(e.auth_password.read(cx).is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn rdp_store_password_reopens_credential(cx: &mut TestAppContext) {
+        check_password_store(cx, Kind::Rdp);
+    }
+
+    fn check_password_store(cx: &mut TestAppContext, kind: Kind) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("jettyterm.sqlite3");
+        let memory = Arc::new(jettyterm_vault::MemoryStore::default());
+        let reopen =
+            || crate::credentials_view::Store::load(&path, Box::new(memory.clone())).unwrap();
+        let (ed, cx) = open(cx, None);
+        ed.update(cx, |e, cx| {
+            e.set_kind(kind, cx);
+            e.password_test_store = Some(reopen());
+            e.ssh_auth_mode = SshAuthMode::Password;
+            e.engine = Engine::System;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        focus(&ed, Field::AuthPassword.into(), cx);
+        cx.simulate_input("canary-123");
+        ed.update(cx, |e, cx| {
+            assert!(!e.auth_password.read(cx).is_empty());
+            e.auth_password
+                .update(cx, |p, cx| p.simulate_non_latin_layout(cx));
+        });
+        cx.run_until_parked();
+        let point = cx.update(|_, cx| {
+            ed.read(cx).stop_bounds.borrow()[&Button::StorePassword.into()].center()
+        });
+        cx.simulate_mouse_down(point, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(
+                ed.read(cx).stop_bounds.borrow()[&Button::StorePassword.into()].contains(&point),
+                "button moved"
+            )
+        });
+        cx.simulate_mouse_up(point, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        ed.update(cx, |e, cx| {
+            assert_eq!(e.error, None);
+            let id = e.credential.as_ref().expect("credential selected");
+            let store = reopen();
+            let details = store.details(id).unwrap();
+            assert!(store.list().iter().any(|entry| &entry.id == id));
+            let saved = store.release_for_host(id, "192.0.2.1").unwrap();
+            assert!(saved.secret.expose() == b"canary-123");
+            assert!(store.release_for_host(id, "192.0.2.2").is_err());
+            assert!(e.auth_password.read(cx).is_empty());
+            assert_eq!(details.hosts, ["192.0.2.1"]);
+            assert_eq!(details.username.as_deref(), Some("admin"));
+            assert_eq!(e.build(cx).unwrap().credential.as_ref(), Some(id));
+        });
+    }
+
+    #[gpui::test]
+    fn store_password_requires_exact_host_and_nonempty_password(cx: &mut TestAppContext) {
+        let (ed, cx) = open(cx, None);
+        ed.update(cx, |e, cx| {
+            e.user.update(cx, |input, cx| input.set_text("admin", cx));
+            for (host, key, fallback) in [
+                (
+                    "",
+                    "session-store-host",
+                    "Enter an exact host name or IP address.",
+                ),
+                (
+                    "*.example.org",
+                    "session-store-host",
+                    "Enter an exact host name or IP address.",
+                ),
+                (
+                    "example.org",
+                    "session-password-required",
+                    "Enter the password for this connection.",
+                ),
+            ] {
+                e.host.update(cx, |input, cx| input.set_text(host, cx));
+                e.store_password(cx);
+                assert_eq!(e.error, Some(i18n_text(cx, key, fallback)));
+                assert!(!e.storing_password);
+                assert!(e.credential.is_none());
+            }
+        });
+    }
+
+    #[gpui::test]
     fn ssh_manual_auth_requires_a_username(cx: &mut TestAppContext) {
         let (ed, cx) = open(cx, None);
         ed.update(cx, |e, cx| {
@@ -6696,6 +8026,10 @@ mod tag_ui_tests {
         ed.read_with(cx, |e, cx| {
             assert_eq!(e.ssh_auth_mode, SshAuthMode::Vault);
             assert_eq!(e.build(cx).unwrap().credential, entry.credential);
+            for button in [Button::PwChange, Button::PwForget] {
+                assert!(!e.rendered.borrow().contains(&Stop::Button(button)));
+                assert!(!tab_order(&e.shape(cx)).contains(&Stop::Button(button)));
+            }
             assert!(e.build(cx).unwrap().user.is_none());
             assert!(!e.rendered.borrow().contains(&Stop::Field(Field::User)));
             assert!(!tab_order(&e.shape(cx)).contains(&Stop::Field(Field::User)));
@@ -6718,6 +8052,40 @@ mod tag_ui_tests {
             assert!(e.rendered.borrow().contains(&Stop::Field(Field::User)));
             assert!(!e.rendered.borrow().contains(&Stop::Group(Group::SignIn)));
         });
+    }
+
+    #[gpui::test]
+    fn vault_selection_survives_auth_switches_only_while_available(cx: &mut TestAppContext) {
+        let (ed, cx) = open(cx, None);
+        for kind in [Kind::Ssh, Kind::Rdp] {
+            ed.update(cx, |e, app| {
+                e.set_kind(kind, app);
+                e.credentials = vec![("saved".into(), "Account".into())];
+                e.credential = Some("saved".into());
+                e.ssh_auth_mode = SshAuthMode::Vault;
+                app.notify();
+            });
+            cx.run_until_parked();
+            focus(&ed, Group::AuthMethod.into(), cx);
+            cx.simulate_keystrokes("home");
+            ed.read_with(cx, |e, app| {
+                assert!(e.build(app).unwrap().credential.is_none())
+            });
+            if kind == Kind::Ssh {
+                cx.simulate_keystrokes("right");
+                ed.read_with(cx, |e, app| {
+                    assert!(e.build(app).unwrap().credential.is_none())
+                });
+            }
+            cx.simulate_keystrokes("end");
+            ed.read_with(cx, |e, app| {
+                assert_eq!(e.build(app).unwrap().credential.as_deref(), Some("saved"))
+            });
+            cx.simulate_keystrokes("home");
+            ed.update(cx, |e, _| e.credentials.clear());
+            cx.simulate_keystrokes("end");
+            ed.read_with(cx, |e, _| assert!(e.credential.is_none()));
+        }
     }
 
     #[gpui::test]
@@ -6780,14 +8148,15 @@ mod tag_ui_tests {
         cx.run_until_parked();
         focus(&ed, Stop::Group(Group::SignIn), cx);
         cx.simulate_keystrokes("enter");
-        assert!(ed.read_with(cx, |e, _| e.login_open));
+        assert!(ed.read_with(cx, |e, _| e.search_picker.is_some()));
         cx.simulate_keystrokes("escape");
-        assert!(!ed.read_with(cx, |e, _| e.login_open));
+        assert!(ed.read_with(cx, |e, _| e.search_picker.is_none()));
         cx.simulate_keystrokes("enter z z z enter");
-        assert!(ed.read_with(cx, |e, _| e.login_open && e.credential.is_none()));
+        assert!(ed.read_with(cx, |e, _| e.search_picker.is_some()
+            && e.credential.is_none()));
         cx.simulate_keystrokes("escape enter u S e r 7 enter");
         ed.read_with(cx, |e, _| {
-            assert!(!e.login_open);
+            assert!(e.search_picker.is_none());
             assert_eq!(e.credential.as_deref(), Some("id7"));
         });
     }

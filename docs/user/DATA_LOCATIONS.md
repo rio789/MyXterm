@@ -1,18 +1,38 @@
-# Where MyXterm keeps your files
+# Where JettyTerm keeps your files
 
-MyXterm never writes a password to a file. Everything else lives in one folder per user, or, in portable mode, in a
-`data` folder next to the program (on macOS: a `MyXterm Data` folder next to `MyXterm.app`). The About page and Settings › Security show which applies and the exact path;
-`myxterm --paths` prints it.
+## Saved credentials
+
+The new [device credential store](../architecture/adr/ADR-0015-device-credentials.md) starts empty.
+JettyTerm leaves earlier credentials untouched. Your sessions remain. Enter passwords again,
+reimport SSH keys, confirm password managers and select the new credentials in your sessions.
+
+JettyTerm encrypts credentials individually in the installed profile's `jettyterm.sqlite3`.
+The OS keychain holds a single master key. Losing this key makes those credentials unreadable.
+A database backup alone cannot recover them. Debug builds use a separate development keychain
+service and `jettyterm-dev-credentials.sqlite3`.
+
+Portable and installed copies share this computer's credential store for your OS account.
+Moving the portable folder to another computer moves sessions without credentials.
+Enter credentials again on that computer.
+
+## Environment labels
+
+JettyTerm saves label order, colours and production safeguards in the profile database
+`jettyterm.sqlite3` (table `environments`, view `environment_records`). When there is no saved row,
+JettyTerm imports a valid `environments.toml` beside the database and leaves the file intact.
+After that, edits to the file have no effect unless you import it manually. Deleting every label
+keeps the saved list empty. If loading fails, JettyTerm applies PROD safeguards to all custom tags
+until the definitions are repaired. Manual import and export still use TOML.
 
 ## Installed (the .msi, Microsoft Store, .deb, .rpm, AppImage, .dmg, and the macOS .zip)
 
 | What | macOS | Windows | Linux |
 |---|---|---|---|
-| Settings, saved sessions, tunnels, credential list, workspaces, window size and position (`settings.toml`, `sessions.toml`, `tunnels.toml`, `credentials.toml`, `workspaces.toml`, `window.toml`, and `last-session.toml` only while "Restore last session on start" is on) | `~/Library/Application Support/JettyTerm` | `%APPDATA%\MyXterm` | `$XDG_CONFIG_HOME/myxterm` (`~/.config/myxterm`) |
+| Settings, saved sessions, tunnels, credential list, workspaces, window size and position (`settings.toml`, `sessions.toml`, `tunnels.toml`, `workspaces.toml`, `window.toml`, and `last-session.toml` only while "Restore last session on start" is on) | `~/Library/Application Support/JettyTerm` | `%APPDATA%\MyXterm` | `$XDG_CONFIG_HOME/myxterm` (`~/.config/myxterm`) |
 | Session logs (default folder) | `…/JettyTerm/logs` | `%APPDATA%\MyXterm\logs` | `~/.config/myxterm/logs` |
 | Temporary files (RDP launch files; files copied in an RDP tab, in `rdp-clipboard`) | `~/Library/Caches/MyXterm` | `%LOCALAPPDATA%\MyXterm` | `$XDG_CACHE_HOME/myxterm` (`~/.cache/myxterm`) |
 | Known SSH hosts | `~/.ssh/known_hosts` | `%USERPROFILE%\.ssh\known_hosts` | `~/.ssh/known_hosts` |
-| Saved passwords | macOS Keychain | Windows Credential Manager | Secret Service (GNOME Keyring, KWallet, KeePassXC) |
+| Device master key | macOS Keychain | Windows Credential Manager | Secret Service (GNOME Keyring, KWallet, KeePassXC) |
 
 In Settings › Security, choose **Open folder** to open the active data directory.
 
@@ -40,7 +60,7 @@ temporary folder. They stay there while MyXterm runs (so a paste in Finder or Ex
 are deleted when MyXterm quits, or at its next start if it did not quit cleanly. Paste them somewhere else to keep them.
 
 Uninstalling never removes these. To remove your settings as well, delete the first and third folders and the
-items named `JettyTerm credential <id>` under the `org.jettyterm.JettyTerm` service in Keychain Access after uninstalling.
+the `JettyTerm Master Key` item under the `org.jettyterm.JettyTerm` service in Keychain Access after uninstalling.
 Items saved by older builds remain under `org.myxterm.MyXterm`.
 
 ## Microsoft Store (Windows)
@@ -73,16 +93,15 @@ MyXterm\
   myxterm.exe            (myxterm on Linux)
   MyXterm.portable       the switch; its contents don't matter
   data\
-    config\              settings.toml, sessions.toml, tunnels.toml, credentials.toml, workspaces.toml, window.toml
+    config\              settings.toml, sessions.toml, tunnels.toml, workspaces.toml, window.toml
     logs\                session logs (default folder)
     cache\               temporary RDP launch files
     ssh\known_hosts      hosts trusted by MyXterm's own SSH engine
 ```
 
 - Copy the whole folder to a USB stick or another PC and your sessions, settings, logs and trusted hosts come along.
-- **Saved passwords stay on the PC they were saved on**: they are in that PC's keychain, never in `data`. On another PC
-  the sessions are there and ask for their password (or use a password manager source such as KeePassXC). The opt-in
-  encrypted vault file, planned, will make passwords portable.
+- **Saved passwords stay on the PC they were saved on**: they are encrypted in its local profile, outside `data`. On another PC
+  the sessions are there and ask for their password (or use a password manager source such as KeePassXC).
 - In a portable copy, the built-in SSH engine trusts only `data\ssh\known_hosts`. Sessions that use system OpenSSH
   can still use OpenSSH's known-hosts files. MyXterm skips `~/.ssh/config` in both portable and installed copies,
   including when it launches system OpenSSH.
@@ -143,7 +162,7 @@ MyXterm Portable/            any folder of your own, on the Mac or on a stick
 4. Open MyXterm. The status bar shows **PORTABLE**, and About, Settings › Security and
    `MyXterm.app/Contents/MacOS/JettyTerm --paths` show the `MyXterm Data` folder.
 
-Everything in the Windows and Linux section above applies (saved passwords stay in this Mac's Keychain; a portable
+Everything in the Windows and Linux section above applies (the master key stays in this Mac's Keychain; a portable
 copy trusts only its own `MyXterm Data/ssh/known_hosts`; a folder that can't be written gives **PORTABLE · READ-ONLY**;
 delete `MyXterm.portable` to go back to `~/Library/Application Support/JettyTerm`). What is different on a Mac:
 

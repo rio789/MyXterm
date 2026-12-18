@@ -701,7 +701,7 @@ pub fn parse(input: &str) -> Result<SshTarget, String> {
     Ok(t)
 }
 
-fn clean_text(what: &str, v: &str, max: usize) -> Result<(), String> {
+pub(crate) fn clean_text(what: &str, v: &str, max: usize) -> Result<(), String> {
     if v.len() > max {
         return Err(format!("{what} is too long (max {max} characters)"));
     }
@@ -797,6 +797,121 @@ pub fn from_entry(e: &Entry) -> Result<SshTarget, String> {
         );
     }
     Ok(t)
+}
+
+/// Resolve only the displayed hops. Nested references are checked for cycles,
+/// but a carrier contributes only its endpoint and sign-in, never its own route.
+pub fn resolve_jumps(entry: &Entry, sessions: &[Entry]) -> Result<Entry, String> {
+    use std::collections::{HashMap, HashSet};
+
+    let mut resolved = entry.clone();
+    if entry.ssh.jump_refs.is_empty() {
+        return Ok(resolved);
+    }
+    let mut hops: Vec<_> = entry
+        .jump
+        .iter()
+        .flat_map(|j| j.split(','))
+        .map(|s| s.trim().to_owned())
+        .collect();
+    if hops.len() != entry.ssh.jump_refs.len() || hops.iter().any(String::is_empty) {
+        return Err("jump hosts and session references do not match".into());
+    }
+    let mut by_id = HashMap::new();
+    for e in sessions {
+        by_id
+            .entry(e.id.as_str())
+            .and_modify(|v| *v = None)
+            .or_insert(Some(e));
+    }
+    // Iterative DFS also handles deeply nested or shared references in imported profiles.
+    let mut active = HashSet::new();
+    let mut done = HashSet::new();
+    let mut stack = vec![(entry, false)];
+    while let Some((node, leaving)) = stack.pop() {
+        if leaving {
+            active.remove(node.id.as_str());
+            done.insert(node.id.as_str());
+            continue;
+        }
+        if done.contains(node.id.as_str()) {
+            continue;
+        }
+        active.insert(node.id.as_str());
+        stack.push((node, true));
+        for id in node.ssh.jump_refs.iter().flatten() {
+            if id.trim().is_empty() {
+                return Err("empty jump session reference".into());
+            }
+            if active.contains(id.as_str()) {
+                return Err(format!("jump session cycle at {id}"));
+            }
+            if done.contains(id.as_str()) {
+                continue;
+            }
+            let hop = by_id
+                .get(id.as_str())
+                .copied()
+                .flatten()
+                .ok_or_else(|| format!("jump session {id} is missing or ambiguous"))?;
+            if hop.kind != jettyterm_sessions::Kind::Ssh {
+                return Err(format!("jump session {id} is not an SSH session"));
+            }
+            stack.push((hop, false));
+        }
+    }
+    let mut endpoints = HashSet::from([(
+        entry.host.trim().to_ascii_lowercase(),
+        entry.port.unwrap_or(22),
+    )]);
+    for (address, reference) in hops.iter_mut().zip(&entry.ssh.jump_refs) {
+        if let Some(id) = reference {
+            let hop = by_id[id.as_str()].ok_or("ambiguous jump session")?;
+            if entry.ssh.engine == jettyterm_sessions::Engine::System
+                && (hop.credential.is_some() || hop.identity_file.is_some())
+            {
+                return Err(
+                    "saved jump host authentication requires the built-in SSH engine".into(),
+                );
+            }
+            *address = jump_address(hop)?;
+        }
+        let (_, host, port) = parse_destination(address)?;
+        if port == Some(0) {
+            return Err("invalid jump host port".into());
+        }
+        if !endpoints.insert((host.to_ascii_lowercase(), port.unwrap_or(22))) {
+            return Err("jump host cycle: repeated host and port".into());
+        }
+    }
+    resolved.jump = Some(hops.join(","));
+    Ok(resolved)
+}
+
+pub(crate) fn jump_address(hop: &Entry) -> Result<String, String> {
+    let host = hop.host.trim();
+    let user = hop
+        .user
+        .clone()
+        .or_else(|| crate::vault_io::cached(hop.credential.as_deref()?)?.username);
+    if !valid_host(host) || user.as_deref().is_some_and(|u| !valid_user(u)) || hop.port == Some(0) {
+        return Err(format!("invalid address for jump session {}", hop.id));
+    }
+    if let Some(path) = &hop.identity_file {
+        clean_text("jump key file", path, 1024)?;
+    }
+    let login = user.map(|u| format!("{u}@")).unwrap_or_default();
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    let port = hop
+        .port
+        .filter(|p| *p != 22)
+        .map(|p| format!(":{p}"))
+        .unwrap_or_default();
+    Ok(format!("{login}{host}{port}"))
 }
 
 /// Characters mosh's `--ssh` value may hold. Mosh splits that value into words itself, so anything that could
@@ -1096,6 +1211,72 @@ impl SshTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn saved_jump(id: &str, host: &str, via: &[&str]) -> Entry {
+        let mut e = jettyterm_sessions::entry(id, host, Some("ops"), None);
+        e.id = id.into();
+        e.ssh.engine = jettyterm_sessions::Engine::Builtin;
+        e.jump = (!via.is_empty()).then(|| vec!["old"; via.len()].join(","));
+        e.ssh.jump_refs = via.iter().map(|id| Some((*id).into())).collect();
+        e
+    }
+
+    #[test]
+    fn saved_jumps_refresh_addresses_in_place_without_importing_nested_routes() {
+        let mut db = saved_jump("db", "db", &["a", "b"]);
+        db.jump = Some("old, manual, stale".into());
+        db.ssh.jump_refs.insert(1, None);
+        let mut a = saved_jump("a", "2001:db8::2", &[]);
+        a.port = Some(2222);
+        let b = saved_jump("b", "new", &["a"]);
+        let resolved = resolve_jumps(&db, &[a, b]).unwrap();
+        assert_eq!(
+            resolved.jump.as_deref(),
+            Some("ops@[2001:db8::2]:2222,manual,ops@new")
+        );
+        assert_eq!(resolved.ssh.jump_refs, db.ssh.jump_refs);
+        assert_eq!(db.jump.as_deref(), Some("old, manual, stale"));
+        assert!(from_entry(&resolved).is_ok());
+    }
+
+    #[test]
+    fn saved_jumps_reject_cycles_missing_ambiguous_or_invalid_carriers() {
+        let mut db = saved_jump("db", "db", &["a"]);
+        assert!(resolve_jumps(&db, &[]).is_err());
+        let a = saved_jump("a", "a", &[]);
+        assert!(resolve_jumps(&db, &[a.clone(), a.clone()]).is_err());
+        for bad in [
+            saved_jump("a", "DB", &[]),
+            saved_jump("a", "a,other", &[]),
+            saved_jump("a", "a", &["db"]),
+            saved_jump("a", "a", &["a"]),
+            saved_jump("a", "a", &["missing"]),
+            Entry {
+                kind: jettyterm_sessions::Kind::Rdp,
+                ..a.clone()
+            },
+            Entry {
+                port: Some(0),
+                ..a.clone()
+            },
+        ] {
+            assert!(resolve_jumps(&db, &[bad]).is_err());
+        }
+        let cycle = [saved_jump("a", "a", &["b"]), saved_jump("b", "b", &["a"])];
+        assert!(resolve_jumps(&db, &cycle).unwrap_err().contains("cycle"));
+        db.jump = Some("old,extra".into());
+        assert!(resolve_jumps(&db, &[a]).is_err());
+    }
+
+    #[test]
+    fn system_ssh_refuses_to_drop_saved_jump_authentication() {
+        let mut db = saved_jump("db", "db", &["a"]);
+        db.ssh.engine = jettyterm_sessions::Engine::System;
+        let mut a = saved_jump("a", "a", &[]);
+        assert!(resolve_jumps(&db, std::slice::from_ref(&a)).is_ok());
+        a.credential = Some("credential".into());
+        assert!(resolve_jumps(&db, &[a]).unwrap_err().contains("built-in"));
+    }
 
     /// Tab menu Disconnect (TAB_MENU_R2 M1): panes to one destination share one master key; a different user or
     /// port is another master; the exit command is structured and names the same socket.

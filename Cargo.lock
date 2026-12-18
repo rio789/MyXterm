@@ -3875,10 +3875,12 @@ dependencies = [
 name = "jettyterm-vault"
 version = "0.1.0"
 dependencies = [
+ "chacha20poly1305",
  "getrandom 0.3.4",
  "jettyterm-paths",
  "keyring-core",
  "nix 0.31.4",
+ "rusqlite",
  "secret-service",
  "security-framework",
  "serde",

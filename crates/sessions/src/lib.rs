@@ -185,6 +185,9 @@ impl SerialOptions {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct SshOptions {
+    /// One saved SSH session id per Entry::jump position. None is manual, empty is legacy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jump_refs: Vec<Option<String>>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub compression: bool,
     /// X11 forwarding (SSH-018). Untrusted unless `x11_trusted` is set too: see [`SshOptions::x11_mode`].
@@ -2417,6 +2420,23 @@ mod tests {
     }
 
     #[test]
+    fn jump_references_round_trip_without_changing_legacy_entries() {
+        let mut e = entry("db", "db.example", None, None);
+        e.jump = Some("edge,ops@inner".into());
+        let legacy = serde_json::to_string(&e).unwrap();
+        assert!(!legacy.contains("jump_refs"));
+        e = serde_json::from_str(&legacy).unwrap();
+        assert!(e.ssh.jump_refs.is_empty());
+        e.ssh.jump_refs = vec![None, Some("inner-id".into())];
+        let mut store = Store::load(tmp("jump-refs")).unwrap();
+        let id = store.add(e.clone()).unwrap();
+        let reloaded = Store::load(store.path()).unwrap();
+        let restored = reloaded.get(&id).unwrap();
+        assert_eq!(restored.jump, e.jump);
+        assert_eq!(restored.ssh.jump_refs, e.ssh.jump_refs);
+    }
+
+    #[test]
     fn ssh_engine_defaults_per_platform_and_is_written_only_when_chosen() {
         assert_eq!(SshOptions::default().engine, Engine::platform_default());
         assert_eq!(
@@ -2512,6 +2532,7 @@ mod tests {
 
     #[test]
     fn legacy_tags_resolve_to_one_and_round_trip() {
+        let _guard = env_labels::test_lock();
         let mut e = entry("edge", "192.0.2.7", None, None);
         e.folder = vec!["East".into(), "Live".into()];
         e.environment = Some("lab".into());

@@ -517,10 +517,10 @@ pub struct Workspace {
     menu_cursor: Option<usize>,
     /// The tab menu shows its "Close other tabs" section (all others / left / right) instead of its rows.
     menu_section: crate::tab_menu::Section,
-    /// The open menu's saved session signs in with a stored login password (session id): "Change saved password…"
+    /// The open tab menu's saved session signs in with a stored login password (session id): "Change saved password…"
     /// is offered. Read from the credential index once when the menu opens, never per frame.
     menu_password: Option<String>,
-    /// "Change saved password…" without the editor (tab menu, session tree), and what had focus before it.
+    /// "Change saved password…" without the editor (tab menu), and what had focus before it.
     pw_sheet: Option<(
         Entity<crate::password_change::PasswordSheet>,
         Option<FocusHandle>,
@@ -748,6 +748,9 @@ fn target_of(e: &Entry) -> Result<SshTarget, String> {
 /// fallback would connect directly, so a proxy session that fails validation doesn't open (SSH_PROXIES_R1 B2).
 pub(crate) fn target_from_entry(e: &Entry) -> Result<SshTarget, String> {
     connect::from_entry(e).or_else(|m| {
+        if !e.ssh.jump_refs.is_empty() {
+            return Err(m);
+        }
         if e.ssh.proxy.is_some() || !e.ssh.proxy_command.is_empty() {
             return Err(format!(
                 "{m}. This session uses a proxy, so it isn't opened without it: edit the session."
@@ -781,6 +784,9 @@ impl Workspace {
                 .first_line_paste()
                 .max_len(256)
         });
+        // Legacy multi-tag sessions select a primary label during decoding.
+        // Load configured PROD guards before that choice is made.
+        let labels_notice = load_env_labels();
         let (store, banner) = match jettyterm_sessions::data_dir()
             .map(|d| Store::load(d.join(jettyterm_sessions::PROFILE_DB_FILE)))
         {
@@ -821,8 +827,7 @@ impl Workspace {
         } else {
             (store, banner)
         };
-        // Custom environment labels (discussion #86), before anything is drawn or gated.
-        let banner = match (load_env_labels(), banner) {
+        let banner = match (labels_notice, banner) {
             (Some(l), Some(b)) => Some(format!("{l} {b}")),
             (l, b) => l.or(b),
         };
@@ -1149,7 +1154,7 @@ impl Workspace {
         // The credential's keychain record (login name, scope, source) is read off the UI thread first: the keychain
         // can wait on a dialog for as long as the user takes (BUG-019). The session opens when the read is done.
         if matches!(entry.kind, Kind::Ssh | Kind::Rdp) {
-            let jumps = self.jump_sessions(entry.jump.as_deref());
+            let jumps = self.jump_candidates(entry.jump.as_deref(), &entry.ssh.jump_refs);
             let unread = crate::vault_io::uncached_for(entry, &jumps);
             if !unread.is_empty() {
                 self.read_credentials_then(
@@ -1264,7 +1269,7 @@ impl Workspace {
             }
             Kind::Ssh | Kind::Local => {}
         }
-        let target = match target_of(entry) {
+        let target = match self.saved_target(entry) {
             Ok(t) => t,
             Err(m) => {
                 self.banner = Some(format!("Can't open \"{}\": {m}", entry.name));
@@ -1282,7 +1287,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let jumps = self.jump_sessions(entry.jump.as_deref());
+        let jumps = self.jump_candidates(entry.jump.as_deref(), &entry.ssh.jump_refs);
         let unread = crate::vault_io::uncached_for(&entry, &jumps);
         if unread.is_empty() {
             self.open_password_entry_ready(&entry, password, window, cx);
@@ -1300,7 +1305,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut target = match target_of(entry) {
+        let mut target = match self.saved_target(entry) {
             Ok(target) => target,
             Err(message) => {
                 self.banner = Some(format!("Can't open \"{}\": {message}", entry.name));
@@ -1410,17 +1415,17 @@ impl Workspace {
             }
             return Ok(self.wire_pane(view, session, window, cx));
         }
-        let sessions = self.jump_sessions(target.jump.as_deref());
+        let sessions = self.session_entries();
         let opened = match password {
             Some(password) => crate::ssh_tab::open_with_password(
                 &target,
                 entry.as_ref(),
-                &sessions,
+                sessions,
                 prod,
                 Some(password),
                 cx,
             ),
-            None => crate::ssh_tab::open(&target, entry.as_ref(), &sessions, prod, cx),
+            None => crate::ssh_tab::open(&target, entry.as_ref(), sessions, prod, cx),
         };
         let (view, link) = opened.map_err(std::io::Error::other)?;
         let mut pane = self.wire_pane(view, session, window, cx);
@@ -1510,16 +1515,25 @@ impl Workspace {
                 self.open_in_system_client(entry, false, window, cx);
                 return;
             }
-            self.open_rdp_tab(entry, window, cx);
+            self.open_rdp_tab(entry, None, window, cx);
             return;
         }
         self.open_in_system_client(entry, true, window, cx);
     }
 
     /// Opens `entry` in the built-in RDP tab, at the end of the tab bar, and shows it.
-    fn open_rdp_tab(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_rdp_tab(
+        &mut self,
+        entry: &Entry,
+        password: Option<jettyterm_ssh::Secret>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.new_rdp_view(entry, window, cx) {
             Ok(view) => {
+                if let Some(password) = password {
+                    view.update(cx, |v, cx| v.prefill_password(password, cx));
+                }
                 self.tabs.push(Tab::Rdp(view));
                 self.activate(self.tabs.len() - 1, window, cx);
             }
@@ -1729,7 +1743,7 @@ impl Workspace {
                         "No RDP app is installed on this computer, so the session opens in a JettyTerm tab."
                             .into(),
                     );
-                    self.open_rdp_tab(&e, window, cx);
+                    self.open_rdp_tab(&e, None, window, cx);
                 }
             }
             Err(why) => {
@@ -2088,7 +2102,31 @@ impl Workspace {
         let identity = src.view.read(cx).identity().clone();
         let session = src.session.clone();
         let made = match &identity {
-            Identity::Ssh(target) => self.ssh_pane(target.clone(), session, window, cx),
+            Identity::Ssh(target) => {
+                // A split starts a new connection. Resolve references again, including
+                // changes to the saved hop's address or engine requirements.
+                let entry = session.as_deref().and_then(|id| self.entry_by_id(id));
+                let next = if !target.options.jump_refs.is_empty()
+                    || entry.is_some_and(|e| !e.ssh.jump_refs.is_empty())
+                {
+                    entry
+                        .ok_or_else(|| "missing SSH session".to_string())
+                        .and_then(|e| self.saved_target(e))
+                        .and_then(|next| {
+                            if next.host != target.host
+                                || next.port != target.port
+                                || next.user != target.user
+                            {
+                                return Err("SSH destination changed; reopen the session".into());
+                            }
+                            Ok(next)
+                        })
+                } else {
+                    Ok(target.clone())
+                };
+                next.map_err(std::io::Error::other)
+                    .and_then(|next| self.ssh_pane(next, session, window, cx))
+            }
             Identity::Local { .. } => {
                 let cmd = self.local_pane_command(session.as_deref());
                 self.new_pane(cmd, identity, session, window, cx)
@@ -2327,11 +2365,12 @@ impl Workspace {
         crate::close_sheet::sheet_with_runs(&scope, &live, runs)
     }
 
-    /// "Close anyway?" for tabs that still hold live sessions. PROD: no keyboard default, a click is required.
+    /// Confirmation for closing live sessions. PROD requires selecting the destructive action explicitly.
     /// Remote closes name every host they disconnect (UI_SPEC §5, APP_REVIEW_R1 #14); Cancel is selected first.
     fn close_box(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let tabs = self.pending_tabs()?;
         let sheet = self.close_sheet_text(&tabs, cx);
+        let localized = sheet.localized(|key| text(cx, key, key));
         let prod = sheet.prod;
         Some(
             div()
@@ -2388,9 +2427,12 @@ impl Workspace {
                         }))
                         // Width follows the content but never exceeds the window (resize bug: the confirm button ran
                         // past the box when hint + both buttons didn't fit one row).
-                        .w(px(480.0))
+                        .w(px(520.0))
                         .max_w(gpui::relative(0.92))
-                        .p_4()
+                        .max_h(gpui::relative(0.88))
+                        .id("close-dialog-content")
+                        .overflow_y_scroll()
+                        .p_5()
                         .bg(c(color::SURFACE))
                         .border_1()
                         .border_color(c(if prod {
@@ -2402,7 +2444,7 @@ impl Workspace {
                         .shadow(theme::elevation(3))
                         .flex()
                         .flex_col()
-                        .gap_3()
+                        .gap_4()
                         .child(
                             div()
                                 .flex()
@@ -2412,12 +2454,31 @@ impl Workspace {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c(color::TEXT))
                                 .when(prod, |d| d.child(env_plate("prod", true)))
-                                .child(sheet.title.clone()),
+                                .child(localized.title.clone()),
                         )
                         .child(
                             div()
-                                .text_color(c(color::TEXT_SECONDARY))
-                                .child(sheet.body.clone()),
+                                .rounded(px(size::R_MD))
+                                .bg(c(color::RAISED))
+                                .p_3()
+                                .flex()
+                                .gap_2()
+                                .items_start()
+                                .child(icon(
+                                    "warning",
+                                    16.0,
+                                    if prod {
+                                        color::PROD
+                                    } else {
+                                        color::TEXT_SECONDARY
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_color(c(color::TEXT_SECONDARY))
+                                        .child(localized.body.clone()),
+                                ),
                         )
                         // One line per remote target: its own environment plate, then the hop chain to `user@host`.
                         .when(!sheet.hosts.is_empty(), |d| {
@@ -2437,14 +2498,9 @@ impl Workspace {
                                         .items_center()
                                         .gap_2()
                                         .min_w_0()
-                                        .child(
-                                            div()
-                                                .w(px(44.0))
-                                                .flex_none()
-                                                .when_some(h.env.as_deref(), |d, e| {
-                                                    d.child(env_plate(e, true))
-                                                }),
-                                        )
+                                        .when_some(h.env.as_deref(), |d, e| {
+                                            d.child(div().flex_none().child(env_plate(e, true)))
+                                        })
                                         .child(hop_chain(&h.address, h.jump.as_deref()))
                                         .when(h.panes > 1, |d| {
                                             d.child(
@@ -2452,7 +2508,14 @@ impl Workspace {
                                                     .flex_none()
                                                     .text_size(px(size::UI_SECONDARY))
                                                     .text_color(c(color::TEXT_TERTIARY))
-                                                    .child(format!("{} panes", h.panes)),
+                                                    .child(
+                                                        text(
+                                                            cx,
+                                                            "close-host-panes",
+                                                            "$count panes",
+                                                        )
+                                                        .replace("$count", &h.panes.to_string()),
+                                                    ),
                                             )
                                         }),
                                 );
@@ -2460,10 +2523,12 @@ impl Workspace {
                             if sheet.more > 0 {
                                 list = list.child(
                                     div()
-                                        .pl(px(52.0))
                                         .text_size(px(size::UI_SECONDARY))
                                         .text_color(c(color::TEXT_TERTIARY))
-                                        .child(format!("and {} more", sheet.more)),
+                                        .child(
+                                            text(cx, "close-more-hosts", "and $count more")
+                                                .replace("$count", &sheet.more.to_string()),
+                                        ),
                                 );
                             }
                             d.child(list)
@@ -2472,18 +2537,14 @@ impl Workspace {
                             d.child(
                                 div()
                                     .text_color(c(color::TEXT_SECONDARY))
-                                    .child(sheet.tail.clone()),
+                                    .child(localized.tail.clone()),
                             )
                         })
                         .child(
                             div()
                                 .text_size(px(size::CAPTION))
                                 .text_color(c(color::TEXT_TERTIARY))
-                                .child(if prod {
-                                    "PROD · tab to Close, then ↩ · esc cancels"
-                                } else {
-                                    "tab to Close, then ↩ · esc cancels"
-                                }),
+                                .child(localized.hint.clone()),
                         )
                         .child(
                             div()
@@ -2493,29 +2554,28 @@ impl Workspace {
                                 .items_center()
                                 .gap_3()
                                 .child(
-                                    Self::button("close-cancel", "close", "Cancel", false)
-                                        .when(!self.close_on_confirm, |d| {
-                                            d.shadow(theme::focus_ring())
-                                        })
-                                        .on_click(cx.listener(|ws, _, window, cx| {
+                                    Self::button(
+                                        "close-cancel",
+                                        "close",
+                                        text(cx, "close-button-cancel", "Cancel"),
+                                        false,
+                                    )
+                                    .when(!self.close_on_confirm, |d| d.shadow(theme::focus_ring()))
+                                    .on_click(cx.listener(
+                                        |ws, _, window, cx| {
                                             ws.pending_close = None;
                                             ws.pending_disconnect = false;
                                             ws.pending_quit = false;
                                             ws.pending_pane = None;
                                             ws.activate(ws.active, window, cx);
-                                        })),
+                                        },
+                                    )),
                                 )
                                 .child(
                                     Self::button_kind(
                                         "close-confirm",
                                         "close",
-                                        if self.pending_disconnect {
-                                            "Disconnect"
-                                        } else if self.pending_quit && sheet.hosts.is_empty() {
-                                            "Quit"
-                                        } else {
-                                            "Close and disconnect"
-                                        },
+                                        localized.button.clone(),
                                         ButtonKind::Danger,
                                     )
                                     // Destructive confirm: filled red when a PROD session is in it (DES-007 §5.9).
@@ -3656,27 +3716,39 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Saved SSH sessions that may be one of the hops of a `jump` chain (their own credentials sign in to those jump
-    /// hosts; `ssh_tab` matches host, port and user exactly). Empty without a jump chain, so 10k sessions cost nothing
-    /// on a direct connection. No secret is in them.
-    fn jump_sessions(&self, jump: Option<&str>) -> Vec<Entry> {
+    fn session_entries(&self) -> &[Entry] {
+        self.store.as_ref().map(|s| s.entries()).unwrap_or_default()
+    }
+
+    fn saved_target(&self, entry: &Entry) -> Result<SshTarget, String> {
+        if entry.ssh.jump_refs.is_empty() {
+            return target_of(entry);
+        }
+        target_of(&connect::resolve_jumps(entry, self.session_entries())?)
+    }
+
+    /// Preload credential metadata by stable id even when the saved host has moved.
+    fn jump_candidates(&self, jump: Option<&str>, refs: &[Option<String>]) -> Vec<Entry> {
+        if !refs.is_empty() {
+            return refs
+                .iter()
+                .flatten()
+                .filter_map(|id| self.store.as_ref()?.get(id))
+                .cloned()
+                .collect();
+        }
         let Some(jump) = jump.map(str::to_ascii_lowercase) else {
             return Vec::new();
         };
-        self.store
-            .as_ref()
-            .map(|s| {
-                s.entries()
-                    .iter()
-                    .filter(|e| {
-                        e.kind == Kind::Ssh
-                            && !e.host.trim().is_empty()
-                            && jump.contains(&e.host.trim().to_ascii_lowercase())
-                    })
-                    .cloned()
-                    .collect()
+        self.session_entries()
+            .iter()
+            .filter(|e| {
+                e.kind == Kind::Ssh
+                    && !e.host.trim().is_empty()
+                    && jump.contains(&e.host.trim().to_ascii_lowercase())
             })
-            .unwrap_or_default()
+            .cloned()
+            .collect()
     }
 
     fn entry_by_id(&self, id: &str) -> Option<&Entry> {
@@ -5085,7 +5157,7 @@ fn demo_store() -> (Option<Store>, Option<String>) {
     }
 }
 
-/// Loads and installs the environment labels. A file that can't be read leaves every labelled session
+/// Loads and installs the environment labels. A failed read leaves every labelled session
 /// treated as PROD (fail closed) and says so; returns that notice.
 pub(crate) fn load_env_labels() -> Option<String> {
     use jettyterm_sessions::env_labels;
@@ -5101,7 +5173,7 @@ pub(crate) fn load_env_labels() -> Option<String> {
         Err(e) => {
             env_labels::install_fail_closed();
             Some(format!(
-                "Environment labels couldn't be read ({e}); environments.toml was left untouched. Until it is fixed, every session with a custom label is treated as PROD."
+                "Environment labels couldn't be read ({e}). Until it is fixed, every session with a custom label is treated as PROD."
             ))
         }
     }
@@ -6796,7 +6868,16 @@ impl Workspace {
             let mut ed = SessionEditor::new(entry.as_ref(), folder, folders, creds, window, cx);
             ed.show_more_session_types = self.show_more_session_types;
             ed.set_tunnel_hosts(ssh_hosts, cx);
+            ed.set_jump_sessions(
+                self.store
+                    .iter()
+                    .flat_map(|store| store.entries())
+                    .filter(|e| e.kind == Kind::Ssh)
+                    .cloned()
+                    .collect(),
+            );
             ed.set_vnc_tab_possible(vnc_tab_possible);
+            ed.rdp_default_tab = self.rdp_client == crate::app_settings::RdpClient::Builtin;
             ed
         });
         let sub = cx.subscribe_in(
@@ -6834,7 +6915,15 @@ impl Workspace {
                                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                                         .take()
                                 });
-                                if let Some(password) = password {
+                                if e.kind == Kind::Rdp && password.is_some() {
+                                    crate::app_settings::push_recent(&mut ws.recent, &e.id);
+                                    ws.save_settings();
+                                    if let Some(i) = ws.rdp_tab_for(&e, cx) {
+                                        ws.activate(i, window, cx);
+                                    } else {
+                                        ws.open_rdp_tab(&e, password, window, cx);
+                                    }
+                                } else if let Some(password) = password {
                                     ws.open_entry_with_password(e, password, window, cx);
                                 } else {
                                     ws.open_entry(&e, false, window, cx);
@@ -7261,10 +7350,7 @@ impl Workspace {
         at: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.menu_password = match &target {
-            MenuTarget::Session(id) => self.session_password(id).map(|_| id.clone()),
-            _ => None,
-        };
+        self.menu_password = None;
         self.menu = Some(ContextMenu { target, at });
         cx.notify();
     }
@@ -7589,26 +7675,6 @@ impl Workspace {
                             })
                         }),
                     );
-                // Only for a saved session with a stored login password (read when the menu opened).
-                if self.menu_password.as_deref() == Some(id.as_str()) {
-                    items = items.child(
-                        sidebar_tree::with_access_key(
-                            Self::menu_item(
-                                "m-change-password",
-                                "",
-                                text(cx, "hosts-change-password", "Change saved password…"),
-                                false,
-                            ),
-                            "p",
-                        )
-                        .on_click({
-                            let id = id.clone();
-                            cx.listener(move |ws, _, window, cx| {
-                                ws.open_password_sheet(&id, window, cx)
-                            })
-                        }),
-                    );
-                }
                 if e.kind == Kind::Ssh {
                     items = items.child(
                         Self::menu_item(
@@ -7618,7 +7684,7 @@ impl Workspace {
                             false,
                         )
                         .on_click(cx.listener(move |ws, _, _, cx| {
-                            match target_of(&e3) {
+                            match ws.saved_target(&e3) {
                                 Ok(t) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                                     connect::display_command(&t),
                                 )),
@@ -8767,18 +8833,15 @@ impl Workspace {
             });
             return;
         }
-        let sessions = match &current {
-            Identity::Ssh(t) => self.jump_sessions(t.jump.as_deref()),
-            _ => Vec::new(),
-        };
+        let sessions = self.session_entries();
         let planned = crate::reconnect::plan(
             &current,
             req.session.as_deref(),
             entry.as_ref(),
-            target_of,
+            |e| self.saved_target(e),
             || local_command(None),
         )
-        .and_then(|r| crate::reconnect::launch(r, entry.as_ref(), &sessions, bound_prod, size));
+        .and_then(|r| crate::reconnect::launch(r, entry.as_ref(), sessions, bound_prod, size));
         let new_link = view.update(cx, |v, cx| {
             let started = planned.and_then(|(launch, identity, link)| {
                 v.restart(launch, identity, cx)
@@ -9893,6 +9956,42 @@ mod hosts_ui_tests {
     }
 
     #[test]
+    fn startup_imports_environment_guards_once() {
+        in_profile("workspace::hosts_ui_tests::environment_profile");
+    }
+
+    #[test]
+    #[ignore = "runs in a throw-away profile, started by startup_imports_environment_guards_once"]
+    fn environment_profile() {
+        use jettyterm_paths::profile_db::{self, ENVIRONMENTS_KEY};
+        use jettyterm_sessions::{env_labels, is_prod_env};
+        profile(1);
+        let path = env_labels::path().unwrap();
+        let legacy = path.with_file_name("environments.toml");
+        let source = r#"version = 2
+[[label]]
+name = "DR"
+colour = "red"
+"#;
+        std::fs::write(&legacy, source).unwrap();
+        assert!(load_env_labels().is_none());
+        assert!(is_prod_env("DR"));
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), source);
+        assert!(profile_db::read(&path, ENVIRONMENTS_KEY).unwrap().is_some());
+        let empty = env_labels::EnvLabels::default();
+        empty.save(&path, &env_labels::installed()).unwrap();
+        assert!(load_env_labels().is_none());
+        assert!(!is_prod_env("DR"));
+        assert_eq!(Store::load(&path).unwrap().entries().len(), 1);
+        profile_db::update::<std::io::Error>(&path, ENVIRONMENTS_KEY, |_| Ok(b"broken".to_vec()))
+            .unwrap();
+        assert!(load_env_labels().is_some());
+        assert!(env_labels::failed_closed());
+        assert!(is_prod_env("any custom tag"));
+        assert_eq!(std::fs::read_to_string(legacy).unwrap(), source);
+    }
+
+    #[test]
     fn rdp_controls_use_the_bottom_status_bar() {
         in_profile("workspace::hosts_ui_tests::rdp_status_layout");
     }
@@ -10289,6 +10388,9 @@ mod hosts_ui_tests {
         use crate::i18n::{Language, change_language_in_memory};
 
         let (ws, cx) = open(cx, 1);
+        cx.update(|_, cx| change_language_in_memory(Language::English, cx));
+        cx.refresh().expect("refresh workspace in English");
+        cx.run_until_parked();
         ws.read_with(cx, |ws, cx| {
             assert_eq!(
                 ws.home_filter.read(cx).placeholder(),
@@ -10946,6 +11048,44 @@ mod close_guard_ui_tests {
         let i = index(ws, cx, key).expect("open");
         ws.update_in(cx, |ws, window, cx| ws.close(i, window, cx));
         cx.run_until_parked();
+    }
+
+    #[test]
+    fn close_confirmation_cancel_and_keyboard_confirm() {
+        in_profile("workspace::close_guard_ui_tests::close_actions_child");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by close_confirmation_cancel_and_keyboard_confirm"]
+    fn close_actions_child(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 0);
+        cx.simulate_resize(gpui::size(px(480.0), px(300.0)));
+        let key = ws.update(cx, |ws, cx| live_tab(ws, "prod-db", Some("prod"), cx));
+        cx.run_until_parked();
+
+        close_at(&ws, cx, key);
+        assert!(sheet(&ws, cx).is_some());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            index(&ws, cx, key).is_some(),
+            "Enter starts on Cancel for PROD"
+        );
+        assert!(sheet(&ws, cx).is_none());
+
+        close_at(&ws, cx, key);
+        cx.simulate_keystrokes("tab escape");
+        cx.run_until_parked();
+        assert!(index(&ws, cx, key).is_some(), "Esc cancels from Confirm");
+        assert!(sheet(&ws, cx).is_none());
+
+        close_at(&ws, cx, key);
+        cx.simulate_keystrokes("tab enter");
+        cx.run_until_parked();
+        assert!(
+            index(&ws, cx, key).is_none(),
+            "Tab then Enter confirms close"
+        );
     }
 
     #[test]

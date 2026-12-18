@@ -44,8 +44,11 @@ UI ⟂ protocols ⟂ session management ⟂ credentials ⟂ transfers ⟂ monito
 Explicit state machines; cancellable async; deterministic cleanup; no orphan processes/sockets; one session's crash never affects
 another; SFTP failure never blocks its SSH terminal; the file browser is bound to an explicit host+identity, never inferred from
 prompt text. Typed, validated IPC; remote data is untrusted; structured process args only (never shell-interpolate). Listeners
-bind loopback by default. Never silently accept changed host keys or invalid certs. Secrets are stored only in the OS keychain
-or in the user's own encrypted vault file (opt-in, key derived from a master password that is never stored). No plaintext, no
+bind loopback by default. Never silently accept changed host keys or invalid certs. The opt-in vault design
+(ADR-0008) is separate and excluded from portable builds. Under
+[VAULT-105](architecture/adr/ADR-0015-device-credentials.md), encrypt credentials independently in
+device-local SQLite with one OS-protected master key per user and device. Start with a fresh index,
+leave old data unread and unchanged, and keep the entire store outside portable folders. No plaintext, no
 key stored beside the data, no silent fallback between stores (ADR-0008). Never reinvent crypto.
 
 **UI rules** (full spec `docs/design/UI_SPEC.md`): every remote pane shows a non-hideable identity strip; one auth broker per

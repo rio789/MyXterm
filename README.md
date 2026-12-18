@@ -62,7 +62,7 @@ MyXterm's goals are:
   ([budget](docs/performance/PERFORMANCE_BUDGET.md)). When idle it uses 0 % CPU: no polling and no idle animations.
 - **Everywhere.** One product on macOS, Windows and Linux, with platform conventions respected (⌘ on macOS,
   Ctrl+Shift elsewhere).
-- **Yours.** Local-first. No accounts, no telemetry, no cloud, works offline. Secrets live only in the OS keychain.
+- **Yours.** Local-first. No accounts, no telemetry, no cloud, works offline. The OS keychain protects a single master key for locally encrypted credentials.
 
 ## Free forever
 
@@ -115,7 +115,7 @@ Each item works on macOS today. Most are partial against their full spec
 - X11 forwarding in both engines, untrusted by default; finds XQuartz, Xorg/XWayland, WSLg or VcXsrv.
 - An SSH keys tab: key list with fingerprints, Ed25519/ECDSA/RSA generation, the agent's keys, a known-hosts manager,
   and deploying a public key to a host (like `ssh-copy-id`).
-- Remember this password: stored in the OS keychain only after the server accepted it (built-in engine, and system
+- Remember this password: encrypted locally only after the server accepted it (built-in engine, and system
   ssh on macOS and Linux).
 - Reconnect bar: same pane, scrollback kept, honest about the lost process.
 
@@ -135,7 +135,7 @@ Each item works on macOS today. Most are partial against their full spec
 - Import from MobaXterm, PuTTY and SecureCRT (Royal TS planned).
 
 **Credentials**
-- Named credentials in the OS keychain; one change updates every session that uses one.
+- Named credentials encrypted in SQLite; one change updates every session that uses one.
 - Optional external providers: 1Password, Bitwarden, KeePassXC CLIs.
 
 **More protocols and tools**

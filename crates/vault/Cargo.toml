@@ -8,6 +8,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# VAULT-105, existing crates.io workspace versions. Encrypted records (MIT OR Apache-2.0)
+# and profile transactions (MIT).
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
+rusqlite = { version = "=0.38.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"

@@ -25,7 +25,8 @@ pub fn commit() -> &'static str {
 }
 
 /// What portable mode means for saved passwords (APP-101): shown in Settings › Security and on the Credentials page.
-pub const PORTABLE_PASSWORDS: &str = "Saved passwords stay on this computer: they are kept in its system keychain, never in the portable folder. The encrypted vault file (coming) will make them portable.";
+pub const PORTABLE_PASSWORDS: &str =
+    "Passwords are encrypted on this computer and stay outside the portable folder.";
 
 /// "Installed" / "Microsoft Store" / "Portable" for About and version info.
 pub fn install_kind() -> &'static str {

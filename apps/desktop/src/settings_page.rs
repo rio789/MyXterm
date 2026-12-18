@@ -399,7 +399,7 @@ pub(crate) const SETTINGS: [SettingDef; 35] = [
         id: "data_location",
         section: "Security",
         label: "Where JettyTerm keeps its files",
-        help: "Settings, saved sessions, tunnels, logs and known hosts. Never passwords.",
+        help: "Settings, saved sessions, tunnels, logs and known hosts.",
         synonyms: &[
             "portable",
             "usb",
@@ -415,7 +415,7 @@ pub(crate) const SETTINGS: [SettingDef; 35] = [
         id: "saved_passwords",
         section: "Security",
         label: "Saved passwords",
-        help: "Kept only in this computer's system keychain, never in a file of JettyTerm's.",
+        help: "Passwords are encrypted locally. The system keychain holds the master key.",
         synonyms: &[
             "password",
             "keychain",

@@ -1,5 +1,5 @@
 //! Custom environment labels (discussion #86): a name, a colour and a "production-like" flag, kept in
-//! `environments.toml` next to the profile database.
+//! the profile database. A legacy `environments.toml` is imported once.
 //!
 //! - **Default tags**: `PROD`, `DEV` and `TEST` are ordinary editable labels. Legacy staging and lab environment
 //!   names retain their display meanings.
@@ -9,8 +9,9 @@
 //!   case and surrounding spaces; colours come from a fixed palette that has accessible values in every theme; at
 //!   most [`MAX_LABELS`] labels. A file that fails any rule is refused whole, never half-loaded.
 //! - **Import / export**: the same TOML; exporting and importing gives back the same labels.
-//! - Writes are atomic (`jettyterm_paths::store`), and a newer file's unknown fields are refused, not dropped.
+//! - Profile writes use SQLite transactions, and a newer file's unknown fields are refused, not dropped.
 
+use jettyterm_paths::profile_db::{self, ENVIRONMENTS_KEY};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -135,10 +136,8 @@ pub fn check_name(name: &str) -> Result<String, LabelError> {
 /// used ([`crate::is_prod_env`]), so it is production-like whatever was ticked. Such names stay editable, and older
 /// labels files migrate them without losing their guards (SESS-002).
 fn prod_alias_is_production_like(label: &mut EnvLabel) {
-    if crate::is_prod_alias(&label.name) {
-        label.production_like = true;
-        label.colour = EnvColour::Red;
-    } else if label.production_like || label.colour == EnvColour::Red {
+    if crate::is_prod_alias(&label.name) || label.production_like || label.colour == EnvColour::Red
+    {
         label.production_like = true;
         label.colour = EnvColour::Red;
     }
@@ -272,7 +271,7 @@ impl EnvLabels {
         Ok((added, replaced))
     }
 
-    /// The labels as TOML (the file, and an export).
+    /// TOML is for manual exchange and the legacy import.
     pub fn to_toml(&self) -> String {
         let file = File {
             version: VERSION,
@@ -310,16 +309,10 @@ impl EnvLabels {
         Ok(labels)
     }
 
-    /// Loads `path`; a missing file gets the default environment labels. A file that is too large or invalid is an error (and the caller
-    /// keeps whatever it had: nothing is half-loaded).
-    pub fn load(path: &Path) -> Result<EnvLabels, LabelError> {
-        let meta = match std::fs::metadata(path) {
-            Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(EnvLabels::defaults());
-            }
-            Err(e) => return Err(LabelError::File(format!("can't read labels: {e}"))),
-        };
+    /// Read a TOML import without changing the profile.
+    pub fn import_toml(path: &Path) -> Result<EnvLabels, LabelError> {
+        let meta = std::fs::metadata(path)
+            .map_err(|e| LabelError::File(format!("can't read labels: {e}")))?;
         if meta.len() > MAX_FILE {
             return Err(LabelError::File(format!(
                 "the labels file is larger than {} KB",
@@ -331,20 +324,87 @@ impl EnvLabels {
         EnvLabels::from_toml(&text)
     }
 
-    /// Writes the labels to `path` atomically (the previous file kept as `.bak`).
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        jettyterm_paths::store::write_atomic(path, self.to_toml().as_bytes(), true)
+    fn encode(&self) -> std::io::Result<Vec<u8>> {
+        serde_json::to_vec(&File {
+            version: VERSION,
+            labels: self.labels.clone(),
+        })
+        .map_err(std::io::Error::other)
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, LabelError> {
+        // Unlike a TOML export, a database record must explicitly include the list.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Stored {
+            version: u32,
+            label: Vec<EnvLabel>,
+        }
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(LabelError::File("Environment record too large".into()));
+        }
+        let stored: Stored =
+            serde_json::from_slice(bytes).map_err(|err| LabelError::File(err.to_string()))?;
+        if stored.version != VERSION {
+            return Err(LabelError::File(format!(
+                "Unsupported environment record version {}",
+                stored.version
+            )));
+        }
+        Self::new(stored.label)
+    }
+
+    /// Import only if no SQLite row exists. Another process may win the
+    /// first-write race, in which case its already-committed labels win.
+    pub fn load(path: &Path) -> Result<Self, LabelError> {
+        let error = |e: std::io::Error| LabelError::File(e.to_string());
+        if let Some(bytes) = profile_db::read(path, ENVIRONMENTS_KEY).map_err(error)? {
+            return Self::decode(&bytes);
+        }
+        let legacy = path.with_file_name("environments.toml");
+        if !legacy.try_exists().map_err(error)? {
+            return Ok(Self::defaults());
+        }
+        let imported = Self::import_toml(&legacy)?;
+        let mut winner = None;
+        profile_db::update::<std::io::Error>(path, ENVIRONMENTS_KEY, |current| {
+            if let Some(bytes) = current {
+                winner = Some(Self::decode(bytes).map_err(std::io::Error::other)?);
+                Ok(bytes.to_vec())
+            } else {
+                imported.encode()
+            }
+        })
+        .map_err(error)?;
+        Ok(winner.unwrap_or(imported))
+    }
+
+    /// Reject stale edits, including rollback after a failed session rename.
+    pub fn save(&self, path: &Path, expected: &Self) -> std::io::Result<()> {
+        profile_db::update(path, ENVIRONMENTS_KEY, |bytes| {
+            let current = bytes
+                .map(Self::decode)
+                .transpose()
+                .map_err(std::io::Error::other)?
+                .unwrap_or_else(Self::defaults);
+            if &current != expected {
+                return Err(std::io::Error::other(
+                    "Environment labels changed in another window. Reopen before editing.",
+                ));
+            }
+            self.encode()
+        })
     }
 }
 
-/// The labels file in the data directory.
+/// The active profile database.
 pub fn path() -> Option<std::path::PathBuf> {
-    crate::data_dir().map(|d| d.join("environments.toml"))
+    crate::data_dir().map(|d| d.join(crate::PROFILE_DB_FILE))
 }
 
 fn installed_cell() -> &'static RwLock<Arc<EnvLabels>> {
     static CELL: std::sync::OnceLock<RwLock<Arc<EnvLabels>>> = std::sync::OnceLock::new();
-    CELL.get_or_init(|| RwLock::new(Arc::new(EnvLabels::default())))
+    CELL.get_or_init(|| RwLock::new(Arc::new(EnvLabels::defaults())))
 }
 
 /// Makes `labels` the ones every PROD test and every drawing uses (at start-up and after each change). Ends the
@@ -508,18 +568,52 @@ mod tests {
         // Through a file, atomically.
         let dir = std::env::temp_dir().join(format!("jettyterm-env-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("environments.toml");
-        assert_eq!(
-            EnvLabels::load(&p).unwrap(),
-            EnvLabels::defaults(),
-            "missing file gets ordinary defaults"
-        );
-        l.save(&p).unwrap();
+        let p = dir.join(crate::PROFILE_DB_FILE);
+        let legacy = dir.join("environments.toml");
+        assert_eq!(EnvLabels::load(&p).unwrap(), EnvLabels::defaults());
+        std::fs::write(&legacy, &text).unwrap();
         assert_eq!(EnvLabels::load(&p).unwrap(), l);
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), text);
+        assert!(profile_db::read(&p, ENVIRONMENTS_KEY).unwrap().is_some());
+        let empty = EnvLabels::default();
+        empty.save(&p, &l).unwrap();
+        assert!(l.save(&p, &l).is_err());
+        std::fs::write(&legacy, "invalid TOML").unwrap();
+        assert_eq!(EnvLabels::load(&p).unwrap(), empty);
+        l.save(&p, &empty).unwrap();
+        assert_eq!(EnvLabels::load(&p).unwrap(), l);
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), "invalid TOML");
+        assert!(!dir.join("environments.toml.bak").exists());
         // Merge: the same name is replaced in place, a new one appended.
         let mut mine = EnvLabels::new(vec![label("qa", EnvColour::Green, true)]).unwrap();
         assert_eq!(mine.merge(&l).unwrap(), (2, 1));
         assert_eq!(mine, l);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_profile_and_invalid_legacy_labels_never_overwrite_each_other() {
+        let dir = std::env::temp_dir().join(format!("jettyterm-bad-env-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(crate::PROFILE_DB_FILE);
+        let legacy = dir.join("environments.toml");
+        std::fs::write(&legacy, "malformed").unwrap();
+        assert!(EnvLabels::load(&path).is_err());
+        assert!(!path.exists());
+        std::fs::write(&legacy, EnvLabels::defaults().to_toml()).unwrap();
+        let bad = br#"{"version":2}"#;
+        profile_db::update::<std::io::Error>(&path, ENVIRONMENTS_KEY, |_| Ok(bad.to_vec()))
+            .unwrap();
+        assert!(EnvLabels::load(&path).is_err());
+        assert!(
+            EnvLabels::default()
+                .save(&path, &EnvLabels::defaults())
+                .is_err()
+        );
+        assert_eq!(
+            profile_db::read(&path, ENVIRONMENTS_KEY).unwrap().unwrap(),
+            bad
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -590,7 +684,7 @@ mod tests {
         assert!(crate::is_prod_env("anything"));
         assert!(crate::is_prod_env("staging") && crate::is_prod_env(" LAB "));
         assert!(!crate::is_prod_env(""));
-        install(EnvLabels::default());
+        install(EnvLabels::defaults());
         assert!(!crate::is_prod_env("anything"));
     }
 }

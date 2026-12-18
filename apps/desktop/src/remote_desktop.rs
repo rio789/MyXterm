@@ -1076,6 +1076,9 @@ fn watch(
 /// The SSH carrier for an RDP/VNC tunnel through saved session `via`. A session with a proxy is refused: the tunnel
 /// runner can't use proxies yet, and connecting to its host directly would bypass the proxy (SSH_PROXIES_R1 B4).
 fn tunnel_carrier(via: &jettyterm_sessions::Entry) -> Result<SshVia, String> {
+    if via.ssh.jump_refs.iter().any(Option::is_some) {
+        return Err("remote-desktop tunnels cannot use saved jump session references".into());
+    }
     if via.ssh.proxy.is_some() || !via.ssh.proxy_command.is_empty() {
         return Err(format!(
             "\"{}\" goes through a proxy, and remote-desktop tunnels can't use proxies yet. Pick another session for the tunnel.",
@@ -1121,6 +1124,8 @@ mod tests {
         e.jump = Some("first.invalid, admin@second.invalid:2201".into());
         e.identity_file = Some("/tmp/jettyterm-test-key".into());
         let carrier = tunnel_carrier(&e).unwrap();
+        e.ssh.jump_refs = vec![None, Some("gateway".into())];
+        assert!(tunnel_carrier(&e).is_err());
         let mut tunnel = Tunnel::new("rdp", TunnelKind::Local, 13389, Via::Ssh(carrier.clone()));
         tunnel.target_host = Some("win.invalid".into());
         tunnel.target_port = Some(3389);

@@ -23,7 +23,7 @@ macOS cache path used on Linux for SSH control sockets).
    where data goes. The Windows `.zip` and the Linux `.tar.gz` ship the marker; the `.msi`, `.deb`, `.rpm`, AppImage,
    macOS `.zip` and `.dmg` never do, and the release workflow checks both. (macOS: see the amendment of 2026-12-04
    below; the first version honoured a marker next to the executable, which for an app is inside its bundle.)
-3. **Layout**: `<exe dir>/data/config` (settings, sessions, tunnels, credential index, pins), `data/logs`,
+3. **Layout**: `<exe dir>/data/config` (settings, sessions, tunnels, pre-VAULT-105 credential index, pins), `data/logs`,
    `data/cache` (temporary `.rdp` launch files), `data/ssh/known_hosts`, later `data/vault` (VAULT-002; only the path
    exists today). `config/` holds exactly what `%APPDATA%\MyXterm` holds, so moving between installed and portable is
    copying that folder.
@@ -44,7 +44,8 @@ macOS cache path used on Linux for SSH control sockets).
 7. **Secrets**: the OS keychain is per computer, so saved passwords do not travel. Settings › Security, the Credentials
    page and the status-bar tooltip say so. Nothing ever writes a secret into `data/`
    (`crates/vault/tests/portable_no_secrets.rs` scans every byte for a fixture secret in UTF-8, UTF-16LE and hex).
-   The opt-in encrypted vault file (VAULT-002) will make them portable, in `data/vault`.
+   Under [ADR-0015](ADR-0015-device-credentials.md), the new index, ciphertext and provider trust
+   stay in device-local per-user storage outside the portable folder. Portable builds exclude VAULT-002.
 8. **Windows registry**: MyXterm writes nothing to HKCU or HKLM at run time: no file associations, protocol handlers,
    autostart, jump lists or recent-documents entries exist (checked in the app and in the pinned GPUI revision, which
    only sets the process AppUserModelID in memory). Windows itself may record that a program ran (Explorer's

@@ -154,7 +154,7 @@ status = "not_implemented"
 [[regression]]
 id = "REG-022"
 title = "Credential storage unavailable"
-expected = "With a missing or locked OS keyring: secure failure or explicit secure fallback, never plaintext."
+expected = "With a missing or locked OS keyring: VAULT-105 fails closed without fallback. Other stores require secure failure or explicit secure fallback, never plaintext."
 status = "not_implemented"
 
 [[regression]]
@@ -216,7 +216,7 @@ status = "not_implemented"
 [[regression]]
 id = "REG-032"
 title = "Secret hygiene in memory and at rest"
-expected = "Keys and passwords are zeroized after use; anything stored is only in the OS keychain or in the user's own opt-in encrypted vault file (key derived from a master password that is never stored; ADR-0008), never in plaintext, never with the key stored beside the data, never with deterministic ciphertext, and never by silent fallback from one store to the other."
+expected = "Keys and passwords are zeroized after use; VAULT-105 stores only the device master key in the OS keychain and encrypts each credential in device-local SQLite. Portable builds keep the whole store outside portable data. Earlier OS stores and the separate opt-in vault design (ADR-0008) are never read by VAULT-105. No plaintext storage, adjacent keys, deterministic ciphertext or silent fallback."
 status = "not_implemented"
 
 [[regression]]

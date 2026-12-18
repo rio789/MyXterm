@@ -19,7 +19,7 @@ credentials-test-internal = Internal error while running %cli%.
 credentials-test-no-send = Cancelled; nothing was sent.
 credentials-test-timeout = The password manager took too long to respond. %error%
 credentials-test-not-installed = The password manager CLI was not found. %error%
-credentials-test-no-store = There is no OS keychain backend on this platform yet. JettyTerm never writes secrets to a file.
+credentials-test-no-store = This platform has no system keychain to protect the master key.
 credentials-test-not-trusted = The program was not run. Review and confirm it in Credentials. %error%
 credentials-test-trusted-missing = The confirmed program is no longer available. JettyTerm did not run it or search for a replacement. %error%
 credentials-test-unsafe = %cli% was not run because it could not be trusted: %error%
@@ -91,7 +91,7 @@ credentials-rotate-title = Change password for “%label%”
 credentials-rotate-passphrase-title = Change passphrase for “%label%”
 credentials-login-password = Login password
 credentials-key-passphrase = Key passphrase
-credentials-system-source = Stored in system keychain
+credentials-system-source = Encrypted on this device
 credentials-name = Name
 credentials-type = Type
 credentials-source = Secret comes from
@@ -137,7 +137,7 @@ credentials-summary = %kind% · %usage%
 credentials-summary-rejected = %summary% · a server rejected it: not sent again until you change it
 credentials-intro = Named logins shared by many sessions. Secrets are kept only in %store% or in your password manager (1Password, Bitwarden, KeePassXC). System-stored login passwords can be shown temporarily.
 credentials-portable-badge = PORTABLE
-credentials-portable-note = Saved passwords stay on this computer: they are kept in its system keychain, never in the portable folder. The encrypted vault file (coming) will make them portable.
+credentials-portable-note = Passwords are encrypted on this computer and stay outside the portable folder.
 credentials-keyring-problem = Passwords can't be stored on this computer right now: %error%.
 credentials-store-unavailable = The credential store isn't available: %error%. Passwords are never written to a plain file instead.
 credentials-empty = No saved credentials yet
@@ -160,3 +160,11 @@ credentials-show-password-failed = Could not read the saved password.
 credentials-private-key-password = Private key password
 credentials-show-key-password = Show private key password
 credentials-hide-key-password = Hide private key password
+
+credentials-key-content = Private key content
+
+credentials-key-paste = Paste a private key or drop a key file
+
+credentials-key-loaded = Private key loaded · Delete to clear
+
+credentials-key-upload = Upload key file

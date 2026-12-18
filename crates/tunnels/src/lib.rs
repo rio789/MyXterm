@@ -168,6 +168,12 @@ impl Via {
                         format!("session `{}` isn't an SSH session", e.name),
                     ));
                 }
+                if e.ssh.jump_refs.iter().any(Option::is_some) {
+                    return Err(err(
+                        Field::Via,
+                        "tunnels cannot use saved jump session references",
+                    ));
+                }
                 // The tunnel runner doesn't carry a session's proxy yet: refused rather than connecting directly
                 // to a host the session reaches only through its proxy (SSH_PROXIES_R1 B4).
                 if e.ssh.proxy.is_some() || !e.ssh.proxy_command.is_empty() {
@@ -813,6 +819,9 @@ mod tests {
         assert!(c.is_prod());
         assert_eq!(c.ssh.parts().expect("valid").1, "2001:db8::7");
         assert!(Via::Session("gone".into()).resolve(&[e.clone()]).is_err());
+        let mut referenced = e.clone();
+        referenced.ssh.jump_refs = vec![None, Some("inner".into())];
+        assert!(Via::Session(e.id.clone()).resolve(&[referenced]).is_err());
         // A carrier with a proxy is refused, never reached directly (SSH_PROXIES_R1 B4).
         let mut p = e.clone();
         p.ssh.proxy_command = vec!["nc".into(), "%h".into(), "%p".into()];

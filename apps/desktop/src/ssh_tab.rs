@@ -245,13 +245,14 @@ fn jump_session<'a>(
 
 /// What a connection's sign-in may use: the session's credential for the target, each jump host's own credential
 /// (from its own saved session, never the target's), the hops whose password may be remembered, and PROD.
-pub(crate) fn sign_in(
-    t: &jettyterm_sshterm::Target,
+fn sign_in(
+    t: &mut jettyterm_sshterm::Target,
     entry: Option<&Entry>,
     plan: Option<CredentialPlan>,
     sessions: &[Entry],
     prod: bool,
-) -> SignIn {
+    lookup: impl Fn(&Entry) -> Option<CredentialPlan>,
+) -> Result<SignIn, String> {
     let local = connect::local_user();
     let mut s = SignIn {
         target: plan,
@@ -266,9 +267,56 @@ pub(crate) fn sign_in(
             session: e.id.clone(),
         });
     }
-    for hop in &t.jumps {
-        let Some((e, plan)) = jump_session(hop, sessions, local.as_deref()) else {
-            continue;
+    let refs = entry
+        .map(|e| e.ssh.jump_refs.as_slice())
+        .unwrap_or_default();
+    if !refs.is_empty() && refs.len() != t.jumps.len() {
+        return Err("jump hosts and session references do not match".into());
+    }
+    for (index, hop) in t.jumps.iter_mut().enumerate() {
+        let (e, plan) = match refs.get(index) {
+            Some(Some(id)) => {
+                let e = sessions
+                    .iter()
+                    .find(|e| e.id == *id && e.kind == Kind::Ssh)
+                    .ok_or("saved jump session no longer exists")?;
+                // The broker also uses this flag to refuse cleartext proxy authentication.
+                s.prod |= is_prod(Some(e));
+                let plan = lookup(e);
+                if e.credential.is_some() && plan.is_none() {
+                    return Err(format!(
+                        "jump session {} has an unavailable credential",
+                        e.name
+                    ));
+                }
+                let user = e
+                    .user
+                    .as_deref()
+                    .or_else(|| plan.as_ref()?.username.as_deref())
+                    .or(local.as_deref());
+                if !e.host.trim().eq_ignore_ascii_case(&hop.host)
+                    || e.port.unwrap_or(22) != hop.port
+                    || user != Some(hop.user.as_str())
+                {
+                    return Err("saved jump session changed before sign-in".into());
+                }
+                if e.credential
+                    .as_deref()
+                    .is_some_and(jettyterm_vault::is_ssh_key_id)
+                {
+                    hop.default_identity_files.clear();
+                } else if let Some(path) = &e.identity_file {
+                    hop.identity_files.push(connect::expand_home(path));
+                }
+                (e, plan)
+            }
+            Some(None) => continue,
+            None => {
+                let Some(found) = jump_session(hop, sessions, local.as_deref()) else {
+                    continue;
+                };
+                found
+            }
         };
         if entry.is_some_and(|t| t.id == e.id) {
             continue;
@@ -289,7 +337,7 @@ pub(crate) fn sign_in(
             });
         }
     }
-    s
+    Ok(s)
 }
 
 fn is_prod(entry: Option<&Entry>) -> bool {
@@ -503,7 +551,7 @@ fn prepare_with_password(
         };
     }
     let vault: Arc<dyn Vault> = Arc::new(AppVault);
-    let plan = sign_in(&t, entry, plan, sessions, is_prod(entry));
+    let plan = sign_in(&mut t, entry, plan, sessions, is_prod(entry), plan_for)?;
     let (broker, requests) = match password {
         Some(password) => UiBroker::with_sign_in_and_password(&t, plan, Some(vault), password),
         None => UiBroker::with_sign_in(&t, plan, Some(vault)),
@@ -580,8 +628,16 @@ mod tests {
             ssh("j-other-port", "bastion.lab", Some("ops"), Some(2222)),
             ssh("j", "BASTION.lab", Some("ops"), None),
         ];
-        let t = target(&[("bastion.lab", 22, "ops")]);
-        let s = sign_in(&t, Some(&target_entry), None, &sessions, false);
+        let mut t = target(&[("bastion.lab", 22, "ops")]);
+        let s = sign_in(
+            &mut t,
+            Some(&target_entry),
+            None,
+            &sessions,
+            false,
+            plan_for,
+        )
+        .unwrap();
         let slots: Vec<(&str, &str)> = s
             .remember
             .iter()
@@ -595,15 +651,71 @@ mod tests {
         // Two saved sessions that both match the hop: ambiguous, neither is used.
         let mut twice = sessions.clone();
         twice.push(ssh("j2", "bastion.lab", Some("ops"), Some(22)));
-        let s = sign_in(&t, Some(&target_entry), None, &twice, false);
+        let s = sign_in(&mut t, Some(&target_entry), None, &twice, false, plan_for).unwrap();
         assert_eq!(s.remember.len(), 1, "only the target's slot");
         assert!(s.jumps.is_empty());
     }
 
     #[test]
+    fn references_bind_only_the_selected_hops_credential_key_and_remember_slot() {
+        let mut db = ssh("db", "db1.lab", Some("root"), None);
+        db.credential = Some("target-secret".into());
+        db.ssh.jump_refs = vec![Some("edge".into()), None, Some("inner".into())];
+        let mut edge = ssh("edge", "gw", Some("ops"), None);
+        edge.credential = Some("edge-secret".into());
+        edge.environment = Some("prod".into());
+        edge.identity_file = Some("edge-key".into());
+        let mut inner = ssh("inner", "inner", Some("admin"), Some(2200));
+        inner.credential = Some("inner-secret".into());
+        let sessions = [
+            ssh("decoy", "gw", Some("ops"), None),
+            ssh("manual", "manual", Some("ops"), None),
+            edge,
+            inner,
+        ];
+        let lookup = |e: &Entry| {
+            Some(CredentialPlan {
+                id: e.credential.clone()?,
+                label: e.name.clone(),
+                username: e.user.clone(),
+                require_presence: false,
+                external: None,
+            })
+        };
+        let mut t = target(&[
+            ("gw", 22, "ops"),
+            ("manual", 22, "ops"),
+            ("inner", 2200, "admin"),
+        ]);
+        let s = sign_in(&mut t, Some(&db), lookup(&db), &sessions, false, lookup).unwrap();
+        assert_eq!(s.target.unwrap().id, "target-secret");
+        assert_eq!(s.jumps.len(), 2);
+        assert_eq!(s.jumps[0].plan.id, "edge-secret");
+        assert!(s.jumps[0].prod);
+        assert!(s.prod);
+        assert_eq!(s.jumps[1].plan.id, "inner-secret");
+        assert_eq!(
+            s.remember
+                .iter()
+                .map(|r| r.session.as_str())
+                .collect::<Vec<_>>(),
+            ["db", "edge", "inner"]
+        );
+        assert_eq!(
+            t.jumps[0].identity_files,
+            vec![connect::expand_home("edge-key")]
+        );
+        assert!(t.jumps[1].identity_files.is_empty());
+        assert!(t.jumps[2].identity_files.is_empty());
+        assert!(sign_in(&mut t, Some(&db), None, &sessions, false, |_| None).is_err());
+        t.jumps[0].host = "changed".into();
+        assert!(sign_in(&mut t, Some(&db), None, &sessions, false, lookup).is_err());
+    }
+
+    #[test]
     fn a_quick_connection_has_no_remember_slot_for_the_target() {
-        let t = target(&[]);
-        let s = sign_in(&t, None, None, &[], true);
+        let mut t = target(&[]);
+        let s = sign_in(&mut t, None, None, &[], true, plan_for).unwrap();
         assert!(s.remember.is_empty());
         assert!(s.prod);
     }

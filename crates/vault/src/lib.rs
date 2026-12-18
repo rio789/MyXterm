@@ -1,14 +1,8 @@
-//! MyXterm secrets.
+//! JettyTerm credentials.
 //!
-//! - [`SecretStore`]: where secret bytes live. The only persistent backends are the OS stores: `KeychainStore`
-//!   (macOS Keychain), `CredentialManagerStore` (Windows Credential Manager) and `SecretServiceStore` (Linux Secret
-//!   Service over D-Bus). [`platform_store`] picks the one for this OS. Other OSes get [`Unsupported`]; a Linux
-//!   session without a Secret Service gets [`Error::Unavailable`]. There is no file fallback, plaintext or otherwise
-//!   (ENGINEERING_RULES §5, REG-022).
-//! - [`credentials`]: named, reusable credentials. One keychain item per credential holds a small versioned record:
-//!   the secret plus its authoritative scope (user name, allowed hosts). The profile database holds a non-authoritative
-//!   index (id, label, kind, presence flag) for drawing lists without touching the keychain; it never holds a secret
-//!   and is never trusted for the scope (DES-005 B1).
+//! [`open_device_store`] combines an OS-held master key with authenticated SQLite
+//! records. [`platform_store`] is the raw OS backend. No plaintext fallback.
+//! The display index never authorizes a release. See ADR-0015.
 //! - [`external`]: 1Password, Bitwarden and KeePassXC as read-only credential sources (VAULT-102). A credential
 //!   may name an [`ExternalRef`] instead of holding a secret; the secret is fetched through the vendor CLI only at
 //!   release time, after the scope check, and never cached.
@@ -23,6 +17,8 @@
 #[cfg(unix)]
 pub mod askpass;
 pub mod credentials;
+mod device;
+pub use device::open_device_store;
 pub mod external;
 #[cfg(target_os = "macos")]
 mod keychain;

@@ -971,7 +971,7 @@ mobaxterm = "both"
 source = "M06 T6.3"
 acceptance = '''
 1. Store/read/delete secrets through macOS Keychain [macOS], Windows Credential Manager/DPAPI [Windows], Secret Service (GNOME Keyring) and KWallet [Linux; KWallet manual if CI lacks it].
-2. After storing a known secret, a byte scan of the SQLite store, TOML files, logs and backups finds no occurrence; only credential references are stored (REG-032). [all]
+2. After storing a known secret, a byte scan of the SQLite store, TOML files, logs and backups finds no occurrence; sessions contain references and VAULT-105 stores authenticated ciphertext (REG-032). [all]
 3. Missing or locked keyring -> secure failure with an actionable error; no plaintext file is ever written (REG-022). [all]
 4. Keychain access is deferred off the startup path: budget "Cold start -> first frame" unchanged with 100 stored credentials. [all]
 Regression requirements: REG-022, REG-032
@@ -989,7 +989,7 @@ test_status = "partial"
 mobaxterm = "both"
 source = "M06 T6.3; REG-022"
 acceptance = '''
-1. The encrypted vault file is created only after an explicit opt-in; with no keyring and no opt-in, secret storage fails and no file is created. [all]
+1. VAULT-002 excludes portable builds and cannot be used as a VAULT-105 fallback. The encrypted vault file is created only after an explicit opt-in; with no keyring and no opt-in, secret storage fails and no file is created. [all]
 2. Format uses Argon2id + XChaCha20-Poly1305 from widely used, reviewed RustCrypto crates (an earlier `chacha20poly1305` release had an NCC Group security review in 2020; `argon2` has no public audit); the key is derived from a master password that is never stored and never sits beside the data; flipping any byte makes opening fail with an integrity error; encrypting the same secret twice yields different ciphertext (REG-032, ADR-0008). [all]
 3. A scan of the vault file and temp directories finds no fixture secret in plaintext (REG-022); killing the app during a vault write leaves the old or new vault readable (REG-013). [all]
 4. The vault threat-model section and the security review are recorded (M06 T6.3 gate). [all]
@@ -1774,11 +1774,11 @@ platforms = ["windows", "linux"]
 mobaxterm = "both"
 source = "https://mobaxterm.mobatek.net/"
 acceptance = '''
-1. A `MyXterm.portable` file next to the executable puts settings, sessions, tunnels, the credential index, logs, cache and MyXterm's known_hosts under `<exe dir>/data/`; without it the per-user profile directories are used; a `data/` folder alone changes nothing (unit tests in crates/paths, every OS rule tested on every OS). [all]
+1. A `MyXterm.portable` file next to the executable puts settings, sessions, tunnels, logs, cache and MyXterm's known_hosts under `<exe dir>/data/`; without it the per-user profile directories are used; a `data/` folder alone changes nothing (unit tests in crates/paths, every OS rule tested on every OS). [all]
 2. Paths with spaces and non-ASCII characters work (unit test; CI extracts the release .zip/.tar.gz into "USB Stick ü" and checks `myxterm --paths`). [windows, linux]
 3. An unwritable `data/` keeps portable mode, marks the layout read-only with the reason (banner, PORTABLE · READ-ONLY plate), refuses writes, and never falls back to the profile (unit tests: blocked folder on every OS, chmod 0555 on Unix). [all]
 4. No code outside crates/paths resolves a profile directory (crates/paths/tests/only_resolver.rs scans the workspace). [all]
-5. No secret is ever written under `data/` (crates/vault/tests/portable_no_secrets.rs: fixture secret in UTF-8, UTF-16LE, hex). [all]
+5. VAULT-105 keeps the new credential index and encrypted records in local per-user storage outside the portable folder. No secret is ever written under `data/` (crates/vault/tests/portable_no_secrets.rs: fixture secret in UTF-8, UTF-16LE, hex). [all]
 6. The Windows .zip and Linux .tar.gz carry the marker; the .msi, .deb, .rpm, AppImage, macOS .zip and .dmg never do (release-build.yml checks each). [windows, linux]
 7. Portable mode is shown in About, Settings › Security and the status bar (tooltip with the data folder and the password note), and the Credentials page says saved passwords stay on this computer; nothing moves focus. [all]
 8. A macOS app bundle is switched by `MyXterm.portable` next to the bundle and keeps its data in `MyXterm Data/` beside it; nothing is read as a switch from or written into the bundle. A marker inside the bundle, or beside a bundle directly in /Applications, ~/Applications or ~/Downloads, is ignored and said so (banner, About, Settings › Security, `--paths`); a translocated copy is installed and says why; an unwritable `MyXterm Data` is read-only as in 3 (unit tests in crates/paths with bundle-shaped paths, REG-125). [macos]
@@ -1972,6 +1972,7 @@ acceptance = '''
 1. Closing a tab/window whose local pane has a foreground process other than the shell, or that holds a live remote session, asks for confirmation; PROD confirmations name the host (UI_SPEC §5); a local shell idle at its prompt closes without asking (ambiguity: "running process" read as non-shell foreground process). [all]
 2. With "prevent close" set, the close command is refused with an explanation until the flag is cleared. [all]
 3. Closing a window with N guarded tabs asks at most once, and teardown then finishes within the REG-057 bound. [all]
+4. Close, Disconnect and Quit confirmations show the affected sessions and work in English or Simplified Chinese. Cancel has initial focus, and Escape cancels even when the destructive action is selected. [all]
 Regression requirements: REG-057
 '''
 wave = 2
@@ -2325,7 +2326,7 @@ acceptance = '''
 1. A named credential referenced by 100 sessions: one update changes the secret every one of them uses on next connect (fixture verifies). [all]
 2. Per-user values on shared/linked sessions live in the local override layer and are never written to the shared file (file hash unchanged). [all]
 3. Deleting a referenced credential asks for confirmation showing the reference count; affected sessions show "missing credential" and never fall back silently. [all]
-4. Credential values are stored only in the OS keychain or in the user's own opt-in encrypted vault file (key derived from a master password that is never stored; no plaintext, no key beside the data, no silent fallback between stores; ADR-0008) (scan test, REG-032). [all]
+4. Credential values use VAULT-105 device encryption. An external manager supplies its own secrets on demand. Never fall back to another store (scan test, REG-032). [all]
 5. Selecting Show password reads only the selected system-stored login password and displays it locally. The dialog closes on request, on tab switch, or after 15 seconds. Other credential types and external password references have no display action. [all]
 6. In the Credentials tab, changing a stored password uses one masked password field. Empty or invalid input cannot be saved. [all]
 7. When the credentials list is populated, its header keeps the New credential button in place while the creation dialog is open. [all]
@@ -2785,6 +2786,8 @@ acceptance = '''
 4. Opening a PROD RDP/VNC session asks for one confirmation (open it again) before the client starts. [all]
 5. With "via SSH", a local forward to host:port is started through the chosen SSH session and the client connects to 127.0.0.1:<port>; a tunnel failure is reported and no client starts. [all]
 6. MobaXterm / PuTTY / SecureCRT imports bring RDP and VNC sessions in as these types. [all]
+7. RDP session editing places Password and Credentials cards below the host and port, with a username and secure password input only in Password mode, a Store in Credentials action and no change/forget password actions, with aligned sign-in controls and collapsible advanced settings containing a searchable SSH route picker and a two-option RDP engine selector. New sessions default to the built-in engine. SSH tunnels require the system client. Only the active engine’s options are shown. Keyboard navigation and validation work in en-US and zh-CN. See docs/design/RDP_SESSION_SETTINGS.md. [macOS automated]
+8. VNC session editing aligns route and client controls, uses the localized desktop client dropdown, and presents TLS controls and warnings separately while preserving existing safeguards. See docs/design/VNC_SESSION_SETTINGS.md. [macOS automated]
 (Acceptance drafted 2026-11-27 with the implementation; lead to confirm. 1-5 implemented, 6 not yet.)
 '''
 
@@ -2919,7 +2922,7 @@ test_status = "partial"
 source = "2026-12-15 credential form request"
 acceptance = '''
 1. Add an SSH private key by dropping a file or using the file picker. Show the algorithm, SHA256 fingerprint and encryption state. Refuse unsupported, public-only and over-limit files. [all]
-2. Store up to 64 KiB of private key material in the OS secret store. Preserve the encryption of imported OpenSSH keys, with the choice of a separate saved passphrase or a prompt at connection time. Keep private bytes and passphrases out of the profile. [all]
+2. Store up to 64 KiB of private key material in the encrypted device store. Preserve the encryption of imported OpenSSH keys, with the choice of a separate saved passphrase or a prompt at connection time. Keep plaintext private bytes and passphrases out of the profile. [all]
    The local import form offers an optional private key password before file selection, with an explicit reveal control. Hide it after identifying an unencrypted key.
 3. For 1Password, Bitwarden and KeePassXC, save a host-scoped fingerprint reference. Authenticate through the configured SSH Agent and offer only the matching key. [all]
 4. Reuse the same credential across saved SSH sessions. Resolve each credential after verifying the hop and checking its scope and confirmation policy. Fail if the assigned key is unavailable or refused. [all]
@@ -2932,14 +2935,16 @@ id = "VAULT-105"
 name = "JettyTerm device master key and individually encrypted SQLite credentials"
 area = "vault"
 tier = "P1"
-status = "planned"
-test_status = "none"
+status = "partial"
+test_status = "partial"
 source = "2026-12-17 owner request, docs/architecture/adr/ADR-0015-device-credentials.md"
+notes = "2026-12-17: implemented. macOS arm64 device tests and isolated real Keychain test passed. Windows, Linux, signed packages and real portable media unverified. See ADR-0015."
 acceptance = '''
-1. After migration and cleanup, 100 distinct saved passwords and a 64 KiB SSH key with passphrase use one JettyTerm master key item per OS user and device. Listing sessions makes no keychain request. [all]
-2. Decrypt only requested records. Preserve shared IDs, provider and host restrictions, consent and encrypted-only release. Updating one credential leaves unrelated ciphertext unchanged. Concurrent edits cannot silently lose data. [all]
-3. Interrupt and resume migration before and after cutover without losing secrets, duplicating entries or restoring stale credentials. Verify committed data before legacy cleanup. [all]
+1. Starting with an empty new index, 100 newly saved passwords and a 64 KiB SSH key with passphrase use one JettyTerm master key item per OS user and device. Listing sessions makes no keychain request. [all]
+2. Decrypt only requested records. Sessions can share a new credential by ID. Enforce provider and host restrictions, consent and encrypted-only release. Updating one credential leaves unrelated ciphertext unchanged. Concurrent edits cannot silently lose data. [all]
+3. Never access old credential indexes, secrets, SSH components or trust, even to check for their existence. Leave sessions intact. Old references require manual re-entry and explicit selection. Reopening retains new entries. [all]
 4. Denied access, missing keys, modified or swapped records fail closed without key replacement. No plaintext secrets or raw master key in SQLite, journals, logs, backups or exports. A different device cannot unlock copied data. [all]
+5. Portable builds keep the entire new credential store on the local device. Copying the portable folder to a fresh device carries no new index, encrypted records, SSH components, trust or master key. Users enter credentials again. [all]
 '''
 
 [[feature]]
@@ -3401,9 +3406,10 @@ acceptance = '''
 2. Profiles without a database start with no saved sessions or tunnels and with default settings. The app leaves any old sessions.toml, tunnels.toml, settings.toml and window.toml files untouched, without reading, backing up, or importing them. [all]
 3. Session creation, deletion, drag reorder, cross-group moves and tunnel edits persist across restarts. Group and order changes commit together. Concurrent edits preserve unrelated changes. Normal and portable profiles work offline. [all]
 4. App settings and device-only window geometry persist across restarts. Preferences eligible for future sync are listed in SYNC-002. [all]
-5. The credential index and RDP per-host security history share the database. When those entries are missing, the app starts with an empty credential list and no remembered RDP consent. It leaves credentials.toml, its old lock and backups, and rdp_security.txt untouched without reading or importing them. SQLite transactions replace the credential index lock and preserve independent concurrent changes. [all]
-6. The keychain remains authoritative for connection secrets and credential scope. The database and its updater snapshots exclude secrets. A rollback retains the live credential index and RDP security history. Certificate pins retain their existing store. SYNC-003 tracks optional encrypted session password sync. [all]
+5. Before VAULT-105, the credential index and RDP per-host security history share the database. When those entries are missing, the app starts with an empty credential list and no remembered RDP consent. It leaves credentials.toml, its old lock and backups, and rdp_security.txt untouched without reading or importing them. SQLite transactions replace the credential index lock and preserve independent concurrent changes. [all]
+6. Before VAULT-105, the keychain remains authoritative for connection secrets and credential scope. The database and its updater snapshots exclude secrets. A rollback retains the live credential index and RDP security history. Certificate pins retain their existing store. SYNC-003 tracks optional encrypted session password sync. [all]
 7. The update checker uses the same database. A profile without an update state record imports valid updates/state.json once, preserving consent, preferences, version decisions and the replay watermark. The original file stays available to older builds. A fresh profile creates no state.json. A rollback keeps the live update state. [all]
+8. Store ordered environment labels, colours and production guards in the environments table. When no row exists, import valid environments.toml once without changing the file. An empty saved list stays empty. Reject malformed records and stale writes. Keep manual TOML exchange and apply PROD safeguards on load errors. Include labels in update snapshots. [all]
 '''
 notes = "Local storage implemented as jettyterm.sqlite3 (rusqlite 0.38.0). The initial SQLite upgrade starts a fresh profile for the stores it replaces. The credential index and RDP security follow-up adds two records to the same database without resetting existing SQLite data. SQLite transactions preserve the merge semantics for sessions, tunnels and credential entries, and merge settings by key. The credential index uses serde_json 1.0.157 (existing workspace lock, crates.io, MIT OR Apache-2.0) for metadata inside SQLite. Initial macOS arm64 verification: 986 automated tests passed across paths, sessions, tunnels, update and desktop, including desktop drag and drop, password exclusion, portable window persistence and update rollback. The fast app bundle signature and installed and portable path resolution passed. Follow-up macOS arm64: cargo test across the nine affected crates reported 1307 passed and 30 ignored, including old-file exclusion, credential conflicts, password exclusion, RDP consent, and update rollback. Scoped Clippy and the fast bundle passed, with the signature and installed/portable paths checked. Live keychain and RDP server tests were not run. Update state follow-up on macOS arm64: 848 tests passed and 28 were ignored across paths, update and desktop. Tests cover one-time import, the replay watermark, corrupt state, a fresh profile and simulated rollback. Scoped Clippy, the build without update checker features, and the ad-hoc signed fast bundle passed. Windows and Linux target verification is pending."
 
@@ -3488,3 +3494,18 @@ status = "planned"
 test_status = "none"
 source = "ROADMAP.md (2026-12-07)"
 notes = "Planned, no date. Local, loopback only, off by default."
+
+[[feature]]
+id = "SSH-113"
+name = "SSH session editor: advanced settings, network configuration and bilingual UI"
+area = "ssh"
+tier = "P1"
+status = "implemented"
+test_status = "partial"
+source = "User request (2026-12-17), docs/design/SSH_SESSION_SETTINGS.md"
+acceptance = """
+1. Collapse advanced settings and command preview by default. Default new sessions to built-in SSH and preserve existing engine choices.
+2. Offer keepalive presets, optional forwarding, ordered saved or manual jump hosts and mode-specific proxy fields with existing credential safeguards.
+3. Pass the zh-CN and en-US layout, live language switching, persistence and connection checks in docs/design/SSH_SESSION_SETTINGS.md.
+"""
+notes = "Local GPUI and loopback SSH tests passed. Native cross-platform visual checks and external hosts remain unverified. See docs/design/SSH_SESSION_SETTINGS.md."

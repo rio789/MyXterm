@@ -774,10 +774,6 @@ impl Workspace {
                 self.menu = None;
                 self.open_editor(Some(id.to_string()), Vec::new(), window, cx);
             }
-            // "Change saved password…": offered only when the menu found a stored login password.
-            "p" if self.menu_password.as_deref() == Some(id) => {
-                self.open_password_sheet(id, window, cx);
-            }
             "r" | "d" | "m" => {
                 self.menu = None;
                 if self.store.as_ref().is_some_and(|s| s.get(id).is_none()) {
@@ -2103,7 +2099,7 @@ impl Workspace {
         lines.push(text(
             cx,
             "sessions-confirm-credentials",
-            "Saved credentials in the keychain are not deleted. Undo brings everything back.",
+            "Saved credentials are kept. You can undo this deletion.",
         ));
         self.ask(
             Confirm {
@@ -2285,6 +2281,7 @@ impl Workspace {
         list = list.child(focusable(
             div()
                 .id("session-tag-add")
+                .ml_auto()
                 .role(gpui::Role::Button)
                 .aria_label(manage_label.clone())
                 .size(px(22.0))

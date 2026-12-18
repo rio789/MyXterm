@@ -327,6 +327,7 @@ pub struct SecureInput {
     source: Option<InputSource>,
     was_focused: bool,
     revealed: bool,
+    inline_reveal: bool,
     /// macOS Secure Keyboard Entry while this field has the keyboard (released on blur, window change and drop).
     secure: SecureEntry,
     /// Focus, blur and window-activation listeners, registered at the first frame (they need the window).
@@ -356,6 +357,7 @@ impl SecureInput {
             source: None,
             was_focused: false,
             revealed: false,
+            inline_reveal: false,
             secure: SecureEntry::system(),
             watch: None,
             bounds: Rc::new(Cell::new(None)),
@@ -366,6 +368,13 @@ impl SecureInput {
 
     pub(crate) fn is_revealed(&self) -> bool {
         self.revealed
+    }
+
+    pub(crate) fn reserve_reveal_space(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.inline_reveal != enabled {
+            self.inline_reveal = enabled;
+            cx.notify();
+        }
     }
 
     pub(crate) fn toggle_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -422,6 +431,15 @@ impl SecureInput {
         self.bounds.get()
     }
 
+    #[cfg(test)]
+    pub(crate) fn simulate_non_latin_layout(&mut self, cx: &mut Context<Self>) {
+        self.source = Some(InputSource {
+            name: "Test IME".into(),
+            latin: false,
+        });
+        cx.notify();
+    }
+
     fn probe_source(&mut self) {
         self.source = self.probe.input_source();
     }
@@ -440,6 +458,11 @@ impl SecureInput {
     /// Whether nothing was typed (the only thing the field tells about its value besides the bullet count).
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
+    }
+
+    pub(crate) fn prefill(&mut self, secret: Secret, cx: &mut Context<Self>) {
+        self.clear(cx);
+        self.dropped = !self.buf.insert(secret.expose());
     }
 
     /// Moves the value out as a [`Secret`] and wipes the field.
@@ -638,13 +661,17 @@ impl Render for SecureInput {
                         )
                     })
             } else {
-                div().text_color(c(color::TEXT)).child(shown)
+                div()
+                    .when(self.inline_reveal, |d| d.min_w_0().truncate())
+                    .text_color(c(color::TEXT))
+                    .child(shown)
             })
             .when(focused && n > 0, |d| {
                 d.child(div().w(px(1.5)).h(px(16.0)).bg(c(color::ACCENT)))
             });
         // The same enabled-input box as the text field above it (fill, border, focus ring): never "disabled" grey.
-        let field = crate::text_input::field_box(field, focused, focused);
+        let field = crate::text_input::field_box(field, focused, focused)
+            .when(self.inline_reveal, |d| d.pr(px(34.)));
         div()
             .flex()
             .flex_col()

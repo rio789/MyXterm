@@ -85,7 +85,8 @@ impl SecretStore for KeychainStore {
         check_id(id)?;
         check_secret(secret)?;
         let mut options = self.options(id);
-        options.set_label(&format!("JettyTerm credential {id}"));
+        let label = crate::device::label(id);
+        options.set_label(&label);
         options.set_description("JettyTerm credential");
         set_generic_password_options(secret.expose(), options)
             .map_err(|e| backend("keychain write", e))

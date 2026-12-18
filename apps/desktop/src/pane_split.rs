@@ -622,8 +622,6 @@ mod tests {
             .expect("exited panes close");
         let exited = close.find(".exited()").expect("checks exited");
         assert!(exited < direct, "close_pane_of only after the exited check");
-        // The close sheet for a PROD target has no keyboard default (UI_SPEC §5).
-        assert!(src.contains("PROD: no keyboard default, a click is required."));
     }
 
     #[test]

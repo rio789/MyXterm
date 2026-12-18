@@ -111,6 +111,11 @@ fn resolve_inner(
     if e.ssh.engine != Engine::Builtin {
         return Err(Exclusion::SystemEngine);
     }
+    if e.ssh.jump_refs.iter().any(Option::is_some) {
+        return Err(Exclusion::NeedsSignIn(
+            "saved jump sessions require interactive SSH sign-in".into(),
+        ));
+    }
     let mut target = connect::from_entry(e).map_err(Exclusion::Invalid)?;
     if target.user.is_none() {
         target.user = cred.and_then(|c| c.username.clone());
@@ -376,6 +381,17 @@ mod tests {
             matches!(run(&e, &agent(), None), Err(Exclusion::NeedsSignIn(_))),
             "store locked"
         );
+    }
+
+    #[test]
+    fn runs_do_not_use_stale_saved_jump_addresses() {
+        let mut e = entry("a");
+        e.jump = Some("old.example".into());
+        e.ssh.jump_refs = vec![Some("gateway".into())];
+        assert!(matches!(
+            run(&e, &agent(), None),
+            Err(Exclusion::NeedsSignIn(_))
+        ));
     }
 
     #[test]

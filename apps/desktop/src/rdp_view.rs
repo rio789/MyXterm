@@ -1929,6 +1929,16 @@ impl RdpView {
         (w.floor() as u16, h.floor() as u16)
     }
 
+    /// Keep the editor password behind the normal sign-in card and certificate gate.
+    pub(crate) fn prefill_password(
+        &mut self,
+        password: jettyterm_ssh::Secret,
+        cx: &mut Context<Self>,
+    ) {
+        self.password
+            .update(cx, |input, cx| input.prefill(password, cx));
+    }
+
     /// Connect pressed (or Reconnect).
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.card_error = None;
@@ -4881,6 +4891,19 @@ mod card_ui_tests {
         cx.update(|window, cx| window.focus(&rdp.focus_handle(cx), cx));
         cx.run_until_parked();
         (rdp, cx)
+    }
+
+    #[gpui::test]
+    fn editor_password_prefills_only_the_sign_in_card(cx: &mut TestAppContext) {
+        let (rdp, cx) = card(cx, Some("ops"));
+        rdp.update(cx, |v, cx| {
+            v.prefill_password(jettyterm_ssh::Secret::new("test-input"), cx);
+            assert!(matches!(v.phase, Phase::Card));
+            assert!(!v.remember);
+            let secret = v.password.update(cx, |p, cx| p.take_secret(cx));
+            assert!(secret.expose() == "test-input");
+            assert!(v.password.read(cx).is_empty());
+        });
     }
 
     fn focused(rdp: &Entity<RdpView>, cx: &mut VisualTestContext) -> Option<CardStop> {

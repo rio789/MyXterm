@@ -1,9 +1,9 @@
 //! Named, reusable credentials (VAULT-101).
 //!
 //! Storage is split (DES-005 B1):
-//! - **The keychain item is authoritative.** Its value is a small versioned record: kind, user name, host scope and
+//! - **The authenticated record is authoritative.** Its value is a small versioned record: kind, user name, host scope and
 //!   the secret ([`Record`] encoding below). Release decisions ([`CredentialStore::allows_host`],
-//!   [`CredentialStore::release_for_host`]) read the scope from there, never from a file.
+//!   [`CredentialStore::release_for_host`]) read the scope from the decrypted record.
 //! - **The SQLite credential index is non-authoritative**: id, label, kind, the presence flag and display hints
 //!   (provider, "may be sent unencrypted"), so lists and pickers can be drawn without reading the keychain (no access
 //!   prompts on listing). It never holds a secret, and the user name and host scope are never index *fields*; the
@@ -52,10 +52,10 @@ pub enum Kind {
     SshPrivateKey,
 }
 
-/// The full view of a credential: index fields plus the scope read from the keychain record. No secret.
+/// The full view of a credential: index fields plus the scope read from the credential record. No secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Credential {
-    /// Stable id, assigned by [`CredentialStore::add`]; also the keychain account name.
+    /// Stable id, assigned by [`CredentialStore::add`]; also the encrypted record ID.
     pub id: String,
     pub label: String,
     pub username: Option<String>,
@@ -66,7 +66,7 @@ pub struct Credential {
     /// "Confirm with Touch ID before use": enforced by an app-level LocalAuthentication gate (not implemented yet),
     /// not by a keychain access-control list (that needs a signed build, DES-005 B5).
     pub require_presence: bool,
-    /// Where the secret lives when it isn't in the keychain record (fetched at release time, never cached).
+    /// Where the secret lives when it isn't in the credential record (fetched at release time, never cached).
     pub source: Option<ExternalRef>,
     /// "May be sent unencrypted" (plain FTP, Telnet, serial consoles; VAULT_R1 §5): set only by an explicit user
     /// choice, never by default. Without it the secret is released only over an encrypted, authenticated channel.
@@ -160,7 +160,7 @@ pub struct IndexEntry {
     /// Display hint only: the password manager that holds the secret (the reference itself is in the keychain).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<ProviderKind>,
-    /// Display hint only: "may be sent unencrypted" (the authoritative flag is in the keychain record; a mismatch
+    /// Display hint only: "may be sent unencrypted" (the authoritative flag is in the credential record; a mismatch
     /// releases nothing).
     #[serde(default, skip_serializing_if = "is_false")]
     pub unencrypted: bool,
@@ -188,7 +188,7 @@ impl IndexEntry {
 }
 
 /// What [`CredentialStore::release_for_host`] and [`CredentialStore::finish_release`] hand out: the user name from
-/// the keychain record and the secret.
+/// the credential record and the secret.
 #[derive(Debug)]
 pub struct Release {
     pub username: Option<String>,
@@ -270,7 +270,7 @@ pub struct PendingRelease {
     pub host: String,
     pub username: Option<String>,
     pub kind: Kind,
-    /// Where the secret will be fetched from; `None` = stored in the keychain record.
+    /// Where the secret will be fetched from; `None` = stored in the credential record.
     pub source: Option<ExternalRef>,
     /// The confirmed executable that will be run for an external source.
     pub executable: Option<ExecIdentity>,
@@ -369,7 +369,7 @@ pub fn host_matches(pattern: &str, host: &str) -> bool {
     p[pi..].iter().all(|&b| b == b'*')
 }
 
-/// The keychain item value: `"MXK" 0x01 | kind u8 | has_user u8 [| u16 len | user] | u16 n | (u16 len | host)* |
+/// The secret record value: `"MXK" 0x01 | kind u8 | has_user u8 [| u16 len | user] | u16 n | (u16 len | host)* |
 /// u32 len | secret`, all integers big-endian, nothing after the secret. Built and parsed in zeroizing buffers.
 ///
 /// Version 2 (`"MXK" 0x02`, only written for credentials with an external source) inserts the source after the hosts:
@@ -378,8 +378,9 @@ pub fn host_matches(pattern: &str, host: &str) -> bool {
 /// With a source, the secret length is 0.
 ///
 /// Version 3 (`"MXK" 0x03`, only written for credentials with a flag set) is version 2 plus `flags u8` right after
-/// the source byte(s): bit 0 = "may be sent unencrypted". Other bits must be 0. Older versions read as flags 0.
+/// the source byte(s): bit 0 = "may be sent unencrypted". Version 4 also sets bit 1 for required presence. Older versions read as flags 0.
 struct Record {
+    require_presence: bool,
     kind: Kind,
     username: Option<String>,
     hosts: Vec<String>,
@@ -391,6 +392,7 @@ struct Record {
 const RECORD_MAGIC: &[u8; 4] = b"MXK\x01";
 const RECORD_MAGIC_V2: &[u8; 4] = b"MXK\x02";
 const RECORD_MAGIC_V3: &[u8; 4] = b"MXK\x03";
+const RECORD_MAGIC_V4: &[u8; 4] = b"MXK\x04";
 const FLAG_UNENCRYPTED: u8 = 0x01;
 
 fn push_text(out: &mut Vec<u8>, s: &str) {
@@ -403,13 +405,15 @@ impl Record {
         let mut out = Zeroizing::new(Vec::with_capacity(
             64 + self.secret.len() + self.hosts.iter().map(|h| h.len() + 2).sum::<usize>(),
         ));
-        let flags = if self.allow_unencrypted {
+        let flags = (if self.allow_unencrypted {
             FLAG_UNENCRYPTED
         } else {
             0
-        };
+        }) | (u8::from(self.require_presence) << 1);
         let v2_layout = flags != 0 || self.source.is_some();
-        out.extend_from_slice(if flags != 0 {
+        out.extend_from_slice(if self.require_presence {
+            RECORD_MAGIC_V4
+        } else if flags != 0 {
             RECORD_MAGIC_V3
         } else if self.source.is_some() {
             RECORD_MAGIC_V2
@@ -479,13 +483,16 @@ impl Record {
 
     fn decode(id: &str, blob: &Secret) -> Result<Record> {
         let bad = |what: &str| {
-            Error::Backend(format!("keychain record for `{id}` is malformed ({what})"))
+            Error::Backend(format!(
+                "credential record for `{id}` is malformed ({what})"
+            ))
         };
         let mut r = Reader(blob.expose());
-        let (v2, v3) = match r.take(4).ok_or_else(|| bad("short"))? {
+        let magic = r.take(4).ok_or_else(|| bad("short"))?;
+        let (v2, v3) = match magic {
             m if m == RECORD_MAGIC => (false, false),
             m if m == RECORD_MAGIC_V2 => (true, false),
-            m if m == RECORD_MAGIC_V3 => (true, true),
+            m if m == RECORD_MAGIC_V3 || m == RECORD_MAGIC_V4 => (true, true),
             _ => return Err(bad("unknown format or version")),
         };
         let kind = match r.u8().ok_or_else(|| bad("short"))? {
@@ -539,14 +546,16 @@ impl Record {
         } else {
             None
         };
-        let allow_unencrypted = if v3 {
+        let flags = if v3 {
             match r.u8().ok_or_else(|| bad("short"))? {
-                FLAG_UNENCRYPTED => true,
+                1 if magic == RECORD_MAGIC_V3 => 1,
+                flags @ 2..=3 if magic == RECORD_MAGIC_V4 => flags,
                 _ => return Err(bad("flags")),
             }
         } else {
-            false
+            0
         };
+        let allow_unencrypted = flags & FLAG_UNENCRYPTED != 0;
         let len = r.u32().ok_or_else(|| bad("short"))? as usize;
         let len_ok = if source.is_some() {
             len == 0
@@ -561,6 +570,7 @@ impl Record {
             return Err(bad("trailing data"));
         }
         let rec = Record {
+            require_presence: flags & 2 != 0,
             kind,
             username,
             hosts,
@@ -620,6 +630,7 @@ const MAX_CREDENTIALS: usize = 10_000;
 /// Named credentials: index in the profile database, records (scope + secret) in `S`.
 pub struct CredentialStore<S: SecretStore> {
     path: PathBuf,
+    index_key: &'static str,
     index: Vec<IndexEntry>,
     secrets: S,
     rejected: HashSet<String>,
@@ -658,15 +669,18 @@ impl<S: SecretStore> CredentialStore<S> {
     /// Loads the credential index from the profile database without accessing the keychain.
     /// A missing index is empty. A damaged index is reported and never overwritten.
     pub fn load(path: impl Into<PathBuf>, secrets: S) -> Result<CredentialStore<S>> {
-        let path = path.into();
-        let bytes =
-            profile_db::read(&path, CREDENTIALS_KEY).map_err(|e| Error::Io(path.clone(), e))?;
+        Self::load_index(path.into(), secrets, CREDENTIALS_KEY)
+    }
+
+    pub(crate) fn load_index(path: PathBuf, secrets: S, index_key: &'static str) -> Result<Self> {
+        let bytes = profile_db::read(&path, index_key).map_err(|e| Error::Io(path.clone(), e))?;
         let index = match &bytes {
             Some(b) => parse_index(&path, b)?,
             None => Vec::new(),
         };
         Ok(CredentialStore {
             path,
+            index_key,
             index: index.clone(),
             secrets,
             rejected: HashSet::new(),
@@ -798,7 +812,8 @@ impl<S: SecretStore> CredentialStore<S> {
         } else {
             rec.source.as_ref().map(ExternalRef::kind)
         };
-        if rec.kind != entry.kind
+        if rec.require_presence != entry.require_presence
+            || rec.kind != entry.kind
             || provider != entry.provider
             || rec.allow_unencrypted != entry.unencrypted
         {
@@ -807,7 +822,7 @@ impl<S: SecretStore> CredentialStore<S> {
         Ok((entry, rec))
     }
 
-    /// The full credential (index fields plus the scope from the keychain record). Reads the keychain; the secret
+    /// The full credential (index fields plus the scope from the credential record). Reads the keychain; the secret
     /// is decoded and wiped, never returned.
     pub fn details(&self, id: &str) -> Result<Credential> {
         let (e, rec) = self.record(id)?;
@@ -823,7 +838,7 @@ impl<S: SecretStore> CredentialStore<S> {
         })
     }
 
-    /// Whether credential `id` may be sent to `host`, judged by the scope in the keychain record (never by a file).
+    /// Whether credential `id` may be sent to `host`, judged by the scope in the credential record (never by a file).
     /// Unknown ids are `Ok(false)`.
     pub fn allows_host(&self, id: &str, host: &str) -> Result<bool> {
         if self.get(id).is_none() {
@@ -866,7 +881,7 @@ impl<S: SecretStore> CredentialStore<S> {
     }
 
     /// The user name and stored secret for an automatic release to `host`. Refused when the host is outside the
-    /// keychain record's scope, when the credential is marked rejected, or when index and record disagree. An
+    /// credential record's scope, when the credential is marked rejected, or when index and record disagree. An
     /// external source is refused here: it must go through [`CredentialStore::prepare_release`],
     /// [`CredentialStore::fetch`] and [`CredentialStore::finish_release`], so the fetch never runs on the caller's
     /// thread. The caller still enforces `require_presence` (app-level gate) and the askpass prompt checks.
@@ -935,7 +950,7 @@ impl<S: SecretStore> CredentialStore<S> {
         Ok(())
     }
 
-    /// Step 1 of a release, synchronous and cheap: rejected mark, keychain record, scope, and for an external source
+    /// Step 1 of a release, synchronous and cheap: rejected mark, credential record, scope, and for an external source
     /// the confirmed executable (nothing is run). The result says what the consent card shows. The destination is an
     /// encrypted channel to a non-PROD session; see [`CredentialStore::prepare_release_to`] for the others.
     pub fn prepare_release(&self, id: &str, host: &str) -> Result<PendingRelease> {
@@ -1067,8 +1082,8 @@ impl<S: SecretStore> CredentialStore<S> {
         self.add(c, secret)
     }
 
-    /// Adds a credential (a fresh id is assigned). The keychain record is written first; if that fails, nothing is
-    /// saved. If saving the index then fails, the keychain item is deleted again.
+    /// Adds a credential (a fresh id is assigned). The credential record is written first; if that fails, nothing is
+    /// saved. If saving the index then fails, the secret record is deleted again.
     pub fn add(&mut self, credential: Credential, secret: &Secret) -> Result<String> {
         if credential.source.is_some() {
             return Err(Error::Invalid(
@@ -1111,6 +1126,7 @@ impl<S: SecretStore> CredentialStore<S> {
         credential.id = id.clone();
         credential.validate()?;
         let rec = Record {
+            require_presence: credential.require_presence,
             kind: credential.kind,
             username: credential.username.clone(),
             hosts: credential.hosts.clone(),
@@ -1169,8 +1185,8 @@ impl<S: SecretStore> CredentialStore<S> {
     }
 
     /// Replaces the metadata of credential `id` (the id itself and the secret are kept): label, kind and presence go
-    /// to the index, user name and hosts (and kind) to the keychain record. If saving the index fails, the previous
-    /// keychain record is restored (best effort).
+    /// to the index, user name and hosts (and kind) to the credential record. If saving the index fails, the previous
+    /// credential record is restored (best effort).
     pub fn update(&mut self, id: &str, mut credential: Credential) -> Result<()> {
         self.generation += 1;
         let pos = self
@@ -1196,6 +1212,7 @@ impl<S: SecretStore> CredentialStore<S> {
             }
         };
         let new_rec = Record {
+            require_presence: credential.require_presence,
             kind: credential.kind,
             username: credential.username.clone(),
             hosts: credential.hosts.clone(),
@@ -1214,7 +1231,7 @@ impl<S: SecretStore> CredentialStore<S> {
         Ok(())
     }
 
-    /// Deletes the credential and its keychain item. The item goes first: if the keychain refuses, nothing changes.
+    /// Deletes the credential and its secret record. The item goes first: if the keychain refuses, nothing changes.
     /// Returns `false` for an unknown id.
     pub fn delete(&mut self, id: &str) -> Result<bool> {
         self.generation += 1;
@@ -1246,7 +1263,7 @@ impl<S: SecretStore> CredentialStore<S> {
         let path = self.path.clone();
         let mut merged = None;
         let mut clash = None;
-        let result = profile_db::update(&path, CREDENTIALS_KEY, |current| {
+        let result = profile_db::update(&path, self.index_key, |current| {
             let theirs = match current {
                 Some(bytes) => parse_index(&path, bytes)?,
                 None => Vec::new(),
@@ -1632,7 +1649,7 @@ mod tests {
         assert!(s.list().is_empty());
         assert!(
             s.secrets().is_empty(),
-            "the keychain item must be rolled back"
+            "the secret record must be rolled back"
         );
         let _ = std::fs::remove_file(&parent);
     }
@@ -1735,7 +1752,7 @@ mod tests {
         assert!(s.get(&id).is_none());
         assert!(
             s.secrets().is_empty(),
-            "delete removes the keychain item too"
+            "delete removes the secret record too"
         );
         assert!(!s.delete(&id).expect("delete again"));
         assert!(
@@ -1817,7 +1834,7 @@ mod tests {
             .expect("add");
         assert!(s.allows_host(&any, "anything.at.all").expect("any"));
 
-        // A keychain item missing behind an index row is reported, never silently replaced.
+        // A secret record missing behind an index row is reported, never silently replaced.
         s.secrets().delete(&any).expect("delete");
         assert!(matches!(s.secret(&any), Err(Error::MissingSecret(_))));
         assert!(matches!(
@@ -2059,7 +2076,7 @@ mod tests {
             .expect("add plain");
         assert_eq!(
             &store.get(&plain).expect("get").expect("some").expose()[..4],
-            b"MXK\x01"
+            RECORD_MAGIC_V4
         );
         assert_eq!(
             &store.get(&id).expect("get").expect("some").expose()[..4],

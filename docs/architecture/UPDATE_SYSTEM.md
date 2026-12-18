@@ -159,9 +159,12 @@ mirror configured + unreachable → no public fallback · redirect outside allow
   and settings are kept). Revert and rollback exist for the self-replacing kinds (macOS `.app`, Windows zip/portable,
   AppImage).
 - **Snapshot** = consistent copy of `jettyterm.sqlite3`, taken by the old version at quit before the swap. Rollback and
-  user revert (14 days) restore the saved profile data while keeping the live credential index in step with the keychain
+  user revert (14 days) restore the saved profile data while keeping the live device credentials intact
   and retaining current RDP security decisions and update state. Before restoring, the updater saves a copy in
   `snapshot/<version>-replaced` for 14 days.
+- **VAULT-105** — Keep the new device-local index and encrypted records together and outside
+  updater snapshots. Rollback must leave the live device store intact. Never rebuild it from earlier
+  indexes or keychain items, or copy it into a portable profile. See [ADR-0015](adr/ADR-0015-device-credentials.md).
 - **Update state** lives in the `update_state` record in `jettyterm.sqlite3`. When the record is absent, the app imports
   valid `updates/state.json` once, including consent, preferences, check history, version decisions, the replay
   watermark and the signed offer cache. A fresh profile starts with consent undecided. The original JSON remains

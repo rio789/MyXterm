@@ -77,10 +77,29 @@ pub(crate) struct Sheet {
     pub tail: String,
     /// A PROD session is among the live panes (filled PROD plate, red border and confirm button, no keyboard default).
     pub prod: bool,
+    pub scope: Scope,
+    pub remote_count: usize,
+    pub local_count: usize,
+    pub run_count: usize,
+    pub sharing: Sharing,
+    pub disconnect: bool,
+    pub already_ended: bool,
+    pub title_name: String,
+    pub other_hosts: usize,
+    pub environment: String,
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn scope_name(scope: &Scope) -> String {
+    match scope {
+        Scope::Pane => "this pane".into(),
+        Scope::Tab(name) => name.clone(),
+        Scope::Tabs(n) => format!("{n} tabs"),
+        Scope::Quit => crate::about::NAME.into(),
+    }
 }
 
 pub(crate) fn is_prod(env: Option<&str>) -> bool {
@@ -154,6 +173,238 @@ impl Sharing {
     }
 }
 
+/// Strings presented by the confirmation view in the currently selected language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LocalizedSheet {
+    pub title: String,
+    pub body: String,
+    pub tail: String,
+    pub button: String,
+    pub hint: String,
+}
+
+impl Sheet {
+    pub(crate) fn localized(&self, mut text: impl FnMut(&str) -> String) -> LocalizedSheet {
+        let interpolate = |mut template: String, values: &[(&str, String)]| {
+            for (key, value) in values {
+                template = template.replace(key, value);
+            }
+            template
+        };
+        let count = |one: &str, many: &str, n: usize, text: &mut dyn FnMut(&str) -> String| {
+            interpolate(
+                text(if n == 1 { one } else { many }),
+                &[("$count", n.to_string())],
+            )
+        };
+        let env = self.environment.clone();
+        let quitting = matches!(self.scope, Scope::Quit);
+        let work_only = self.remote_count == 0 && self.local_count == 0;
+        let title = if self.disconnect {
+            interpolate(
+                text("close-disconnect-title"),
+                &[("$env", env), ("$name", self.title_name.clone())],
+            )
+        } else if quitting {
+            interpolate(text("close-quit-title"), &[("$env", env)])
+        } else if let Scope::Tabs(n) = self.scope {
+            interpolate(
+                text("close-tabs-title"),
+                &[("$count", n.to_string()), ("$env", env)],
+            )
+        } else if self.other_hosts > 0 {
+            interpolate(
+                text(if self.other_hosts == 1 {
+                    "close-one-other-host-title"
+                } else {
+                    "close-many-hosts-title"
+                }),
+                &[
+                    ("$count", self.other_hosts.to_string()),
+                    ("$env", env),
+                    ("$name", self.title_name.clone()),
+                ],
+            )
+        } else if self.remote_count == 0 && matches!(self.scope, Scope::Pane) {
+            text("close-pane-title")
+        } else {
+            interpolate(
+                text("close-session-title"),
+                &[("$env", env), ("$name", self.title_name.clone())],
+            )
+        };
+
+        let mut body = if self.disconnect {
+            if self.already_ended {
+                text("close-ended-body")
+            } else {
+                count(
+                    "close-disconnect-one",
+                    "close-disconnect-many",
+                    self.remote_count,
+                    &mut text,
+                )
+            }
+        } else if quitting && work_only && self.run_count == 0 && !self.sharing.is_empty() {
+            interpolate(
+                text("close-quit-work-body"),
+                &[("$items", self.sharing.phrase_localized(&mut text))],
+            )
+        } else if self.remote_count > 0 {
+            count(
+                "close-remote-one",
+                "close-remote-many",
+                self.remote_count,
+                &mut text,
+            )
+        } else if self.local_count > 0 {
+            count(
+                "close-local-one",
+                "close-local-many",
+                self.local_count,
+                &mut text,
+            )
+        } else {
+            String::new()
+        };
+
+        let mut tail_parts = Vec::new();
+        if !self.disconnect && self.remote_count > 0 {
+            if self.local_count > 0 {
+                tail_parts.push(count(
+                    "close-local-shell-one",
+                    "close-local-shell-many",
+                    self.local_count,
+                    &mut text,
+                ));
+            } else {
+                tail_parts.push(text("close-running-host"));
+            }
+        }
+        if self.run_count > 0 {
+            let cancelled = count("close-run-one", "close-run-many", self.run_count, &mut text);
+            if tail_parts.is_empty() {
+                if !body.is_empty() {
+                    body.push(' ');
+                }
+                body.push_str(&cancelled);
+            } else {
+                tail_parts.push(cancelled);
+            }
+        }
+        if quitting && work_only && self.run_count == 0 && body.is_empty() {
+            body = text("close-quit-idle");
+        }
+        if !self.sharing.is_empty()
+            && (self.disconnect || quitting && (!work_only || self.run_count > 0))
+        {
+            let sharing = self.sharing.phrase_localized(&mut text);
+            tail_parts.push(interpolate(
+                text("close-also-stops"),
+                &[("$items", sharing)],
+            ));
+        }
+        let tail = tail_parts.join(" ");
+
+        let button = if self.disconnect {
+            text("close-button-disconnect")
+        } else if quitting {
+            text("close-button-quit")
+        } else if self.remote_count > 0 {
+            text("close-button-close-disconnect")
+        } else {
+            text("close-button-close")
+        };
+        let hint = if self.prod {
+            text("close-keyboard-prod")
+        } else {
+            text("close-keyboard")
+        };
+        LocalizedSheet {
+            title,
+            body,
+            tail,
+            button,
+            hint,
+        }
+    }
+}
+
+impl Sharing {
+    fn phrase_localized(&self, text: &mut dyn FnMut(&str) -> String) -> String {
+        let mut parts = Vec::new();
+        if self.files > 0 {
+            parts.push(interpolate_count(
+                text,
+                "close-files-one",
+                "close-files-many",
+                self.files,
+            ));
+        }
+        for title in &self.commanders {
+            parts.push(interpolate_value(text("close-commander"), "$name", title));
+        }
+        if self.transfers > 0 {
+            parts.push(interpolate_count(
+                text,
+                "close-transfer-one",
+                "close-transfer-many",
+                self.transfers,
+            ));
+        }
+        if self.operations > 0 {
+            parts.push(interpolate_count(
+                text,
+                "close-operation-one",
+                "close-operation-many",
+                self.operations,
+            ));
+        }
+        if self.tunnels > 0 {
+            parts.push(interpolate_count(
+                text,
+                "close-tunnel-one",
+                "close-tunnel-many",
+                self.tunnels,
+            ));
+        }
+        join_localized(
+            parts,
+            &text("close-list-separator"),
+            &text("close-list-end"),
+        )
+    }
+}
+
+fn interpolate_value(template: String, key: &str, value: &str) -> String {
+    template.replace(key, value)
+}
+
+fn interpolate_count(
+    text: &mut dyn FnMut(&str) -> String,
+    one: &str,
+    many: &str,
+    n: usize,
+) -> String {
+    interpolate_value(
+        text(if n == 1 { one } else { many }),
+        "$count",
+        &n.to_string(),
+    )
+}
+
+fn join_localized(mut parts: Vec<String>, separator: &str, ending: &str) -> String {
+    match parts.len() {
+        0 => String::new(),
+        1 => parts.remove(0),
+        _ => {
+            let last = parts.pop().unwrap_or_default();
+            let first = parts.join(separator);
+            ending.replace("$first", &first).replace("$last", &last)
+        }
+    }
+}
+
 /// Whether a Disconnect asks first: when something else shares the connection (it would stop without warning),
 /// always for PROD (UI_SPEC §5: the host is named before it is cut off), and whenever it ends more than one session.
 /// Otherwise (one non-PROD session, nothing riding on it) it disconnects at once. That is the owner's trade
@@ -184,6 +435,11 @@ pub(crate) fn disconnect_sheet(tab: &str, live: &[LivePane], sharing: &Sharing) 
     } else {
         format!("Also stops: {stops}.")
     };
+    s.sharing = sharing.clone();
+    s.remote_count = n;
+    s.local_count = 0;
+    s.disconnect = true;
+    s.already_ended = n == 0;
     s
 }
 
@@ -212,6 +468,16 @@ pub(crate) fn sheet_with_runs(scope: &Scope, live: &[LivePane], runs: usize) -> 
             more: 0,
             tail: String::new(),
             prod: false,
+            scope: scope.clone(),
+            remote_count: 0,
+            local_count: live.len(),
+            run_count: runs,
+            sharing: Sharing::default(),
+            disconnect: false,
+            already_ended: false,
+            title_name: scope_name(scope),
+            other_hosts: 0,
+            environment: String::new(),
         };
     }
     let mut s = sheet(scope, live);
@@ -220,6 +486,7 @@ pub(crate) fn sheet_with_runs(scope: &Scope, live: &[LivePane], runs: usize) -> 
     } else {
         s.tail = format!("{} {cancelled}", s.tail);
     }
+    s.run_count = runs;
     s
 }
 
@@ -235,6 +502,16 @@ pub(crate) fn quit_sheet(live: &[LivePane], runs: usize, work: &Sharing) -> Shee
             more: 0,
             tail: String::new(),
             prod: false,
+            scope: Scope::Quit,
+            remote_count: 0,
+            local_count: 0,
+            run_count: 0,
+            sharing: work.clone(),
+            disconnect: false,
+            already_ended: false,
+            title_name: crate::about::NAME.into(),
+            other_hosts: 0,
+            environment: String::new(),
         };
     }
     let mut s = sheet_with_runs(&Scope::Quit, live, runs);
@@ -246,6 +523,8 @@ pub(crate) fn quit_sheet(live: &[LivePane], runs: usize, work: &Sharing) -> Shee
             format!("{} {also}", s.tail)
         };
     }
+    s.scope = Scope::Quit;
+    s.sharing = work.clone();
     s
 }
 
@@ -277,6 +556,16 @@ pub(crate) fn sheet(scope: &Scope, live: &[LivePane]) -> Sheet {
             more: 0,
             tail: String::new(),
             prod,
+            scope: scope.clone(),
+            remote_count: 0,
+            local_count: live.len(),
+            run_count: 0,
+            sharing: Sharing::default(),
+            disconnect: false,
+            already_ended: false,
+            title_name: scope_name(scope),
+            other_hosts: 0,
+            environment: String::new(),
         };
     }
 
@@ -349,6 +638,20 @@ pub(crate) fn sheet(scope: &Scope, live: &[LivePane]) -> Sheet {
         more,
         tail,
         prod,
+        scope: scope.clone(),
+        remote_count: remotes.len(),
+        local_count: locals,
+        run_count: 0,
+        sharing: Sharing::default(),
+        disconnect: false,
+        already_ended: false,
+        title_name: names
+            .first()
+            .copied()
+            .map(str::to_owned)
+            .unwrap_or_else(|| scope_name(scope)),
+        other_hosts: names.len().saturating_sub(1),
+        environment: env,
     }
 }
 
@@ -372,6 +675,89 @@ mod tests {
             remote: None,
             env: None,
         }
+    }
+
+    #[gpui::test]
+    fn close_confirmation_changes_language_without_losing_session_details(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+
+        let quit = quit_sheet(
+            &[ssh(
+                "database",
+                "root@192.0.2.7",
+                Some("bastion"),
+                Some("prod"),
+            )],
+            0,
+            &Sharing {
+                transfers: 1,
+                ..Sharing::default()
+            },
+        );
+        cx.update(|app| install_initial_language(Language::English, app));
+        let english = cx.update(|app| quit.localized(|key| crate::i18n::text(app, key, key)));
+        assert!(english.title.contains("Quit JettyTerm"));
+        assert!(english.body.contains("1 live remote session"));
+        assert!(english.tail.contains("1 transfer"));
+        assert_eq!(english.button, "Quit");
+
+        cx.update(|app| change_language_in_memory(Language::SimplifiedChinese, app));
+        let chinese = cx.update(|app| quit.localized(|key| crate::i18n::text(app, key, key)));
+        assert!(chinese.title.contains("退出 JettyTerm"));
+        assert!(chinese.body.contains("活动远程会话"));
+        assert!(chinese.tail.contains("传输任务"));
+        assert_eq!(chinese.button, "退出");
+        assert!(chinese.hint.contains("PROD"));
+
+        let disconnect = disconnect_sheet(
+            "db",
+            &[ssh("db", "root@192.0.2.7", None, None)],
+            &Sharing {
+                files: 1,
+                operations: 2,
+                ..Sharing::default()
+            },
+        );
+        let localized =
+            cx.update(|app| disconnect.localized(|key| crate::i18n::text(app, key, key)));
+        assert!(localized.title.starts_with("断开“db”"));
+        assert!(localized.body.contains("标签页及其输出会保留"));
+        assert!(localized.tail.contains("文件面板"));
+        assert!(localized.tail.contains("文件操作"));
+        assert!(localized.tail.contains("和"));
+        assert_eq!(localized.button, "断开连接");
+
+        let many_sheet = sheet(
+            &Scope::Pane,
+            &[
+                ssh("web-a", "ops@web-a", None, None),
+                ssh("web-b", "ops@web-b", None, None),
+            ],
+        );
+        let many = cx.update(|app| many_sheet.localized(|key| crate::i18n::text(app, key, key)));
+        assert!(many.title.contains("其他 1 台主机"), "{}", many.title);
+        assert!(many.body.contains("2 个活动远程会话"));
+
+        cx.update(|app| {
+            let render = |key: &str| crate::i18n::text(app, key, key);
+            let name = "带”引号 and 7 tabs ($env)";
+            let named = sheet(&Scope::Pane, &[ssh(name, "user@box", None, Some("prod"))]);
+            assert!(named.localized(render).title.contains(name));
+
+            let work = Sharing {
+                tunnels: 1,
+                ..Sharing::default()
+            };
+            let work_only = quit_sheet(&[], 0, &work).localized(render);
+            assert!(work_only.body.contains("1 个隧道"));
+            assert!(work_only.tail.is_empty());
+
+            let run = sheet_with_runs(&Scope::Tabs(2), &[], 1).localized(render);
+            assert_eq!(run.body, "将取消 1 个主机批量任务。");
+            assert_eq!(run.button, "关闭");
+        });
     }
 
     #[test]

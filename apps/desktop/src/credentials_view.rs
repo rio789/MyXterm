@@ -1,12 +1,11 @@
 //! Credentials tool tab: MyXterm's answer to MobaXterm's password manager.
 //!
 //! Named credentials (a login name plus a password or key passphrase) are shared by many sessions; rotating one
-//! updates every session that uses it. Secrets live only in the OS store (macOS Keychain, Windows Credential Manager,
-//! Linux Secret Service) through `jettyterm-vault`. The scope is stored with the secret. Listing never reads the
+//! updates every session that uses it. The OS store protects the device key for encrypted SQLite records. The scope is stored with the secret. Listing never reads the
 //! keychain. Explicit local display is available for system-stored login passwords.
 //!
 //! VAULT-102: a credential's secret may instead live in 1Password, Bitwarden or KeePassXC. The form then takes a
-//! reference (kept in the keychain record with the scope) and offers Test, which fetches once off the UI thread and
+//! reference (encrypted with the scope) and offers Test, which fetches once off the UI thread and
 //! reports only the length; the value is wiped at once.
 
 use crate::assets::icon;
@@ -234,7 +233,7 @@ fn vault_test_message(error: &VaultError) -> Message {
         }
         VaultError::Unsupported => message!(
             "test-no-store",
-            "There is no OS keychain backend on this platform yet. JettyTerm never writes secrets to a file."
+            "This platform has no system keychain to protect the master key."
         ),
         VaultError::Untrusted(reason) => match &reason.problem {
             TrustProblem::NotConfirmed | TrustProblem::Changed => {
@@ -302,6 +301,13 @@ fn read_key(path: PathBuf) -> Option<ImportedKey> {
     use jettyterm_ssh::keys::{MAX_KEY_FILE_BYTES, read_small_file};
     let mut buffer = read_small_file(&path, MAX_KEY_FILE_BYTES).ok()?;
     let bytes = Secret::new(std::mem::take(&mut *buffer));
+    inspect_key(bytes)
+}
+
+fn inspect_key(bytes: Secret) -> Option<ImportedKey> {
+    if bytes.len() as u64 > jettyterm_ssh::keys::MAX_KEY_FILE_BYTES {
+        return None;
+    }
     let info = jettyterm_ssh::inspect_private_key(bytes.expose(), None).ok()?;
     Some(ImportedKey {
         bytes,
@@ -311,17 +317,99 @@ fn read_key(path: PathBuf) -> Option<ImportedKey> {
     })
 }
 
+pub(crate) fn key_area(cx: &App, loaded: bool, path: &str) -> gpui::Stateful<gpui::Div> {
+    let hint = text(
+        cx,
+        "credentials-key-paste",
+        "Paste a private key or drop a key file",
+    );
+    let (first, second) = if loaded {
+        (
+            "••••••••••••••••••••••••••••••••".to_owned(),
+            text(
+                cx,
+                "credentials-key-loaded",
+                "Private key loaded · Delete to clear",
+            ),
+        )
+    } else if !path.is_empty() {
+        (path.to_owned(), hint.clone())
+    } else {
+        (
+            "-----BEGIN OPENSSH PRIVATE KEY-----".to_owned(),
+            hint.clone(),
+        )
+    };
+    crate::workspace::focusable(div().id("key-content"))
+        .aria_label(hint)
+        .w_full()
+        .min_h(px(64.))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_3()
+        .py_2()
+        .bg(c(color::APP))
+        .border_1()
+        .border_color(c(color::CONTROL_BORDER))
+        .rounded(px(size::R_MD))
+        .focus(|s| s.border_color(c(color::ACCENT)))
+        .cursor_text()
+        .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.border_color(c(color::ACCENT)))
+        .text_size(px(size::UI_SECONDARY))
+        .text_color(c(color::TEXT_SECONDARY))
+        .child(div().font_family("monospace").truncate().child(first))
+        .child(second)
+}
+
+pub(crate) fn key_block(area: impl IntoElement, pick: impl IntoElement) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(area)
+        .child(div().flex().child(pick))
+}
+
+pub(crate) fn upload_link(cx: &App) -> gpui::Stateful<gpui::Div> {
+    crate::workspace::focusable(div().id("pick-key"))
+        .flex()
+        .items_center()
+        .gap_1()
+        .cursor_pointer()
+        .text_color(c(color::ACCENT))
+        .child(icon("upload", 13., color::ACCENT))
+        .child(text(cx, "credentials-key-upload", "Upload key file"))
+}
+
+pub(crate) fn key_clipboard(ev: &KeyDownEvent, cx: &mut App) -> Option<Secret> {
+    match ev.keystroke.key.as_str() {
+        "delete" | "backspace" => Some(Secret::new(Vec::new())),
+        "v" if ev.keystroke.modifiers.secondary(cx) => {
+            let value = zeroize::Zeroizing::new(cx.read_from_clipboard()?.text()?);
+            Some(Secret::from_slice(value.as_bytes()))
+        }
+        _ => None,
+    }
+}
+
 /// Called on the vault worker after an explicit request to remember an encrypted key.
 pub(crate) fn store_session_key(
     path: PathBuf,
+    pasted: Option<Secret>,
     label: String,
     username: Option<String>,
     passphrase: Secret,
 ) -> Result<String, String> {
-    let key = read_key(path)
-        .filter(|k| k.encrypted)
-        .ok_or_else(|| "Invalid encrypted key".to_owned())?;
-    jettyterm_ssh::verify_private_key(key.bytes.expose(), Some(passphrase.expose()))?;
+    let key = match pasted {
+        Some(bytes) => inspect_key(bytes),
+        None => read_key(path),
+    }
+    .ok_or_else(|| "Invalid private key".to_owned())?;
+    let passphrase = (!passphrase.expose().is_empty()).then_some(passphrase);
+    jettyterm_ssh::verify_private_key(key.bytes.expose(), passphrase.as_ref().map(|p| p.expose()))?;
     let credential = Credential {
         id: String::new(),
         label,
@@ -334,11 +422,12 @@ pub(crate) fn store_session_key(
     };
     let material = jettyterm_vault::SshKeyMaterial {
         key: Some(key.bytes),
-        passphrase: Some(passphrase),
+        passphrase,
         algorithm: key.algorithm,
         fingerprint: key.fingerprint,
         provider: None,
     };
+    let _guard = crate::vault_io::write_lock();
     let mut store = open_store()?;
     let id = store
         .add_ssh_key(credential, material)
@@ -370,7 +459,7 @@ struct Form {
     secret: Entity<SecureInput>,
     kind: Kind,
     presence: bool,
-    /// `None` = stored in the system keychain; else the password manager that holds the secret.
+    /// `None` = encrypted locally; else the password manager that holds the secret.
     source: Option<ProviderKind>,
     ext: ExternalFields,
     test: TestState,
@@ -392,6 +481,7 @@ enum CredStop {
     Kind(Kind),
     Source(Option<ProviderKind>),
     LoginName,
+    KeyContent,
     PickKey,
     Fingerprint,
     Remember,
@@ -456,7 +546,7 @@ fn cred_tab_order(s: &CredShape) -> Vec<CredStop> {
     match s.source.filter(|_| s.adding) {
         Some(_) if s.kind == Kind::SshPrivateKey => v.push(CredStop::Fingerprint),
         None if s.kind == Kind::SshPrivateKey => {
-            v.push(CredStop::PickKey);
+            v.extend([CredStop::KeyContent, CredStop::PickKey]);
             if !s.unencrypted_key {
                 v.extend([CredStop::Secret, CredStop::RevealKeyPassword]);
             }
@@ -617,6 +707,9 @@ impl Form {
             ),
             FormMode::Rotate { .. } => ("credentials-placeholder-rotate", "Enter new password"),
         };
+        self.secret.update(cx, |input, cx| {
+            input.reserve_reveal_space(self.kind == Kind::SshPrivateKey, cx)
+        });
         for (field, placeholder) in [
             (&self.secret, text(cx, key, fallback)),
             (
@@ -803,12 +896,7 @@ pub fn open_store() -> Result<Store, String> {
         return CredentialStore::load(path, Box::new(mem) as Box<dyn SecretStore>)
             .map_err(|e| e.to_string());
     }
-    let dir = jettyterm_sessions::data_dir().ok_or("no home directory")?;
-    CredentialStore::load(
-        dir.join(jettyterm_sessions::PROFILE_DB_FILE),
-        jettyterm_vault::platform_store(),
-    )
-    .map_err(|e| e.to_string())
+    jettyterm_vault::open_device_store().map_err(|e| e.to_string())
 }
 
 /// Ids and labels for pickers (never touches the keychain).
@@ -2170,7 +2258,7 @@ impl CredentialsView {
                     },
                 ))
                 .child(src.map_or_else(
-                    || text(cx, "credentials-system-source", "Stored in system keychain"),
+                    || text(cx, "credentials-system-source", "Encrypted on this device"),
                     |kind| kind.name().to_owned(),
                 ))
         };
@@ -2224,7 +2312,7 @@ impl CredentialsView {
                         .flex()
                         .flex_wrap()
                         .gap_2()
-                        .child(source_chip(None, "Stored in system keychain", cx))
+                        .child(source_chip(None, "Encrypted on this device", cx))
                         .child(source_chip(
                             Some(ProviderKind::OnePassword),
                             "1Password",
@@ -2259,30 +2347,28 @@ impl CredentialsView {
                         .child(text(cx,"credentials-key-agent","Enable the manager’s SSH Agent and paste the SHA256 fingerprint from ssh-add -l. Only the reference is saved.")).into_any_element()));
             }
             None if form.kind == Kind::SshPrivateKey => {
-                let pick = crate::workspace::focusable(div().id("pick-key"))
+                let area=key_area(cx,form.imported.is_some(),"")
+                    .track_focus(&form.stop_handle(CredStop::KeyContent,cx))
+                    .on_drop(cx.listener(|v, paths:&gpui::ExternalPaths,_,cx|v.import_key(paths.paths(),cx)))
+                    .on_key_down(cx.listener(|v,ev,_,cx|{
+                        let Some(bytes)=key_clipboard(ev,cx) else{return};
+                        cx.stop_propagation();
+                        if let Some(f)=v.form.as_mut(){
+                            f.key_task=None;
+                            f.remember=false;
+                            f.secret.update(cx,|p,cx|p.clear(cx));
+                            let clear=bytes.expose().is_empty();
+                            f.imported=inspect_key(bytes);
+                            f.error=(!clear && f.imported.is_none()).then(||message!("key-invalid","Cannot read this key. Choose a supported SSH private key up to 64 KiB."));
+                            cx.notify();
+                        }
+                    }));
+                let pick = upload_link(cx)
                     .track_focus(&form.stop_handle(CredStop::PickKey, cx))
-                    .cursor_pointer()
-                    .p_3()
-                    .rounded(px(size::R_MD))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(c(color::CONTROL_BORDER))
-                    .hover(|s| s.bg(c(color::HOVER)))
-                    .drag_over::<gpui::ExternalPaths>(|s, _, _, _| {
-                        s.bg(c(color::SELECTED)).border_color(c(color::ACCENT))
-                    })
-                    .on_drop(cx.listener(|v, paths: &gpui::ExternalPaths, _, cx| {
-                        v.import_key(paths.paths(), cx)
-                    }))
-                    .on_click(cx.listener(|v, _, _, cx| v.pick_key(cx)))
-                    .child(text(
-                        cx,
-                        "credentials-key-drop",
-                        "Drop a private key here or click to choose a file",
-                    ));
+                    .on_click(cx.listener(|v, _, _, cx| v.pick_key(cx)));
                 d = d.child(row(
-                    text(cx, "credentials-ssh-key", "SSH private key"),
-                    pick.into_any_element(),
+                    text(cx, "credentials-key-content", "Private key content"),
+                    key_block(area, pick).into_any_element(),
                 ));
                 if let Some(key) = &form.imported {
                     let state = if key.encrypted {
@@ -2316,7 +2402,7 @@ impl CredentialsView {
                         .aria_label(label)
                         .cursor_pointer()
                         .flex_none()
-                        .size(px(30.0))
+                        .size(px(26.0))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -2344,11 +2430,10 @@ impl CredentialsView {
                             "Private key password",
                         ),
                         div()
-                            .flex()
-                            .items_start()
-                            .gap_2()
-                            .child(div().flex_1().min_w_0().child(form.secret.clone()))
-                            .child(toggle)
+                            .relative()
+                            .w_full()
+                            .child(form.secret.clone())
+                            .child(div().absolute().right(px(2.)).top(px(2.)).child(toggle))
                             .into_any_element(),
                     ));
                 }
@@ -3072,7 +3157,7 @@ mod tests {
         let local = cred_tab_order(&shape);
         assert_eq!(
             tab_from(&local, CredStop::LoginName, true),
-            CredStop::PickKey
+            CredStop::KeyContent
         );
         assert_eq!(tab_from(&local, CredStop::PickKey, true), CredStop::Secret);
         assert_eq!(

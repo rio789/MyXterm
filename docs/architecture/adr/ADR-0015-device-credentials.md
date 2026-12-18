@@ -1,15 +1,15 @@
 # ADR-0015 — JettyTerm device credentials
 
-**VAULT-105 · 2026-12-17 · Planned · Implementation and platform verification pending**
+**VAULT-105 · 2026-12-17 · Implemented · Partial platform verification**
 
 ## Decision
 
-For each OS user on a device, JettyTerm will keep one random 256-bit master key in the existing
-OS credential service, labelled `JettyTerm Master Key`. All local sessions share this key through
-the credential store. Keep existing service identifiers and data paths. No new password prompt
+For each OS user on a device, JettyTerm keeps one random 256-bit master key in the existing
+OS credential service, account `jettyterm.master.v1` (labelled `JettyTerm Master Key` on macOS and Linux). All local sessions share this key through
+the credential store. Use a dedicated master-key account and a new credential index. No new password prompt
 is required by JettyTerm. The OS may still request access.
 
-Today VAULT-101 creates a keychain account per credential. VAULT-104 can also store key material
+Previously VAULT-101 created a keychain account per credential. VAULT-104 could also store key material
 and a passphrase separately. Sharing a named credential already avoids duplication across sessions.
 A single JSON item would require reading and rewriting unrelated secrets and exceed the current
 2,560-byte record budget even for one large SSH key. Independent SQLite rows allow targeted reads,
@@ -17,7 +17,12 @@ transactional updates and one keychain item regardless of credential count.
 
 ## Storage and access
 
-- Use the existing profile SQLite database. Sessions keep stable credential IDs. Keep only display
+- Use device-local SQLite storage scoped to the OS user and profile. Installed builds may use the
+  local profile database. Portable builds must keep the new index, encrypted records, provider trust,
+  journals and temporary files outside the portable folder, in local per-user storage. Only the OS
+  credential service holds the master key. Moving the portable folder carries sessions and settings
+  without their credentials. Never offer a portable vault or fall back to one.
+- New credentials have stable IDs that sessions can share. Keep only display
   hints in the searchable index. Opening a list or rendering the first frame must never unlock the store.
 - Use a reviewed authenticated encryption implementation for each record. Store the format version,
   nonce, ciphertext and authentication tag. Never reuse a nonce under a key, including across profiles,
@@ -36,28 +41,54 @@ transactional updates and one keychain item regardless of credential count.
   and database exposes all local records. Authentication detects row substitution but cannot by itself
   detect restoration of an older valid database. Document these limits before rollout.
 
-## Upgrade and failure handling
+## Fresh start and failure handling
 
-1. Coordinate first use and migration across processes. Create a key only for a confirmed new store
-   or a legacy-only upgrade. Never replace a missing key when encrypted records exist. On denied,
-   locked or unavailable storage, stop and offer retry. Never switch stores silently.
-2. Migrate under exclusive write coordination. Preserve IDs, session references, scopes, SSH components
-   and provider trust decisions. Stage ciphertext only. Validate each record against its source, commit
-   the active format and migration state atomically, then reopen and verify before deleting legacy items.
-   Other profiles may still reference a legacy item. Delete only confirmed unreferenced JettyTerm items.
-3. Before cutover, failure leaves legacy records authoritative. After cutover, retry pending cleanup
-   without reimporting stale values. Resume safely after interruption at either boundary. Block incompatible
-   writers during migration and document downgrade limits. Never release a record after authentication
-   failure, substitute another credential or overwrite unreadable data.
+1. Start with an empty new index on first use, even on a device with saved credentials. Use a separate
+   namespace. Never probe, enumerate, read, import, rewrite or delete the old index, keychain accounts,
+   SSH chunks, passphrases or provider trust. There is no compatibility reader, migration or cleanup.
+2. Keep saved sessions intact. Treat an old credential reference as unavailable. Ask the user to
+   re-enter credentials, import keys again, confirm providers again and explicitly select the new
+   credentials. Never match by name, reuse an old binding or silently change a session.
+3. Coordinate initialization across processes. Create the key only for a confirmed new device store.
+   Reopening must retain new credentials. Never reset an unreadable store or replace a missing key
+   when encrypted records exist. On locked, denied or unavailable storage, stop and allow retry.
+   Never release a record after authentication failure or substitute another credential.
 
-## Acceptance evidence required
+## Implementation and evidence
 
-Run VAULT-105 on macOS, Windows and Linux with real OS stores. Record OS and backend versions,
-item counts before and after cleanup, test results and remaining gaps. Include shared credentials,
-a 64 KiB SSH key, concurrent edits, repeated migration, interruption before and after commit, locked
-and missing keys, swapped rows, modified scope and tag corruption. Scan the database, WAL, journals,
-logs, backups and exports for known plaintext markers and raw master key bytes.
+The desktop opens `jettyterm_vault::open_device_store`. Release builds use the installed profile's
+`jettyterm.sqlite3`. Debug and development keychain builds isolate data in
+`jettyterm-dev-credentials.sqlite3`. Portable copies use the same per-user device store as installed
+copies. The display index is `device_credential_index`. Each `device_secrets` row contains version 1,
+a random 24-byte nonce, a 16-byte tag and XChaCha20-Poly1305 ciphertext. The authenticated
+`@check` record holds a random profile identifier. The version, OS service, profile identifier,
+account class and account ID bind each record. The key is read on demand and never cached.
+SQLite immediate transactions serialize first use and row writes. A changed nonce rejects stale
+writes after a read. The index uses a separate three-way merge. A crash between record and index
+commits can leave an orphaned record. A database snapshot omits both tables.
 
-Before enabling the new default, reconcile ADR-0003, ENGINEERING_RULES §5, REG-032, VAULT-001,
-VAULT-101, VAULT-104, portable mode and user-facing storage and recovery documentation. Until then
-the existing storage rules apply. ADR-0008's optional password-protected vault remains separate.
+On 2026-12-17, macOS 27.2.1 arm64, the device suite exercised a temporary profile with in-memory
+backends and a separate real macOS Keychain account in the development service. The real test
+allowed only one 32-byte OS write for 100 passwords and a 64 KiB SSH key with a passphrase.
+Reopen, scope rejection, rotation, snapshot exclusion, restore, deletion and test account cleanup
+passed. Additional tests cover denied access, missing and incorrect keys, tampering, concurrent
+first use, stale writes and a simulated portable layout. No user credential is required.
+
+Run `cargo test -p jettyterm-vault --lib device::tests::` for fixtures. To include the OS backend
+run `cargo test -p jettyterm-vault --lib device::tests::real_device_store -- --ignored --exact`
+in a debug build. This uses a random temporary account and removes it afterwards.
+
+## Remaining platform verification
+
+Repeat on Windows and Linux with real OS stores and test installed packages on all three systems. Record OS and backend versions.
+Seed old records and session references. Trace access to prove zero legacy reads and writes, including
+when old records are malformed or inaccessible. Check the empty list, manual re-entry, explicit
+selection, shared credentials and persistence across restart. Repeat with a portable copy on another
+device and verify that no credential store travels with it.
+
+Test a 64 KiB SSH key, concurrent first use and edits, locked and missing keys, swapped rows, modified
+scope and tag corruption. Scan SQLite, WAL, journals, logs, backups and exports for known plaintext
+markers and raw master key bytes. Check portable data for new index entries and ciphertext too.
+
+This decision supersedes the storage layout in ADR-0003, APP-101, VAULT-001, VAULT-101 and VAULT-104
+for the new store. ADR-0008 is a separate design and provides no fallback for VAULT-105.

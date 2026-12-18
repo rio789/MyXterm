@@ -730,7 +730,7 @@ impl Workspace {
                     ));
                 };
                 match e.kind {
-                    Kind::Ssh => target_of(&e).map(|_| ())?,
+                    Kind::Ssh => self.saved_target(&e).map(|_| ())?,
                     Kind::Mosh => connect::mosh_session(&e).map(|_| ())?,
                     Kind::Serial if e.serial.port.trim().is_empty() => {
                         return Err("No serial port: edit the session and pick one".into());
@@ -793,7 +793,7 @@ impl Workspace {
                     .map_err(|err| err.to_string())
             }
             Kind::Ssh => {
-                let target = target_of(e)?;
+                let target = self.saved_target(e)?;
                 self.ssh_pane(target, session, window, cx)
                     .map_err(|err| err.to_string())
             }
@@ -953,7 +953,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let jumps = self.jump_sessions(e.jump.as_deref());
+        let jumps = self.jump_candidates(e.jump.as_deref(), &e.ssh.jump_refs);
         let unread = crate::vault_io::uncached_for(&e, &jumps);
         if unread.is_empty() {
             return self.desktop_into_cold(uid, &e.id, window, cx);

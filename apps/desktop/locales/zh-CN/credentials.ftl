@@ -19,7 +19,7 @@ credentials-test-internal = 运行 %cli% 时发生内部错误。
 credentials-test-no-send = 已取消，未发送任何内容。
 credentials-test-timeout = 密码管理器响应超时。%error%
 credentials-test-not-installed = 找不到密码管理器的 CLI。%error%
-credentials-test-no-store = 此平台暂不支持系统钥匙串。JettyTerm 不会将密码写入文件。
+credentials-test-no-store = 此平台没有可用于保护主密钥的系统钥匙串。
 credentials-test-not-trusted = 程序未运行。请在凭据页检查并确认该程序。%error%
 credentials-test-trusted-missing = 已确认的程序已无法使用。JettyTerm 未运行程序，也未搜索替代程序。%error%
 credentials-test-unsafe = 无法确认 %cli% 的可信性，程序未运行：%error%
@@ -91,7 +91,7 @@ credentials-rotate-title = 更改“%label%”的密码
 credentials-rotate-passphrase-title = 更改“%label%”的密钥口令
 credentials-login-password = 登录密码
 credentials-key-passphrase = 密钥口令
-credentials-system-source = 存储在系统钥匙串
+credentials-system-source = 本机加密存储
 credentials-name = 名称
 credentials-type = 类型
 credentials-source = 密码来源
@@ -137,7 +137,7 @@ credentials-summary = %kind% · %usage%
 credentials-summary-rejected = %summary% · 服务器已拒绝该凭据，更改前将停止发送
 credentials-intro = 多个会话可以共用同一命名凭据。密码保存在 %store% 或你的密码管理器（1Password、Bitwarden、KeePassXC）中。系统存储中的登录密码可以临时显示。
 credentials-portable-badge = 便携模式
-credentials-portable-note = 已保存的密码会留在此电脑的系统钥匙串中，绝不会写入便携目录。计划推出的加密凭据文件将支持随身携带密码。
+credentials-portable-note = 密码在本机加密保存，不会写入便携目录。
 credentials-keyring-problem = 目前无法在此电脑上保存密码：%error%
 credentials-store-unavailable = 凭据存储不可用：%error%。JettyTerm 绝不会改用明文文件保存密码。
 credentials-empty = 暂无已保存的凭据
@@ -160,3 +160,11 @@ credentials-show-password-failed = 无法读取已保存的密码。
 credentials-private-key-password = 私钥密码
 credentials-show-key-password = 显示私钥密码
 credentials-hide-key-password = 隐藏私钥密码
+
+credentials-key-content = 私钥内容
+
+credentials-key-paste = 粘贴私钥内容或拖入密钥文件
+
+credentials-key-loaded = 已载入私钥 · 按 Delete 清除
+
+credentials-key-upload = 上传密钥文件

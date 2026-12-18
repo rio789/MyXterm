@@ -2,6 +2,10 @@
 
 Status: **Accepted for P0** · 2026-11-27 · design review: DES-005 (VAULT_SESSION_EDITOR_R1)
 
+> [VAULT-105](ADR-0015-device-credentials.md) starts with an empty device-local index and leaves
+> prior stores unread and unchanged. Portable builds keep credentials on the device only.
+> The optional vault file is unavailable in portable mode and cannot serve as a VAULT-105 fallback.
+
 ## Decision
 - New crate `crates/vault` (`myxterm-vault`, `#![forbid(unsafe_code)]`). It has a `SecretStore` trait with one real backend per OS and **no file fallback anywhere**.
 - macOS uses the service `org.jettyterm.JettyTerm`. Older MyXterm entries stay in their original service. Windows and Linux use `org.myxterm.MyXterm`. Debug builds and runs with `MYXTERM_DEV_KEYCHAIN=1` use the corresponding service with a `.dev` suffix.

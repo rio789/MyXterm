@@ -1,5 +1,5 @@
 //! Only a bounded manifest is stored in the scoped record. The key and optional
-//! passphrase have separate OS accounts, never addressable as credential ids.
+//! passphrase have separate authenticated records, never addressable as credential ids.
 use super::*;
 
 #[derive(Debug)]
@@ -40,8 +40,8 @@ impl Manifest {
         Ok(())
     }
 
-    fn parts(&self, id: &str) -> impl Iterator<Item = String> {
-        (0..self.bytes.div_ceil(MAX_RECORD)).map(move |i| format!("ssh.{id}.{i}"))
+    fn parts(&self, id: &str, part_size: usize) -> impl Iterator<Item = String> {
+        (0..self.bytes.div_ceil(part_size)).map(move |i| format!("ssh.{id}.{i}"))
     }
 }
 
@@ -69,6 +69,15 @@ pub fn is_ssh_key_id(id: &str) -> bool {
 }
 
 impl<S: SecretStore> CredentialStore<S> {
+    // The OS blob limit applies only to direct keyring backends.
+    fn part_size(&self) -> usize {
+        if self.index_key == profile_db::DEVICE_INDEX {
+            Secret::MAX_LEN
+        } else {
+            MAX_RECORD
+        }
+    }
+
     /// Import a key inspected by the SSH layer or bind an agent fingerprint.
     pub fn add_ssh_key(
         &mut self,
@@ -102,6 +111,7 @@ impl<S: SecretStore> CredentialStore<S> {
         let mut entry = credential.index_entry();
         entry.provider = m.provider;
         let rec = Record {
+            require_presence: credential.require_presence,
             kind: credential.kind,
             username: credential.username,
             hosts: credential.hosts,
@@ -125,7 +135,10 @@ impl<S: SecretStore> CredentialStore<S> {
                 Ok(())
             };
             if let Some(key) = material.key {
-                for (account, chunk) in m.parts(&id).zip(key.expose().chunks(MAX_RECORD)) {
+                for (account, chunk) in m
+                    .parts(&id, self.part_size())
+                    .zip(key.expose().chunks(self.part_size()))
+                {
                     write(account, &Secret::from_slice(chunk))?;
                 }
             }
@@ -187,9 +200,9 @@ impl<S: SecretStore> CredentialStore<S> {
                 .ok_or_else(|| Error::MissingSecret(id.into()))
         };
         let mut key = Zeroizing::new(Vec::with_capacity(m.bytes));
-        for account in m.parts(id) {
+        for account in m.parts(id, self.part_size()) {
             let chunk = read(&account)?;
-            if chunk.len() != MAX_RECORD.min(m.bytes - key.len()) {
+            if chunk.len() != self.part_size().min(m.bytes - key.len()) {
                 return Err(Error::Inconsistent(id.into()));
             }
             key.extend_from_slice(chunk.expose());
@@ -220,7 +233,7 @@ impl<S: SecretStore> CredentialStore<S> {
                 return Err(Error::Inconsistent(id.clone()));
             }
             let m = metadata(&rec)?;
-            for account in m.parts(id) {
+            for account in m.parts(id, self.part_size()) {
                 self.secrets.delete(&account)?;
             }
             if m.passphrase {

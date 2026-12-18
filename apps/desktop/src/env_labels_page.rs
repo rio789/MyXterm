@@ -2,7 +2,7 @@
 //! name, a colour and a "production-like" switch that gives its sessions every PROD
 //! guard.
 //!
-//! Every change is validated, written atomically to `environments.toml` and only then installed, so what is on
+//! Every change is validated, committed to the profile database and only then installed, so what is on
 //! disk, what is drawn and what is enforced never disagree. A change that takes the PROD guards away from sessions
 //! that use the label (switching production-like off, deleting a production-like label, importing over it) waits
 //! for a second press within [`ARM`] that names how many sessions it affects.
@@ -155,7 +155,7 @@ impl Workspace {
         let save = |labels: &EnvLabels| {
             jettyterm_sessions::data_writable()?;
             let path = env_labels::path().ok_or_else(|| tr(cx, "tags-path", "No data folder"))?;
-            labels.save(&path).map_err(|e| e.to_string())
+            labels.save(&path, &now).map_err(|e| e.to_string())
         };
         let changed = binding.is_none() || now.labels() != next.labels();
         let result = if changed { save(&next) } else { Ok(()) };
@@ -167,7 +167,7 @@ impl Workspace {
                         if changed
                             && let Err(e) = env_labels::path()
                                 .ok_or_else(|| tr(cx, "tags-path", "No data folder"))
-                                .and_then(|path| now.save(&path).map_err(|e| e.to_string()))
+                                .and_then(|path| now.save(&path, &next).map_err(|e| e.to_string()))
                         {
                             message.push_str(&format!(
                                 " · {} {e}",
@@ -371,7 +371,7 @@ impl Workspace {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let read = EnvLabels::load(&path);
+            let read = EnvLabels::import_toml(&path);
             let _ = this.update(cx, |ws, cx| ws.env_labels_merge(path, read, cx));
         })
         .detach();
@@ -667,7 +667,7 @@ impl Workspace {
             card = card.child(row().child(div().text_color(c(color::PROD_TEXT)).child(tr(
                 cx,
                 "tags-failed",
-                "Cannot read environments.toml. All tags receive PROD guards until repaired.",
+                "Cannot load environment labels. All tags receive PROD guards until repaired.",
             ))));
         }
         let extra = self.session_tag_names();

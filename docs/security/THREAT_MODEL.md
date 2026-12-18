@@ -4,6 +4,14 @@ Date: 2026-12-02 · Tree: `main` at `0a60895` · Scope: the whole application, i
 website. The opt-in vault file has its own, deeper model: [`VAULT_THREAT_MODEL.md`](VAULT_THREAT_MODEL.md). This
 document does not repeat it; it only places the vault among the other assets.
 
+## Device credential storage
+
+[VAULT-105](../architecture/adr/ADR-0015-device-credentials.md) separates the OS-protected master
+key from device-local SQLite records. A database copy exposes display hints. Compromise of both the
+key and database exposes credentials. Treat stale session references as unresolved and never consult
+prior stores. Portable media must contain no new credential index, encrypted records or provider trust.
+The assessment below covers the earlier implementation.
+
 ## 0. How to read this document
 
 **Method.** Assets → trust boundaries → attacker models → threats per attacker (STRIDE letters: **S**poofing,

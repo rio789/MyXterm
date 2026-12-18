@@ -2,6 +2,10 @@
 
 Status: **Accepted** · 2026-11-28 · feature VAULT-002 · design review: VAULT-R1 (vault security review, round 1)
 
+> [VAULT-105](ADR-0015-device-credentials.md) starts with an empty device-local index and leaves
+> prior stores unread and unchanged. Portable builds keep credentials on the device only.
+> The optional vault file is unavailable in portable mode and cannot serve as a VAULT-105 fallback.
+
 ## Context
 ADR-0003 keeps every secret in the OS store (macOS Keychain, Windows Credential Manager, Linux Secret Service) and
 has no file fallback. That leaves two groups without a good answer:
