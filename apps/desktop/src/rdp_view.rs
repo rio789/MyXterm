@@ -1981,6 +1981,26 @@ impl RdpView {
             .update(cx, |input, cx| input.prefill(password, cx));
     }
 
+    fn saved_login_ready(&self, cx: &gpui::App) -> bool {
+        self.saved
+            && !self.prod
+            && self.use_credential
+            && self.refused_credential().is_none()
+            && self.credential.as_ref().is_some_and(|(_, _, username)| {
+                !self.user.read(cx).text().trim().is_empty()
+                    || username
+                        .as_deref()
+                        .is_some_and(|name| !name.trim().is_empty())
+            })
+    }
+
+    /// Skip only the sign-in form. The helper still verifies the certificate before requesting a secret.
+    pub(crate) fn connect_if_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.phase, Phase::Card) && self.saved_login_ready(cx) {
+            self.connect(window, cx);
+        }
+    }
+
     /// Connect pressed (or Reconnect).
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.card_error = None;
@@ -5056,6 +5076,35 @@ mod card_ui_tests {
         cx.update(|window, cx| window.focus(&rdp.focus_handle(cx), cx));
         cx.run_until_parked();
         (rdp, cx)
+    }
+
+    #[gpui::test]
+    fn only_complete_saved_logins_skip_the_card(cx: &mut TestAppContext) {
+        let (rdp, cx) = card(cx, None);
+        rdp.update(cx, |v, cx| {
+            assert!(!v.saved_login_ready(cx));
+            let id = "rdp-card-ready-test";
+            v.credential = Some((id.into(), "lab".into(), None));
+            v.use_credential = true;
+            assert!(!v.saved_login_ready(cx));
+            v.credential.as_mut().unwrap().2 = Some("ops".into());
+            assert!(v.saved_login_ready(cx));
+            v.prod = true;
+            assert!(!v.saved_login_ready(cx));
+            v.prod = false;
+            v.saved = false;
+            assert!(!v.saved_login_ready(cx));
+            v.saved = true;
+            crate::ssh_tab::mark_rejected(id);
+            let rejected_ready = v.saved_login_ready(cx);
+            crate::ssh_tab::clear_rejected(id);
+            assert!(!rejected_ready);
+            v.credential.as_mut().unwrap().2 = None;
+            v.user.update(cx, |u, cx| u.set_text("ops", cx));
+            assert!(v.saved_login_ready(cx));
+            v.use_credential = false;
+            assert!(!v.saved_login_ready(cx));
+        });
     }
 
     #[gpui::test]

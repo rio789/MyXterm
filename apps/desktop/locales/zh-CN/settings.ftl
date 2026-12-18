@@ -226,7 +226,7 @@ settings-row-rdp-client-label = RDP 客户端
 settings-row-rdp-client-help = 内置客户端在 JettyTerm 标签页中打开 RDP 会话，支持身份栏和窗格内登录，无需其他应用。系统应用使用此电脑上的 RDP 应用，例如 Windows App、远程桌面连接、Remmina 或 FreeRDP。所选客户端不可用时会切换并提示。会话自身的“打开方式”优先。使用 SSH 隧道的会话始终在系统应用中打开。内置客户端暂不支持驱动器重定向和音频。
 
 settings-row-vnc-client-label = VNC 客户端
-settings-row-vnc-client-help = 默认使用此电脑上的 VNC 应用，例如屏幕共享、TigerVNC 或 Remmina。安装 JettyTerm VNC 引擎后，可在带身份栏的 JettyTerm 标签页中打开。内置客户端暂不支持剪贴板、文件传输或 SSH 隧道。使用 SSH 隧道的会话始终在系统应用中打开，其他会话也可通过“打开方式”指定系统应用。
+settings-row-vnc-client-help = 默认使用此电脑上的 VNC 应用，例如屏幕共享、TigerVNC 或 Remmina。安装 JettyTerm VNC 引擎后，可在带身份栏的 JettyTerm 标签页中打开。内置客户端暂不支持剪贴板、文件传输或 SSH 隧道。使用 SSH 隧道的会话始终在系统应用中打开，其他会话也可通过“VNC 引擎”指定系统应用。
 
 settings-row-rdp-clipboard-label = RDP 标签页剪贴板
 settings-row-rdp-clipboard-help = 可在此电脑与远程会话之间复制和粘贴文本。只有你正在操作该标签页且远程会话请求文本时，才会发送本地文本。只有刚操作过标签页时，远程复制的文本才会进入本地剪贴板，否则会显示“复制远程文本”。PROD 主机仅在你执行粘贴时接收文本，多行文本需要再次粘贴确认。在 macOS 上，⌘C、⌘X 和 ⌘V 会转为 Ctrl 组合键。非 PROD 主机支持文件传输：远程复制文件后会显示“保存 N 个远程文件…”，选择目录后才下载，且不会覆盖文件。可通过“发送文件…”，将文件拖到远程桌面，或粘贴在 Finder 或文件资源管理器中复制的文件。离开该标签页时，本地文件会从远程剪贴板移除。暂不支持文件夹。
@@ -353,7 +353,6 @@ session-prod-apply = 尚未保存，请选择「确认保存」或「确认并�
 
 # Remote desktop session settings
 session-label-connect-route = SSH 隧道
-session-label-open-in = 打开方式
 session-rdp-system-client = 系统客户端
 session-rdp-builtin-client = 内置客户端
 session-route-direct = 不使用（直连）
@@ -367,9 +366,6 @@ session-rdp-engine-builtin = JettyTerm 内置引擎
 session-rdp-engine-system = 系统 RDP 客户端
 session-rdp-engine-hint = 在 JettyTerm 标签页中打开远程桌面。
 session-rdp-tunnel-system = SSH 隧道仅支持系统 RDP 客户端，已自动切换。切回直连可选择其他引擎。
-session-open-in-settings = 跟随全局设置
-session-open-in-tab = JettyTerm 标签页
-session-open-in-system = 系统应用
 session-rdp-fullscreen = 以全屏打开
 session-rdp-trust-certificate = FreeRDP：首次连接时信任证书
 session-rdp-trust-certificate-hint = 仅适用于 FreeRDP。证书变更后仍需重新验证。
@@ -380,6 +376,9 @@ session-rdp-legacy-graphics-hint = 可降低内存和 CPU 用量，但可能增�
 session-rdp-client-mac = 系统客户端（Windows App 或 FreeRDP）会单独处理登录。
 session-rdp-client-windows = 系统客户端（远程桌面连接）会单独处理登录。
 session-rdp-client-linux = 系统客户端（Remmina 或 FreeRDP）会单独处理登录。
+session-vnc-engine = VNC 引擎
+session-vnc-engine-builtin = JettyTerm 内置引擎
+session-vnc-engine-system = 系统 VNC 查看器
 session-vnc-security = 安全
 session-vnc-password = 连接时按客户端提示输入密码。JettyTerm 不保存 VNC 密码。
 session-vnc-tunnel-system = 通过 SSH 隧道连接时，会在系统 VNC 查看器中打开。

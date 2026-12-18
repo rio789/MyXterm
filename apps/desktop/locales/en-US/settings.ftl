@@ -226,7 +226,7 @@ settings-row-rdp-client-label = RDP client
 settings-row-rdp-client-help = Built-in: RDP sessions open in a JettyTerm tab, with the identity strip and in-pane sign-in; no other app is needed. System app: they open in the RDP app of this computer (Windows App, Remote Desktop Connection, Remmina, FreeRDP). If the chosen one isn't available, the other opens and a note says so. A session's own “Open in” choice wins. A session that uses an SSH tunnel always opens in the system app. The built-in client has no drives or sound yet.
 
 settings-row-vnc-client-label = VNC client
-settings-row-vnc-client-help = System app (default): VNC sessions open in the VNC app of this computer (Screen Sharing, TigerVNC, Remmina). Built-in: they open in a JettyTerm tab with the identity strip; available where JettyTerm's VNC engine is installed. The built-in tab is new: it has no clipboard, no file transfer and no SSH tunnel yet, and a session that uses an SSH tunnel always opens in the system app. With Built-in, a session's own Open in choice can still send it to the system app.
+settings-row-vnc-client-help = System app (default): VNC sessions open in the VNC app of this computer (Screen Sharing, TigerVNC, Remmina). Built-in: they open in a JettyTerm tab with the identity strip; available where JettyTerm's VNC engine is installed. The built-in tab is new: it has no clipboard, no file transfer and no SSH tunnel yet, and a session that uses an SSH tunnel always opens in the system app. With Built-in, a session's VNC Engine choice can still send it to the system app.
 
 settings-row-rdp-clipboard-label = Clipboard in RDP tabs
 settings-row-rdp-clipboard-help = Copy and paste text between this computer and the remote session. Your text goes to the remote only when it asks while you are working in that tab; text the remote copies reaches your clipboard only right after you used the tab (otherwise “Copy remote text” appears). PROD hosts get your text only when you paste, and multi-line text needs a second paste press. On macOS, ⌘C, ⌘X and ⌘V are sent as Ctrl. Files (not for PROD hosts): files the remote copies appear as “Save N remote files…” and download only when you choose a folder, never replacing a file; your files go over with “Send files…”, by dropping them on the desktop, or by pasting files copied in Finder or Explorer, and are taken off the remote clipboard when you leave the tab. Folders: not yet.
@@ -352,7 +352,6 @@ session-prod-apply = Choose Confirm save or Confirm & connect to apply the chang
 
 # Remote desktop session settings
 session-label-connect-route = SSH Tunnel
-session-label-open-in = Open in
 session-rdp-system-client = System client
 session-rdp-builtin-client = Built-in client
 session-route-direct = None (Direct)
@@ -366,9 +365,6 @@ session-rdp-engine-builtin = JettyTerm Built-in Engine
 session-rdp-engine-system = System RDP Client
 session-rdp-engine-hint = Open the remote desktop in a JettyTerm tab.
 session-rdp-tunnel-system = SSH tunnels require the system RDP client. JettyTerm selected it automatically. Choose None (Direct) to switch engines.
-session-open-in-settings = Follow Settings
-session-open-in-tab = JettyTerm tab (built-in)
-session-open-in-system = System app
 session-rdp-fullscreen = Start full screen
 session-rdp-trust-certificate = FreeRDP: trust the certificate on first use
 session-rdp-trust-certificate-hint = Applies to FreeRDP only. A changed certificate remains untrusted.
@@ -379,6 +375,9 @@ session-rdp-legacy-graphics-hint = May use less memory and CPU and more bandwidt
 session-rdp-client-mac = The system client (Windows App or FreeRDP) handles its own sign-in.
 session-rdp-client-windows = The system client (Remote Desktop Connection) handles its own sign-in.
 session-rdp-client-linux = The system client (Remmina or FreeRDP) handles its own sign-in.
+session-vnc-engine = VNC Engine
+session-vnc-engine-builtin = JettyTerm Built-in Engine
+session-vnc-engine-system = System VNC Viewer
 session-vnc-security = Security
 session-vnc-password = Enter the password when the client asks. JettyTerm does not save VNC passwords.
 session-vnc-tunnel-system = Connections through an SSH tunnel open in the system VNC viewer.

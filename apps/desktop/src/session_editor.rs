@@ -77,7 +77,6 @@ enum Field {
     Workdir,
     SerialPort,
     Baud,
-    ViaQuery,
     PwSecret,
     PwAgain,
     Name,
@@ -242,8 +241,6 @@ struct Shape {
     page: Option<Page>,
     /// Serial: the last scan found ports (one chip each).
     ports_listed: bool,
-    /// RDP/VNC: no tunnel host chosen, so the search field shows.
-    via_search: bool,
     /// The chosen password is listed and the editor offers Change / Forget.
     pw_listed: bool,
     /// The Change password fields are open.
@@ -308,9 +305,6 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
             }
             if rdp {
                 o.push(B::Advanced.into());
-            }
-            if !rdp && s.via_search {
-                o.push(F::ViaQuery.into());
             }
             o.push(G::Via.into());
             o.push(G::OpenIn.into());
@@ -597,7 +591,7 @@ fn editor_label(cx: &App, label: &str) -> String {
         "Keepalive (s)" => "session-label-keepalive",
         "SSH Tunnel" => "session-label-connect-route",
         "RDP Engine" => "session-rdp-engine",
-        "Open in" => "session-label-open-in",
+        "VNC Engine" => "session-vnc-engine",
         "Security" => "session-vnc-security",
         "Require TLS" => "session-vnc-require-tls",
         "System client" => "session-rdp-system-client",
@@ -642,7 +636,6 @@ fn editor_placeholder(cx: &App, field: Field) -> String {
     let (key, fallback) = match field {
         Field::Host => ("session-placeholder-host", "server.example or 192.0.2.10"),
         Field::TagSearch => ("session-tag-search", "Search or create a tag"),
-        Field::ViaQuery => ("session-route-search", "Search SSH sessions"),
         Field::User => ("session-placeholder-username", "login (optional)"),
         Field::AuthPassword => ("session-placeholder-password", "Enter your login password"),
         Field::PwSecret => ("credentials-placeholder-rotate", "Enter new password"),
@@ -750,14 +743,17 @@ const RDP_ENGINES: [(Option<bool>, &str, &str); 2] = [
     ),
 ];
 
-const DESKTOP_CLIENTS: [(Option<bool>, &str, &str); 3] = [
-    (None, "session-open-in-settings", "Follow Settings"),
+const VNC_ENGINES: [(Option<bool>, &str, &str); 2] = [
     (
         Some(true),
-        "session-open-in-tab",
-        "JettyTerm tab (built-in)",
+        "session-vnc-engine-builtin",
+        "JettyTerm Built-in Engine",
     ),
-    (Some(false), "session-open-in-system", "System app"),
+    (
+        Some(false),
+        "session-vnc-engine-system",
+        "System VNC Viewer",
+    ),
 ];
 
 const KINDS: [Kind; 7] = [
@@ -860,8 +856,6 @@ pub struct SessionEditor {
     tunnel_via: Option<String>,
     /// Saved SSH sessions offered as tunnel carriers.
     tunnel_hosts: Vec<TunnelHost>,
-    /// Search over saved SSH sessions for the RDP/VNC tunnel (no chip wall, no preselection: UI review R2).
-    via_query: Entity<TextInput>,
     /// Local shell: detected shells (`None` while detecting), and the chosen shell path or WSL distribution.
     shells: Option<Vec<crate::shells::Profile>>,
     shell: Option<String>,
@@ -1318,7 +1312,6 @@ impl SessionEditor {
         let name = field("defaults to user@host", &e.name, false, 128, cx);
         let tag_search = field("", "", false, 256, cx);
         let workdir = field("home folder", opt(&e.working_dir), true, 1024, cx);
-        let via_query = field(&editor_placeholder(cx, Field::ViaQuery), "", false, 128, cx);
         let serial_port = field(
             if cfg!(windows) {
                 "COM3"
@@ -1437,7 +1430,6 @@ impl SessionEditor {
             tls_note: None,
             tunnel_via: base.desktop.tunnel_via.clone(),
             tunnel_hosts: Vec::new(),
-            via_query,
             shells: None,
             shell: base.shell.clone(),
             wsl_distro: base.wsl_distro.clone(),
@@ -1546,7 +1538,7 @@ impl SessionEditor {
     }
 
     /// Settings > Remote desktop > VNC client is Built-in and the engine is installed: only then can a VNC session's
-    /// "MyXterm tab" choice open a tab (review VNC-VIEW-R1 M5); otherwise the editor says so under Open in.
+    /// "MyXterm tab" choice open a tab (review VNC-VIEW-R1 M5); otherwise the editor says so under VNC Engine.
     pub fn set_vnc_tab_possible(&mut self, possible: bool) {
         self.vnc_tab_possible = possible;
     }
@@ -2025,10 +2017,6 @@ impl SessionEditor {
             kind: self.kind,
             page: self.visible_page(),
             ports_listed: matches!(&self.ports, Some(Ok(p)) if !p.is_empty()),
-            via_search: !self
-                .tunnel_via
-                .as_deref()
-                .is_some_and(|id| self.tunnel_hosts.iter().any(|h| h.id == *id)),
             pw_listed: self.kind != Kind::Ssh && pw_listed,
             pw_fields: self.kind != Kind::Ssh && pw_shown && self.pw_change.is_some(),
             engine_hint: cfg!(windows)
@@ -2189,7 +2177,6 @@ impl SessionEditor {
             Field::Workdir => &self.workdir,
             Field::SerialPort => &self.serial_port,
             Field::Baud => &self.baud,
-            Field::ViaQuery => &self.via_query,
             // Secret fields are not text inputs: see `secret_entity`.
             Field::KeyPass | Field::AuthPassword | Field::PwSecret | Field::PwAgain => return None,
             Field::Name => &self.name,
@@ -2280,7 +2267,6 @@ impl SessionEditor {
         for field in [
             Field::Host,
             Field::TagSearch,
-            Field::ViaQuery,
             Field::User,
             Field::Port,
             Field::RdpPort,
@@ -3660,7 +3646,7 @@ impl SessionEditor {
             self.login_cursor = 0;
             self.login_scroll.set_offset(Default::default());
             let placeholder = if group == Group::Via {
-                editor_placeholder(cx, Field::ViaQuery)
+                i18n_text(cx, "session-route-search", "Search SSH sessions")
             } else {
                 i18n_text(cx, "session-login-search", "Search login methods…")
             };
@@ -3985,6 +3971,9 @@ impl SessionEditor {
                 pick(move |this, window, cx| {
                     this.search_picker = None;
                     if route {
+                        if this.tunnel_via != id {
+                            this.tls_forget_armed = None;
+                        }
                         this.tunnel_via = id.clone();
                         this.error = None;
                     } else {
@@ -4658,80 +4647,9 @@ impl SessionEditor {
             .children(self.vnc_security(cx))
     }
 
-    fn vnc_route(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let chip = |id: Option<String>, label: String, on: bool, cx: &mut Context<Self>| {
-            (
-                Self::chip(
-                    SharedString::from(format!("via-{}", id.as_deref().unwrap_or("-"))),
-                    label,
-                    on,
-                    cx,
-                )
-                .max_w_full()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis(),
-                on,
-                pick(move |this, _, _| {
-                    if this.tunnel_via != id {
-                        this.tls_forget_armed = None;
-                    }
-                    this.tunnel_via = id.clone();
-                    this.error = None;
-                    this.confirm = None;
-                }),
-            )
-        };
-        let mut items = vec![chip(
-            None,
-            i18n_text(cx, "session-route-direct", "None (Direct)"),
-            self.tunnel_via.is_none(),
-            cx,
-        )];
-        let mut search = None;
-        match self
-            .tunnel_via
-            .as_deref()
-            .and_then(|id| self.tunnel_hosts.iter().find(|h| h.id == id))
-        {
-            Some(h) => {
-                items.push(chip(Some(h.id.clone()), h.name.clone(), true, cx));
-            }
-            None => {
-                // Search instead of one chip per host: scales to thousands of sessions, never preselects. The field
-                // comes first (S14.01): type, then Tab to the matches and pick one with the arrow keys.
-                let q = self.via_query.read(cx).text();
-                search = Some(div().w_full().child(self.input(Field::ViaQuery)));
-                if !q.trim().is_empty() {
-                    let mut ranked: Vec<(i32, &TunnelHost)> = self
-                        .tunnel_hosts
-                        .iter()
-                        .filter_map(|h| crate::palette::fuzzy_score(&q, &h.name).map(|s| (s, h)))
-                        .collect();
-                    ranked.sort_by_key(|(s, _)| std::cmp::Reverse(*s));
-                    for (_, h) in ranked.into_iter().take(5) {
-                        items.push(chip(Some(h.id.clone()), h.name.clone(), false, cx));
-                    }
-                }
-            }
-        }
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .children(search)
-            .child(self.choices(
-                Group::Via,
-                div().flex().flex_wrap().items_center().gap_1(),
-                items,
-                cx,
-            ))
-    }
-
     fn desktop_connection(&self, cx: &mut Context<Self>) -> gpui::Div {
         let rdp = self.kind == Kind::Rdp;
-        let vias = if rdp {
+        let vias = {
             let direct = i18n_text(cx, "session-route-direct", "None (Direct)");
             let mut options = vec![(None, direct.clone(), String::new())];
             let at = self.tunnel_via.as_ref().map_or(Some(0), |id| {
@@ -4743,7 +4661,7 @@ impl SessionEditor {
             let selected = match at {
                 Some(0) => direct,
                 Some(i) => self.tunnel_hosts[i - 1].name.clone(),
-                None => editor_placeholder(cx, Field::ViaQuery),
+                None => i18n_text(cx, "session-route-search", "Search SSH sessions"),
             };
             if self.search_picker == Some(Group::Via) {
                 options.extend(
@@ -4753,8 +4671,6 @@ impl SessionEditor {
                 );
             }
             self.searchable_picker(Group::Via, options, selected, at, cx)
-        } else {
-            self.vnc_route(cx)
         };
         let missing = self
             .tunnel_via
@@ -4853,7 +4769,7 @@ impl SessionEditor {
             .gap_2()
             .child(Self::row("SSH Tunnel", route, None, cx))
             .child(Self::row(
-                if rdp { "RDP Engine" } else { "Open in" },
+                if rdp { "RDP Engine" } else { "VNC Engine" },
                 open_in,
                 None,
                 cx,
@@ -4895,10 +4811,15 @@ impl SessionEditor {
     }
 
     fn desktop_clients(&self) -> &'static [(Option<bool>, &'static str, &'static str)] {
-        match self.kind {
-            Kind::Rdp if self.tunnel_via.is_some() => &RDP_ENGINES[1..],
-            Kind::Rdp => &RDP_ENGINES,
-            _ => &DESKTOP_CLIENTS,
+        let engines = if self.kind == Kind::Rdp {
+            &RDP_ENGINES
+        } else {
+            &VNC_ENGINES
+        };
+        if self.tunnel_via.is_some() {
+            &engines[1..]
+        } else {
+            engines
         }
     }
 
@@ -4918,7 +4839,8 @@ impl SessionEditor {
         let active = if self.kind == Kind::Rdp {
             Some(self.rdp_builtin())
         } else {
-            self.embed
+            // Keep inherited settings intact until the user explicitly picks an engine.
+            Some(self.tunnel_via.is_none() && self.embed.unwrap_or(self.vnc_tab_possible))
         };
         let selected = clients
             .iter()
@@ -4978,10 +4900,12 @@ impl SessionEditor {
             }));
         let mut control = div().relative().child(trigger);
         if let Some(cursor) = self.desktop_client_cursor {
-            let above = self.stop_bounds.borrow().get(&stop).is_some_and(|bounds| {
-                let body = self.body_scroll.bounds();
-                body.bottom() - bounds.bottom() < px(114.) && bounds.top() - body.top() >= px(114.)
-            });
+            let above = self.kind == Kind::Rdp
+                && self.stop_bounds.borrow().get(&stop).is_some_and(|bounds| {
+                    let body = self.body_scroll.bounds();
+                    body.bottom() - bounds.bottom() < px(114.)
+                        && bounds.top() - body.top() >= px(114.)
+                });
             let mut popup = div()
                 .id("desktop-client-options")
                 .role(gpui::Role::Menu)
@@ -6101,7 +6025,6 @@ mod tests {
             kind,
             page: pages_for(kind).first().map(|(page, _)| *page),
             ports_listed: false,
-            via_search: true,
             pw_listed: false,
             pw_fields: false,
             engine_hint: false,
@@ -6291,7 +6214,6 @@ mod tests {
                     g(G::Tags),
                     f(F::Host),
                     f(F::VncPort),
-                    f(F::ViaQuery),
                     g(G::Via),
                     g(G::OpenIn),
                     c(C::RequireTls),
@@ -6394,9 +6316,8 @@ mod tests {
             ]
         );
 
-        // A chosen tunnel host hides the search; found serial ports are one stop after Refresh.
-        let mut s = new_shape(Kind::Vnc);
-        s.via_search = false;
+        // The tunnel dropdown is a single tab stop.
+        let s = new_shape(Kind::Vnc);
         assert_eq!(after(&s, Stop::Field(F::VncPort))[0], Stop::Group(G::Via));
         let mut s = new_shape(Kind::Serial);
         s.ports_listed = true;
@@ -6436,7 +6357,6 @@ mod tests {
                             kind,
                             page,
                             ports_listed: bit(0),
-                            via_search: bit(1),
                             pw_listed: bit(2),
                             pw_fields: bit(3),
                             engine_hint: bit(4),
@@ -6493,7 +6413,6 @@ mod tests {
             F::Workdir,
             F::SerialPort,
             F::Baud,
-            F::ViaQuery,
             F::PwSecret,
             F::PwAgain,
             F::Name,
@@ -7046,14 +6965,6 @@ mod tag_ui_tests {
                             "不使用（直连）"
                         }
                     );
-                    assert_eq!(
-                        e.via_query.read(app).placeholder(),
-                        if en {
-                            "Search SSH sessions"
-                        } else {
-                            "搜索 SSH 会话"
-                        }
-                    );
                     let user = e.user.read(app).painted_bounds().unwrap();
                     let route = e.stop_bounds.borrow()[&Group::Via.into()];
                     let port = e.rdp_port.read(app).painted_bounds().unwrap();
@@ -7477,7 +7388,7 @@ mod tag_ui_tests {
         });
         assert!(shows(&ed, cx));
         ed.update(cx, |e, _| e.embed = Some(false));
-        assert!(!shows(&ed, cx), "Open in: System app");
+        assert!(!shows(&ed, cx), "VNC Engine: System VNC Viewer");
         assert!(
             !cx.update(|_, cx| ed.read(cx).tls_forget_shown(cx)),
             "never for a saved PROD session"
@@ -7531,22 +7442,28 @@ mod tag_ui_tests {
                         if english { "Require TLS" } else { "要求 TLS" }
                     );
                     assert_eq!(
-                        i18n_text(app, "session-open-in-system", ""),
+                        editor_label(app, "VNC Engine"),
+                        if english { "VNC Engine" } else { "VNC 引擎" }
+                    );
+                    assert_eq!(e.desktop_clients().len(), 2);
+                    assert_eq!(
+                        i18n_text(app, e.desktop_clients()[1].1, ""),
                         if english {
-                            "System app"
+                            "System VNC Viewer"
                         } else {
-                            "系统应用"
+                            "系统 VNC 查看器"
                         }
                     );
                     let controls = e.stop_bounds.borrow();
-                    let route = e.via_query.read(app).painted_bounds().unwrap();
+                    let route = controls[&Group::Via.into()];
                     let client = controls[&Group::OpenIn.into()];
                     let port = e.vnc_port.read(app).painted_bounds().unwrap();
                     // TextInput records the inner text bounds rather than its outer border.
-                    let inset = route.left() - client.left();
+                    assert_eq!(route.left(), client.left());
+                    assert_eq!(route.right(), client.right());
+                    let inset = client.right() - port.right();
                     assert!(inset > px(0.) && inset <= px(16.));
-                    assert_eq!(inset, client.right() - route.right());
-                    assert_eq!(inset, client.right() - port.right());
+
                     assert!(client.right() <= px(w) && e.body_scroll.bounds().size.height > px(0.));
                     assert!(
                         f32::from(controls[&Check::RequireTls.into()].left() - client.left()).abs()
@@ -7560,10 +7477,21 @@ mod tag_ui_tests {
         });
         cx.simulate_click(client_point, gpui::Modifiers::none());
         assert!(ed.read_with(cx, |e, _| e.desktop_client_cursor == Some(0)));
-        cx.simulate_keystrokes("down escape");
+        cx.update(|window, app| window.simulate_next_frame(app));
+        // The second VNC engine is below the trigger, even near the bottom of the form.
+        cx.run_until_parked();
+        let system = gpui::point(client_point.x, client_point.y + px(72.));
+        cx.simulate_click(system, gpui::Modifiers::none());
+        assert!(
+            ed.read_with(cx, |e, app| e.build(app).unwrap().desktop.embed
+                == Some(false)
+                && !e.vnc_security_shown())
+        );
+        focus(&ed, Group::OpenIn.into(), cx);
+        cx.simulate_keystrokes("enter home escape");
         assert!(ed.read_with(cx, |e, _| e.desktop_client_cursor.is_none()
-            && e.embed.is_none()));
-        cx.simulate_keystrokes("enter down enter tab");
+            && e.embed == Some(false)));
+        cx.simulate_keystrokes("enter home enter tab");
         assert!(focused(&ed, Check::RequireTls.into(), cx));
         cx.simulate_keystrokes("space");
         ed.read_with(cx, |e, app| {
@@ -7573,16 +7501,23 @@ mod tag_ui_tests {
             assert!(saved.desktop.require_tls);
         });
 
-        ed.update(cx, |e, app| {
-            e.via_query.update(app, |v, app| v.set_text("edge", app))
+        let route_point = ed.read_with(cx, |e, _| {
+            e.stop_bounds.borrow()[&Group::Via.into()].center()
         });
+        cx.simulate_click(route_point, gpui::Modifiers::none());
+        ed.read_with(cx, |e, app| {
+            assert_eq!(e.search_picker, Some(Group::Via));
+            assert_eq!(e.login_query.read(app).placeholder(), "Search SSH sessions");
+        });
+        cx.simulate_input("example");
         cx.run_until_parked();
-        focus(&ed, Group::Via.into(), cx);
-        cx.simulate_keystrokes("right");
+        cx.simulate_keystrokes("enter");
+        assert!(ed.read_with(cx, |e, _| e.search_picker.is_none()));
         cx.update(|_, app| change_language_in_memory(Language::SimplifiedChinese, app));
         cx.run_until_parked();
         ed.read_with(cx, |e, app| {
             assert_eq!(e.tunnel_via.as_deref(), Some("edge"));
+            assert_eq!(e.desktop_clients(), &VNC_ENGINES[1..]);
             assert_eq!(
                 e.vnc_client_hint(app).unwrap().0,
                 "通过 SSH 隧道连接时，会在系统 VNC 查看器中打开。"
@@ -7592,6 +7527,21 @@ mod tag_ui_tests {
             assert_eq!(saved.desktop.embed, Some(true));
             assert!(saved.desktop.require_tls);
         });
+
+        focus(&ed, Group::Via.into(), cx);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            ed.read_with(cx, |e, app| e
+                .login_query
+                .read(app)
+                .placeholder()
+                .to_owned()),
+            "搜索 SSH 会话"
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(ed.read_with(cx, |e, _| e.tunnel_via.as_deref() == Some("edge")));
+        cx.simulate_keystrokes("enter home enter");
+        assert!(ed.read_with(cx, |e, _| e.tunnel_via.is_none() && e.vnc_security_shown()));
 
         ed.update(cx, |e, app| {
             e.vnc_port.update(app, |v, app| v.set_text("0", app))

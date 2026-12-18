@@ -1533,6 +1533,9 @@ impl Workspace {
             Ok(view) => {
                 if let Some(password) = password {
                     view.update(cx, |v, cx| v.prefill_password(password, cx));
+                } else {
+                    // Only an explicit open starts a connection. Restored views stay idle.
+                    view.update(cx, |v, cx| v.connect_if_ready(window, cx));
                 }
                 self.tabs.push(Tab::Rdp(view));
                 self.activate(self.tabs.len() - 1, window, cx);
