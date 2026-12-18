@@ -116,3 +116,4 @@ menus-bar-theme-tip = Theme: follow system, dark, light, high contrast
 menus-bar-pin = Pin the command bar
 menus-bar-unpin = Unpin the command bar (☰ in the tab bar brings it back)
 menus-bar-show = Menus and commands
+files-ready = Files ready

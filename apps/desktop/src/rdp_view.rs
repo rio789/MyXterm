@@ -23,6 +23,7 @@
 //! - **Resize**: a settled pane size (debounced) asks the server over Display Control; servers without it are scaled
 //!   to fit, aspect kept.
 
+use crate::i18n::text as tr;
 use crate::rdp_files::{Download, Next, Offer, OfferedFile, Sending};
 use crate::rdp_host_security::{self, Seen, TlsGate};
 use crate::secure_input::SecureInput;
@@ -686,6 +687,47 @@ pub(crate) fn settle<R>(
     }
 }
 
+struct FailureSummary {
+    kind: jettyterm_rdp::FailKind,
+    phase: jettyterm_rdp::FailPhase,
+    english: String,
+    rejected: Option<String>,
+}
+
+impl FailureSummary {
+    fn localized(&self, cx: &gpui::App) -> String {
+        use jettyterm_rdp::{FailKind, FailPhase};
+        let key = match self.kind {
+            FailKind::Network if self.phase == FailPhase::Connect => "rdp-unreachable",
+            FailKind::Network => "rdp-interrupted",
+            FailKind::Authentication if self.phase == FailPhase::Redirection => {
+                "rdp-handover-failed"
+            }
+            FailKind::Authentication => "rdp-login-failed",
+            FailKind::NlaNotOffered => "rdp-no-offer",
+            FailKind::StandardSecurityOnly => "rdp-standard",
+            FailKind::UnsupportedSecurity => "rdp-security",
+            FailKind::Tls => "rdp-tls-failed",
+            FailKind::Protocol => "rdp-protocol",
+            FailKind::Engine => "rdp-engine",
+            FailKind::GraphicsPipelineRequired => "rdp-gfx-required",
+            FailKind::GraphicsPipeline => "rdp-gfx",
+            FailKind::MemoryLimit => "rdp-memory",
+            FailKind::RedirectRefused => "rdp-refused",
+        };
+        let mut line = tr(cx, key, &self.english);
+        if let Some(label) = &self.rejected {
+            let note = tr(
+                cx,
+                "rdp-rejected",
+                "The server rejected the saved credential. Reconnect and enter the new password to update it.",
+            );
+            line.push_str(&format!(" “{label}” {note}"));
+        }
+        line
+    }
+}
+
 enum Phase {
     /// Before connecting: credentials, Connect, Open in system client.
     Card,
@@ -710,7 +752,7 @@ enum Phase {
         text: String,
         error: bool,
         /// A plain-language line shown above `text` (then collapsed under "Details"), e.g. wrong credentials.
-        summary: Option<String>,
+        summary: Option<FailureSummary>,
     },
 }
 
@@ -2663,8 +2705,8 @@ impl RdpView {
                             legacy_graphics: self.legacy_graphics,
                         },
                     );
-                    let mut text = card.details;
-                    let mut summary = Some(card.summary);
+                    let text = card.details;
+                    let mut rejected = None;
                     // A rejected stored secret is never sent again by itself: it is marked rejected (the vault
                     // refuses to release it until it is updated in Credentials) and the card asks for a password.
                     if self.gate.rejected()
@@ -2674,16 +2716,7 @@ impl RdpView {
                         crate::ssh_tab::mark_rejected(id);
                         self.use_credential = false;
                         self.update_saved = jettyterm_vault::remember::update_ticked(self.prod);
-                        let note = format!(
-                            " The server rejected the saved credential \u{201c}{label}\u{201d}: it won't be \
-                             used again until it is updated. Reconnect and type the new password: the card offers \
-                             to update the saved one."
-                        );
-                        // Guidance stays visible: with the plain line, outside the collapsed details.
-                        match &mut summary {
-                            Some(s) => s.push_str(&note),
-                            None => text.push_str(&note),
-                        }
+                        rejected = Some(label.to_string());
                     }
                     self.details_open = false;
                     self.ended_system_first = card.system_client_first;
@@ -2691,7 +2724,12 @@ impl RdpView {
                     self.phase = Phase::Ended {
                         text,
                         error: true,
-                        summary,
+                        summary: Some(FailureSummary {
+                            kind,
+                            phase,
+                            english: card.summary,
+                            rejected,
+                        }),
                     }
                 }
                 Update::Event(Event::Closed { reason }) => {
@@ -3003,15 +3041,17 @@ impl RdpView {
     }
 }
 
-fn stage_text(s: Stage) -> &'static str {
+fn stage_text(s: Stage, cx: &gpui::App) -> String {
     match s {
-        Stage::Connecting => "Connecting…",
-        Stage::Tls => "Checking the server's certificate…",
-        Stage::Authenticating => "Signing in (Network Level Authentication)…",
-        Stage::Negotiating => "Setting up the desktop…",
-        Stage::Redirecting => {
-            "The server is handing the session over (same computer, one-time sign-in)…"
-        }
+        Stage::Connecting => tr(cx, "rdp-connecting", "Connecting…"),
+        Stage::Tls => tr(cx, "rdp-tls", "Checking the server's certificate…"),
+        Stage::Authenticating => tr(cx, "rdp-auth", "Signing in (Network Level Authentication)…"),
+        Stage::Negotiating => tr(cx, "rdp-setup", "Setting up the desktop…"),
+        Stage::Redirecting => tr(
+            cx,
+            "rdp-redirect",
+            "The server is handing the session over (same computer, one-time sign-in)…",
+        ),
     }
 }
 
@@ -3035,13 +3075,23 @@ impl RdpView {
         };
         // Connected: what the connection did (cross-checked by the Sequence), for the whole life of the tab.
         let (sec_text, sec_col, sec_warn) = match (&self.phase, self.policy) {
-            (Phase::Connected, _) if self.nla && self.handovers > 0 => {
-                ("NLA · handed over", color::OK, false)
-            }
-            (Phase::Connected, _) if self.nla => ("NLA", color::OK, false),
-            (Phase::Connected, _) => ("TLS · no NLA", color::WARN, true),
-            (_, NlaPolicy::Require) => ("NLA required", color::TEXT_TERTIARY, false),
-            (_, NlaPolicy::Prefer) => ("NLA preferred", color::TEXT_TERTIARY, false),
+            (Phase::Connected, _) if self.nla && self.handovers > 0 => (
+                tr(cx, "rdp-handover", "NLA · handed over"),
+                color::OK,
+                false,
+            ),
+            (Phase::Connected, _) if self.nla => (String::from("NLA"), color::OK, false),
+            (Phase::Connected, _) => (tr(cx, "rdp-no-nla", "TLS · no NLA"), color::WARN, true),
+            (_, NlaPolicy::Require) => (
+                tr(cx, "rdp-required", "NLA required"),
+                color::TEXT_TERTIARY,
+                false,
+            ),
+            (_, NlaPolicy::Prefer) => (
+                tr(cx, "rdp-preferred", "NLA preferred"),
+                color::TEXT_TERTIARY,
+                false,
+            ),
         };
         let connected = matches!(self.phase, Phase::Connected);
         let kb = if !connected {
@@ -3081,9 +3131,9 @@ impl RdpView {
                 div()
                     .text_size(px(12.0))
                     .text_color(c(color::TEXT_TERTIARY))
-                    .child("RDP · built-in"),
+                    .child(tr(cx, "rdp-builtin", "RDP · built-in")),
             )
-            .child(crate::workspace::plate(sec_text.into(), sec_col, sec_warn))
+            .child(crate::workspace::plate(sec_text, sec_col, sec_warn))
             .when(self.resize_unavailable && connected, |d| {
                 d.child(
                     div()
@@ -3406,7 +3456,14 @@ impl RdpView {
                         .track_focus(&self.card_focus.system),
                 ),
         );
-        self.card_frame(format!("Remote Desktop · {}", self.address()), body)
+        self.card_frame(
+            format!(
+                "{} · {}",
+                tr(cx, "rdp-title", "Remote Desktop"),
+                self.address()
+            ),
+            body,
+        )
     }
 
     fn system_client_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -3418,10 +3475,15 @@ impl RdpView {
         primary: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        crate::workspace::Workspace::button("rdp-system", "", "Open in system client", primary)
-            .on_click(cx.listener(|this, _, _, cx| {
-                cx.emit(RdpEvent::OpenInSystemClient(Box::new(this.entry.clone())))
-            }))
+        crate::workspace::Workspace::button(
+            "rdp-system",
+            "",
+            tr(cx, "rdp-system", "Open in system client"),
+            primary,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            cx.emit(RdpEvent::OpenInSystemClient(Box::new(this.entry.clone())))
+        }))
     }
 
     pub(crate) fn cert_lines(info: &CertInfo) -> gpui::Div {
@@ -3495,7 +3557,7 @@ impl RdpView {
                         .on_click(cx.listener(|this, _, _, cx| this.trust(cx))),
                     )
                     .child(
-                        crate::workspace::Workspace::button("rdp-trust-cancel", "", "Cancel", false)
+                        crate::workspace::Workspace::button("rdp-trust-cancel", "", tr(cx, "rdp-cancel", "Cancel"), false)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.phase = Phase::Card;
                                 cx.notify();
@@ -3588,8 +3650,13 @@ impl RdpView {
             );
         }
         buttons = buttons.child(
-            crate::workspace::Workspace::button("rdp-tls-cancel", "", "Cancel", false)
-                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+            crate::workspace::Workspace::button(
+                "rdp-tls-cancel",
+                "",
+                tr(cx, "rdp-cancel", "Cancel"),
+                false,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
         );
         let title = if downgrade {
             "This server used NLA before"
@@ -3648,19 +3715,31 @@ impl RdpView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(Self::note(stage_text(s), color::TEXT_SECONDARY))
+            .child(Self::note(stage_text(s, cx), color::TEXT_SECONDARY))
             .child(
-                crate::workspace::Workspace::button("rdp-cancel", "", "Cancel", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                crate::workspace::Workspace::button(
+                    "rdp-cancel",
+                    "",
+                    tr(cx, "rdp-cancel", "Cancel"),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
             );
-        self.card_frame(format!("Remote Desktop · {}", self.address()), body)
+        self.card_frame(
+            format!(
+                "{} · {}",
+                tr(cx, "rdp-title", "Remote Desktop"),
+                self.address()
+            ),
+            body,
+        )
     }
 
     fn ended_card(
         &self,
         text: &str,
         error: bool,
-        summary: Option<&str>,
+        summary: Option<&FailureSummary>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let col = if error {
@@ -3673,11 +3752,16 @@ impl RdpView {
             None => body.child(Self::note(text.to_string(), col)),
             Some(s) => {
                 let open = self.details_open;
-                body.child(Self::note(s.to_string(), col))
+                let details = tr(cx, "rdp-details", "Details");
+                body.child(Self::note(s.localized(cx), col))
                     .child(
                         crate::workspace::focusable(div().id("rdp-details"))
                             .role(Role::Button)
-                            .aria_label(if open { "Hide details" } else { "Details" })
+                            .aria_label(if open {
+                                tr(cx, "rdp-hide", "Hide details")
+                            } else {
+                                details.clone()
+                            })
                             .aria_expanded(open)
                             .flex()
                             .items_center()
@@ -3691,11 +3775,7 @@ impl RdpView {
                                 this.details_open = !this.details_open;
                                 cx.notify();
                             }))
-                            .child(if open {
-                                "\u{25be} Details"
-                            } else {
-                                "\u{25b8} Details"
-                            }),
+                            .child(format!("{} {details}", if open { "▾" } else { "▸" })),
                     )
                     .when(open, |d| {
                         d.child(Self::note(text.to_string(), color::TEXT_TERTIARY))
@@ -3707,7 +3787,7 @@ impl RdpView {
         let reconnect = crate::workspace::Workspace::button(
             "rdp-reconnect",
             "refresh",
-            "Reconnect",
+            tr(cx, "rdp-reconnect", "Reconnect"),
             !system_first,
         )
         .on_click(cx.listener(|this, _, _, cx| {
@@ -3722,7 +3802,7 @@ impl RdpView {
             crate::workspace::Workspace::button(
                 "rdp-reconnect-legacy",
                 "refresh",
-                "Reconnect with legacy graphics",
+                tr(cx, "rdp-legacy", "Reconnect with legacy graphics"),
                 false,
             )
             .on_click(cx.listener(|this, _, _, cx| {
@@ -3752,7 +3832,14 @@ impl RdpView {
             }
             .children(legacy),
         );
-        self.card_frame(format!("Remote Desktop · {}", self.address()), body)
+        self.card_frame(
+            format!(
+                "{} · {}",
+                tr(cx, "rdp-title", "Remote Desktop"),
+                self.address()
+            ),
+            body,
+        )
     }
 }
 
@@ -3817,7 +3904,7 @@ impl Render for RdpView {
                 text,
                 error,
                 summary,
-            } => Some(self.ended_card(text, *error, summary.as_deref(), cx)),
+            } => Some(self.ended_card(text, *error, summary.as_ref(), cx)),
         };
 
         div()

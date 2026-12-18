@@ -359,6 +359,28 @@ mod tests {
     }
 
     #[test]
+    fn rdp_connection_card_has_both_languages() {
+        for (key, en, zh) in [
+            ("rdp-title", "Remote Desktop", "远程桌面"),
+            ("rdp-unreachable", "Connection:", "无法连接到远程计算机"),
+            ("rdp-details", "Details", "详细信息"),
+            ("rdp-reconnect", "Reconnect", "重新连接"),
+            ("rdp-system", "Open in system client", "使用系统客户端打开"),
+        ] {
+            assert!(
+                resolve(None, Language::English, key)
+                    .unwrap()
+                    .starts_with(en)
+            );
+            assert!(
+                resolve(None, Language::SimplifiedChinese, key)
+                    .unwrap()
+                    .starts_with(zh)
+            );
+        }
+    }
+
+    #[test]
     fn update_consent_strip_copy_has_english_and_simplified_chinese() {
         for (key, english, chinese) in [
             (

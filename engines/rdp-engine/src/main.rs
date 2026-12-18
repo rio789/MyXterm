@@ -81,6 +81,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(750);
 /// The whole sign-in (TLS + CredSSP + capability exchange).
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long the helper waits for the app's password after asking (a keychain may ask the user first).
@@ -227,7 +228,7 @@ async fn run(mut rx: mpsc::Receiver<Command>, out: &mut Out) {
     // Where the connection is, for a timeout's card.
     let phase = Cell::new(FailPhase::Connect);
     let result = tokio::time::timeout(
-        HANDSHAKE_TIMEOUT + CONNECT_TIMEOUT + PASSWORD_TIMEOUT,
+        HANDSHAKE_TIMEOUT + CONNECT_TIMEOUT * 2 + CONNECT_RETRY_DELAY + PASSWORD_TIMEOUT,
         connect(&req, &mut rx, out, &phase),
     )
     .await;
@@ -447,6 +448,18 @@ fn check_confirm(pdu: &[u8], policy: NlaPolicy) -> Result<Path, Fail> {
     }
 }
 
+// Retry only the TCP dial. No security negotiation or credential submission has happened yet.
+async fn dial<T, F: std::future::Future<Output = std::io::Result<T>>>(
+    mut attempt: impl FnMut() -> F,
+) -> std::io::Result<T> {
+    let first = tokio::time::timeout(CONNECT_TIMEOUT, attempt()).await;
+    if let Ok(Ok(stream)) = first {
+        return Ok(stream);
+    }
+    tokio::time::sleep(CONNECT_RETRY_DELAY).await;
+    tokio::time::timeout(CONNECT_TIMEOUT, attempt()).await?
+}
+
 /// The full connection sequence. `Ok(None)` = ended with a certificate card (already sent). `phase` follows the
 /// connection, for the card of a timeout.
 async fn connect(
@@ -458,13 +471,10 @@ async fn connect(
     let _ = out.event(&Event::Stage(Stage::Connecting));
     let _ = out.flush();
     let net = |e: String| (FailKind::Network, FailPhase::Connect, e);
-    let tcp = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        tokio::net::TcpStream::connect((req.address_host.as_str(), req.address_port)),
-    )
-    .await
-    .map_err(|_| net("timed out".to_string()))?
-    .map_err(|e| net(e.to_string()))?;
+    let tcp =
+        dial(|| tokio::net::TcpStream::connect((req.address_host.as_str(), req.address_port)))
+            .await
+            .map_err(|e| net(e.to_string()))?;
     let _ = tcp.set_nodelay(true);
     let client_addr = tcp.local_addr().map_err(|e| net(e.to_string()))?;
     let peer = tcp.peer_addr().map_err(|e| net(e.to_string()))?;
@@ -528,7 +538,9 @@ async fn connect(
                     let _ = out.flush();
                     Ok(None)
                 }
-                None => Err(tls_fail(jettyterm_tlstrust::describe_handshake_io_error(&e))),
+                None => Err(tls_fail(jettyterm_tlstrust::describe_handshake_io_error(
+                    &e,
+                ))),
             };
         }
     };
@@ -2085,6 +2097,24 @@ async fn reactivate(s: &mut Session) -> Result<(), Fail> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn dial_retries_once_before_negotiation() {
+        for successes_after in 0..=2 {
+            let mut calls = 0;
+            let result = super::dial(|| {
+                calls += 1;
+                std::future::ready(if calls > successes_after {
+                    Ok(())
+                } else {
+                    Err(std::io::ErrorKind::ConnectionRefused.into())
+                })
+            })
+            .await;
+            assert_eq!(result.is_ok(), successes_after < 2);
+            assert_eq!(calls, (successes_after + 1).min(2));
+        }
+    }
+
     use super::*;
     use ironrdp_connector::ConnectorErrorExt as _;
 

@@ -116,3 +116,4 @@ menus-bar-theme-tip = 主题：跟随系统、深色、浅色、高对比度
 menus-bar-pin = 固定命令栏
 menus-bar-unpin = 取消固定命令栏（点击标签栏中的 ☰ 可重新显示）
 menus-bar-show = 菜单和命令
+files-ready = 文件已就绪

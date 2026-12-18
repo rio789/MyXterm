@@ -4709,9 +4709,9 @@ impl Workspace {
                             // SFTP came up after this tab opened without the Files column: said here, in a row
                             // that never changes size; the dock itself waits for the user (BUG-075).
                             if self.files_ready(cx) {
-                                "Files ready"
+                                text(cx, "files-ready", "Files ready")
                             } else {
-                                "Files"
+                                text(cx, "menus-bar-files", "Files")
                             },
                         )),
                 )
