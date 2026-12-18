@@ -9,6 +9,7 @@
 //! (a password card) → the desktop. PROD never connects without TLS and opens view-only. A failure is a card in
 //! MyXterm's words, with what the server said under Details.
 
+use crate::i18n::text as tr;
 use crate::remote_view::capture::{is_release_chord, mods, os_reserved, plain_tab};
 use crate::remote_view::chrome::{self, strip_button};
 #[cfg(test)]
@@ -1965,19 +1966,95 @@ fn ended_card(title: &str, body: impl Into<String>, buttons: &[Button]) -> Card 
 }
 
 /// A card button's label and look. Disconnect on a downgrade stop is the only, and so the primary, way on.
-fn button_face(b: Button) -> (&'static str, ButtonKind) {
+fn button_face(b: Button, cx: &App) -> (String, ButtonKind) {
     match b {
-        Button::Disconnect => ("Disconnect", ButtonKind::Secondary),
-        Button::Close => ("Close", ButtonKind::Secondary),
-        Button::Reconnect => ("Reconnect", ButtonKind::Secondary),
-        Button::ReconnectLarger => (
-            "Reconnect once with the larger limit",
+        Button::Disconnect => (
+            tr(cx, "vnc-button-disconnect", "Disconnect"),
             ButtonKind::Secondary,
         ),
-        Button::EditSession => ("Edit session\u{2026}", ButtonKind::Secondary),
-        Button::SystemClient => ("Open in system VNC app", ButtonKind::Ghost),
-        Button::ConnectWithoutTls => ("Connect without TLS\u{2026}", ButtonKind::Ghost),
+        Button::Close => (tr(cx, "vnc-button-close", "Close"), ButtonKind::Secondary),
+        Button::Reconnect => (
+            tr(cx, "vnc-button-reconnect", "Reconnect"),
+            ButtonKind::Secondary,
+        ),
+        Button::ReconnectLarger => (
+            tr(
+                cx,
+                "vnc-button-reconnect-larger",
+                "Reconnect once with the larger limit",
+            ),
+            ButtonKind::Secondary,
+        ),
+        Button::EditSession => (
+            tr(cx, "vnc-button-edit-session", "Edit session…"),
+            ButtonKind::Secondary,
+        ),
+        Button::SystemClient => (
+            tr(cx, "vnc-button-system-client", "Open in system VNC app"),
+            ButtonKind::Ghost,
+        ),
+        Button::ConnectWithoutTls => (
+            tr(cx, "vnc-button-connect-without-tls", "Connect without TLS…"),
+            ButtonKind::Ghost,
+        ),
     }
+}
+
+fn localized_tls_required_body(body: &str, cx: &App) -> Option<String> {
+    let detail = body.strip_prefix(
+        "This session requires TLS (Require TLS is on). The server offers no TLS (RFB 3.",
+    )?;
+    let (version, offered) = detail.split_once(", offers: ")?;
+    let offered =
+        offered.strip_suffix("). JettyTerm stopped before sending a password or any input.")?;
+    Some(
+        tr(
+            cx,
+            "vnc-card-tls-required-body",
+            "This session requires TLS (Require TLS is on). The server offers no TLS (RFB 3.%version%, offers: %offered%). JettyTerm stopped before sending a password or any input.",
+        )
+        .replace("%version%", version)
+        .replace("%offered%", &localized_security_offers(offered, cx)),
+    )
+}
+
+fn localized_security_unsupported_body(body: &str, cx: &App) -> Option<String> {
+    let detail = body
+        .strip_prefix("The server offers only security JettyTerm does not support yet (RFB 3.")?;
+    let (version, offered) = detail.split_once(", offers: ")?;
+    let offered = offered.strip_suffix(").")?;
+    Some(
+        tr(
+            cx,
+            "vnc-card-security-unsupported-body",
+            "The server offers only security types the built-in VNC engine does not support (RFB 3.%version%, offered: %offered%). The system VNC app may support them.",
+        )
+        .replace("%version%", version)
+        .replace("%offered%", &localized_security_offers(offered, cx)),
+    )
+}
+
+fn localized_security_offers(offered: &str, cx: &App) -> String {
+    offered
+        .split(", ")
+        .map(|name| {
+            if let Some(number) = name.strip_prefix("type ") {
+                return tr(cx, "vnc-security-type", "type %type%").replace("%type%", number);
+            }
+            match name {
+                "Apple (macOS Screen Sharing)" => tr(
+                    cx,
+                    "vnc-security-apple-screen-sharing",
+                    "Apple (macOS Screen Sharing)",
+                ),
+                "VNC password" => tr(cx, "vnc-security-vnc-password", "VNC password"),
+                "TLS (anonymous)" => tr(cx, "vnc-security-tls-anonymous", "TLS (anonymous)"),
+                "nothing" => tr(cx, "vnc-security-nothing", "nothing"),
+                _ => name.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn checkbox(
@@ -2044,7 +2121,7 @@ impl VncView {
     fn card_button(
         &self,
         i: usize,
-        label: &'static str,
+        label: impl Into<gpui::SharedString>,
         kind: ButtonKind,
         on: impl Fn(&mut VncView, &mut Window, &mut Context<VncView>) + 'static,
         cx: &mut Context<Self>,
@@ -2065,11 +2142,35 @@ impl VncView {
             CardKind::Downgrade | CardKind::Policy => color::WARN,
             CardKind::Ended => color::TEXT_SECONDARY,
         };
+        let title = match card.title.as_str() {
+            "Could not connect" => tr(cx, "vnc-card-connect-failed-title", "Could not connect"),
+            "Not connected: TLS required" => tr(
+                cx,
+                "vnc-card-tls-required-title",
+                "Not connected: TLS required",
+            ),
+            "Security not supported" => tr(
+                cx,
+                "vnc-card-security-unsupported-title",
+                "Security not supported",
+            ),
+            _ => card.title.clone(),
+        };
+        let card_body = match card.body.as_str() {
+            "The network can't reach the host." => tr(
+                cx,
+                "vnc-card-connect-failed-body",
+                "The network can't reach the host.",
+            ),
+            _ => localized_tls_required_body(&card.body, cx)
+                .or_else(|| localized_security_unsupported_body(&card.body, cx))
+                .unwrap_or_else(|| card.body.clone()),
+        };
         let mut body = div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(chrome::note(card.body.clone(), col));
+            .child(chrome::note(card_body, col));
         if let Some(d) = detail {
             let open = self.details_open;
             body = body
@@ -2105,7 +2206,7 @@ impl VncView {
             .into_iter()
             .enumerate()
             .map(|(i, b)| {
-                let (label, kind) = button_face(b);
+                let (label, kind) = button_face(b, cx);
                 self.card_button(
                     i,
                     label,
@@ -2115,11 +2216,7 @@ impl VncView {
                 )
             })
             .collect();
-        chrome::card_frame(
-            self.prod,
-            card.title.clone(),
-            body.child(self.buttons_row(buttons)),
-        )
+        chrome::card_frame(self.prod, title, body.child(self.buttons_row(buttons)))
     }
 
     fn start_card(&self, cx: &mut Context<Self>) -> gpui::Div {

@@ -55,7 +55,7 @@ pub fn prod_needs_tls(prod: bool, path: Path) -> bool {
     prod && path != Path::TunnelLoopback
 }
 
-/// Why the allowed set is narrower than everything MyXterm speaks. All false: every choice is allowed.
+/// Why the allowed set is narrower than everything JettyTerm speaks. All false: every choice is allowed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Narrowed {
     /// PROD on any path but a loopback literal through a tunnel: never without TLS (ADR 5).
@@ -128,7 +128,7 @@ pub fn ask_before_unencrypted(path: Path, unencrypted: bool, record: Option<Word
 }
 
 /// A failure that means the server stopped waiting while a card waited for the user (VNC-UI-R4 M5): the card stays
-/// and the answer starts a new attempt. Not MyXterm's own 5-minute wait for the answer (that ends with its card).
+/// and the answer starts a new attempt. Not JettyTerm's own 5-minute wait for the answer (that ends with its card).
 pub fn server_stopped_waiting(kind: FailKind, numbers: &[u32; 10]) -> bool {
     match kind {
         FailKind::Timeout => !matches!(numbers[0], timeout_at::GO_WAIT | timeout_at::PASSWORD_WAIT),
@@ -152,12 +152,12 @@ pub enum Button {
     Disconnect,
     Close,
     Reconnect,
-    /// Reconnect once with the largest desktop MyXterm allows.
+    /// Reconnect once with the largest desktop JettyTerm allows.
     ReconnectLarger,
     EditSession,
     /// "Connect without TLS…": a new attempt without TLS, which shows the first-unencrypted card.
     ConnectWithoutTls,
-    /// Open in the system VNC app ("MyXterm cannot check that app's encryption").
+    /// Open in the system VNC app ("JettyTerm cannot check that app's encryption").
     SystemClient,
 }
 
@@ -175,7 +175,7 @@ pub enum CardKind {
 pub struct Card {
     pub kind: CardKind,
     pub title: String,
-    /// MyXterm's own sentences. Server text (a reason, the desktop name) only goes under Details, never here.
+    /// JettyTerm's own sentences. Server text (a reason, the desktop name) only goes under Details, never here.
     pub body: String,
     pub buttons: Vec<Button>,
 }
@@ -260,7 +260,7 @@ fn policy_card(ctx: &Context, what: String) -> Card {
         body: if why.is_empty() {
             what
         } else {
-            format!("{why} {what} MyXterm stopped before sending a password or any input.")
+            format!("{why} {what} JettyTerm stopped before sending a password or any input.")
         },
         buttons,
     }
@@ -276,7 +276,7 @@ fn downgrade_card(prod: bool, minor: u32, offered: &str) -> Card {
         kind: CardKind::Downgrade,
         title: "This server used TLS before".into(),
         body: format!(
-            "It now offers no TLS (RFB 3.{minor}, offers: {offered}). MyXterm stopped before sending a password or \
+            "It now offers no TLS (RFB 3.{minor}, offers: {offered}). JettyTerm stopped before sending a password or \
              any input.{clear}"
         ),
         // Disconnect first and focused; Reconnect is narrowed the same way and sends nothing more (review F2).
@@ -288,13 +288,13 @@ fn downgrade_card(prod: bool, minor: u32, offered: &str) -> Card {
 /// for a while after failed or cancelled attempts. Not a downgrade, and nothing here weakens the session.
 fn refused_below_policy_card(ctx: &Context, minor: u32) -> Card {
     let still = if ctx.narrowed.had_tls() {
-        "This server used TLS before, so MyXterm still connects to it only with TLS."
+        "This server used TLS before, so JettyTerm still connects to it only with TLS."
     } else if ctx.narrowed.prod {
-        "PROD never connects without encryption, so MyXterm still connects only with TLS."
+        "PROD never connects without encryption, so JettyTerm still connects only with TLS."
     } else if ctx.narrowed.require_tls {
-        "This session requires TLS, so MyXterm still connects only with TLS."
+        "This session requires TLS, so JettyTerm still connects only with TLS."
     } else {
-        "MyXterm still connects to it only with TLS."
+        "JettyTerm still connects to it only with TLS."
     };
     let reason = if ctx.has_detail {
         " The server's reason is under Details."
@@ -339,7 +339,7 @@ pub fn card_for(kind: FailKind, numbers: &[u32; 10], ctx: &Context) -> Card {
                     "No answer for 5 minutes. Nothing was sent."
                 }
                 timeout_at::CONNECT => "The host did not answer.",
-                timeout_at::WRITE => "The server stopped reading what MyXterm sends.",
+                timeout_at::WRITE => "The server stopped reading what JettyTerm sends.",
                 _ => "The server did not answer in time.",
             },
             &retry,
@@ -356,14 +356,14 @@ pub fn card_for(kind: FailKind, numbers: &[u32; 10], ctx: &Context) -> Card {
         FailKind::UnsupportedVersion => {
             let (major, minor) = (numbers[0], numbers[1]);
             let body = if major == 0 && minor == 0 {
-                "This is a VNC repeater, which MyXterm does not support.".to_string()
+                "This is a VNC repeater, which JettyTerm does not support.".to_string()
             } else if major > 3 {
                 format!(
                     "This server speaks its own protocol version ({major}.{minor}, as RealVNC 4 and later do), which \
-                     MyXterm does not support."
+                     JettyTerm does not support."
                 )
             } else {
-                format!("This server speaks RFB {major}.{minor}, which MyXterm does not support.")
+                format!("This server speaks RFB {major}.{minor}, which JettyTerm does not support.")
             };
             ended("Version not supported", body, &[Close, SystemClient])
         }
@@ -374,7 +374,7 @@ pub fn card_for(kind: FailKind, numbers: &[u32; 10], ctx: &Context) -> Card {
                 (
                     numbers[0],
                     ctx.offered
-                        .map_or("nothing MyXterm may use".into(), |o| type_names(&o)),
+                        .map_or("nothing JettyTerm may use".into(), |o| type_names(&o)),
                 )
             };
             if ctx.narrowed.had_tls() {
@@ -388,7 +388,7 @@ pub fn card_for(kind: FailKind, numbers: &[u32; 10], ctx: &Context) -> Card {
                 ended(
                     "Security not supported",
                     format!(
-                        "The server offers only security MyXterm does not support yet (RFB 3.{minor}, offers: \
+                        "The server offers only security JettyTerm does not support yet (RFB 3.{minor}, offers: \
                          {offered})."
                     ),
                     &[Close, SystemClient],
@@ -438,7 +438,7 @@ pub fn card_for(kind: FailKind, numbers: &[u32; 10], ctx: &Context) -> Card {
         }
         FailKind::BytesBeforeTls => ended(
             "TLS did not start",
-            "The server sent unencrypted data where TLS should start. MyXterm stopped; nothing was sent.",
+            "The server sent unencrypted data where TLS should start. JettyTerm stopped; nothing was sent.",
             &[Close, Reconnect],
         ),
         FailKind::Tls => ended(
@@ -458,7 +458,7 @@ pub fn card_for(kind: FailKind, numbers: &[u32; 10], ctx: &Context) -> Card {
                 && w.saturating_mul(h) <= MAX_PIXELS;
             ended(
                 "Desktop too large",
-                format!("The desktop is {w}×{h}, larger than MyXterm allows by default."),
+                format!("The desktop is {w}×{h}, larger than JettyTerm allows by default."),
                 if fits {
                     &[ReconnectLarger, Close]
                 } else {
@@ -474,7 +474,7 @@ pub fn card_for(kind: FailKind, numbers: &[u32; 10], ctx: &Context) -> Card {
         FailKind::Protocol => ended(
             "Protocol error",
             format!(
-                "The server sent something MyXterm can't read (error {}).",
+                "The server sent something JettyTerm can't read (error {}).",
                 numbers[0]
             ),
             &retry,
@@ -486,7 +486,7 @@ pub fn card_for(kind: FailKind, numbers: &[u32; 10], ctx: &Context) -> Card {
         ),
         FailKind::Stalled => ended(
             "Connection stalled",
-            "The server stopped reading what MyXterm sends.",
+            "The server stopped reading what JettyTerm sends.",
             &retry,
         ),
         FailKind::MemoryLimit => ended(
@@ -499,7 +499,7 @@ pub fn card_for(kind: FailKind, numbers: &[u32; 10], ctx: &Context) -> Card {
         ),
         FailKind::CredentialShape => ended(
             "Sign-in not possible",
-            "The server asked for a sign-in MyXterm could not answer.",
+            "The server asked for a sign-in JettyTerm could not answer.",
             &[Close],
         ),
         FailKind::Engine => ended(
@@ -518,7 +518,7 @@ pub fn card_for(kind: FailKind, numbers: &[u32; 10], ctx: &Context) -> Card {
         ),
         FailKind::UnexpectedData => ended(
             "Server spoke out of turn",
-            "The server sent data while MyXterm waited for you. MyXterm stopped; nothing was sent.",
+            "The server sent data while JettyTerm waited for you. JettyTerm stopped; nothing was sent.",
             &retry,
         ),
         FailKind::ClosedBeforeConnected => ended(
@@ -546,7 +546,7 @@ pub fn prod_unencrypted_card() -> Card {
     Card {
         kind: CardKind::Policy,
         title: "Not connected: PROD needs encryption".into(),
-        body: "PROD never connects without encryption, and this server offers no TLS. MyXterm stopped before \
+        body: "PROD never connects without encryption, and this server offers no TLS. JettyTerm stopped before \
                sending anything."
             .into(),
         buttons: vec![Button::Close],
@@ -1015,7 +1015,7 @@ mod tests {
         own[0] = timeout_at::PASSWORD_WAIT;
         assert!(
             !server_stopped_waiting(FailKind::Timeout, &own),
-            "MyXterm's own wait"
+            "JettyTerm's own wait"
         );
         own[0] = timeout_at::GO_WAIT;
         assert!(!server_stopped_waiting(FailKind::Timeout, &own));
