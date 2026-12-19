@@ -2,11 +2,12 @@
 //! §7 test 23): pull pacing ([`Pace`]), damage collection ([`Damage`]), held input ([`Held`]), the resize rate limit
 //! ([`Resizes`]) and the mapping of the core's errors to the pipe's failure kinds.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use jettyterm_rfb::update::{DecodeError, Rect};
 use jettyterm_rfb::{Error, Stage as CoreStage, Version};
-use jettyterm_vnc::proto::{FailKind, FailPhase, timeout_at};
+use jettyterm_vnc::proto::{FailKind, FailPhase, Quality, timeout_at};
 
 /// A shown tab's full update must bring its first byte within this time.
 pub const REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -34,6 +35,8 @@ pub struct Pace {
     /// When the next incremental request is due (visible, nothing outstanding).
     next: Option<Instant>,
     delay: Duration,
+    quality: Quality,
+    request_started: VecDeque<Instant>,
     /// A re-show waits for its first byte: its epoch and, once a full request is out, the deadline.
     refresh: Option<Refresh>,
     /// The next request must be a full one (after a resize).
@@ -61,6 +64,8 @@ impl Pace {
             outstanding: 0,
             next: None,
             delay: Duration::ZERO,
+            quality: Quality::Auto,
+            request_started: VecDeque::new(),
             refresh: None,
             full: false,
         }
@@ -75,6 +80,14 @@ impl Pace {
         self.refresh.is_some()
     }
 
+    pub fn set_quality(&mut self, quality: Quality) {
+        self.quality = quality;
+    }
+
+    pub fn outstanding(&self) -> u8 {
+        self.outstanding
+    }
+
     /// `Connected`: the first, full request if the tab is shown.
     pub fn connected(&mut self, now: Instant) -> Option<Ask> {
         self.connected = true;
@@ -86,6 +99,7 @@ impl Pace {
 
     fn ask_full(&mut self, now: Instant) -> Ask {
         self.outstanding = self.outstanding.saturating_add(1);
+        self.request_started.push_back(now);
         self.next = None;
         self.full = false;
         if let Some(r) = &mut self.refresh
@@ -153,14 +167,29 @@ impl Pace {
     /// Apple can satisfy the pending incremental request and a later full
     /// refresh with a single framebuffer. Don't wait for a second reply.
     pub fn coalesce_requests(&mut self) {
+        if self.outstanding > 1 {
+            self.request_started.pop_back();
+        }
         self.outstanding = self.outstanding.min(1);
     }
 
     /// An update ended; `painted` when it changed anything. Empty updates back off, up to [`MAX_BACKOFF`].
     pub fn update_end(&mut self, painted: bool, now: Instant) {
         self.outstanding = self.outstanding.saturating_sub(1);
+        let response_time = self
+            .request_started
+            .pop_front()
+            .map_or(Duration::ZERO, |start| now.saturating_duration_since(start));
         self.delay = if painted || self.full {
-            Duration::ZERO
+            match self.quality {
+                Quality::Auto => Duration::from_micros(16_667)
+                    .checked_sub(response_time)
+                    .unwrap_or_default(),
+                Quality::Smooth => Duration::from_millis(34)
+                    .checked_sub(response_time)
+                    .unwrap_or_default(),
+                Quality::High => Duration::ZERO,
+            }
         } else {
             (self.delay.saturating_mul(2)).clamp(MIN_BACKOFF, MAX_BACKOFF)
         };
@@ -183,6 +212,7 @@ impl Pace {
         }
         self.next = None;
         self.outstanding = 1;
+        self.request_started.push_back(now);
         Some(Ask { incremental: true })
     }
 
@@ -203,11 +233,6 @@ impl Pace {
         self.refresh
             .and_then(|r| r.deadline)
             .is_some_and(|d| now >= d)
-    }
-
-    #[cfg(test)]
-    pub fn outstanding(&self) -> u8 {
-        self.outstanding
     }
 }
 
@@ -654,8 +679,9 @@ mod tests {
         assert_eq!(p.connected(t0), Some(Ask { incremental: false }));
         assert_eq!(p.due(t0), None, "one outstanding");
         p.update_end(true, t0);
-        assert_eq!(p.due(t0), Some(Ask { incremental: true }));
-        assert_eq!(p.due(t0), None);
+        assert_eq!(p.due(at(t0, 16)), None);
+        assert_eq!(p.due(at(t0, 17)), Some(Ask { incremental: true }));
+        assert_eq!(p.due(at(t0, 17)), None);
         assert_eq!(p.outstanding(), 1);
         // Hidden: the answer is still read, no new request.
         p.set_visible(false, 0, t0);
@@ -754,7 +780,47 @@ mod tests {
         // A painted update resets the delay.
         p.due(now);
         p.update_end(true, now);
-        assert_eq!(p.due(now), Some(Ask { incremental: true }));
+        assert_eq!(p.due(at(now, 17)), Some(Ask { incremental: true }));
+    }
+
+    #[test]
+    fn quality_modes_pace_to_the_selected_frame_rate() {
+        let t0 = Instant::now();
+        let mut auto = Pace::new();
+        auto.connected(t0);
+        auto.update_end(true, at(t0, 5));
+        assert_eq!(auto.due(at(t0, 16)), None);
+        assert_eq!(auto.due(at(t0, 17)), Some(Ask { incremental: true }));
+
+        let mut smooth = Pace::new();
+        smooth.set_quality(Quality::Smooth);
+        smooth.connected(t0);
+        smooth.update_end(true, at(t0, 10));
+        assert_eq!(smooth.due(at(t0, 33)), None);
+        assert_eq!(smooth.due(at(t0, 34)), Some(Ask { incremental: true }));
+        smooth.update_end(true, at(t0, 50));
+        assert_eq!(smooth.due(at(t0, 67)), None);
+        assert_eq!(smooth.due(at(t0, 68)), Some(Ask { incremental: true }));
+
+        let mut high = Pace::new();
+        high.set_quality(Quality::High);
+        high.connected(t0);
+        high.update_end(true, at(t0, 40));
+        assert_eq!(high.due(at(t0, 40)), Some(Ask { incremental: true }));
+    }
+
+    #[test]
+    fn response_times_stay_aligned_when_refresh_requests_are_coalesced() {
+        let t0 = Instant::now();
+        let mut p = Pace::new();
+        p.set_quality(Quality::Smooth);
+        p.connected(t0);
+        p.refresh(at(t0, 1));
+        p.coalesce_requests();
+        p.update_end(true, at(t0, 20));
+        assert_eq!(p.outstanding(), 0);
+        assert_eq!(p.due(at(t0, 33)), None);
+        assert_eq!(p.due(at(t0, 34)), Some(Ask { incremental: true }));
     }
 
     #[test]
@@ -764,7 +830,7 @@ mod tests {
         p.connected(t0);
         p.resized();
         p.update_end(false, t0);
-        assert_eq!(p.due(t0), Some(Ask { incremental: false }));
+        assert_eq!(p.due(at(t0, 17)), Some(Ask { incremental: false }));
     }
 
     #[test]

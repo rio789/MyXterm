@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 
 use jettyterm_remote_display::supervisor::{Frame, TrySend};
 
-use crate::proto::{Command, Event, Secret};
+use crate::proto::{Command, Event, Quality, Secret};
 use crate::sequence::{Sequence, Violation};
 
 /// Key-downs are refused while this many frames wait.
@@ -152,6 +152,13 @@ impl<P: Pipe> Session<P> {
     pub fn refresh(&mut self) {
         if self.sequence.connected() {
             self.queue(Command::Refresh.encode());
+        }
+    }
+
+    /// Changes the helper's lossless encoding preference and framebuffer update pacing.
+    pub fn quality(&mut self, quality: Quality) {
+        if self.sequence.connected() {
+            self.queue(Command::Quality(quality).encode());
         }
     }
 

@@ -412,6 +412,21 @@ impl Decoder {
         self.asked = true;
     }
 
+    /// Replaces the accepted encoding list between framebuffer messages. A helper must wait until the current
+    /// response ends before changing this list, since the server may have already encoded that response.
+    pub fn set_encodings(&mut self, encodings: &[i32]) -> bool {
+        if self.state != State::MsgType || self.have != 0 || encodings.len() > self.requested.len()
+        {
+            return false;
+        }
+        self.requested.fill(encoding::RAW);
+        for (slot, encoding) in self.requested.iter_mut().zip(encodings) {
+            *slot = *encoding;
+        }
+        self.requested_len = encodings.len();
+        true
+    }
+
     /// The desktop size the next canvas must have.
     pub fn size(&self) -> (u16, u16) {
         (self.width, self.height)
@@ -1376,4 +1391,42 @@ fn zrle_body(cur: &mut Cursor<'_>, tw: u16, th: u16, out: &mut [u8]) -> Result<(
         other => return Err(Short::Bad(DecodeError::ZrleSubencoding(other))),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+
+    #[test]
+    fn encoding_preferences_change_only_between_complete_server_messages() {
+        let limits = Limits {
+            max_width: 1,
+            max_height: 1,
+            max_pixels: 1,
+        };
+        let mut decoder = Decoder::new(1, 1, limits, &[encoding::RAW]).unwrap();
+        assert!(decoder.set_encodings(&[encoding::HEXTILE, encoding::RAW]));
+        decoder.requested_update();
+
+        let mut pixels = [0; 4];
+        let mut canvas = Canvas::new(1, 1, &mut pixels).unwrap();
+        assert_eq!(decoder.feed(&[0], &mut canvas).unwrap().consumed, 1);
+        assert!(!decoder.set_encodings(&[encoding::ZRLE, encoding::RAW]));
+
+        let response = [
+            0, 0, 1, // update header, one rectangle
+            0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, // rectangle at 0,0 sized 1,1, RAW encoding
+            1, 2, 3, 0, // one 32-bit pixel
+        ];
+        let mut offset = 0;
+        let mut ended = false;
+        while !ended {
+            let fed = decoder.feed(&response[offset..], &mut canvas).unwrap();
+            offset += fed.consumed;
+            ended = fed.event == Some(Event::UpdateEnd);
+            assert!(offset <= response.len());
+        }
+        assert_eq!(offset, response.len());
+        assert!(decoder.set_encodings(&[encoding::ZRLE, encoding::RAW]));
+    }
 }

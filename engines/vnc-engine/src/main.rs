@@ -24,15 +24,15 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use jettyterm_rfb::messages::{self, ENCODINGS};
+use jettyterm_rfb::messages;
 use jettyterm_rfb::update::{self, Canvas, Decoder, Limits};
 use jettyterm_rfb::{
     AllowedSet, Choice, Handshake, Outbound, Outer, PasswordKind, PixelFormat, Policy, Secret, Step,
 };
 use jettyterm_tlstrust::{CertFailure, CertPin, TlsTrust, Trust};
 use jettyterm_vnc::proto::{
-    self, Auth, CloseReason, Command, CredentialKind, Event, FailKind, FailPhase, Offered, Request,
-    Stage, VERSION, allowed, engine_error, net_error, tag, timeout_at, tls_error,
+    self, Auth, CloseReason, Command, CredentialKind, Event, FailKind, FailPhase, Offered, Quality,
+    Request, Stage, VERSION, allowed, engine_error, net_error, tag, timeout_at, tls_error,
 };
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
@@ -827,8 +827,13 @@ async fn connect(
                     max_height: req.max_height,
                     max_pixels: req.max_pixels,
                 };
-                let decoder = Decoder::new(init.width, init.height, limits, &ENCODINGS)
-                    .ok_or_else(|| engine(FailPhase::Init, engine_error::OTHER))?;
+                let decoder = Decoder::new(
+                    init.width,
+                    init.height,
+                    limits,
+                    &encoding_preferences(Quality::Auto),
+                )
+                .ok_or_else(|| engine(FailPhase::Init, engine_error::OTHER))?;
                 let records = if let Some(key) = key.take() {
                     let rest = buf.get(pos..len).ok_or_else(apple::invalid)?;
                     let layer = guarded(
@@ -889,6 +894,30 @@ struct Sess {
     bell: bool,
     cut: (u32, u64),
     cut_new: bool,
+    pending_quality: Option<Quality>,
+}
+
+fn encoding_preferences(quality: Quality) -> [i32; 7] {
+    use messages::encoding::{COPY_RECT, DESKTOP_SIZE, HEXTILE, LAST_RECT, RAW, RRE, ZRLE};
+    match quality {
+        Quality::Auto => [COPY_RECT, ZRLE, HEXTILE, RRE, RAW, DESKTOP_SIZE, LAST_RECT],
+        Quality::Smooth => [COPY_RECT, HEXTILE, RRE, ZRLE, RAW, DESKTOP_SIZE, LAST_RECT],
+        Quality::High => [COPY_RECT, ZRLE, RRE, HEXTILE, RAW, DESKTOP_SIZE, LAST_RECT],
+    }
+}
+
+fn apply_quality(s: &mut Sess, quality: Quality, pace: &mut Pace) -> bool {
+    let encodings = encoding_preferences(quality);
+    if !s.decoder.set_encodings(&encodings) {
+        s.pending_quality = Some(quality);
+        return false;
+    }
+    if let Some((message, len)) = messages::set_encodings(&encodings) {
+        s.push(message.get(..len).unwrap_or(&[]));
+    }
+    s.pending_quality = None;
+    pace.set_quality(quality);
+    true
 }
 
 fn input_ok(pace: &Pace) -> bool {
@@ -994,6 +1023,13 @@ impl Sess {
                     self.ask(a);
                 }
             }
+            Command::Quality(quality) => {
+                if pace.outstanding() == 0 {
+                    let _ = apply_quality(self, quality, pace);
+                } else {
+                    self.pending_quality = Some(quality);
+                }
+            }
             Command::Disconnect => {
                 self.release();
                 return Some(End::Quiet);
@@ -1087,6 +1123,9 @@ impl Sess {
                     }
                     self.damage.reset();
                     pace.update_end(painted, std::time::Instant::now());
+                    if let Some(quality) = self.pending_quality {
+                        let _ = apply_quality(self, quality, pace);
+                    }
                 }
                 update::Event::Resize { width, height } => {
                     if !self.resizes.allow(std::time::Instant::now()) {
@@ -1201,9 +1240,11 @@ async fn session(
         bell: false,
         cut: (0, 0),
         cut_new: false,
+        pending_quality: None,
     };
     s.push(&messages::set_pixel_format(&PixelFormat::BGRX32));
-    if let Some((enc, n)) = messages::set_encodings(&ENCODINGS) {
+    let initial_encodings = encoding_preferences(Quality::Auto);
+    if let Some((enc, n)) = messages::set_encodings(&initial_encodings) {
         s.push(enc.get(..n).unwrap_or(&[]));
     }
     if let Some(a) = pace.connected(std::time::Instant::now()) {
@@ -1268,9 +1309,6 @@ async fn session(
                 if pace.refresh_expired(now) {
                     Err(Fail::new(FailPhase::Session, FailKind::RefreshTimeout, &[]).into())
                 } else {
-                    if let Some(a) = pace.due(now) {
-                        s.ask(a);
-                    }
                     Ok(())
                 }
             }
@@ -1280,11 +1318,39 @@ async fn session(
         if let Err(e) = turn {
             return finish(&mut conn, &mut s, e).await;
         }
+        // A painted update is immediately due. Send the next request in this
+        // turn instead of rounding a zero-duration sleep up to a timer tick.
+        // Pace still gates visibility, outstanding requests and empty backoff.
+        if let Some(a) = pace.due(std::time::Instant::now()) {
+            s.ask(a);
+        }
         if s.seal_failed {
             return apple::invalid();
         }
         if let Err(e) = write_session(&mut conn, &mut s.wbuf, WRITE_TIMEOUT).await {
             return e;
         }
+    }
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+
+    #[test]
+    fn quality_profiles_keep_raw_fallback_and_change_encoding_priority() {
+        let auto = encoding_preferences(Quality::Auto);
+        let smooth = encoding_preferences(Quality::Smooth);
+        let high = encoding_preferences(Quality::High);
+        assert_eq!(auto[1], messages::encoding::ZRLE);
+        assert_eq!(smooth[1], messages::encoding::HEXTILE);
+        assert_eq!(high[1], messages::encoding::ZRLE);
+        for profile in [auto, smooth, high] {
+            assert!(profile.contains(&messages::encoding::RAW));
+            assert!(profile.contains(&messages::encoding::DESKTOP_SIZE));
+            assert_eq!(profile.len(), 7);
+        }
+        assert_ne!(auto, smooth);
+        assert_ne!(smooth, high);
     }
 }

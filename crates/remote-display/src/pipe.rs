@@ -232,6 +232,14 @@ pub fn write_rect(
     head[9..11].copy_from_slice(&w.to_le_bytes());
     head[11..13].copy_from_slice(&h.to_le_bytes());
     out.write_all(&head)?;
+    // Full-width strips are already contiguous. A single large write also
+    // lets BufWriter bypass its staging buffer.
+    if stride == row {
+        let pixels = rows
+            .get(..row * usize::from(h))
+            .ok_or_else(|| io::Error::other("rect rows out of range"))?;
+        return out.write_all(pixels);
+    }
     for r in 0..usize::from(h) {
         let start = r * stride;
         let slice = rows
@@ -246,4 +254,20 @@ pub fn write_rect(
 pub fn strip_rows(w: u16) -> u16 {
     let row = usize::from(w.max(1)) * 4;
     (((MAX_MESSAGE - 16) / row).min(usize::from(u16::MAX))) as u16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_and_strided_rects_have_identical_wire_bytes() {
+        let mut packed = Vec::new();
+        let mut padded = Vec::new();
+        write_rect(&mut packed, 7, 3, 4, 1, 2, &[1, 2, 3, 4, 5, 6, 7, 8, 99], 4).unwrap();
+        write_rect(&mut padded, 7, 3, 4, 1, 2, &[1, 2, 3, 4, 99, 5, 6, 7, 8], 5).unwrap();
+        assert_eq!(packed, padded);
+        assert_eq!(&packed[13..], &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(write_rect(&mut Vec::new(), 7, 3, 4, 1, 2, &[0; 7], 4).is_err());
+    }
 }

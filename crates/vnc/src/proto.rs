@@ -13,8 +13,8 @@ use jettyterm_remote_display::pipe::{DecodeError, MAX_STRING, Reader, Writer};
 use jettyterm_tlstrust::CertInfo;
 use zeroize::Zeroizing;
 
-/// Pipe version both sides must agree on. Version 2 adds Apple security choices to the allowed mask and auth codes.
-pub const VERSION: u16 = 2;
+/// Pipe version both sides must agree on. Version 3 adds runtime quality selection.
+pub const VERSION: u16 = 3;
 /// "VNC1": tells a VNC hello from an RDP one (RDP's hello has no magic).
 pub const MAGIC: u32 = 0x564E_4331;
 /// Largest desktop side the helper accepts (the app's framebuffer cap).
@@ -58,6 +58,7 @@ pub mod tag {
     pub const RELEASE_ALL: u8 = 0x12;
     pub const VISIBLE: u8 = 0x20;
     pub const REFRESH: u8 = 0x21;
+    pub const QUALITY: u8 = 0x22;
     pub const DISCONNECT: u8 = 0x30;
 
     pub const HELLO_ACK: u8 = 0x81;
@@ -219,7 +220,40 @@ pub enum Command {
     },
     /// A full screen update, asked for by the user.
     Refresh,
+    /// Changes lossless encoding preference and update pacing for this connection.
+    Quality(Quality),
     Disconnect,
+}
+
+/// Live VNC rendering preference. All modes preserve the negotiated pixel format and lossless pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Quality {
+    /// Estimate a short pause from the last framebuffer response time.
+    #[default]
+    Auto,
+    /// Prefer lighter encodings and cap continuous updates near 30 frames per second.
+    Smooth,
+    /// Prefer ZRLE and request the next update as soon as the server finishes the previous one.
+    High,
+}
+
+impl Quality {
+    pub const fn code(self) -> u8 {
+        match self {
+            Quality::Auto => 0,
+            Quality::Smooth => 1,
+            Quality::High => 2,
+        }
+    }
+
+    pub const fn from_code(code: u8) -> Option<Quality> {
+        match code {
+            0 => Some(Quality::Auto),
+            1 => Some(Quality::Smooth),
+            2 => Some(Quality::High),
+            _ => None,
+        }
+    }
 }
 
 /// Where the handshake is (the Connecting card).
@@ -790,6 +824,11 @@ impl Command {
                 w.finish()
             }
             Command::Refresh => Writer::new(REFRESH).finish(),
+            Command::Quality(q) => {
+                let mut w = Writer::new(QUALITY);
+                w.u8(q.code());
+                w.finish()
+            }
             Command::Disconnect => Writer::new(DISCONNECT).finish(),
         }
     }
@@ -865,6 +904,9 @@ impl Command {
                 epoch: r.u32()?,
             },
             tag::REFRESH => Command::Refresh,
+            tag::QUALITY => {
+                Command::Quality(Quality::from_code(r.u8()?).ok_or(DecodeError("quality mode"))?)
+            }
             tag::DISCONNECT => Command::Disconnect,
             _ => return Err(DecodeError("unknown command")),
         };
@@ -1150,6 +1192,7 @@ pub(crate) mod tests {
                 epoch: 9,
             },
             Command::Refresh,
+            Command::Quality(Quality::Smooth),
             Command::Disconnect,
         ]
     }
@@ -1274,10 +1317,10 @@ pub(crate) mod tests {
 
     #[test]
     fn byte_fixtures() {
-        // Hello: version 2 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
+        // Hello: version 3 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
         assert_eq!(
             &Command::Hello.encode()[..],
-            &[7, 0, 0, 0, 0x01, 2, 0, 0x31, 0x43, 0x4E, 0x56]
+            &[7, 0, 0, 0, 0x01, 3, 0, 0x31, 0x43, 0x4E, 0x56]
         );
         assert!(Command::decode(0x01, &[9, 0]).is_err(), "an RDP hello");
         assert!(Event::decode(0x81, &[9, 0]).is_err(), "an RDP hello ack");

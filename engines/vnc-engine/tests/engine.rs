@@ -9,7 +9,7 @@ use jettyterm_rfb::messages::{self, ENCODINGS};
 use jettyterm_vnc::Client;
 use jettyterm_vnc::proto::{
     Auth, CloseReason, Command, CredentialKind, Event, FailKind, FailPhase, MAX_PIXELS, MAX_SIDE,
-    Request, Secret, Transport, allowed, engine_error, timeout_at,
+    Quality, Request, Secret, Transport, allowed, engine_error, timeout_at,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use std::io::{ErrorKind, Read, Write};
@@ -339,6 +339,96 @@ fn none_38_sends_exactly_the_expected_bytes_and_draws_the_first_picture() {
     app.picture("the first picture", |fb| {
         pixel(fb, 1, 2) == [10, 20, 30, 255] && pixel(fb, 2, 2) == [10, 20, 30, 255]
     });
+    srv.join().unwrap();
+}
+
+#[test]
+fn changing_quality_updates_server_encodings_during_a_live_session() {
+    let (to_test, from_server) = channel::<()>();
+    let (to_server, from_test) = channel::<()>();
+    let (port, srv) = server(move |mut s| {
+        none_38(&mut s, 64, 32);
+        assert_eq!(
+            read_n(&mut s, 10),
+            messages::update_request(false, 0, 0, 64, 32),
+            "first request: full"
+        );
+        s.write_all(&raw_update(0, 0, 1, 1, [10, 20, 30, 0]))
+            .unwrap();
+        assert_eq!(
+            read_n(&mut s, 10),
+            messages::update_request(true, 0, 0, 64, 32),
+            "second request: incremental"
+        );
+        let profiles = [
+            (
+                Quality::Smooth,
+                [
+                    messages::encoding::COPY_RECT,
+                    messages::encoding::HEXTILE,
+                    messages::encoding::RRE,
+                    messages::encoding::ZRLE,
+                    messages::encoding::RAW,
+                    messages::encoding::DESKTOP_SIZE,
+                    messages::encoding::LAST_RECT,
+                ],
+            ),
+            (
+                Quality::High,
+                [
+                    messages::encoding::COPY_RECT,
+                    messages::encoding::ZRLE,
+                    messages::encoding::RRE,
+                    messages::encoding::HEXTILE,
+                    messages::encoding::RAW,
+                    messages::encoding::DESKTOP_SIZE,
+                    messages::encoding::LAST_RECT,
+                ],
+            ),
+            (
+                Quality::Auto,
+                [
+                    messages::encoding::COPY_RECT,
+                    messages::encoding::ZRLE,
+                    messages::encoding::HEXTILE,
+                    messages::encoding::RRE,
+                    messages::encoding::RAW,
+                    messages::encoding::DESKTOP_SIZE,
+                    messages::encoding::LAST_RECT,
+                ],
+            ),
+        ];
+        for (index, (_, profile)) in profiles.iter().enumerate() {
+            to_test.send(()).unwrap();
+            from_test.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(40));
+
+            // The selection arrived while an update was outstanding, so apply it at UpdateEnd.
+            s.write_all(&raw_update(0, 0, 1, 1, [40, 50, 60, 0]))
+                .unwrap();
+            let (expected, len) = messages::set_encodings(profile).unwrap();
+            assert_eq!(read_n(&mut s, len), expected[..len]);
+
+            if index + 1 < profiles.len() {
+                assert_eq!(
+                    read_n(&mut s, 10),
+                    messages::update_request(true, 0, 0, 64, 32),
+                    "next quality profile: incremental request"
+                );
+            }
+        }
+    });
+
+    let mut app = App::start(request(port, allowed::ALL, None));
+    connect_none(&mut app);
+    app.picture("the first picture", |fb| {
+        pixel(fb, 0, 0) == [10, 20, 30, 255]
+    });
+    for quality in [Quality::Smooth, Quality::High, Quality::Auto] {
+        from_server.recv().unwrap();
+        app.send(Command::Quality(quality));
+        to_server.send(()).unwrap();
+    }
     srv.join().unwrap();
 }
 
