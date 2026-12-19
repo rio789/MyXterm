@@ -18,12 +18,13 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::arithmetic_side_effects)]
 
+pub mod apple_record;
 pub mod handshake;
 pub mod messages;
 pub mod update;
 pub mod vncauth;
 
 pub use handshake::{
-    AllowedSet, Choice, Error, Handshake, Offered, Outbound, Outer, PasswordKind, PixelFormat,
-    Policy, Secret, ServerInit, Stage, Step, Subtypes, Version,
+    AllowedSet, AppleKind, Choice, Error, Handshake, Offered, Outbound, Outer, PasswordKind,
+    PixelFormat, Policy, Secret, ServerInit, Stage, Step, Subtypes, Version,
 };

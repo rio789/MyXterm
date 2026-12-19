@@ -360,6 +360,7 @@ pub fn plan(
         if target.is_builtin() {
             Relaunch::Engine { target }
         } else {
+            let target = target.for_new_connection();
             Relaunch::Pty {
                 cmd: target.command(),
                 identity: Identity::Ssh(target),
@@ -378,7 +379,11 @@ pub fn plan(
             cmd: local_default(),
             identity: current.clone(),
         },
-        (Identity::Ssh(_), Some(e)) if e.kind == Kind::Ssh => ssh(ssh_target(e)?),
+        (Identity::Ssh(_), Some(e)) if e.kind == Kind::Ssh => {
+            let target = ssh_target(e)?;
+            crate::ssh_tab::require_saved_username(&target)?;
+            ssh(target)
+        }
         (Identity::Ssh(t), None) => ssh(t.clone()),
         (Identity::Mosh { .. }, Some(e)) if e.kind == Kind::Mosh => {
             let (cmd, label) = crate::connect::mosh_session(e)?;
@@ -813,8 +818,13 @@ mod tests {
     #[test]
     fn plan_reopens_the_same_destination_from_the_saved_session() {
         let current = Identity::Ssh(ssh("db1.example", false));
-        let e = entry(Kind::Ssh, "db1.example");
+        let mut e = entry(Kind::Ssh, "db1.example");
+        e.user = None;
         let target = |e: &Entry| crate::connect::from_entry(e);
+        let error = plan(&current, Some("s-1"), Some(&e), target, Command::default)
+            .expect_err("must not reconnect as local account");
+        assert!(error.contains("remote SSH username"));
+        e.user = Some("ops".into());
         let r = plan(&current, Some("s-1"), Some(&e), target, Command::default).expect("plan");
         assert!(
             matches!(&r, Relaunch::Pty { identity: Identity::Ssh(t), .. } if t.host == "db1.example")

@@ -220,6 +220,7 @@ mod tests {
             jump: None,
             identity_file: None,
             options: Default::default(),
+            control_name: None,
         })
     }
 

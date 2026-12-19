@@ -730,7 +730,7 @@ impl Workspace {
                     ));
                 };
                 match e.kind {
-                    Kind::Ssh => self.saved_target(&e).map(|_| ())?,
+                    Kind::Ssh => crate::ssh_tab::require_saved_username(&self.saved_target(&e)?)?,
                     Kind::Mosh => connect::mosh_session(&e).map(|_| ())?,
                     Kind::Serial if e.serial.port.trim().is_empty() => {
                         return Err("No serial port: edit the session and pick one".into());
@@ -810,6 +810,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.connect_cold_ready(i, why, false, window, cx)
+    }
+
+    fn connect_cold_ready(
+        &mut self,
+        i: usize,
+        why: Why,
+        credentials_checked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(Tab::Cold(t)) = self.tabs.get(i) else {
             return false;
         };
@@ -825,6 +836,48 @@ impl Workspace {
         let uid = t.uid;
         let had_focus = t.connect_focus.is_focused(window) || t.body_focus.is_focused(window);
         let saved = t.saved.clone();
+        let ssh_entries: Vec<_> = saved
+            .panes
+            .iter()
+            .filter(|pane| pane.kind == PaneKind::Session)
+            .filter_map(|pane| self.saved_entry(pane.session.as_deref()?))
+            .filter(|entry| entry.kind == Kind::Ssh)
+            .collect();
+        if !credentials_checked && let Some(first) = ssh_entries.first() {
+            let mut unread: Vec<_> = ssh_entries
+                .iter()
+                .flat_map(|entry| {
+                    let jumps = self.jump_candidates(entry.jump.as_deref(), &entry.ssh.jump_refs);
+                    crate::vault_io::uncached_for(entry, &jumps)
+                })
+                .collect();
+            unread.sort_unstable();
+            unread.dedup();
+            if !unread.is_empty() {
+                let entry = (*first).clone();
+                self.wsp.queue.connecting(uid);
+                self.read_credentials_then(entry, unread, window, cx, move |ws, _, window, cx| {
+                    if !ws
+                        .tab_index(uid)
+                        .is_some_and(|index| ws.connect_cold_ready(index, why, true, window, cx))
+                    {
+                        ws.wsp.queue.release(uid);
+                        ws.queue_event(window, cx);
+                    }
+                });
+                return true;
+            }
+        }
+        if why == Why::Asked
+            && saved.panes.len() == 1
+            && let [entry] = ssh_entries.as_slice()
+            && let Ok(target) = self.saved_target(entry)
+            && crate::ssh_tab::require_saved_username(&target).is_err()
+        {
+            let entry = (*entry).clone();
+            self.open_ssh_login(&entry, target, None, Some(i), window, cx);
+            return true;
+        }
         // It no longer waits; a slot the queue gave it stays until its sign-in ends or the tab closes (RC3 S12.07:
         // `remove` here freed the slot at once, so all of Open all reached the servers before one password was
         // answered, and a failed sign-in never paused the rest).

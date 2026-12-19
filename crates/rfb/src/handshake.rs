@@ -61,7 +61,7 @@ pub enum Version {
 }
 
 impl Version {
-    /// Our version line: always one of the three published strings, never an echo of the server's.
+    /// The normalized standard RFB version line, never a reflection of an arbitrary server banner.
     pub fn line(self) -> &'static [u8; VERSION_LEN] {
         match self {
             Version::V3_3 => b"RFB 003.003\n",
@@ -94,16 +94,25 @@ pub enum Choice {
     X509Vnc,
     /// VeNCrypt subtype 262: TLS, then user name and password inside it.
     X509Plain,
+    /// Apple security type 33: RSA-wrapped SRP.
+    Apple33,
+    /// Apple security type 35: Kerberos GSS-API.
+    Apple35,
+    /// Apple security type 36: direct SRP.
+    Apple36,
 }
 
 impl Choice {
-    const fn bit(self) -> u8 {
+    const fn bit(self) -> u16 {
         match self {
             Choice::None => 1,
             Choice::VncAuth => 2,
             Choice::X509None => 4,
             Choice::X509Vnc => 8,
             Choice::X509Plain => 16,
+            Choice::Apple33 => 32,
+            Choice::Apple35 => 64,
+            Choice::Apple36 => 128,
         }
     }
 
@@ -113,7 +122,20 @@ impl Choice {
             Choice::X509None => Some(260),
             Choice::X509Vnc => Some(261),
             Choice::X509Plain => Some(262),
-            Choice::None | Choice::VncAuth => None,
+            Choice::None
+            | Choice::VncAuth
+            | Choice::Apple33
+            | Choice::Apple35
+            | Choice::Apple36 => None,
+        }
+    }
+
+    pub const fn apple_kind(self) -> Option<AppleKind> {
+        match self {
+            Choice::Apple33 => Some(AppleKind::RsaSrp),
+            Choice::Apple35 => Some(AppleKind::GssApi),
+            Choice::Apple36 => Some(AppleKind::Srp),
+            _ => None,
         }
     }
 
@@ -122,14 +144,33 @@ impl Choice {
     }
 }
 
+/// The provisional Apple private security profiles supported by RFB `003.889`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppleKind {
+    RsaSrp,
+    GssApi,
+    Srp,
+}
+
+impl AppleKind {
+    /// The Apple private RFB security-type selector.
+    pub const fn number(self) -> u8 {
+        match self {
+            AppleKind::RsaSrp => 33,
+            AppleKind::GssApi => 35,
+            AppleKind::Srp => 36,
+        }
+    }
+}
+
 /// The choices a connection may use: the session's policy intersected with the host's downgrade record (ADR-0014
 /// point 7). The app computes it; this core enforces it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AllowedSet(u8);
+pub struct AllowedSet(u16);
 
 impl AllowedSet {
     pub const EMPTY: AllowedSet = AllowedSet(0);
-    pub const ALL: AllowedSet = AllowedSet(31);
+    pub const ALL: AllowedSet = AllowedSet(255);
     /// TLS required: only the X.509 subtypes.
     pub const TLS_ONLY: AllowedSet = AllowedSet(4 | 8 | 16);
 
@@ -162,6 +203,7 @@ pub enum Outer {
     None,
     VncAuth,
     VeNCrypt,
+    Apple(AppleKind),
 }
 
 impl Outer {
@@ -170,6 +212,7 @@ impl Outer {
             Outer::None => 1,
             Outer::VncAuth => 2,
             Outer::VeNCrypt => 19,
+            Outer::Apple(kind) => kind.number(),
         }
     }
 }
@@ -370,6 +413,9 @@ pub enum Step {
     StartTls { subtype: Choice },
     /// Ask the app for the secret (once), then call [`Handshake::password`].
     NeedPassword(PasswordKind),
+    /// The engine owns the provisional Apple branch transcript and standard SecurityResult.
+    /// It must call [`Handshake::apple_done`] only after both have succeeded.
+    AppleAuth(AppleKind),
     /// The handshake is complete (ClientInit with shared = 1 was sent). The next server byte belongs to the update
     /// decoder.
     Done(ServerInit),
@@ -558,6 +604,7 @@ enum State {
     AwaitTlsDone(Choice),
     Challenge,
     AwaitPassword(PasswordKind),
+    AppleAuth(AppleKind),
     SecResult,
     ServerInit,
     Name(ServerInit),
@@ -570,6 +617,8 @@ pub struct Handshake {
     policy: Policy,
     state: State,
     version: Version,
+    /// The private Apple RFB profile is selected only by its exact banner.
+    apple_889: bool,
     offered: Offered,
     /// The current message: `buf[..have]` of `need` bytes.
     buf: Box<[u8; MAX_TEXT]>,
@@ -648,6 +697,7 @@ impl Handshake {
             policy,
             state: State::Version,
             version: Version::V3_8,
+            apple_889: false,
             offered: Offered::default(),
             buf: Box::new([0u8; MAX_TEXT]),
             have: 0,
@@ -676,6 +726,7 @@ impl Handshake {
             | State::VencSubAck(_) => Stage::VeNCrypt,
             State::AwaitTlsStart(_) | State::AwaitTlsDone(_) => Stage::Tls,
             State::Challenge33 | State::Challenge | State::AwaitPassword(_) => Stage::Auth,
+            State::AppleAuth(_) => Stage::Auth,
             State::SecResult
             | State::ReasonLen(Why::AuthFailed { .. })
             | State::Reason(Why::AuthFailed { .. }) => Stage::Result,
@@ -688,6 +739,11 @@ impl Handshake {
     /// The negotiated version (meaningful once [`Step::Chose`] was returned).
     pub fn version(&self) -> Version {
         self.version
+    }
+
+    /// Whether the peer selected Apple's exact `RFB 003.889` profile.
+    pub fn apple_889(&self) -> bool {
+        self.apple_889
     }
 
     /// The server's failure reason after [`Error::ServerRefused`] or [`Error::AuthFailed`] (3.8): raw bytes, at most
@@ -782,7 +838,8 @@ impl Handshake {
             State::AwaitGo(_)
             | State::AwaitTlsStart(_)
             | State::AwaitTlsDone(_)
-            | State::AwaitPassword(_) => {
+            | State::AwaitPassword(_)
+            | State::AppleAuth(_) => {
                 if data.is_empty() {
                     Ok(0)
                 } else {
@@ -829,7 +886,25 @@ impl Handshake {
                 Outer::VncAuth => hs.expect(State::Challenge, 16),
                 Outer::None if hs.version == Version::V3_8 => hs.expect(State::SecResult, 4),
                 Outer::None => hs.client_init(out)?,
+                Outer::Apple(kind) => hs.expect(State::AppleAuth(kind), 0),
             }
+            Ok(())
+        })
+    }
+
+    /// Completes an Apple branch after the engine has accepted its branch-local exchange and a zero standard
+    /// SecurityResult. The Apple branch is owned by the engine, so bytes must never be passed to [`receive`](Self::receive)
+    /// while [`Step::AppleAuth`] is pending. A failed exchange or non-zero SecurityResult must end the connection
+    /// without calling this method.
+    pub fn apple_done(&mut self, out: &mut Outbound) -> Result<(), Error> {
+        self.guarded(out, |hs, out| {
+            if !matches!(hs.state, State::AppleAuth(_)) {
+                return Err(Error::Misuse);
+            }
+            // The provisional Apple 003.889 profile uses ClientInit flags 0xC1. Keep this
+            // exception scoped to the Apple branch. It remains subject to live interoperability.
+            out.push(&[&[if hs.apple_889 { 0xC1 } else { 1 }]])?;
+            hs.expect(State::ServerInit, SERVER_INIT_LEN);
             Ok(())
         })
     }
@@ -858,7 +933,11 @@ impl Handshake {
             Choice::X509None => self.expect(State::SecResult, 4),
             Choice::X509Vnc => self.expect(State::Challenge, 16),
             Choice::X509Plain => self.expect(State::AwaitPassword(PasswordKind::UserPassword), 0),
-            Choice::None | Choice::VncAuth => return Err(self.fail(Error::Misuse)),
+            Choice::None
+            | Choice::VncAuth
+            | Choice::Apple33
+            | Choice::Apple35
+            | Choice::Apple36 => return Err(self.fail(Error::Misuse)),
         }
         Ok(())
     }
@@ -913,6 +992,7 @@ impl Handshake {
                 Some(Step::StartTls { subtype })
             }
             State::AwaitPassword(kind) => Some(Step::NeedPassword(kind)),
+            State::AppleAuth(kind) => Some(Step::AppleAuth(kind)),
             State::Done(init) => Some(Step::Done(init)),
             _ => None,
         }
@@ -942,7 +1022,12 @@ impl Handshake {
                         return Err(Error::VersionCannotMeetPolicy { version });
                     }
                     self.version = version;
-                    out.push(&[version.line()])?;
+                    self.apple_889 = msg == b"RFB 003.889\n";
+                    if self.apple_889 {
+                        out.push(&[b"RFB 003.889\n"])?;
+                    } else {
+                        out.push(&[version.line()])?;
+                    }
                     if below {
                         self.expect(State::BelowPolicy33, 4);
                     } else if version == Version::V3_3 {
@@ -1009,6 +1094,15 @@ impl Handshake {
                     let o = self.offered;
                     let chosen = if self.version == Version::V3_8 && a.any_tls() && o.contains(19) {
                         Some(Outer::VeNCrypt)
+                    } else if self.apple_889 {
+                        [Choice::Apple33, Choice::Apple35, Choice::Apple36]
+                            .into_iter()
+                            .find(|c| {
+                                a.contains(*c)
+                                    && o.contains(c.apple_kind().map_or(0, AppleKind::number))
+                            })
+                            .and_then(|c| c.apple_kind())
+                            .map(Outer::Apple)
                     } else if a.contains(Choice::VncAuth) && o.contains(2) {
                         Some(Outer::VncAuth)
                     } else if a.contains(Choice::None) && o.contains(1) {
@@ -1150,6 +1244,7 @@ impl Handshake {
                 | State::AwaitTlsStart(_)
                 | State::AwaitTlsDone(_)
                 | State::AwaitPassword(_)
+                | State::AppleAuth(_)
                 | State::Done(_)
                 | State::Failed(_) => return Err(Error::Misuse),
             }

@@ -398,6 +398,23 @@ mod tests {
     }
 
     #[test]
+    fn ssh_password_card_strings_resolve_in_both_languages() {
+        let settings = include_str!("../locales/en-US/settings.ftl");
+        for (key, _) in settings
+            .lines()
+            .filter_map(|line| line.split_once(" = "))
+            .filter(|(key, _)| key.starts_with("ssh-auth-"))
+        {
+            let en = resolve(None, Language::English, key).expect(key);
+            let zh = resolve(None, Language::SimplifiedChinese, key).expect(key);
+            assert_ne!(en, zh, "{key}");
+            for marker in ["$target", "$store", "$label", "$count", "$name"] {
+                assert_eq!(en.contains(marker), zh.contains(marker), "{key} {marker}");
+            }
+        }
+    }
+
+    #[test]
     fn update_consent_strip_copy_has_english_and_simplified_chinese() {
         for (key, english, chinese) in [
             (

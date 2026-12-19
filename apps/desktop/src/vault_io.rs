@@ -140,6 +140,31 @@ pub(crate) fn forget_details(id: &str) {
     cache().lock().unwrap_or_else(|p| p.into_inner()).remove(id);
 }
 
+/// Adds the requested exact VNC host to a password credential. Call on the vault thread.
+pub(crate) fn authorize_vnc_credential_in_store(
+    store: &mut crate::credentials_view::Store,
+    id: &str,
+    host: &str,
+) -> Result<jettyterm_vault::Credential, String> {
+    if host.is_empty() || host.contains('*') || !crate::connect::valid_host(host) {
+        return Err("enter an exact VNC host".into());
+    }
+    let mut credential = store.details(id).map_err(|e| e.to_string())?;
+    if credential.kind != jettyterm_vault::Kind::Password || credential.source.is_some() {
+        return Err("choose a password stored in Credentials".into());
+    }
+    if !credential
+        .hosts
+        .iter()
+        .any(|scope| scope.eq_ignore_ascii_case(host))
+    {
+        credential.hosts.push(host.to_owned());
+    }
+    credential.allow_unencrypted = true;
+    store.update(id, credential).map_err(|e| e.to_string())?;
+    store.details(id).map_err(|e| e.to_string())
+}
+
 /// Reads the records of `ids` from the OS store into the cache. Blocking: call it inside [`spawn`]. The first
 /// error is returned (with the credential's label); a credential that no longer exists is skipped.
 pub(crate) fn read_details_blocking(ids: &[String]) -> Result<(), String> {

@@ -179,7 +179,7 @@ impl SessionEditor {
     pub(super) fn locate_error(&mut self, stop: Stop, key: &'static str) {
         self.pending_focus = Some(stop);
         self.validation_key = Some(key);
-        if self.kind == Kind::Rdp && stop == Group::Via.into() {
+        if matches!(self.kind, Kind::Rdp | Kind::Vnc) && stop == Group::Via.into() {
             self.advanced_open = true;
         }
         if self.kind != Kind::Ssh {
@@ -281,12 +281,22 @@ impl SessionEditor {
                 self.stop_handle(stop, cx)
                     .is_some_and(|handle| handle.is_focused(window))
             };
-            if self.vnc_security_shown() && focus(Check::RequireTls.into()) {
+            if focus(Button::Advanced.into()) {
+                if !ev.is_held {
+                    self.activate_setting(Button::Advanced, cx);
+                }
+            } else if self.advanced_open
+                && self.vnc_security_shown()
+                && focus(Check::RequireTls.into())
+            {
                 if !ev.is_held {
                     self.toggle_require_tls(cx);
                     cx.notify();
                 }
-            } else if self.tls_forget_shown(cx) && focus(Button::TlsForget.into()) {
+            } else if self.advanced_open
+                && self.tls_forget_shown(cx)
+                && focus(Button::TlsForget.into())
+            {
                 if !ev.is_held {
                     self.forget_tls(cx);
                 }

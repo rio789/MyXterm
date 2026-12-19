@@ -13,8 +13,8 @@ use jettyterm_remote_display::pipe::{DecodeError, MAX_STRING, Reader, Writer};
 use jettyterm_tlstrust::CertInfo;
 use zeroize::Zeroizing;
 
-/// Pipe version both sides must agree on.
-pub const VERSION: u16 = 1;
+/// Pipe version both sides must agree on. Version 2 adds Apple security choices to the allowed mask and auth codes.
+pub const VERSION: u16 = 2;
 /// "VNC1": tells a VNC hello from an RDP one (RDP's hello has no magic).
 pub const MAGIC: u32 = 0x564E_4331;
 /// Largest desktop side the helper accepts (the app's framebuffer cap).
@@ -29,18 +29,23 @@ pub const MAX_CREDENTIAL: usize = 1024;
 pub const SERVER_TEXT_CAP: usize = 300;
 
 /// Which security choices a connection may make (the app computes it: policy ∩ downgrade record; ADR points 6-7).
-/// Bit `n` = [`Auth`] with code `n`. Unknown bits are refused by both sides: a new security type (phase 1b's Apple
-/// DH) is a pipe version change, which is fine because the app and the helper ship together.
+/// Bit `n` = [`Auth`] with code `n`. Unknown bits are refused by both sides. New auth codes require a pipe version
+/// change, which is fine because the app and helper ship together.
 pub mod allowed {
     pub const NONE: u32 = 1 << 0;
     pub const VNC_AUTH: u32 = 1 << 1;
     pub const X509_NONE: u32 = 1 << 2;
     pub const X509_VNC: u32 = 1 << 3;
     pub const X509_PLAIN: u32 = 1 << 4;
+    pub const APPLE_RSA_SRP: u32 = 1 << 5;
+    pub const APPLE_GSS: u32 = 1 << 6;
+    pub const APPLE_SRP: u32 = 1 << 7;
     /// Every choice that runs inside TLS.
     pub const TLS: u32 = X509_NONE | X509_VNC | X509_PLAIN;
+    /// Apple private security types. Their protected records are not TLS.
+    pub const APPLE: u32 = APPLE_RSA_SRP | APPLE_GSS | APPLE_SRP;
     /// Every bit defined in this version.
-    pub const ALL: u32 = NONE | VNC_AUTH | TLS;
+    pub const ALL: u32 = NONE | VNC_AUTH | TLS | APPLE;
 }
 
 pub mod tag {
@@ -81,6 +86,12 @@ pub mod security {
     pub const VENCRYPT: u8 = 19;
     /// macOS Screen Sharing (phase 1b).
     pub const APPLE_DH: u8 = 30;
+    /// Experimental Apple RSA-wrapped SRP profile.
+    pub const APPLE_RSA_SRP: u8 = 33;
+    /// Experimental Apple Kerberos/GSS-API profile.
+    pub const APPLE_GSS: u8 = 35;
+    /// Experimental Apple direct SRP profile.
+    pub const APPLE_SRP: u8 = 36;
     /// VeNCrypt X.509 subtypes.
     pub const X509_NONE: u32 = 260;
     pub const X509_VNC: u32 = 261;
@@ -229,6 +240,9 @@ pub enum Auth {
     X509None,
     X509Vnc,
     X509Plain,
+    AppleRsaSrp,
+    AppleGss,
+    AppleSrp,
 }
 
 impl Auth {
@@ -239,6 +253,9 @@ impl Auth {
             Auth::X509None => 2,
             Auth::X509Vnc => 3,
             Auth::X509Plain => 4,
+            Auth::AppleRsaSrp => 5,
+            Auth::AppleGss => 6,
+            Auth::AppleSrp => 7,
         }
     }
 
@@ -249,6 +266,9 @@ impl Auth {
             2 => Auth::X509None,
             3 => Auth::X509Vnc,
             4 => Auth::X509Plain,
+            5 => Auth::AppleRsaSrp,
+            6 => Auth::AppleGss,
+            7 => Auth::AppleSrp,
             _ => return None,
         })
     }
@@ -262,12 +282,14 @@ impl Auth {
         self.bit() & allowed::TLS != 0
     }
 
-    /// What the server asks for: a password (VNC auth, X509Vnc), a user and a password (X509Plain), or nothing.
+    /// What the server asks for. Apple GSS uses the OS credential and does not ask the app for a password.
     pub fn credentials(self) -> Option<CredentialKind> {
         match self {
             Auth::VncAuth | Auth::X509Vnc => Some(CredentialKind::Password),
-            Auth::X509Plain => Some(CredentialKind::UserPassword),
-            Auth::None | Auth::X509None => None,
+            Auth::X509Plain | Auth::AppleRsaSrp | Auth::AppleSrp => {
+                Some(CredentialKind::UserPassword)
+            }
+            Auth::None | Auth::X509None | Auth::AppleGss => None,
         }
     }
 
@@ -356,7 +378,7 @@ pub enum FailKind {
     VeNCryptNoX509,
     /// The server refused before authentication; its reason is the detail text.
     Refused,
-    /// n0: 1 when the server says too many attempts; its reason (if any) is the detail text.
+    /// n0: 1 when the server says too many attempts, 2 for a Kerberos failure; its reason (if any) is the detail text.
     AuthFailed,
     /// The server sent plaintext after agreeing to TLS.
     BytesBeforeTls,
@@ -1150,8 +1172,14 @@ pub(crate) mod tests {
             Event::Stage(Stage::Tls),
             Event::Security {
                 minor: 8,
-                offered: Offered::from_types(&[2, 19, 30]),
-                chosen: 19,
+                offered: Offered::from_types(&[
+                    2,
+                    19,
+                    security::APPLE_RSA_SRP,
+                    security::APPLE_GSS,
+                    security::APPLE_SRP,
+                ]),
+                chosen: security::APPLE_GSS,
                 nonce: 5,
             },
             Event::TlsSubtype {
@@ -1173,6 +1201,27 @@ pub(crate) mod tests {
                 tls: true,
                 auth: Auth::X509Plain,
                 name: ServerText::from_bytes(b"desk"),
+            },
+            Event::Connected {
+                width: 1920,
+                height: 1080,
+                tls: false,
+                auth: Auth::AppleRsaSrp,
+                name: ServerText::from_bytes(b"apple"),
+            },
+            Event::Connected {
+                width: 1920,
+                height: 1080,
+                tls: false,
+                auth: Auth::AppleGss,
+                name: ServerText::from_bytes(b"apple"),
+            },
+            Event::Connected {
+                width: 1920,
+                height: 1080,
+                tls: false,
+                auth: Auth::AppleSrp,
+                name: ServerText::from_bytes(b"apple"),
             },
             Event::Resize {
                 width: 800,
@@ -1225,15 +1274,15 @@ pub(crate) mod tests {
 
     #[test]
     fn byte_fixtures() {
-        // Hello: version 1 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
+        // Hello: version 2 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
         assert_eq!(
             &Command::Hello.encode()[..],
-            &[7, 0, 0, 0, 0x01, 1, 0, 0x31, 0x43, 0x4E, 0x56]
+            &[7, 0, 0, 0, 0x01, 2, 0, 0x31, 0x43, 0x4E, 0x56]
         );
         assert!(Command::decode(0x01, &[9, 0]).is_err(), "an RDP hello");
         assert!(Event::decode(0x81, &[9, 0]).is_err(), "an RDP hello ack");
         assert!(
-            Command::decode(0x01, &[2, 0, 0x31, 0x43, 0x4E, 0x56]).is_err(),
+            Command::decode(0x01, &[1, 0, 0x31, 0x43, 0x4E, 0x56]).is_err(),
             "another pipe version"
         );
         assert_eq!(
@@ -1293,10 +1342,15 @@ pub(crate) mod tests {
                 ..request()
             },
             Request {
-                allowed: 1 << 5,
+                allowed: 1 << 8,
                 ..request()
             },
             Request {
+                pin: Some([1; 32]),
+                ..request()
+            },
+            Request {
+                allowed: allowed::APPLE,
                 pin: Some([1; 32]),
                 ..request()
             },
@@ -1398,13 +1452,32 @@ pub(crate) mod tests {
                     assert_eq!(a.code(), c);
                     assert_ne!(a.bit() & allowed::ALL, 0);
                 }
-                None => assert!(c > 4),
+                None => assert!(c > 7),
             }
         }
-        assert_eq!(allowed::ALL, 0b11111);
+        assert_eq!(allowed::ALL, 0b1111_1111);
         assert_eq!(
             allowed::TLS,
             Auth::X509None.bit() | Auth::X509Vnc.bit() | Auth::X509Plain.bit()
+        );
+        assert_eq!(
+            allowed::APPLE,
+            Auth::AppleRsaSrp.bit() | Auth::AppleGss.bit() | Auth::AppleSrp.bit()
+        );
+        assert_eq!(
+            Auth::AppleRsaSrp.credentials(),
+            Some(CredentialKind::UserPassword)
+        );
+        assert_eq!(
+            Auth::AppleSrp.credentials(),
+            Some(CredentialKind::UserPassword)
+        );
+        assert_eq!(Auth::AppleGss.credentials(), None);
+        assert!(
+            [Auth::AppleRsaSrp, Auth::AppleGss, Auth::AppleSrp]
+                .into_iter()
+                .all(|auth| !auth.is_tls()),
+            "Apple record protection is not TLS"
         );
         let o = Offered::from_types(&[0, 1, 2, 30, 255]);
         assert!(o.contains(30) && o.contains(255) && !o.contains(19));

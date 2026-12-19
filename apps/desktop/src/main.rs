@@ -47,6 +47,7 @@ mod session_tree;
 mod shell_idle;
 mod shells;
 mod splits;
+mod ssh_login;
 mod ssh_tab;
 mod tab_menu;
 mod tab_overflow;

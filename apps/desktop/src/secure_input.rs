@@ -225,25 +225,37 @@ impl KeyboardProbe for SystemKeyboard {
 /// The hint lines under a focused secret field: a non-Latin input source or an input method composing, Caps Lock
 /// on. Empty when none. `composing` also covers Linux, which has no input-source probe: an input method's pre-edit
 /// text reaching the field is what shows there.
-pub fn password_hints(
+#[cfg(test)]
+fn password_hints(source: Option<&InputSource>, caps_lock: bool, composing: bool) -> Vec<String> {
+    translated_password_hints(source, caps_lock, composing, |_, fallback| {
+        fallback.to_owned()
+    })
+}
+
+fn translated_password_hints(
     source: Option<&InputSource>,
     caps_lock: bool,
     composing: bool,
+    tr: impl Fn(&str, &str) -> String,
 ) -> Vec<String> {
     let mut out = Vec::new();
     let non_latin = source.filter(|s| !s.latin);
     if non_latin.is_some() || composing {
         let name = match non_latin.map(|s| s.name.trim()) {
-            Some(n) if !n.is_empty() => n,
-            Some(_) => "not a Latin layout",
-            None => "input method",
+            Some(n) if !n.is_empty() => n.to_owned(),
+            Some(_) => tr("ssh-auth-keyboard-non-latin", "not a Latin layout"),
+            None => tr("ssh-auth-keyboard-ime", "input method"),
         };
-        out.push(format!(
-            "Keyboard: {name} \u{2014} passwords usually need a Latin layout"
-        ));
+        out.push(
+            tr(
+                "ssh-auth-keyboard-layout",
+                "Keyboard: $name — passwords usually need a Latin layout",
+            )
+            .replace("$name", &name),
+        );
     }
     if caps_lock {
-        out.push("Caps Lock is on".to_string());
+        out.push(tr("ssh-auth-keyboard-caps", "Caps Lock is on"));
     }
     out
 }
@@ -580,13 +592,22 @@ impl Render for SecureInput {
         // A focused field being drawn is in the window; the listeners above cover the frames that don't come.
         self.secure.set(focused, window.is_window_active());
         let hints = if focused {
-            password_hints(self.source.as_ref(), window.capslock().on, self.composing)
+            translated_password_hints(
+                self.source.as_ref(),
+                window.capslock().on,
+                self.composing,
+                |key, fallback| crate::i18n::text(cx, key, fallback),
+            )
         } else {
             Vec::new()
         };
         let hints = if focused && self.dropped {
             let mut h = hints;
-            h.push(DROPPED_TEXT.to_string());
+            h.push(crate::i18n::text(
+                cx,
+                "ssh-auth-keyboard-dropped",
+                DROPPED_TEXT,
+            ));
             h
         } else {
             hints

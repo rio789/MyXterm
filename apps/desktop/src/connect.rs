@@ -13,6 +13,8 @@ pub struct SshTarget {
     pub identity_file: Option<String>,
     /// Advanced settings of a saved session (terminal connection only; the Files panel never runs a remote command).
     pub options: SshOptions,
+    /// Runtime-only OpenSSH control socket name for this connection attempt.
+    pub(crate) control_name: Option<String>,
 }
 
 impl SshTarget {
@@ -28,6 +30,23 @@ impl SshTarget {
             s.push_str(&format!(":{p}"));
         }
         s
+    }
+
+    /// A fresh terminal launch must authenticate independently. Only consumers of this
+    /// launched target (such as Files) may use its control socket.
+    pub(crate) fn for_new_connection(mut self) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        if !self.is_builtin() && control_dir().is_some() {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default();
+            let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+            let seed = format!("{}:{}:{sequence}", std::process::id(), now.as_nanos());
+            self.control_name = Some(format!("s{}", route_tag(&seed)));
+        }
+        self
     }
 
     /// Options shared by the terminal and the Files panel, so OpenSSH's `%C` resolves to the same control socket.
@@ -49,26 +68,30 @@ impl SshTarget {
             // ForwardX11Trusted and DISPLAY, and `%C` doesn't cover them. So each X11 mode + display gets its own master:
             // an untrusted tab never rides a trusted master, and an X11 tab never rides one without X11.
             let x11 = self.system_x11().control_key();
-            let name = match (&proxy, &x11) {
-                (Some(v), _) => format!(
-                    "p{}",
-                    route_tag(&format!(
-                        "{v}\0{}\0{}{}",
-                        self.destination(),
-                        self.port.unwrap_or(22),
-                        x11.as_deref().map(|k| format!("\0{k}")).unwrap_or_default()
-                    ))
-                ),
-                (None, Some(k)) => format!(
-                    "x{}",
-                    route_tag(&format!(
-                        "x11\0{k}\0{}\0{}\0{}",
-                        self.destination(),
-                        self.port.unwrap_or(22),
-                        self.jump.as_deref().unwrap_or_default()
-                    ))
-                ),
-                (None, None) => "%C".to_string(),
+            let name = if let Some(name) = &self.control_name {
+                name.clone()
+            } else {
+                match (&proxy, &x11) {
+                    (Some(v), _) => format!(
+                        "p{}",
+                        route_tag(&format!(
+                            "{v}\0{}\0{}{}",
+                            self.destination(),
+                            self.port.unwrap_or(22),
+                            x11.as_deref().map(|k| format!("\0{k}")).unwrap_or_default()
+                        ))
+                    ),
+                    (None, Some(k)) => format!(
+                        "x{}",
+                        route_tag(&format!(
+                            "x11\0{k}\0{}\0{}\0{}",
+                            self.destination(),
+                            self.port.unwrap_or(22),
+                            self.jump.as_deref().unwrap_or_default()
+                        ))
+                    ),
+                    (None, None) => "%C".to_string(),
+                }
             };
             args.extend([
                 "-o".to_string(),
@@ -202,12 +225,12 @@ impl SshTarget {
             opt("RemoteCommand", cmd.clone());
             opt("RequestTTY", "yes".into());
         }
-        if control_dir().is_some() {
+        if control_dir().is_some() && self.control_name.is_some() {
             args.extend([
                 "-o".into(),
                 "ControlMaster=auto".into(),
                 "-o".into(),
-                "ControlPersist=15".into(),
+                "ControlPersist=no".into(),
             ]);
         }
         args.push("--".into());
@@ -266,10 +289,9 @@ impl SshTarget {
     }
 
     /// How the Files panel reaches this host through the terminal's connection; `None` without a safe control dir.
-    /// System ssh panes to one destination share a control master (`ControlPersist`), so a pane's hang-up leaves
-    /// it running. The identity of that master: equal for every pane, Files and duplicate that would reuse it.
+    /// Identifies the master for this launch and the auxiliary panes that use its socket.
     pub fn control_key(&self) -> Option<String> {
-        (!self.is_builtin() && control_dir().is_some()).then(|| {
+        (!self.is_builtin() && self.control_name.is_some() && control_dir().is_some()).then(|| {
             format!(
                 "{}\0{}",
                 self.shared_options().join("\0"),
@@ -760,6 +782,7 @@ pub fn from_entry(e: &Entry) -> Result<SshTarget, String> {
             .map(|j| j.split(',').map(str::trim).collect::<Vec<_>>().join(",")),
         identity_file: e.identity_file.clone(),
         options: e.ssh.clone(),
+        control_name: None,
     };
     if e.credential
         .as_deref()
@@ -1278,26 +1301,55 @@ mod tests {
         assert!(resolve_jumps(&db, &[a]).unwrap_err().contains("built-in"));
     }
 
-    /// Tab menu Disconnect (TAB_MENU_R2 M1): panes to one destination share one master key; a different user or
-    /// port is another master; the exit command is structured and names the same socket.
+    /// Every independently opened system SSH pane owns a master; auxiliary commands use that pane's socket.
     #[test]
-    fn control_master_key_and_exit_command() {
+    fn independent_system_connections_have_distinct_control_masters() {
         let a = parse("ops@db1:2222").unwrap();
         let b = parse("ops@db1:2222").unwrap();
-        let c = parse("root@db1:2222").unwrap();
         if a.is_builtin() || control_dir().is_none() {
             assert_eq!(a.control_key(), None);
             assert_eq!(a.control_exit_args(), None);
             return;
         }
-        assert_eq!(a.control_key(), b.control_key());
-        assert_ne!(a.control_key(), c.control_key());
+        let a = a.for_new_connection();
+        let b = b.for_new_connection();
+        assert_ne!(a.control_key(), b.control_key());
+
         let args = a.control_exit_args().unwrap();
         assert_eq!(&args[..2], ["-F", "none"]);
         assert!(args.iter().any(|x| x.starts_with("ControlPath=")));
         let n = args.len();
         assert_eq!(&args[n - 4..n - 1], ["-O", "exit", "--"]);
         assert!(args[n - 1].ends_with("db1"));
+    }
+
+    #[test]
+    fn fresh_system_connections_get_separate_masters_and_files_use_their_own() {
+        if control_dir().is_none() {
+            return;
+        }
+        let target = parse("ops@db1:2222").unwrap();
+        let first = target.clone().for_new_connection();
+        let second = first.clone().for_new_connection();
+        assert_ne!(first.control_key(), second.control_key());
+        for launched in [first, second] {
+            let cmd = launched.command();
+            let control = cmd
+                .args
+                .iter()
+                .find(|arg| arg.starts_with("ControlPath="))
+                .unwrap();
+            assert!(cmd.args.iter().any(|arg| arg == "ControlPersist=no"));
+            assert!(launched.files_remote().unwrap().options.contains(control));
+            assert!(launched.control_exit_args().unwrap().contains(control));
+            assert!(
+                launched
+                    .command_in_dir("/tmp")
+                    .unwrap()
+                    .args
+                    .contains(control)
+            );
+        }
     }
 
     /// F-SEC-5: a planted symlink is refused without changing the mode of what it points to; a new directory is 0700;

@@ -279,6 +279,32 @@ fn connect_none(app: &mut App) {
 }
 
 #[test]
+fn apple_only_server_is_refused_before_selector_when_tls_required() {
+    let (port, srv) = server(|mut s| {
+        s.write_all(b"RFB 003.889\n").unwrap();
+        assert_eq!(read_n(&mut s, 12), b"RFB 003.889\n");
+        s.write_all(&[3, 33, 35, 36]).unwrap();
+        let mut reply = [0u8; 1];
+        assert_eq!(
+            s.read(&mut reply).unwrap(),
+            0,
+            "refusal sends no client bytes"
+        );
+    });
+    let mut app = App::start(request(port, allowed::TLS, None));
+    app.event("Failed", |e| {
+        matches!(
+            e,
+            Event::Failed {
+                kind: FailKind::NoAllowedType,
+                ..
+            }
+        )
+    });
+    srv.join().unwrap();
+}
+
+#[test]
 fn none_38_sends_exactly_the_expected_bytes_and_draws_the_first_picture() {
     let (port, srv) = server(|mut s| {
         none_38(&mut s, 64, 32);
@@ -946,3 +972,5 @@ fn a_server_close_after_connected_is_reported_as_closed() {
         )
     });
 }
+
+mod apple;

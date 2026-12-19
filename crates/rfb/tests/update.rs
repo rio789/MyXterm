@@ -80,6 +80,18 @@ fn update(rects: &[Vec<u8>]) -> Vec<u8> {
     v
 }
 
+fn apple_rekey_update() -> Vec<u8> {
+    let mut body = Vec::with_capacity(36);
+    body.extend_from_slice(&7u32.to_be_bytes());
+    body.extend(0x10..0x20);
+    body.extend(0x20..0x30);
+    update(&[{
+        let mut rect = rect_header(r(0, 0, 0, 0), encoding::APPLE_REKEY);
+        rect.extend_from_slice(&body);
+        rect
+    }])
+}
+
 fn r(x: u16, y: u16, width: u16, height: u16) -> Rect {
     Rect {
         x,
@@ -891,6 +903,92 @@ fn unrequested_encodings_and_messages() {
     assert_eq!(
         error_of(4, 4, &cut),
         Some(DecodeError::CutTextTooLong(u32::MAX))
+    );
+}
+
+#[test]
+fn apple_rekey_is_a_bounded_event_across_every_split() {
+    let stream = apple_rekey_update();
+    for split in 0..stream.len() {
+        let mut dec = Decoder::new(4, 4, LIMITS, &ENCODINGS).unwrap();
+        dec.requested_update();
+        let mut pixels = vec![0; 4 * 4 * 4];
+        let canvas = &mut Canvas::new(4, 4, &mut pixels).unwrap();
+        let first = dec.feed(&stream[..split], canvas).unwrap();
+        assert_eq!(first.consumed, split);
+        assert!(first.event.is_none(), "split {split}");
+        let second = dec.feed(&stream[split..], canvas).unwrap();
+        assert_eq!(second.consumed, stream.len() - split);
+        match second.event {
+            Some(Event::AppleRekey(rekey)) => {
+                assert_eq!(rekey.generation, 7);
+                assert_eq!(
+                    rekey.encrypted_key,
+                    core::array::from_fn(|i| 0x10 + i as u8)
+                );
+                assert_eq!(rekey.encrypted_iv, core::array::from_fn(|i| 0x20 + i as u8));
+                let debug = format!("{rekey:?}");
+                assert!(!debug.contains("16, 17"));
+                assert!(debug.contains("REDACTED"));
+            }
+            other => panic!("unexpected event at split {split}: {other:?}"),
+        }
+        dec.finish().unwrap();
+    }
+}
+
+#[test]
+fn apple_rekey_rejects_malformed_rectangles_and_truncation_fail_closed() {
+    let body = vec![0x5a; 36];
+    let mut valid_rect = rect_header(r(0, 0, 0, 0), encoding::APPLE_REKEY);
+    valid_rect.extend_from_slice(&body);
+
+    let two_rectangles = {
+        let mut bytes = vec![0, 0, 0, 2];
+        bytes.extend_from_slice(&valid_rect);
+        bytes
+    };
+    assert_eq!(
+        error_of(4, 4, &two_rectangles),
+        Some(DecodeError::AppleRekeyRectangleCount)
+    );
+
+    for rc in [r(1, 0, 0, 0), r(0, 1, 0, 0), r(0, 0, 1, 0), r(0, 0, 0, 1)] {
+        let mut rect = rect_header(rc, encoding::APPLE_REKEY);
+        rect.extend_from_slice(&body);
+        assert_eq!(
+            error_of(4, 4, &update(&[rect])),
+            Some(DecodeError::AppleRekeyCoordinates)
+        );
+    }
+
+    let stream = apple_rekey_update();
+    for cut in 1..stream.len() {
+        let mut dec = Decoder::new(4, 4, LIMITS, &ENCODINGS).unwrap();
+        dec.requested_update();
+        let mut pixels = vec![0; 4 * 4 * 4];
+        let canvas = &mut Canvas::new(4, 4, &mut pixels).unwrap();
+        assert!(dec.feed(&stream[..cut], canvas).unwrap().event.is_none());
+        assert_eq!(dec.finish(), Err(DecodeError::Truncated), "cut {cut}");
+        assert_eq!(dec.finish(), Err(DecodeError::Truncated), "cut {cut}");
+    }
+
+    let mut dec = Decoder::new(4, 4, LIMITS, &ENCODINGS).unwrap();
+    dec.requested_update();
+    let mut pixels = vec![0; 4 * 4 * 4];
+    let canvas = &mut Canvas::new(4, 4, &mut pixels).unwrap();
+    let mut with_trailing = stream;
+    with_trailing.push(0xff);
+    let fed = dec.feed(&with_trailing, canvas).unwrap();
+    assert_eq!(fed.consumed, with_trailing.len() - 1);
+    assert!(matches!(fed.event, Some(Event::AppleRekey(_))));
+    assert_eq!(
+        dec.feed(&with_trailing[fed.consumed..], canvas),
+        Err(DecodeError::UnknownMessage(0xff))
+    );
+    assert_eq!(
+        dec.feed(&[], canvas),
+        Err(DecodeError::UnknownMessage(0xff))
     );
 }
 

@@ -80,15 +80,14 @@ fn cred_info_in(store: &crate::credentials_view::Store, id: &str) -> Option<Cred
 }
 
 /// One saved session as a run candidate. `known_hosts` receives the engine's known_hosts files (same for every
-/// target). `local_user` stands in for a missing user name, like OpenSSH.
+/// target). Sessions needing an interactive username are excluded.
 pub fn resolve(
     e: &Entry,
     env: &AuthEnv,
     cred: Option<&CredInfo>,
-    local_user: Option<&str>,
     known_hosts: &mut Option<Vec<PathBuf>>,
 ) -> Candidate {
-    let resolved = resolve_inner(e, env, cred, local_user, known_hosts);
+    let resolved = resolve_inner(e, env, cred, known_hosts);
     Candidate {
         session_id: e.id.clone(),
         name: e.name.clone(),
@@ -102,7 +101,6 @@ fn resolve_inner(
     e: &Entry,
     env: &AuthEnv,
     cred: Option<&CredInfo>,
-    local_user: Option<&str>,
     known_hosts: &mut Option<Vec<PathBuf>>,
 ) -> Result<Resolved, Exclusion> {
     if e.kind != Kind::Ssh {
@@ -117,10 +115,25 @@ fn resolve_inner(
         ));
     }
     let mut target = connect::from_entry(e).map_err(Exclusion::Invalid)?;
-    if target.user.is_none() {
+    if target
+        .user
+        .as_deref()
+        .is_none_or(|user| user.trim().is_empty())
+    {
         target.user = cred.and_then(|c| c.username.clone());
     }
-    let t = target.builtin(local_user).map_err(Exclusion::Invalid)?;
+    if target
+        .user
+        .as_deref()
+        .is_none_or(|user| user.trim().is_empty())
+    {
+        return Err(Exclusion::NeedsSignIn(
+            crate::ssh_tab::REMOTE_USERNAME_REQUIRED.into(),
+        ));
+    }
+    let t = target
+        .builtin(connect::local_user().as_deref())
+        .map_err(Exclusion::Invalid)?;
     if known_hosts.is_none() {
         *known_hosts = Some(t.known_hosts.clone());
     }
@@ -203,7 +216,6 @@ pub fn resolve_all(
     sessions: &[Entry],
     env: &AuthEnv,
 ) -> (Vec<Candidate>, Option<Vec<PathBuf>>) {
-    let local = connect::local_user();
     let mut known = None;
     let mut out = Vec::with_capacity(ids.len());
     // One credential-store open and one id map per pass, not one per session (S11).
@@ -216,7 +228,7 @@ pub fn resolve_all(
                 let s = store.get_or_insert_with(|| crate::credentials_view::open_store().ok());
                 s.as_ref().and_then(|s| cred_info_in(s, c))
             });
-            out.push(resolve(e, env, cred.as_ref(), local.as_deref(), &mut known));
+            out.push(resolve(e, env, cred.as_ref(), &mut known));
         }
     }
     (out, known)
@@ -293,7 +305,7 @@ mod tests {
     }
 
     fn run(e: &Entry, env: &AuthEnv, cred: Option<&CredInfo>) -> Result<Resolved, Exclusion> {
-        resolve(e, env, cred, Some("me"), &mut None).resolved
+        resolve(e, env, cred, &mut None).resolved
     }
 
     #[test]
@@ -309,6 +321,31 @@ mod tests {
         assert!(
             matches!(run(&e, &agent(), None), Err(Exclusion::Invalid(_))),
             "forwarding is never used"
+        );
+    }
+
+    #[test]
+    fn missing_username_never_uses_local_account() {
+        let mut e = entry("a");
+        e.user = None;
+        e.credential = Some("c1".into());
+        assert!(matches!(
+            resolve(&e, &agent(), None, &mut None).resolved,
+            Err(Exclusion::NeedsSignIn(message)) if message.contains("remote SSH username")
+        ));
+        let credential = CredInfo {
+            label: "account".into(),
+            username: Some("vault-user".into()),
+            require_presence: false,
+            external: false,
+        };
+        assert_eq!(
+            resolve(&e, &agent(), Some(&credential), &mut None)
+                .resolved
+                .unwrap()
+                .endpoint
+                .user,
+            "vault-user"
         );
     }
 

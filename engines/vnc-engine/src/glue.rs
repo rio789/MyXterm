@@ -625,6 +625,9 @@ pub fn decode_fail(e: DecodeError) -> Fail {
         DecodeError::WorkBudget => core_code::WORK_BUDGET,
         DecodeError::AreaBudget => core_code::AREA_BUDGET,
         DecodeError::UpdateBeforeRequest => core_code::UPDATE_BEFORE_REQUEST,
+        DecodeError::Truncated
+        | DecodeError::AppleRekeyRectangleCount
+        | DecodeError::AppleRekeyCoordinates => core_code::INTERNAL,
         DecodeError::CanvasMismatch | DecodeError::Internal => core_code::INTERNAL,
     };
     Fail::new(s, K::Protocol, &[code])

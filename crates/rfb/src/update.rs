@@ -14,6 +14,7 @@
 use crate::messages::encoding;
 use miniz_oxide::inflate::stream::{InflateState, inflate};
 use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
+use zeroize::Zeroize;
 
 /// The largest ServerCutText accepted (read and discarded: the clipboard is not built yet).
 pub const MAX_CUT_TEXT: u32 = 1 << 20;
@@ -146,7 +147,7 @@ fn rows(r: Rect) -> impl Iterator<Item = u16> {
 }
 
 /// What the caller learns from [`Decoder::feed`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Event {
     /// These pixels changed.
     Damage(Rect),
@@ -159,10 +160,45 @@ pub enum Event {
     Bell,
     /// The server sent clipboard text of this many bytes; it was discarded (no clipboard yet).
     CutText { len: u32 },
+    /// Apple 33/35/36 rekey material. Generation is opaque protocol data, not a trust verdict.
+    AppleRekey(AppleRekey),
 }
 
+/// Secret-bearing fields from Apple's bounded 0x44f pseudo-rectangle.
+pub struct AppleRekey {
+    pub generation: u32,
+    pub encrypted_key: [u8; 16],
+    pub encrypted_iv: [u8; 16],
+}
+
+impl Drop for AppleRekey {
+    fn drop(&mut self) {
+        self.generation.zeroize();
+        self.encrypted_key.zeroize();
+        self.encrypted_iv.zeroize();
+    }
+}
+
+impl core::fmt::Debug for AppleRekey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AppleRekey")
+            .field("material", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl PartialEq for AppleRekey {
+    fn eq(&self, other: &Self) -> bool {
+        self.generation == other.generation
+            && self.encrypted_key == other.encrypted_key
+            && self.encrypted_iv == other.encrypted_iv
+    }
+}
+
+impl Eq for AppleRekey {}
+
 /// The result of one [`Decoder::feed`]: bytes taken and at most one event. Without an event every byte was taken.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Fed {
     pub consumed: usize,
     pub event: Option<Event>,
@@ -174,6 +210,10 @@ pub enum DecodeError {
     /// A server message type this client never enabled.
     UnknownMessage(u8),
     CutTextTooLong(u32),
+    /// The input ended in the middle of a server message.
+    Truncated,
+    AppleRekeyRectangleCount,
+    AppleRekeyCoordinates,
     /// An encoding the client did not ask for.
     UnrequestedEncoding(i32),
     /// A rectangle (or CopyRect source) outside the desktop.
@@ -225,6 +265,7 @@ enum State {
     RectHeader {
         left: u16,
     },
+    AppleRekey,
     Raw {
         r: Rect,
         left: u16,
@@ -412,6 +453,17 @@ impl Decoder {
         }
     }
 
+    /// Marks end-of-stream. A partial message permanently fails the decoder.
+    pub fn finish(&mut self) -> Result<(), DecodeError> {
+        if let State::Failed(e) = self.state {
+            return Err(e);
+        }
+        if self.state != State::MsgType || self.have != 0 {
+            return Err(self.fail(DecodeError::Truncated));
+        }
+        Ok(())
+    }
+
     fn fail(&mut self, e: DecodeError) -> DecodeError {
         self.state = State::Failed(e);
         e
@@ -583,6 +635,20 @@ impl Decoder {
                 Ok(Progress::More)
             }
             State::RectHeader { left } => self.rect_header(left),
+            State::AppleRekey => {
+                let m = self.msg();
+                let mut encrypted_key = [0u8; 16];
+                let mut encrypted_iv = [0u8; 16];
+                encrypted_key.copy_from_slice(&m[4..20]);
+                encrypted_iv.copy_from_slice(&m[20..36]);
+                let event = Event::AppleRekey(AppleRekey {
+                    generation: be32(m, 0),
+                    encrypted_key,
+                    encrypted_iv,
+                });
+                self.expect(State::MsgType, 1);
+                Ok(Progress::Event(event))
+            }
             State::CopyRect { r, left } => {
                 let (sx, sy) = (be16(m, 0), be16(m, 2));
                 let src = Rect { x: sx, y: sy, ..r };
@@ -663,8 +729,18 @@ impl Decoder {
             height: be16(m, 6),
         };
         let enc = i32::from_be_bytes(be32(m, 8).to_be_bytes());
-        if !self.requested(enc) {
+        if enc != encoding::APPLE_REKEY && !self.requested(enc) {
             return Err(DecodeError::UnrequestedEncoding(enc));
+        }
+        if enc == encoding::APPLE_REKEY {
+            if left != 1 {
+                return Err(DecodeError::AppleRekeyRectangleCount);
+            }
+            if r != Rect::default() {
+                return Err(DecodeError::AppleRekeyCoordinates);
+            }
+            self.expect(State::AppleRekey, 36);
+            return Ok(Progress::More);
         }
         match enc {
             encoding::DESKTOP_SIZE => {

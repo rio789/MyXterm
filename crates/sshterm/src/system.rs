@@ -276,6 +276,18 @@ impl SystemSignIn {
         plan: SignIn,
         vault: Option<Arc<dyn Vault>>,
     ) -> (SystemGuard, mpsc::Receiver<Request>) {
+        self.start_with_password(ssh_pid, probe, plan, vault, None)
+    }
+
+    /// Like `start`, with a password typed for this connection.
+    pub fn start_with_password(
+        self,
+        ssh_pid: u32,
+        probe: impl Probe,
+        plan: SignIn,
+        vault: Option<Arc<dyn Vault>>,
+        initial_password: Option<Secret>,
+    ) -> (SystemGuard, mpsc::Receiver<Request>) {
         let (tx, rx) = mpsc::channel(QUEUE);
         let guard = SystemGuard(self.listener.canceller());
         let mut listener = self.listener;
@@ -283,6 +295,7 @@ impl SystemSignIn {
             .name("ssh-askpass".into())
             .spawn(move || {
                 let mut core = Core::new(plan, vault, tx);
+                core.initial_password = initial_password;
                 core.resolve(&probe);
                 serve(&mut listener, &mut core, &probe, ssh_pid);
             });
@@ -307,6 +320,7 @@ pub struct Core {
     tx: mpsc::Sender<Request>,
     resolved: Option<Resolved>,
     host_key_asked: bool,
+    initial_password: Option<Secret>,
     /// Target password prompts seen.
     attempts: u32,
     /// A stored credential was sent and its outcome is pending: (id, label).
@@ -337,6 +351,7 @@ impl Core {
             tx,
             resolved: None,
             host_key_asked: false,
+            initial_password: None,
             attempts: 0,
             released: None,
             refused: false,
@@ -396,7 +411,10 @@ impl Core {
     /// Before the first automatic release: known_hosts must still hold the same keys as when ssh started (a key added
     /// in between means ssh asked and the user accepted it in the terminal, R2 B1).
     pub fn recheck(&mut self, probe: &dyn Probe) {
-        if self.attempts > 0 || self.plan.target.is_none() || self.host_key_asked {
+        if self.attempts > 0
+            || (self.plan.target.is_none() && self.initial_password.is_none())
+            || self.host_key_asked
+        {
             return;
         }
         match (probe.resolve(), &self.resolved) {
@@ -490,6 +508,20 @@ impl Core {
         }
         let mut note = None;
         if self.attempts == 1 {
+            if let Some(secret) = self.initial_password.take()
+                && !self.host_key_asked
+                && self
+                    .resolved
+                    .as_ref()
+                    .is_some_and(|r| r.host_key_known && r.strict)
+                && askpass::servable(&jettyterm_vault::Secret::from_slice(
+                    secret.expose().as_bytes(),
+                ))
+                .is_ok()
+            {
+                self.answered_at = Some(Instant::now());
+                return Some(secret);
+            }
             match self.try_release(&hop, ask) {
                 Ok(secret) => {
                     self.answered_at = Some(Instant::now());
@@ -984,6 +1016,33 @@ mod tests {
             known_keys: usize::from(known),
             prompt_host: "db1.lab".into(),
             control_path: None,
+        }
+    }
+
+    #[test]
+    fn one_time_password_only_answers_the_first_trusted_target_prompt() {
+        for (known, strict, asked) in [
+            (true, true, false),
+            (false, true, false),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            let mut r = resolved(known);
+            r.strict = strict;
+            let (mut core, _rx) = core(SignIn::default(), None, r);
+            core.host_key_asked = asked;
+            core.initial_password = Some(Secret::new(CANARY));
+            let mut pane = Pane::new(vec![]);
+            assert!(core.on_prompt(PROMPT, false, &mut pane.ask()).is_none());
+            assert!(
+                core.on_prompt("Password: ", true, &mut pane.ask())
+                    .is_none()
+            );
+            let answer = core.on_prompt(PROMPT, true, &mut pane.ask());
+            let expected = (known && strict && !asked).then_some(CANARY);
+            assert_eq!(answer.as_ref().map(Secret::expose), expected);
+            assert!(core.initial_password.is_none());
+            assert!(core.on_prompt(PROMPT, true, &mut pane.ask()).is_none());
         }
     }
 

@@ -17,6 +17,13 @@ allocates a `Vec` per rectangle. Patching it would touch most of the crate.
 Wire details below were checked against the community RFB specification (`rfbproto.rst`, read 2026-12-11) unless
 marked otherwise; every test that depends on one cites it.
 
+Apple private types 30-36 are only registered to Apple in the [IANA RFB registry](https://www.iana.org/assignments/rfb/).
+Their behavior is not defined there. Phase 1c uses the explicitly experimental, non-Apple [iShareScreen reverse-engineered
+profile](https://github.com/renegadelink/iShareScreen/blob/main/docs/apple_vnc_rfc.md) as a research lead, not as a
+normative standard. Captures and tests against supported macOS Screen Sharing versions are required before claiming
+interoperability. The profile describes AES-128-CBC records with a plain SHA-1 digest trailer, not a keyed MAC, so its
+legacy cryptography needs a security review and must never be described as TLS or authenticated encryption.
+
 ## Decision
 
 1. **Scope of phase 1.** Lab VMs (QEMU/libvirt) and Linux desktops (TigerVNC, x11vnc, wayvnc).
@@ -25,8 +32,32 @@ marked otherwise; every test that depends on one cites it.
    - Encodings: Raw, CopyRect, RRE, Hextile, ZRLE. Pseudo-encodings: Cursor, DesktopSize, LastRect,
      ExtendedDesktopSize, QEMU Extended Key Event. Bell.
    - **Apple Screen Sharing (Apple DH, type 30) is phase 1b**, after phase 1, with its own caps (prime and key
-     ≤ 512 bytes, 2 ≤ g < p−1, 1 < y < p−1) and never for PROD (it sends the macOS account password to whoever is
-     on the path). Phase 2: Tight + JPEG, clipboard, RSA-AES, ContinuousUpdates/Fence.
+     ≤ 512 bytes, 2 ≤ g < p−1, 1 < y < p−1). It is not TLS and never satisfies Require TLS or direct PROD.
+   - **Apple private security types 33, 35 and 36 are phase 1c**, after phase 1b. Community reverse engineering
+     describes 33 as RSA1-wrapped SRP, 35 as Kerberos/GSS-API and 36 as direct SRP. Types 33 and 36 derive
+     password proofs and session keys. The password is not sent as a cleartext field; type 33 additionally sends an
+     RSA-wrapped username envelope, while type 36 sends its username envelope in cleartext. These types are not
+     specified by RFC 6143 or an Apple protocol document, so the mapping and transcripts remain provisional until
+     verified against Apple Screen Sharing. Support means completing version negotiation, authentication, the
+     Apple protected-record layer and the first framebuffer update, not merely accepting the type byte. Type 35
+     requires an existing OS GSS-API Kerberos credential. Its experimental profile assumes a Kerberos GSS token
+     exchange followed by a GSS-protected 16-byte AES key. The proposed selector, length prefixes, short-token
+     prefix, terminator, SecurityResult order and target SPN are unconfirmed. Implement that profile behind strict
+     size limits and fail closed on every unexpected token or ordering; fake-server tests do not establish Apple
+     interoperability. Credentials stay in memory for the attempt, are not used before the app's `Go` decision and
+     are not persisted by VNC.
+   - Apple post-authentication protection is a distinct legacy record profile, not TLS: the reverse-engineered
+     profile uses AES-128-CBC records and a plain SHA-1 trailer over sequence number and plaintext, not a keyed MAC.
+     It provides no X.509 identity verdict, does not satisfy Require TLS or direct PROD, and must fail closed on
+     framing or trailer mismatch. Its cryptographic limits must be disclosed in the UI and ADR; do not claim modern
+     AEAD or cryptographic message authentication.
+   - Recognize Apple's `RFB 003.889` banner without echoing arbitrary server versions. Keep standard RFB 3.3, 3.7
+     and 3.8 negotiation unchanged. The current experimental profile replies with the exact `003.889` banner and
+     uses Apple ClientInit flags `0xC1` after Apple authentication. Treat `0xC1` as a provisional profile assumption,
+     covered by transcript fixtures but not confirmed against Apple. Other versions keep standard ClientInit `0x01`.
+     Apple security types do not satisfy Require TLS or direct PROD, even when their record layer encrypts pixels,
+     because they have no X.509 identity verdict.
+   - Phase 2: Tight + JPEG, clipboard, other Apple security variants, ContinuousUpdates/Fence.
    - Phase 1 clipboard: ServerCutText is drained (≤ 1 MiB) and dropped; ClientCutText is never sent.
 2. **Own client in three crates, the protocol in a helper process per tab.**
    - `crates/rfb` (`myxterm-rfb`): the sans-IO RFB core. Bytes in, actions out; no socket, no clock, no thread.
@@ -45,8 +76,14 @@ marked otherwise; every test that depends on one cites it.
      (RDP_EMBED_R1 B1). Built in the **main workspace and lockfile** (the crypto and TLS crate versions it needs are
      the same in both lockfiles today), with `-p myxterm-vnc-engine` so the app's feature set is not unified into
      it, and a `cargo tree -e features` check pinning what it links.
-   - Crypto only from crates already in the graph: `des` (VNC auth), rustls via tlstrust (VeNCrypt X.509); phase 1b
-     `aes`, `md-5` and a bignum crate (to be checked against the lockfile then). No new crypto code is written.
+   - Crypto only from reviewed dependencies: `des` (VNC auth), rustls via tlstrust (VeNCrypt X.509), and the phase-1c
+     Apple record profile's `aes 0.9.4`, `cbc 0.2.1` and `sha1 0.11.0` from crates.io under MIT OR Apache-2.0, plus
+     `subtle 2.6.1` under BSD-3-Clause. They provide AES-128-CBC, SHA-1 trailer calculation and constant-time
+     trailer comparison. The trailer is unkeyed and is not a MAC. Type 35's GSS adapter uses `cross-krb5 0.5.0`
+     under MIT from crates.io, with default features disabled, backed by `libgssapi 0.11.0` and
+     `libgssapi-sys 0.3.4` under MIT. It requires the platform GSS implementation and uses the current OS credential;
+     the helper has been compiled on macOS. Linux native build prerequisites and Windows SSPI behavior
+     remain to be verified. No cryptographic primitive is written in this project.
 3. **Shared remote-display crate first.** The protocol-neutral app-side parts of `crates/rdp` move to
    `crates/remote-display` (`myxterm-remote-display`) before any VNC code, as its own PR: pipe framing primitives,
    the helper supervisor (generic over a `Protocol` trait), the bounded `Framebuffer` with `Damage`, and `Fit`.
@@ -86,11 +123,14 @@ marked otherwise; every test that depends on one cites it.
      session opens in the system client, never by a direct dial. The `ssh -W` prototype (Windows handle
      inheritance, Win32-OpenSSH) moves to the front of the plan.
 6. **The client's policy picks the security type, never the server's order, at two levels** (M5).
-   - Outer list, within what the policy allows: VeNCrypt (19) > (1b: Apple DH) > VNC auth (2) > None (1).
+   - Outer list, within what the policy allows: VeNCrypt (19) > (1c: Apple 33/35/36, then 1b: Apple DH 30) > VNC
+     auth (2) > None (1). Type 35 is selectable only with a usable GSS-API credential. The server's order never
+     picks the method. Apple types leave the allowed set whenever Require TLS applies or the path is direct PROD.
      Inside VeNCrypt: X509Plain > X509Vnc > X509None, only subtypes both offered and allowed.
    - **Versions** (spec: 3.3, 3.7, 3.8; "3.5 … should be interpreted as 3.3"): major 3 with minor 3-6 → 3.3; minor
-     7 → 3.7; minor 8 and above (Apple's `003.889` included) → 3.8. Our reply is always one of the three exact
-     strings, never an echo. Below 3.3, major ≠ 3 (RealVNC 4.x/5.x) and `000.000` (repeater) are named refusals;
+     7 → 3.7; minor 8 and above → 3.8. Apple's exact `003.889` banner is a separate, explicitly recognized
+     profile for phase 1b/1c; reply with the exact `003.889` banner only for that exact input. Other supported server
+     versions receive one of the three standard version lines, never an arbitrary echoed banner. Below 3.3, major ≠ 3 (RealVNC 4.x/5.x) and `000.000` (repeater) are named refusals;
      anything that is not exactly `RFB ddd.ddd\n` is "not a VNC server". **When the version can't carry anything the
      policy allows (3.3 with TLS required, or 3.3 with neither None nor VNC auth allowed), refuse before sending our
      version line**, with one exception (review VNC-TUNNEL-R2, F2): for 3.3 the version line is sent and the 4-byte
@@ -119,6 +159,9 @@ marked otherwise; every test that depends on one cites it.
    *Amended 2026-12-12 (VNC-UI-R4 M2):* the record is `vnc_security.txt`, one line `<via> <host>:<port> plain-ok|tls`
    (`-` for a direct route), monotone and failing closed; Require TLS is derived from it and shown locked in the
    editor, never written to sessions.toml at connect.
+   With Require TLS off, ordinary connections proceed with the negotiated security type. The tab asks for
+   confirmation on an explicit retry without TLS after VeNCrypt negotiation fails, or before using OS Kerberos.
+   Existing `plain-ok` records remain readable. Connections now write only verified TLS records.
 8. **Identity** = (the tunnel SSH session's host:port value read at connect time, or none; target host; port),
    with host strings canonicalised exactly as tlstrust's pin key does. It is used for the pin key, the downgrade
    record, the remembered-credential scope, the strip and the PROD close confirmation. Editing the tunnel's host
@@ -128,10 +171,22 @@ marked otherwise; every test that depends on one cites it.
    the core computes the DES response and wipes at once, storing nothing, and writes into a fixed-capacity
    zeroizing outbound buffer. VNC auth uses the first 8 **bytes** of the UTF-8 password (spec: truncated, padded
    with zeroes; bit order reversed per byte); the card says so when the password is longer. X509Plain credentials
-   are refused, never cut, above the cap. Remember: only for VNC auth or X509Plain, off by default, stored after a
-   successful SecurityResult, never auto-used on a direct connection without TLS unless the credential carries the
-   vault's "may be sent unencrypted" flag, never offered for PROD without TLS. A SecurityResult without TLS is
-   unauthenticated: the Remember text says a password used on such a route is exposed to anyone on the path.
+   are refused, never cut, above the cap. The VNC session editor can explicitly store a password, with an optional
+   username, in the OS credential store. It scopes the credential to the exact host and saves the credential ID
+   in the session. The built-in tab uses a matching saved credential automatically when the server requests it.
+   It opens the sign-in form when the credential is unavailable, requires user confirmation or the server rejects it.
+   A typed password takes precedence when the form is open.
+   Without verified TLS, the vault requires explicit permission for unencrypted use and exact host scope, and
+   refuses PROD. The VNC session editor offers an explicit action that adds the current host to the selected stored
+   password credential's scope and enables its unencrypted-use permission. The permission applies to every exact host
+   listed on that credential; wildcard-only matches do not authorize release. Automatic saving after successful sign-in is a separate planned feature. Apple 33/36 credentials use the
+   same in-pane, attempt-scoped zeroizing flow. Their
+   password is consumed only by the SRP proof and never serialized as plaintext; type 33's username envelope is
+   RSA-wrapped, while type 36's username envelope is cleartext. Type 35 uses an OS GSS-API context and the current
+   user's explicit Kerberos credential; it never prompts for or stores a Kerberos password in VNC. Apple private
+   transcripts and the AES-CBC/SHA-1 record profile are experimental reverse-engineered behavior, not an Apple
+   specification. Exact version, authentication and record fixtures are required per supported profile before
+   release. No failed or incomplete Apple handshake may reach `Connected` or be reported as TLS.
 10. **Untrusted server data and limits.** The VNC_TAB_R1 M4 table is adopted as written (framebuffer default cap
     3840x2160, hard 8192x4320 pixels; per-update decoded area ≤ 4 × framebuffer and a cap on rects per update,
     zero-area ones included, for LastRect streams; rect maths checked; RRE/Hextile/ZRLE limits; cursor ≤ 256x256;
@@ -181,7 +236,7 @@ marked otherwise; every test that depends on one cites it.
     X.509`), text and icon, never colour alone; in a narrow pane the buttons, then the size, then the auth plate go
     first, never PROD, host or the security plate. "No password" is a warning only on a direct route. Observe mode
     is a text plate. The local cursor overlay is clipped to the remote image and hidden while a card shows. Cards are
-    drawn in place of the image: connecting, first unencrypted connect, password (states the transport), certificate
+    drawn in place of the image: connecting, explicit retry without TLS or Kerberos consent, password (states the transport), certificate
     first use (says what is sent; for X509Plain that the server receives the password itself; Cancel, Trust once,
     Always trust for this host and port), certificate changed, downgrade stop (Disconnect first, then a TLS-only
     Reconnect), a refusal below the policy (an RFB 3.3 server that only refuses, as a lockout does; the session
@@ -218,13 +273,52 @@ marked otherwise; every test that depends on one cites it.
       inside an update resets the damage collected so far.
 
 ## Consequences
+- **Apple phase 1c (2026-12-18, experimental).** The helper and desktop accept the three choices under
+  the policy above. The pipe still reports the RFB 3.8 family as minor 8. Only the helper sees and verifies the
+  exact private banner. It waits for Go before using credentials and sends the selector and first frame together.
+  Desktop confirmation is mandatory for each Kerberos attempt, even with an earlier plain VNC consent.
+- **Protocol evidence.** [DeskVNC SRP](https://github.com/psmux/DeskVNC/blob/ba7cf22a85fc66917563c3c429e8b6a916518f20/crates/vnc-core/src/security/apple_srp.rs)
+  and its [session layer](https://github.com/psmux/DeskVNC/tree/ba7cf22a85fc66917563c3c429e8b6a916518f20/crates/vnc-core/src/apple)
+  informed the framing, padded generator hash, and rekey order. [electerm](https://github.com/electerm/electerm/blob/ff55b9f15dc320d56504cdb3e2eb295bfd8beb72/src/client/components/vnc/vnc-session.jsx)
+  delegates to noVNC and supplies no independent evidence for the Kerberos transcript. Neither project is a dependency.
+- **SRP.** Type 33 sends a 14-byte RSA1 key request after 0x21, checks a 2048-bit SPKI and encrypts the
+  identity with PKCS#1 v1.5. The RSA key is unauthenticated, so this cannot guarantee identity privacy against
+  substitution. Type 36 uses nested big-endian lengths. Both restrict SRP to the 4096-bit group with g=5,
+  PBKDF2-HMAC-SHA512 (1 to 1,000,000 iterations), SHA-512 proofs with padded g and empty proof identity,
+  constant-time M2 verification and a separate zero SecurityResult. The initial wrapping key is SHA-256(K)[0..16].
+  The helper uses crates.io packages rsa 0.9.10 for public-key encryption, crypto-bigint 0.7.11 for group
+  arithmetic, pbkdf2 0.13.0 and sha2 0.11.2 for derivation, and rand_core 0.9.5 for OS randomness.
+  All five are MIT OR Apache-2.0.
+- **Provisional GSS.** Use the configured name in `vnc/host` with the platform realm. Acquire the OS token
+  before writing 0x23. Exchange a zero u32 in each direction, then one pair of u32-length tokens (1 MiB cap).
+  Require completion without another output token, a u16-length sealed acceptor Wrap token (16–4096 bytes),
+  a 16-byte unwrapped key, a zero terminator and a separate zero SecurityResult. No password fallback.
+- **Records.** After 0xC1 and ServerInit, send SetEncryption(1), SetMode(1), SetEncryption(2). Require one
+  0x44f rekey rectangle before Connected. Each direction maintains its own CBC chain and sequence across
+  messages. Each client message occupies one record. Rekey rotates both directions without resetting counters.
+  A framing or integrity error closes the socket without sending further input or release messages.
+- **Verification.** The loopback helper tests in `engines/vnc-engine/tests/apple` use an independent SRP server
+  calculation and exercise both password branches through protected pixels, a second key and keyboard input.
+  They also check bad proofs, truncated and oversized frames, malformed initial rekey headers, cancellation and corrupted records.
+  The type 35 transcript test substitutes a synthetic GSS context. Real Kerberos, Apple Screen Sharing and
+  Linux VNC interoperability remain unverified. Multi-user session selection, virtual display setup and other
+  Apple metadata extensions are outside this profile. An unsupported prelude ends the attempt.
+  For live acceptance use an isolated, authorized Mac with each type, verify the first image and keyboard
+  response, then repeat with a bad login and with Require TLS enabled and check that no desktop opens.
+- **Local checks (Apple Silicon, 2026-12-18).** 171 tests across jettyterm-rfb, jettyterm-vnc and
+  jettyterm-vnc-engine passed. The desktop VNC filter passed 40 tests. Workspace formatting, diff checks,
+  strict Clippy for the three protocol/helper crates and the desktop dependency isolation check passed.
+  Desktop strict Clippy still reports unrelated dead code and style diagnostics in session_tree.rs,
+  sidebar_tree.rs and toasts.rs. The fast build and `cargo xtask bundle-macos --fast` produced an arm64
+  ad-hoc signed bundle. Strict deep signature verification passed. The local debug-strip tool reported
+  SIGABRT. The app is not notarized. The packaged helper links the system GSS framework.
 - More code of our own (the handshake, five decoders, VeNCrypt and their tests: re-estimated after the handshake
   PR) in exchange for caller-side policy, in-place decoding, VeNCrypt and fuzzable parsing.
 - A second helper binary to package and sign next to `myxterm-rdp-engine` (zip, tar.gz and .app today; deb, rpm,
   AppImage and MSI are open for both).
 - Residuals: on the TLS path the certificate verdict comes from the helper, which has parsed the server's version
   and security list before it; rustls keeps plaintext (X509Plain credentials) in its own buffers until encrypted.
-- macOS users of Screen Sharing need phase 1b; until then type 2 (if the Mac offers it) or the system client.
+- The system client remains available for unsupported Screen Sharing profiles, including Apple DH type 30.
 - Users see the VNC tab only once tunnels in a tab exist (step 6); until then VNC opens in the system client as today.
 
 ## Delivery order

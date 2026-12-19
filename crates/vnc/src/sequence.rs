@@ -154,6 +154,15 @@ impl Sequence {
                     security::NONE => a & allowed::NONE != 0,
                     security::VNC_AUTH => a & allowed::VNC_AUTH != 0,
                     security::VENCRYPT => a & allowed::TLS != 0 && *minor == 8,
+                    security::APPLE_RSA_SRP => {
+                        *minor == 8 && a & allowed::APPLE_RSA_SRP != 0 && !self.route.tls_only()
+                    }
+                    security::APPLE_GSS => {
+                        *minor == 8 && a & allowed::APPLE_GSS != 0 && !self.route.tls_only()
+                    }
+                    security::APPLE_SRP => {
+                        *minor == 8 && a & allowed::APPLE_SRP != 0 && !self.route.tls_only()
+                    }
                     _ => false,
                 };
                 if !ok {
@@ -319,10 +328,18 @@ impl Sequence {
         }
     }
 
-    /// The choice the server and the policy agreed on runs without TLS (None or VNC auth): on a direct route the
-    /// plate is red ("UNENCRYPTED") and the app shows that before it sends `Go`.
+    /// The chosen security has no X.509 TLS. Apple record protection is not TLS, so those choices also return true.
     pub fn unencrypted(&self) -> bool {
-        matches!(self.chosen, Some(security::NONE | security::VNC_AUTH))
+        matches!(
+            self.chosen,
+            Some(
+                security::NONE
+                    | security::VNC_AUTH
+                    | security::APPLE_RSA_SRP
+                    | security::APPLE_GSS
+                    | security::APPLE_SRP
+            )
+        )
     }
 
     /// The `Go` for the reported choice. Refused for PROD when the choice has no TLS, unless the path is a loopback
@@ -337,6 +354,9 @@ impl Sequence {
         self.auth = match self.chosen {
             Some(security::NONE) => Some(Auth::None),
             Some(security::VNC_AUTH) => Some(Auth::VncAuth),
+            Some(security::APPLE_RSA_SRP) => Some(Auth::AppleRsaSrp),
+            Some(security::APPLE_GSS) => Some(Auth::AppleGss),
+            Some(security::APPLE_SRP) => Some(Auth::AppleSrp),
             _ => None,
         };
         self.state = State::Handshaking;
@@ -656,6 +676,90 @@ mod tests {
         assert!(refused(request(), security(3, &[1, 2], 2)));
         assert!(refused(request(), security(5, &[2], 2)));
         assert!(!refused(request(), security(3, &[2], 2)));
+    }
+
+    #[test]
+    fn apple_choices_require_their_explicit_policy_bits() {
+        for security_type in [
+            security::APPLE_RSA_SRP,
+            security::APPLE_GSS,
+            security::APPLE_SRP,
+        ] {
+            let mut s = start(Request {
+                allowed: allowed::ALL & !allowed::APPLE,
+                ..request()
+            });
+            assert!(
+                s.accept(&security(8, &[security_type], security_type))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn apple_choices_are_rejected_by_tls_only_and_prod_direct_policy() {
+        for security_type in [
+            security::APPLE_RSA_SRP,
+            security::APPLE_GSS,
+            security::APPLE_SRP,
+        ] {
+            for (allowed_bits, route) in [
+                (allowed::TLS, DIRECT),
+                (
+                    allowed::ALL,
+                    Route {
+                        prod: true,
+                        path: Path::Direct,
+                    },
+                ),
+                (
+                    allowed::ALL,
+                    Route {
+                        prod: true,
+                        path: Path::TunnelOnward,
+                    },
+                ),
+            ] {
+                let mut sequence = Sequence::new(
+                    Request {
+                        allowed: allowed_bits,
+                        ..request()
+                    },
+                    route,
+                );
+                ok(
+                    &mut sequence,
+                    &[
+                        Event::Stage(Stage::Connecting),
+                        Event::Stage(Stage::Negotiating),
+                    ],
+                );
+                assert!(
+                    sequence
+                        .accept(&security(8, &[security_type], security_type))
+                        .is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn apple_security_is_never_reported_as_tls() {
+        for security_type in [
+            security::APPLE_RSA_SRP,
+            security::APPLE_GSS,
+            security::APPLE_SRP,
+        ] {
+            let mut s = start(Request {
+                allowed: allowed::ALL,
+                ..request()
+            });
+            s.accept(&security(8, &[security_type], security_type))
+                .unwrap();
+            assert!(s.unencrypted());
+            s.go().unwrap();
+            assert!(!s.auth.unwrap().is_tls());
+        }
     }
 
     const PATHS: [Path; 4] = [

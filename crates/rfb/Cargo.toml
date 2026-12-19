@@ -8,6 +8,11 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+# Apple RFB private record profile (legacy AES-128-CBC + SHA-1 trailer, never TLS).
+aes = { version = "0.9.4", features = ["zeroize"] }
+cbc = { version = "0.2.1", features = ["block-padding", "zeroize"] }
+sha1 = "0.11"
+subtle = "2.6"
 # VNC authentication is DES-ECB over the challenge (RFC 6143 §7.2.2). RustCrypto's implementation, already in the
 # lockfile; `zeroize` wipes the key schedule on drop.
 des = { version = "0.9", features = ["zeroize"] }

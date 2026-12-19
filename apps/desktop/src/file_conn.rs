@@ -476,6 +476,15 @@ impl FileConn {
         self.connect(cx);
     }
 
+    pub(crate) fn rebind_system(
+        &mut self,
+        remote: Option<jettyterm_files::Remote>,
+        cx: &mut Context<Self>,
+    ) {
+        self.source = remote.map(Source::System);
+        self.connect(cx);
+    }
+
     /// The terminal this connection rides on was disconnected by the user: transfers in flight are cancelled (the
     /// engine is dropped, which stops them and removes their partial files) and Files says why. A reconnect of the
     /// terminal rebinds it ([`FileConn::rebind`]); Files' own Reconnect starts it again.

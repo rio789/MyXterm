@@ -8,8 +8,8 @@
 
 use jettyterm_rfb::handshake::{MAX_CREDENTIAL, MAX_TEXT};
 use jettyterm_rfb::{
-    AllowedSet, Choice, Error, Handshake, Outbound, Outer, PasswordKind, PixelFormat, Policy,
-    Secret, Stage, Step, Subtypes, Version, vncauth,
+    AllowedSet, AppleKind, Choice, Error, Handshake, Outbound, Outer, PasswordKind, PixelFormat,
+    Policy, Secret, Stage, Step, Subtypes, Version, vncauth,
 };
 
 const V33: &[u8; 12] = b"RFB 003.003\n";
@@ -148,8 +148,10 @@ fn drive(
                 // A wait reached inside a turn (not at its start, which is the TLS case) means the server did not wait
                 // for our answer: the engine feeds what it holds, and that is an error.
                 let inside = off + c > 0;
-                if matches!(step, Step::Chose { .. } | Step::NeedPassword(_))
-                    && inside
+                if matches!(
+                    step,
+                    Step::Chose { .. } | Step::NeedPassword(_) | Step::AppleAuth(_)
+                ) && inside
                     && !held.is_empty()
                 {
                     let e = hs.receive(held).expect_err("bytes during a wait");
@@ -166,6 +168,7 @@ fn drive(
                         Err(e) => Err(e),
                     },
                     Step::Chose { .. } => hs.proceed(&mut out),
+                    Step::AppleAuth(_) => hs.apple_done(&mut out),
                     Step::NeedPassword(_) => match secret {
                         Some(s) => hs.password(s, &mut out),
                         None => {
@@ -269,7 +272,6 @@ fn version_table() {
         (b"RFB 003.007\n", Version::V3_7),
         (b"RFB 003.008\n", Version::V3_8),
         (b"RFB 003.009\n", Version::V3_8),
-        (b"RFB 003.889\n", Version::V3_8),
     ];
     for (line, v) in ok {
         let mut hs = Handshake::new(all());
@@ -283,6 +285,18 @@ fn version_table() {
         );
         assert_eq!(hs.version(), *v);
     }
+    let mut apple = Handshake::new(all());
+    let mut apple_out = Outbound::new();
+    assert_eq!(apple.receive(b"RFB 003.889\n"), Ok(12));
+    assert_eq!(apple.step(&mut apple_out), Ok(Step::NeedMore));
+    assert!(apple.apple_889());
+    assert_eq!(apple_out.as_slice(), b"RFB 003.889\n");
+    let mut newer_standard = Handshake::new(all());
+    let mut standard_out = Outbound::new();
+    newer_standard.receive(b"RFB 003.009\n").unwrap();
+    newer_standard.step(&mut standard_out).unwrap();
+    assert!(!newer_standard.apple_889());
+    assert_eq!(standard_out.as_slice(), b"RFB 003.008\n");
     let refused: &[(&[u8], Error)] = &[
         (
             b"RFB 003.002\n",
@@ -448,12 +462,26 @@ fn a_close_while_the_3_3_answer_is_owed_is_the_policy_failure() {
 // Security type choice
 
 /// The reference rule (ADR-0014 point 6), written independently of the implementation.
-fn expected_outer(version: Version, allowed: AllowedSet, offered: &[u8]) -> Option<Outer> {
+fn expected_outer(
+    version: Version,
+    apple_889: bool,
+    allowed: AllowedSet,
+    offered: &[u8],
+) -> Option<Outer> {
     let tls = [Choice::X509None, Choice::X509Vnc, Choice::X509Plain]
         .iter()
         .any(|c| allowed.contains(*c));
     if version == Version::V3_8 && tls && offered.contains(&19) {
         Some(Outer::VeNCrypt)
+    } else if apple_889 {
+        [
+            (Choice::Apple33, AppleKind::RsaSrp),
+            (Choice::Apple35, AppleKind::GssApi),
+            (Choice::Apple36, AppleKind::Srp),
+        ]
+        .into_iter()
+        .find(|(choice, kind)| allowed.contains(*choice) && offered.contains(&kind.number()))
+        .map(|(_, kind)| Outer::Apple(kind))
     } else if allowed.contains(Choice::VncAuth) && offered.contains(&2) {
         Some(Outer::VncAuth)
     } else if allowed.contains(Choice::None) && offered.contains(&1) {
@@ -470,8 +498,11 @@ fn subsets() -> impl Iterator<Item = AllowedSet> {
         Choice::X509None,
         Choice::X509Vnc,
         Choice::X509Plain,
+        Choice::Apple33,
+        Choice::Apple35,
+        Choice::Apple36,
     ];
-    (0u8..32).map(move |bits| {
+    (0u16..256).map(move |bits| {
         choices
             .iter()
             .enumerate()
@@ -532,7 +563,7 @@ fn policy_matrix_and_server_order_never_matter() {
                         assert!(out.is_empty());
                         continue;
                     }
-                    match expected_outer(version, allowed, offer) {
+                    match expected_outer(version, false, allowed, offer) {
                         Some(chosen) => {
                             let Ok(Step::Chose {
                                 chosen: got,
@@ -558,6 +589,184 @@ fn policy_matrix_and_server_order_never_matter() {
             }
         }
     }
+}
+
+#[test]
+fn apple_private_types_require_the_exact_banner_and_client_policy() {
+    let apple_banner = b"RFB 003.889\n";
+    let offered = [33, 35, 36];
+    let expected = [
+        (33, AppleKind::RsaSrp),
+        (35, AppleKind::GssApi),
+        (36, AppleKind::Srp),
+    ];
+
+    for (number, kind) in expected {
+        let allowed = match kind {
+            AppleKind::RsaSrp => Choice::Apple33,
+            AppleKind::GssApi => Choice::Apple35,
+            AppleKind::Srp => Choice::Apple36,
+        };
+        let mut hs = Handshake::new(policy(AllowedSet::EMPTY.with(allowed)));
+        let mut out = Outbound::new();
+        assert_eq!(hs.receive(apple_banner), Ok(apple_banner.len()));
+        assert_eq!(hs.step(&mut out), Ok(Step::NeedMore));
+        let types = list(&offered);
+        assert_eq!(hs.receive(&types[..1]), Ok(1));
+        assert_eq!(hs.step(&mut out), Ok(Step::NeedMore));
+        assert_eq!(hs.receive(&types[1..]), Ok(types.len() - 1));
+        assert_eq!(
+            hs.step(&mut out),
+            Ok(Step::Chose {
+                version: Version::V3_8,
+                offered: t_offered(&offered),
+                chosen: Outer::Apple(kind),
+            })
+        );
+        assert_eq!(out.as_slice(), apple_banner);
+        out.clear();
+        hs.proceed(&mut out).unwrap();
+        assert_eq!(out.as_slice(), &[number]);
+        out.clear();
+        assert_eq!(hs.step(&mut out), Ok(Step::AppleAuth(kind)));
+        assert_eq!(hs.stage(), Stage::Auth);
+    }
+
+    // TLS remains preferred, then Apple type order is fixed by policy, not the server's list order.
+    let mut hs = Handshake::new(all());
+    let mut out = Outbound::new();
+    hs.receive(apple_banner).unwrap();
+    hs.step(&mut out).unwrap();
+    out.clear();
+    let types = list(&[36, 35, 33, 19]);
+    hs.receive(&types[..1]).unwrap();
+    assert_eq!(hs.step(&mut out), Ok(Step::NeedMore));
+    out.clear();
+    hs.receive(&types[1..]).unwrap();
+    assert!(matches!(
+        hs.step(&mut out),
+        Ok(Step::Chose {
+            chosen: Outer::VeNCrypt,
+            ..
+        })
+    ));
+
+    let mut hs = Handshake::new(all());
+    let mut out = Outbound::new();
+    hs.receive(apple_banner).unwrap();
+    hs.step(&mut out).unwrap();
+    out.clear();
+    let types = list(&[36, 35, 33]);
+    hs.receive(&types[..1]).unwrap();
+    assert_eq!(hs.step(&mut out), Ok(Step::NeedMore));
+    out.clear();
+    hs.receive(&types[1..]).unwrap();
+    assert!(matches!(
+        hs.step(&mut out),
+        Ok(Step::Chose {
+            chosen: Outer::Apple(AppleKind::RsaSrp),
+            ..
+        })
+    ));
+
+    // Standard 3.8, later standard version banners and unknown Apple-adjacent types cannot select private auth.
+    for banner in [V38.as_slice(), b"RFB 003.890\n", b"RFB 003.888\n"] {
+        let mut hs = Handshake::new(all());
+        let mut out = Outbound::new();
+        let stream = cat(&[banner, &list(&[33, 35, 36])]);
+        hs.receive(&stream).unwrap();
+        assert_eq!(hs.step(&mut out), Ok(Step::NeedMore));
+        out.clear();
+        hs.receive(&stream[12..]).unwrap();
+        assert_eq!(hs.step(&mut out), Ok(Step::NeedMore));
+        out.clear();
+        hs.receive(&stream[13..]).unwrap();
+        assert_eq!(
+            hs.step(&mut out),
+            Err(Error::NoAllowedType {
+                version: Version::V3_8,
+                offered: t_offered(&[33, 35, 36]),
+            })
+        );
+        assert_ne!(out.as_slice(), apple_banner);
+    }
+    let mut hs = Handshake::new(all());
+    let mut out = Outbound::new();
+    let unknown = cat(&[apple_banner, &list(&[34, 37])]);
+    hs.receive(&unknown).unwrap();
+    assert_eq!(hs.step(&mut out), Ok(Step::NeedMore));
+    out.clear();
+    hs.receive(&unknown[12..13]).unwrap();
+    assert_eq!(hs.step(&mut out), Ok(Step::NeedMore));
+    out.clear();
+    hs.receive(&unknown[13..]).unwrap();
+    assert!(matches!(
+        hs.step(&mut out),
+        Err(Error::NoAllowedType { .. })
+    ));
+}
+
+#[test]
+fn apple_takeover_rejects_unnegotiated_calls_and_server_bytes() {
+    let mut hs = Handshake::new(all());
+    let mut out = Outbound::new();
+    assert_eq!(hs.apple_done(&mut out), Err(Error::Misuse));
+    assert!(out.is_empty());
+
+    let mut hs = Handshake::new(policy(AllowedSet::EMPTY.with(Choice::Apple35)));
+    let mut out = Outbound::new();
+    hs.receive(b"RFB 003.889\n").unwrap();
+    hs.step(&mut out).unwrap();
+    out.clear();
+    hs.receive(&[1]).unwrap();
+    assert_eq!(hs.step(&mut out), Ok(Step::NeedMore));
+    out.clear();
+    hs.receive(&[35]).unwrap();
+    assert!(matches!(hs.step(&mut out), Ok(Step::Chose { .. })));
+    out.clear();
+    hs.proceed(&mut out).unwrap();
+    out.clear();
+    assert_eq!(hs.step(&mut out), Ok(Step::AppleAuth(AppleKind::GssApi)));
+    assert_eq!(
+        hs.receive(&[0, 0, 0, 0]),
+        Err(Error::UnexpectedData { stage: Stage::Auth })
+    );
+    assert_eq!(
+        hs.apple_done(&mut out),
+        Err(Error::UnexpectedData { stage: Stage::Auth })
+    );
+    assert!(out.is_empty());
+}
+
+#[test]
+fn apple_done_sends_shared_client_init_then_uses_server_init_parser() {
+    let mut hs = Handshake::new(policy(AllowedSet::EMPTY.with(Choice::Apple36)));
+    let mut out = Outbound::new();
+    hs.receive(b"RFB 003.889\n").unwrap();
+    hs.step(&mut out).unwrap();
+    out.clear();
+    hs.receive(&[1]).unwrap();
+    assert_eq!(hs.step(&mut out), Ok(Step::NeedMore));
+    out.clear();
+    hs.receive(&[36]).unwrap();
+    assert!(matches!(hs.step(&mut out), Ok(Step::Chose { .. })));
+    out.clear();
+    hs.proceed(&mut out).unwrap();
+    out.clear();
+    assert_eq!(hs.step(&mut out), Ok(Step::AppleAuth(AppleKind::Srp)));
+    hs.apple_done(&mut out).unwrap();
+    assert_eq!(out.as_slice(), &[0xC1]);
+    out.clear();
+    assert_eq!(hs.stage(), Stage::Init);
+    let init = server_init(800, 600, b"apple");
+    hs.receive(&init[..24]).unwrap();
+    assert_eq!(hs.step(&mut out), Ok(Step::NeedMore));
+    hs.receive(&init[24..]).unwrap();
+    assert!(matches!(
+        hs.step(&mut out),
+        Ok(Step::Done(init)) if init.width == 800 && init.height == 600
+    ));
+    assert_eq!(hs.desktop_name(), b"apple");
 }
 
 #[test]
@@ -697,7 +906,12 @@ fn vnc_authentication_on_each_version() {
 }
 
 fn t_offered(types: &[u8]) -> jettyterm_rfb::Offered {
-    let stream = cat(&[V38, &list(types)]);
+    let banner: &[u8] = if types.iter().any(|t| [33, 35, 36].contains(t)) {
+        b"RFB 003.889\n"
+    } else {
+        V38
+    };
+    let stream = cat(&[banner, &list(types)]);
     let mut hs = Handshake::new(all());
     let mut out = Outbound::new();
     let mut fed = 0;

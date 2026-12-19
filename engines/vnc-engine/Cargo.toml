@@ -13,6 +13,9 @@ license.workspace = true
 name = "jettyterm-vnc-engine"
 path = "src/main.rs"
 
+[lib]
+path = "src/gss.rs"
+
 [dependencies]
 jettyterm-vnc = { path = "../../crates/vnc" }
 jettyterm-rfb = { path = "../../crates/rfb" }
@@ -28,6 +31,14 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 # TCP keepalive intervals (tokio exposes only the on/off switch).
 socket2 = "0.6"
 zeroize = "1.7"
+cross-krb5 = { version = "=0.5.0", default-features = false }
+# RSA1 compatibility envelope encryption, crates.io, MIT OR Apache-2.0.
+rsa = { version = "=0.9.10", features = ["getrandom"] }
+crypto-bigint = { version = "=0.7.11", default-features = false, features = ["zeroize"] }
+pbkdf2 = { version = "=0.13.0", default-features = false, features = ["sha2"] }
+rand_core = { version = "=0.9.5", default-features = false, features = ["os_rng"] }
+sha2 = { version = "=0.11.2", default-features = false, features = ["zeroize"] }
+subtle = { version = "=2.6.1", default-features = false }
 
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }

@@ -70,7 +70,7 @@ fn require_encrypted_destination(
     }
 }
 
-fn opened_store() -> Result<crate::credentials_view::Store, jettyterm_vault::Error> {
+pub(crate) fn opened_store() -> Result<crate::credentials_view::Store, jettyterm_vault::Error> {
     let mut store =
         crate::credentials_view::open_store().map_err(jettyterm_vault::Error::Unavailable)?;
     let marks: Vec<String> = rejected()
@@ -218,12 +218,11 @@ fn plan_for(entry: &Entry) -> Option<CredentialPlan> {
 }
 
 /// The saved SSH session that *is* this jump hop: same host (ASCII case-insensitive), port and login name. Its user
-/// is the session's own, else its credential's, else the local login name (as the engine would use). Two or more
+/// is the session's own or its credential's. Two or more
 /// matching sessions are ambiguous: none is used (nothing is released, nothing remembered for that hop).
 fn jump_session<'a>(
     hop: &jettyterm_sshterm::Hop,
     sessions: &'a [Entry],
-    local: Option<&str>,
 ) -> Option<(&'a Entry, Option<CredentialPlan>)> {
     let mut found = sessions
         .iter()
@@ -235,8 +234,7 @@ fn jump_session<'a>(
             let user = e
                 .user
                 .clone()
-                .or_else(|| plan.as_ref().and_then(|p| p.username.clone()))
-                .or_else(|| local.map(str::to_string));
+                .or_else(|| plan.as_ref().and_then(|p| p.username.clone()));
             (user.as_deref() == Some(hop.user.as_str())).then_some((e, plan))
         });
     let first = found.next()?;
@@ -253,7 +251,6 @@ fn sign_in(
     prod: bool,
     lookup: impl Fn(&Entry) -> Option<CredentialPlan>,
 ) -> Result<SignIn, String> {
-    let local = connect::local_user();
     let mut s = SignIn {
         target: plan,
         prod,
@@ -292,8 +289,7 @@ fn sign_in(
                 let user = e
                     .user
                     .as_deref()
-                    .or_else(|| plan.as_ref()?.username.as_deref())
-                    .or(local.as_deref());
+                    .or_else(|| plan.as_ref()?.username.as_deref());
                 if !e.host.trim().eq_ignore_ascii_case(&hop.host)
                     || e.port.unwrap_or(22) != hop.port
                     || user != Some(hop.user.as_str())
@@ -312,7 +308,7 @@ fn sign_in(
             }
             Some(None) => continue,
             None => {
-                let Some(found) = jump_session(hop, sessions, local.as_deref()) else {
+                let Some(found) = jump_session(hop, sessions) else {
                     continue;
                 };
                 found
@@ -340,6 +336,39 @@ fn sign_in(
     Ok(s)
 }
 
+fn apply_credential_username(target: &mut SshTarget, plan: Option<&CredentialPlan>) {
+    if target
+        .user
+        .as_deref()
+        .is_none_or(|user| user.trim().is_empty())
+    {
+        target.user = plan
+            .and_then(|credential| credential.username.clone())
+            .filter(|username| crate::connect::valid_user(username));
+    }
+}
+
+pub(crate) fn credential_username(id: &str) -> Option<String> {
+    crate::vault_io::cached(id)
+        .and_then(|credential| credential.username)
+        .filter(|username| crate::connect::valid_user(username))
+}
+
+pub(crate) const REMOTE_USERNAME_REQUIRED: &str =
+    "Enter a remote SSH username in the session settings.";
+
+pub(crate) fn require_saved_username(target: &SshTarget) -> Result<(), String> {
+    if target
+        .user
+        .as_deref()
+        .is_some_and(|user| !user.trim().is_empty())
+    {
+        Ok(())
+    } else {
+        Err(REMOTE_USERNAME_REQUIRED.into())
+    }
+}
+
 fn is_prod(entry: Option<&Entry>) -> bool {
     entry
         .and_then(|e| e.primary_environment())
@@ -354,6 +383,7 @@ pub struct SystemPlan {
     probe: jettyterm_sshterm::system::OpenSsh,
     plan: SignIn,
     pub prod: bool,
+    initial_password: Option<jettyterm_ssh::Secret>,
 }
 
 #[cfg(unix)]
@@ -367,7 +397,13 @@ impl SystemPlan {
         tokio::sync::mpsc::Receiver<jettyterm_sshterm::Request>,
     ) {
         let vault: Arc<dyn Vault> = Arc::new(AppVault);
-        self.sign_in.start(pid, self.probe, self.plan, Some(vault))
+        self.sign_in.start_with_password(
+            pid,
+            self.probe,
+            self.plan,
+            Some(vault),
+            self.initial_password,
+        )
     }
 }
 
@@ -414,6 +450,20 @@ pub fn system_sign_in(
     prod: bool,
     cmd: &mut jettyterm_terminal::Command,
 ) -> Result<SystemPlan, String> {
+    system_sign_in_with_password(target, entry, prod, cmd, None)
+}
+
+#[cfg(unix)]
+pub fn system_sign_in_with_password(
+    target: &SshTarget,
+    entry: Option<&Entry>,
+    prod: bool,
+    cmd: &mut jettyterm_terminal::Command,
+    initial_password: Option<jettyterm_ssh::Secret>,
+) -> Result<SystemPlan, String> {
+    if entry.is_some() {
+        require_saved_username(target)?;
+    }
     let dir =
         connect::control_dir().ok_or("JettyTerm has no private folder for ssh's control socket")?;
     let remote = target
@@ -446,6 +496,7 @@ pub fn system_sign_in(
         },
         plan,
         prod,
+        initial_password,
     })
 }
 
@@ -535,10 +586,12 @@ fn prepare_with_password(
 > {
     let plan = entry.and_then(plan_for);
     let mut target = target.clone();
-    if target.user.is_none() {
-        // The credential's login name, decided before connecting (VAULT_SESSION_EDITOR_R1 §3.3).
-        target.user = plan.as_ref().and_then(|p| p.username.clone());
+    // The credential's login name, decided before connecting (VAULT_SESSION_EDITOR_R1 §3.3).
+    apply_credential_username(&mut target, plan.as_ref());
+    if entry.is_some() {
+        require_saved_username(&target)?;
     }
+    // The fallback is still available for ad hoc addresses, including manually entered jumps.
     let mut t = target.builtin(connect::local_user().as_deref())?;
     if password.is_some() {
         t.hop.identity_files.clear();
@@ -579,6 +632,71 @@ fn prepare_with_password(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn built_in_saved_session_needs_a_remote_username() {
+        let entry = ssh("saved", "server.example", None, None);
+        let target = connect::from_entry(&entry).unwrap();
+        let result = prepare(&target, Some(&entry), &[], (100, 30), EngineLink::default());
+        assert!(matches!(result, Err(message) if message.contains("remote SSH username")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn system_saved_session_requires_username_and_preserves_one_time_password() {
+        use jettyterm_terminal::Command;
+        let entry = ssh("saved", "server.example", None, None);
+        let target = connect::from_entry(&entry).unwrap();
+        let mut cmd = Command::default();
+        assert!(
+            system_sign_in_with_password(&target, Some(&entry), false, &mut cmd, None).is_err()
+        );
+        assert!(cmd.args.is_empty());
+
+        let mut target = target;
+        target.user = Some("remote-user".into());
+        let mut cmd = target.command();
+        let secret = jettyterm_ssh::Secret::new("once-only");
+        let plan =
+            system_sign_in_with_password(&target, Some(&entry), false, &mut cmd, Some(secret))
+                .expect("configured remote user");
+        assert!(plan.initial_password.is_some());
+        assert!(!cmd.args.iter().any(|arg| arg.contains("once-only")));
+        assert!(
+            !cmd.env
+                .iter()
+                .any(|(key, value)| key.contains("once-only") || value.contains("once-only"))
+        );
+    }
+
+    #[test]
+    fn session_and_credential_usernames_precede_local_default() {
+        let plan = CredentialPlan {
+            id: "credential".into(),
+            label: "Saved login".into(),
+            username: Some("vault-user".into()),
+            require_presence: false,
+            external: None,
+        };
+        let mut target = SshTarget {
+            host: "server.example".into(),
+            ..SshTarget::default()
+        };
+        apply_credential_username(&mut target, Some(&plan));
+        assert_eq!(target.user.as_deref(), Some("vault-user"));
+
+        target.user = Some("session-user".into());
+        apply_credential_username(&mut target, Some(&plan));
+        assert_eq!(target.user.as_deref(), Some("session-user"));
+
+        target.user = None;
+        let plan = CredentialPlan {
+            username: None,
+            ..plan
+        };
+        apply_credential_username(&mut target, Some(&plan));
+        assert_eq!(target.user, None);
+    }
 
     #[test]
     fn desktop_release_refuses_cleartext_before_opening_the_keychain() {

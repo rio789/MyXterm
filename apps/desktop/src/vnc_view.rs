@@ -4,7 +4,7 @@
 //! the RDP tab (`remote_view`).
 //!
 //! The order of a connection, as the user sees it: (PROD only: a start card that needs two presses) → connecting →
-//! (no TLS on a direct route: the first-unencrypted card, unless this host and port were accepted before) →
+//! (confirmation for an explicit retry without TLS or use of OS Kerberos) →
 //! (a certificate the system does not trust: the trust card; a changed pinned certificate: a hard stop) →
 //! (a password card) → the desktop. PROD never connects without TLS and opens view-only. A failure is a card in
 //! MyXterm's words, with what the server said under Details.
@@ -20,11 +20,11 @@ use crate::text_input::TextInput;
 use crate::theme::{self, c, color, size};
 use crate::workspace::{ButtonKind, Workspace};
 use gpui::{
-    App, Bounds, ClickEvent, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
-    FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, KeyboardButton, Keystroke,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    RenderImage, Role, ScrollDelta, ScrollEvent, Subscription, Task, Toggled, UTF16Selection,
-    Window, canvas, div, prelude::*, px, size as gsize,
+    App, Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, RenderImage, Role, ScrollDelta,
+    ScrollEvent, Subscription, Task, UTF16Selection, Window, canvas, div, prelude::*, px,
+    size as gsize,
 };
 use jettyterm_remote_display::fit::Fit;
 use jettyterm_remote_display::framebuffer::Rect;
@@ -50,10 +50,8 @@ pub use crate::remote_view::capture::RELEASE_CHORD;
 
 /// How long the first press of a PROD confirmation stays armed.
 const ARM: Duration = Duration::from_secs(5);
-/// The slot in `VncView::stops` of the first-unencrypted card's tick (the buttons use the slots from 0).
-const TICK: usize = 7;
 /// The slot of a card's Details toggle (the last Tab stop when the card has a detail).
-const DETAILS: usize = 8;
+const DETAILS: usize = 7;
 /// The bell plate shows this long, at most once per this interval (no animation: reduced motion is respected).
 const BELL: Duration = Duration::from_millis(1500);
 /// The line on a card whose restarted attempt asked a different question (review VNC-VIEW-R1 M2).
@@ -356,8 +354,6 @@ pub struct VncView {
     narrowed: Narrowed,
     /// The record for this identity when the attempt started.
     record: Option<Word>,
-    /// The first-unencrypted card's "don't show this again" tick.
-    plain_ok: bool,
     /// This attempt came from "Connect without TLS…": no record is written and the card has no tick (review
     /// VNC-VIEW-R1 M3). Cleared by a new attempt.
     no_record: bool,
@@ -377,7 +373,7 @@ pub struct VncView {
     /// The answers the restarted attempt gives by itself, each once (review VNC-VIEW-R1 M2).
     answer_go: Option<Question>,
     answer_password: Option<Question>,
-    /// The first-unencrypted question this attempt answered (carried into a restart from the password card).
+    /// The security confirmation this attempt answered (carried into a restart from the password card).
     answered_go: Option<Question>,
     /// This attempt is a restart after the server stopped waiting: another stop ends with the normal card.
     restarted: bool,
@@ -385,6 +381,11 @@ pub struct VncView {
     asking: Option<Question>,
     facts: Facts,
     user: gpui::Entity<TextInput>,
+    editor_password: Option<jettyterm_ssh::Secret>,
+    vault_task: Option<gpui::Task<()>>,
+    submitted_password: Option<CredentialKind>,
+    #[cfg(test)]
+    test_vault: Option<crate::credentials_view::Store>,
     password: gpui::Entity<SecureInput>,
     card_error: Option<String>,
     /// A neutral line on the card ([`ASKS_ELSE`]).
@@ -438,9 +439,38 @@ impl Focusable for VncView {
     }
 }
 
+/// The manual sign-in field can use the account name from already loaded credential metadata.
+fn login_username(entry: &Entry) -> String {
+    entry
+        .user
+        .clone()
+        .or_else(|| {
+            let id = entry.credential.as_deref()?;
+            let credential = crate::vault_io::cached(id)?;
+            if credential.hosts.is_empty()
+                || credential.hosts.iter().any(|pattern| {
+                    jettyterm_vault::credentials::host_matches(pattern, entry.host.trim())
+                })
+            {
+                credential.username
+            } else {
+                None
+            }
+        })
+        .filter(|user| crate::remote_desktop::valid_desktop_user(user))
+        .unwrap_or_default()
+}
+
 impl VncView {
-    pub fn new(entry: &Entry, window: &mut Window, cx: &mut Context<Self>) -> VncView {
-        Self::with(entry, Dial::Engine, records_path(), pins_path(), window, cx)
+    pub fn new(
+        entry: &Entry,
+        password: Option<jettyterm_ssh::Secret>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> VncView {
+        let mut view = Self::with(entry, Dial::Engine, records_path(), pins_path(), window, cx);
+        view.editor_password = password;
+        view
     }
 
     /// Tests: a view whose helpers are fake pipes from `dial` (`None`: no engine), with its records and pins in
@@ -478,8 +508,8 @@ impl VncView {
             .environment
             .as_deref()
             .is_some_and(jettyterm_sessions::is_prod_env);
-        let user =
-            cx.new(|cx| TextInput::new("User name", entry.user.as_deref().unwrap_or_default(), cx));
+        let username = login_username(entry);
+        let user = cx.new(|cx| TextInput::new("Username", &username, cx));
         let password = cx.new(|cx| SecureInput::new("Password", cx));
         let focus = cx.focus_handle();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
@@ -535,7 +565,6 @@ impl VncView {
             pins_file,
             narrowed: Narrowed::default(),
             record: None,
-            plain_ok: false,
             no_record: false,
             verified: None,
             larger_once: false,
@@ -550,11 +579,16 @@ impl VncView {
             asking: None,
             facts: Facts::default(),
             user,
+            editor_password: None,
+            vault_task: None,
+            submitted_password: None,
+            #[cfg(test)]
+            test_vault: None,
             password,
             card_error: None,
             card_note: None,
             focus_card: true,
-            stops: (0..9).map(|_| cx.focus_handle()).collect(),
+            stops: (0..=DETAILS).map(|_| cx.focus_handle()).collect(),
             stop_count: Cell::new(0),
             details_open: false,
             keyboard: Keyboard::new(),
@@ -621,6 +655,15 @@ impl VncView {
     /// The saved session was edited (review VNC-VIEW-R1 minor 8). The next attempt (Reconnect) uses its host, port
     /// and Require TLS; a live connection keeps the identity it dialled. The environment applies at once.
     pub fn set_entry(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+        if self.entry.host != entry.host
+            || self.entry.port != entry.port
+            || self.entry.user != entry.user
+            || self.entry.desktop != entry.desktop
+            || self.entry.credential != entry.credential
+        {
+            self.editor_password = None;
+            self.vault_task = None;
+        }
         let environment = entry.primary_environment().map(str::to_owned);
         self.entry = Entry {
             environment: self.entry.environment.clone(),
@@ -719,6 +762,8 @@ impl VncView {
             s.disconnect();
         }
         self.session = None;
+        self.vault_task = None;
+        self.submitted_password = None;
         self.captured = false;
         self.marked = None;
         self.keyboard.release_all();
@@ -734,6 +779,7 @@ impl VncView {
         self.pending_restart = false;
         self.card_note = None;
         self.password.update(cx, |p, cx| p.clear(cx));
+        self.editor_password = None;
         self.phase = Phase::Ended { card, detail };
         self.focus_card = true;
     }
@@ -856,10 +902,15 @@ impl VncView {
     /// Starts an attempt. The order (VNC-UI-R4 M1): the pin, the record, the PROD arm, the engine; an unreadable
     /// pin or record file stops before anything else.
     fn start(&mut self, how: Attempt, window: &mut Window, cx: &mut Context<Self>) {
+        self.vault_task = None;
+        self.submitted_password = None;
         // A new attempt takes the edited session's identity; a retry keeps the one it retries.
         if matches!(how, Attempt::New { .. }) {
             self.host = self.entry.host.trim().to_string();
             self.port = self.entry.port.unwrap_or(VNC_PORT);
+            let username = login_username(&self.entry);
+            self.user
+                .update(cx, |field, cx| field.set_text(&username, cx));
             // The tab dials directly until the relay lands (step 6): a tunnelled session is refused just below, so
             // there is no via yet. With the relay, the via session's `records::via_addr` goes here.
             self.via = None;
@@ -973,9 +1024,8 @@ impl VncView {
         self.stopped_waiting = None;
         self.restarted = again;
         if !again {
-            // A restart keeps the card's answers (and its tick) for the same questions; anything else starts over,
+            // A restart keeps the card's answers for the same questions; anything else starts over,
             // the typed password included (round 2, N2).
-            self.plain_ok = false;
             self.answer_go = None;
             self.answer_password = None;
             self.password.update(cx, |p, cx| p.clear(cx));
@@ -1109,6 +1159,7 @@ impl VncView {
             Event::Security { .. } => self.security(cx),
             Event::TlsVerified { sha256 } => self.verified = Some(sha256),
             Event::CertUntrusted(info) => {
+                self.editor_password = None;
                 self.retry = self
                     .session
                     .as_ref()
@@ -1117,6 +1168,7 @@ impl VncView {
                 self.focus_card = true;
             }
             Event::CertChanged { pinned, presented } => {
+                self.editor_password = None;
                 self.phase = Phase::Changed { pinned, presented };
                 self.focus_card = true;
             }
@@ -1124,12 +1176,22 @@ impl VncView {
                 let q = self.question();
                 self.asking = q;
                 self.phase = Phase::Password(kind);
+                // Sequence has validated the requested credential shape and any required TLS verdict.
+                if let Some(secret) = self.editor_password.take() {
+                    self.password.update(cx, |p, cx| p.prefill(secret, cx));
+                    if kind == CredentialKind::Password || !self.user.read(cx).text().trim().is_empty() {
+                        self.submit_password(cx);
+                    }
+                    self.focus_card = true;
+                    return;
+                }
                 match self.answer_password.take() {
                     Some(a) if Some(a) == q => {
                         self.submit_password(cx);
                         return;
                     }
                     Some(_) => self.asks_else(cx),
+                    None if !self.restarted => self.submit_saved_password(true, cx),
                     None => {}
                 }
                 self.focus_card = true;
@@ -1137,6 +1199,8 @@ impl VncView {
             Event::Connected {
                 width, height, tls, ..
             } => {
+                self.editor_password = None;
+                self.submitted_password = None;
                 self.connected(width, height, tls);
                 // Nothing typed for a card outlives the connection (round 2, N2); the pane takes the focus (N3).
                 self.password.update(cx, |p, cx| p.clear(cx));
@@ -1184,7 +1248,7 @@ impl VncView {
         }
     }
 
-    /// The security choice arrived: go on, ask first, or refuse.
+    /// Continue with the negotiated security type, asking only for a fallback or OS Kerberos.
     fn security(&mut self, cx: &mut Context<Self>) {
         let Some(s) = &self.session else { return };
         let unencrypted = s.sequence().unencrypted();
@@ -1193,7 +1257,8 @@ impl VncView {
             self.end(policy::prod_unencrypted_card(), None, cx);
             return;
         }
-        if policy::ask_before_unencrypted(self.path, unencrypted, self.record) {
+        // A plain VNC consent cannot authorize use of the OS Kerberos ticket.
+        if s.sequence().chosen() == Some(security::APPLE_GSS) || (unencrypted && self.no_record) {
             let q = self.question();
             self.asking = q;
             match self.answer_go.take() {
@@ -1264,14 +1329,9 @@ impl VncView {
             let _ = self.drain.unbounded_send(());
         }
         let verified = tls && self.verified.is_some();
-        if let Some(word) = policy::record_to_write(
-            self.prod,
-            self.path,
-            self.record,
-            verified,
-            self.plain_ok,
-            self.no_record,
-        ) && let Some(p) = &self.records_file
+        if let Some(word) =
+            policy::record_to_write(self.prod, self.record, verified, self.no_record)
+            && let Some(p) = &self.records_file
         {
             let saved = Records::open(p)
                 .and_then(|mut r| r.record(self.via.as_deref(), &self.host, self.port, word));
@@ -1295,6 +1355,24 @@ impl VncView {
         detail: &str,
         cx: &mut Context<Self>,
     ) {
+        if kind == FailKind::AuthFailed
+            && numbers[0] == 0
+            && let Some(credential_kind) = self.submitted_password.take()
+            && let Some(question) = self.asking
+        {
+            if let Some(mut session) = self.session.take() {
+                session.disconnect();
+            }
+            self.stopped_waiting = Some(question);
+            self.phase = Phase::Password(credential_kind);
+            self.card_error = Some(tr(
+                cx,
+                "vnc-login-rejected",
+                "The server rejected the login. Check the credentials and try again.",
+            ));
+            self.focus_card = true;
+            return;
+        }
         // A card waiting for the user outlives the server's wait once (VNC-UI-R4 M5); a second stop in a row, or
         // MyXterm's own 5-minute wait, ends with the normal card.
         if matches!(self.phase, Phase::Unencrypted | Phase::Password(_))
@@ -1303,6 +1381,8 @@ impl VncView {
             && self.asking.is_some()
         {
             self.stopped_waiting = self.asking;
+            self.vault_task = None;
+            self.focus_card = true;
             return;
         }
         // The trust card stays: its answer is a new attempt.
@@ -1333,7 +1413,7 @@ impl VncView {
     }
 
     /// The server stopped waiting while the card was up: the answer starts a new attempt with the same request,
-    /// which gives this answer (and the first-unencrypted one this attempt gave) by itself once.
+    /// which gives this answer (and the security confirmation this attempt gave) by itself once.
     fn restart_after_wait(&mut self, cx: &mut Context<Self>) {
         let q = self.stopped_waiting.or(self.asking);
         match self.phase {
@@ -1351,10 +1431,120 @@ impl VncView {
         cx.notify();
     }
 
+    fn saved_login(&self) -> Option<(&str, CredentialKind)> {
+        let Phase::Password(kind) = self.phase else {
+            return None;
+        };
+        if self.stopped_waiting.is_some()
+            || self.session.is_none()
+            || self.entry.host.trim() != self.host
+            || self.entry.port.unwrap_or(VNC_PORT) != self.port
+            || self.entry.desktop.tunnel_via.is_some()
+        {
+            return None;
+        }
+        let id = self.entry.credential.as_deref()?;
+        (!jettyterm_vault::is_ssh_key_id(id)).then_some((id, kind))
+    }
+
+    fn submit_saved_password(&mut self, automatic: bool, cx: &mut Context<Self>) {
+        let Some((id, kind)) = self.saved_login() else {
+            return;
+        };
+        if self.vault_task.is_some() || !self.password.read(cx).is_empty() {
+            return;
+        }
+        let id = id.to_owned();
+        let host = self.host.clone();
+        let encrypted = self.verified.is_some();
+        let prod = self.prod;
+        let username = self.user.read(cx).text();
+        let read_id = id.clone();
+        #[cfg(test)]
+        let test_vault = self.test_vault.take();
+        let read = cx.background_executor().spawn(async move {
+            #[cfg(not(test))]
+            let store = crate::ssh_tab::opened_store()?;
+            #[cfg(test)]
+            let store = test_vault.expect("isolated VNC credential store");
+            if automatic && store.details(&read_id)?.require_presence {
+                return Ok(None);
+            }
+            store
+                .release_to(
+                    &read_id,
+                    &jettyterm_vault::Destination {
+                        host: &host,
+                        encrypted,
+                        prod,
+                        exact_scope: false,
+                    },
+                )
+                .map(Some)
+        });
+        self.card_error = None;
+        self.vault_task = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
+            let _ = this.update(cx, |v, cx| {
+                v.vault_task = None;
+                v.focus_card = true;
+                if v.saved_login() != Some((id.as_str(), kind))
+                    || prod != v.prod
+                    || encrypted != v.verified.is_some()
+                    || username != v.user.read(cx).text()
+                    || !v.password.read(cx).is_empty()
+                {
+                    cx.notify();
+                    return;
+                }
+                match result {
+                    Ok(None) => {}
+                    Ok(Some(release)) => {
+                        let user = release.username.as_deref().unwrap_or(username.trim());
+                        let user = if kind == CredentialKind::UserPassword {
+                            crate::remote_desktop::valid_desktop_user(user)
+                                .then(|| Secret::new(zeroize::Zeroizing::new(user.to_owned())))
+                                .flatten()
+                        } else {
+                            None
+                        };
+                        let secret = std::str::from_utf8(release.secret.expose())
+                            .ok()
+                            .and_then(|s| Secret::new(zeroize::Zeroizing::new(s.to_owned())));
+                        if let Some(secret) = secret
+                            && (kind == CredentialKind::Password || user.is_some())
+                        {
+                            v.send_credentials(user, secret, cx);
+                            return;
+                        }
+                        v.card_error = Some(tr(cx, "vnc-saved-login-invalid", "The saved login needs a valid username and password. Enter them manually to sign in."));
+                    }
+                    Err(jettyterm_vault::Error::Unencrypted { .. }) => {
+                        v.card_error = Some(tr(cx, "vnc-saved-login-unencrypted", "This connection has no verified TLS. The saved credential must allow unencrypted use and be scoped to this host. You can enter the password manually."));
+                    }
+                    Err(_) => {
+                        v.card_error = Some(tr(cx, "vnc-saved-login-unavailable", "Could not use the saved credential for this host. You can enter the password manually."));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.saved_login().is_some() && self.password.read(cx).is_empty() {
+            self.submit_saved_password(false, cx);
+        } else {
+            self.submit_password(cx);
+        }
+    }
+
     fn submit_password(&mut self, cx: &mut Context<Self>) {
         let Phase::Password(kind) = self.phase else {
             return;
         };
+        self.vault_task = None;
         if let Some(why) = self.password.read(cx).input_problem() {
             self.card_error = Some(crate::secure_input::problem_text(why).into());
             cx.notify();
@@ -1390,9 +1580,17 @@ impl VncView {
             cx.notify();
             return;
         };
+        self.send_credentials(user, secret, cx);
+    }
+
+    fn send_credentials(&mut self, user: Option<Secret>, secret: Secret, cx: &mut Context<Self>) {
+        let Phase::Password(kind) = self.phase else {
+            return;
+        };
         let Some(s) = &mut self.session else { return };
         match s.credentials(user, secret) {
             Ok(()) => {
+                self.submitted_password = Some(kind);
                 self.card_error = None;
                 self.card_note = None;
                 self.phase = Phase::Connecting(Stage::Authenticating);
@@ -1780,8 +1978,10 @@ impl VncView {
                 self.capture(window, cx);
                 cx.stop_propagation();
             }
-            Phase::Password(_) if key == "enter" && !self.on_card_button(window) => {
-                self.submit_password(cx);
+            Phase::Password(_)
+                if key == "enter" && self.vault_task.is_none() && !self.on_card_button(window) =>
+            {
+                self.sign_in(cx);
                 cx.stop_propagation();
             }
             _ if key == "escape" && self.menu.is_some() => {
@@ -1837,23 +2037,17 @@ impl VncView {
             .any(|s| s.is_focused(window))
     }
 
-    /// Whether the first-unencrypted card shows its "don't show this again" tick.
-    fn tick_shown(&self) -> bool {
-        !self.no_record && !self.prod
-    }
-
-    /// The card's Tab stops in visual order: the password card's fields or the first-unencrypted card's tick, then
+    /// The card's Tab stops in visual order: the password card's fields, then
     /// the buttons, then a Details toggle.
     fn card_stops(&self, cx: &App) -> Vec<FocusHandle> {
         let mut out = Vec::new();
         match self.phase {
-            Phase::Password(kind) => {
+            Phase::Password(kind) if self.vault_task.is_none() => {
                 if kind == CredentialKind::UserPassword {
                     out.push(self.user.read(cx).focus_handle(cx));
                 }
                 out.push(self.password.read(cx).focus_handle(cx));
             }
-            Phase::Unencrypted if self.tick_shown() => out.push(self.stops[TICK].clone()),
             _ => {}
         }
         out.extend(self.stops[..self.stop_count.get()].iter().cloned());
@@ -1903,9 +2097,10 @@ impl VncView {
 
     /// The card's default focus (VNC-UI-R4, review VNC-VIEW-R1 B1): the password field (the user name only when it
     /// is empty); the pane while connecting (Escape cancels); else the first button, which is Cancel on the
-    /// first-unencrypted and the trust card, so Enter never connects without TLS and never trusts.
+    /// security confirmation and trust cards, so Enter never grants consent or trusts a certificate.
     fn focus_first_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = match self.phase {
+            Phase::Password(_) if self.vault_task.is_some() => None,
             Phase::Password(kind) => {
                 let user_empty = self.user.read(cx).text().trim().is_empty();
                 Some(if kind == CredentialKind::UserPassword && user_empty {
@@ -1962,6 +2157,61 @@ fn ended_card(title: &str, body: impl Into<String>, buttons: &[Button]) -> Card 
         title: title.into(),
         body: body.into(),
         buttons: buttons.to_vec(),
+    }
+}
+
+fn auth_label(auth: Auth) -> (&'static str, &'static str, u32) {
+    match auth {
+        Auth::None => ("vnc-auth-none", "No password", color::WARN),
+        Auth::X509None => (
+            "vnc-auth-x509-none",
+            "No password · TLS",
+            color::TEXT_TERTIARY,
+        ),
+        Auth::VncAuth => ("vnc-auth-vnc", "VNC password", color::TEXT_TERTIARY),
+        Auth::X509Vnc => (
+            "vnc-auth-x509-vnc",
+            "VNC password · TLS",
+            color::TEXT_TERTIARY,
+        ),
+        Auth::X509Plain => (
+            "vnc-auth-x509-plain",
+            "User + password · TLS",
+            color::TEXT_TERTIARY,
+        ),
+        Auth::AppleRsaSrp => (
+            "vnc-auth-apple-rsa-srp",
+            "Apple RSA-SRP · experimental legacy security",
+            color::WARN,
+        ),
+        Auth::AppleGss => (
+            "vnc-auth-apple-gss",
+            "Apple Kerberos · experimental legacy security",
+            color::WARN,
+        ),
+        Auth::AppleSrp => (
+            "vnc-auth-apple-srp",
+            "Apple SRP · experimental legacy security",
+            color::WARN,
+        ),
+    }
+}
+
+fn apple_security_disclosure(chosen: Option<u8>) -> Option<(&'static str, &'static str)> {
+    match chosen? {
+        security::APPLE_RSA_SRP => Some((
+            "vnc-disclosure-apple-rsa-srp",
+            "Experimental Apple legacy security (type 33). It is not TLS and does not verify the server certificate. Its AES-CBC records use a plain SHA-1 trailer, not a keyed MAC.",
+        )),
+        security::APPLE_GSS => Some((
+            "vnc-disclosure-apple-gss",
+            "Experimental Apple legacy security (type 35). It is not TLS and does not verify the server certificate. Its AES-CBC records use a plain SHA-1 trailer, not a keyed MAC.",
+        )),
+        security::APPLE_SRP => Some((
+            "vnc-disclosure-apple-srp",
+            "Experimental Apple legacy security (type 36). It is not TLS and does not verify the server certificate. Its AES-CBC records use a plain SHA-1 trailer, not a keyed MAC.",
+        )),
+        _ => None,
     }
 }
 
@@ -2057,65 +2307,6 @@ fn localized_security_offers(offered: &str, cx: &App) -> String {
         .join(", ")
 }
 
-fn checkbox(
-    id: &'static str,
-    focus: &FocusHandle,
-    on: bool,
-    text: String,
-    toggle: impl Fn(&mut VncView, &mut Context<VncView>) + 'static,
-    cx: &mut Context<VncView>,
-) -> gpui::AnyElement {
-    crate::workspace::focusable(div().id(id))
-        .track_focus(focus)
-        .role(Role::CheckBox)
-        .aria_label(text.clone())
-        .aria_toggled(if on { Toggled::True } else { Toggled::False })
-        .flex()
-        .items_center()
-        .gap_2()
-        .min_h(px(24.0))
-        .px_1()
-        .rounded(px(size::R_SM))
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-            if let ClickEvent::Keyboard(k) = ev
-                && k.button == KeyboardButton::Enter
-            {
-                return;
-            }
-            toggle(this, cx);
-            cx.notify();
-        }))
-        .child(
-            div()
-                .size(px(16.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(size::R_SM))
-                .when(!on, |d| {
-                    d.bg(c(color::APP))
-                        .border_1()
-                        .border_color(c(color::CONTROL_BORDER))
-                })
-                .when(on, |d| {
-                    d.bg(c(color::ACCENT_FILL)).child(crate::assets::icon(
-                        "check",
-                        12.0,
-                        color::ON_ACCENT,
-                    ))
-                }),
-        )
-        .child(
-            div()
-                .text_size(px(size::UI_SECONDARY))
-                .text_color(c(color::TEXT))
-                .child(text),
-        )
-        .into_any_element()
-}
-
 impl VncView {
     /// One card button in Tab order slot `i`.
     fn card_button(
@@ -2143,6 +2334,9 @@ impl VncView {
             CardKind::Ended => color::TEXT_SECONDARY,
         };
         let title = match card.title.as_str() {
+            "Kerberos sign-in failed" => {
+                tr(cx, "vnc-kerberos-failure-title", "Kerberos sign-in failed")
+            }
             "Could not connect" => tr(cx, "vnc-card-connect-failed-title", "Could not connect"),
             "Not connected: TLS required" => tr(
                 cx,
@@ -2157,6 +2351,11 @@ impl VncView {
             _ => card.title.clone(),
         };
         let card_body = match card.body.as_str() {
+            "Check your Kerberos ticket and the server name, or use the system VNC app." => tr(
+                cx,
+                "vnc-kerberos-failure-body",
+                "Check your Kerberos ticket and the server name, or use the system VNC app.",
+            ),
             "The network can't reach the host." => tr(
                 cx,
                 "vnc-card-connect-failed-body",
@@ -2295,7 +2494,7 @@ impl VncView {
     fn waiting_line(&self) -> Option<gpui::Div> {
         self.stopped_waiting.map(|_| {
             chrome::note(
-                "The server stopped waiting for your answer. Answering starts a new connection.",
+                "Submitting your answer starts a new connection.",
                 color::TEXT_TERTIARY,
             )
         })
@@ -2307,6 +2506,7 @@ impl VncView {
 
     fn unencrypted_card(&self, cx: &mut Context<Self>) -> gpui::Div {
         let f = self.facts;
+        let apple_disclosure = apple_security_disclosure(f.chosen);
         let choice = match f.chosen {
             Some(security::NONE) => "no password",
             Some(security::VNC_AUTH) => "VNC password",
@@ -2315,32 +2515,33 @@ impl VncView {
         let buttons = vec![
             self.card_button(
                 0,
-                "Cancel",
+                tr(cx, "vnc-button-cancel", "Cancel"),
                 ButtonKind::Secondary,
                 |this, _, cx| this.disconnect(cx),
                 cx,
             ),
             self.card_button(
                 1,
-                "Connect unencrypted",
+                tr(cx, "vnc-continue-no-tls", "Continue without TLS"),
                 ButtonKind::Ghost,
                 |this, _, cx| this.submit_unencrypted(cx),
                 cx,
             ),
         ];
-        let tick_focus = self.stops[TICK].clone();
         let body = div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(chrome::note(
-                format!(
-                    "{} offers no TLS. The screen and everything you type, passwords typed into the remote desktop \
-                     included, cross the network readable.",
-                    self.address()
-                ),
-                color::ERROR,
-            ))
+            .when(apple_disclosure.is_none(), |d| {
+                d.child(chrome::note(
+                    tr(cx, "vnc-no-tls-plaintext", "%address% offers no TLS. The screen and everything you type, including passwords typed into the remote desktop, cross the network readable.")
+                        .replace("%address%", &self.address()),
+                    color::ERROR,
+                ))
+            })
+            .when_some(apple_disclosure, |d, (key, fallback)| {
+                d.child(chrome::note(tr(cx, key, fallback), color::WARN))
+            })
             .when(f.chosen == Some(security::VNC_AUTH), |d| {
                 d.child(chrome::note(
                     "The VNC password itself is not sent, only a weak (DES) proof of it that can be attacked \
@@ -2349,55 +2550,91 @@ impl VncView {
                 ))
             })
             .child(chrome::note(
-                format!("RFB 3.{} \u{00b7} {choice} \u{00b7} nothing was sent yet.", f.minor),
+                if apple_disclosure.is_some() {format!("RFB 003.889 · {}",self.address())} else {format!("RFB 3.{} · {choice} · nothing was sent yet.", f.minor)},
                 color::TEXT_TERTIARY,
             ))
-            .when(self.tick_shown(), |d| {
-                d.child(checkbox(
-                    "vnc-plain-ok",
-                    &tick_focus,
-                    self.plain_ok,
-                    format!("Don't show this again for {}", self.address()),
-                    |this, _| this.plain_ok = !this.plain_ok,
-                    cx,
-                ))
-            })
             .children(self.note_line())
             .children(self.waiting_line())
             .child(self.buttons_row(buttons));
-        chrome::card_frame(self.prod, "This connection is not encrypted".into(), body)
+        chrome::card_frame(
+            self.prod,
+            tr(cx, "vnc-card-no-tls-title", "This connection has no TLS"),
+            body,
+        )
     }
 
     /// The password card's line on how the answer travels (VNC-UI-R4 wording).
-    fn transport_line(&self) -> Option<gpui::Div> {
-        let (text, col) = match self.facts.auth? {
+    fn transport_line(&self, cx: &App) -> Option<gpui::Div> {
+        let auth = self.facts.auth?;
+        let (text, col) = match auth {
             Auth::VncAuth => (
-                "Not encrypted. Only a weak (DES) proof of the password is sent; the session after it is readable \
-                 on the network."
-                    .to_string(),
+                tr(
+                    cx,
+                    "vnc-transport-vnc-auth",
+                    "Not encrypted. Only a weak (DES) proof of the password is sent; the session after it is readable on the network.",
+                ),
                 color::ERROR,
             ),
-            Auth::X509Vnc => (
-                format!(
-                    "Inside TLS (certificate {}\u{2026}, {}).",
-                    self.verified
-                        .map(|v| short_fingerprint(&v))
-                        .unwrap_or_default(),
-                    if self.facts.pinned && self.narrowed.pinned {
-                        "pinned"
-                    } else if self.facts.pinned {
-                        // "Trust once": this attempt only accepts it; nothing was saved.
-                        "trusted for this connection"
-                    } else {
-                        "trusted by this computer"
-                    }
+            Auth::X509Vnc => {
+                let trust = if self.facts.pinned && self.narrowed.pinned {
+                    tr(cx, "vnc-certificate-pinned", "pinned")
+                } else if self.facts.pinned {
+                    tr(
+                        cx,
+                        "vnc-certificate-trusted-once",
+                        "trusted for this connection",
+                    )
+                } else {
+                    tr(cx, "vnc-certificate-trusted", "trusted by this computer")
+                };
+                (
+                    tr(
+                        cx,
+                        "vnc-transport-x509-vnc",
+                        "Inside TLS (certificate %fingerprint%…, %trust%).",
+                    )
+                    .replace(
+                        "%fingerprint%",
+                        &self
+                            .verified
+                            .map(|v| short_fingerprint(&v))
+                            .unwrap_or_default(),
+                    )
+                    .replace("%trust%", &trust),
+                    color::TEXT_SECONDARY,
+                )
+            }
+            Auth::X509Plain => (
+                tr(
+                    cx,
+                    "vnc-transport-x509-plain",
+                    "User name and password go to the server inside TLS. The server receives the password itself.",
                 ),
                 color::TEXT_SECONDARY,
             ),
-            Auth::X509Plain => (
-                "User name and password go to the server inside TLS. The server receives the password itself."
-                    .to_string(),
-                color::TEXT_SECONDARY,
+            Auth::AppleRsaSrp => (
+                tr(
+                    cx,
+                    "vnc-transport-apple-rsa-srp",
+                    "Experimental Apple legacy security (type 33). The username is RSA-wrapped and the password derives authentication proofs. Post-authentication AES-CBC with a plain SHA-1 trailer is not TLS or a keyed MAC.",
+                ),
+                color::WARN,
+            ),
+            Auth::AppleGss => (
+                tr(
+                    cx,
+                    "vnc-transport-apple-gss",
+                    "Experimental Apple legacy security (type 35). Uses the current OS Kerberos credential. Post-authentication AES-CBC with a plain SHA-1 trailer is not TLS or a keyed MAC.",
+                ),
+                color::WARN,
+            ),
+            Auth::AppleSrp => (
+                tr(
+                    cx,
+                    "vnc-transport-apple-srp",
+                    "Experimental Apple legacy security (type 36). The username is sent without encryption and the password derives authentication proofs. Post-authentication AES-CBC with a plain SHA-1 trailer is not TLS or a keyed MAC.",
+                ),
+                color::WARN,
             ),
             Auth::None | Auth::X509None => return None,
         };
@@ -2405,20 +2642,38 @@ impl VncView {
     }
 
     fn password_card(&self, kind: CredentialKind, cx: &mut Context<Self>) -> gpui::Div {
+        let username = tr(cx, "session-label-username", "Username");
+        self.user.update(cx, |input, cx| {
+            if input.set_placeholder(&username) {
+                cx.notify();
+            }
+        });
+        let password = tr(cx, "session-auth-password", "Password");
+        self.password.update(cx, |input, cx| {
+            if input.set_placeholder(password) {
+                cx.notify();
+            }
+        });
         // VNC passwords (also inside TLS, X509Vnc) count 8 bytes: said once the field holds more.
         let long = matches!(self.facts.auth, Some(Auth::VncAuth | Auth::X509Vnc))
             && self.password.read(cx).byte_count() > 8;
+        let use_saved = self.saved_login().is_some() && self.password.read(cx).is_empty();
+        let sign_in_label = if use_saved {
+            tr(cx, "vnc-saved-login-use", "Use saved credential")
+        } else {
+            tr(cx, "vnc-button-sign-in", "Sign in")
+        };
         let buttons = vec![
             self.card_button(
                 0,
-                "Sign in",
+                sign_in_label,
                 ButtonKind::Primary,
-                |this, _, cx| this.submit_password(cx),
+                |this, _, cx| this.sign_in(cx),
                 cx,
             ),
             self.card_button(
                 1,
-                "Cancel",
+                tr(cx, "vnc-button-cancel", "Cancel"),
                 ButtonKind::Secondary,
                 |this, _, cx| this.disconnect(cx),
                 cx,
@@ -2432,20 +2687,31 @@ impl VncView {
                 d.child(self.user.clone())
             })
             .child(self.password.clone())
+            .when(use_saved, |d| {
+                d.child(chrome::note(
+                    tr(cx, "vnc-saved-login-hint", "Leave the password blank to use the saved credential, or type a password to sign in manually."),
+                    color::TEXT_TERTIARY,
+                ))
+            })
             .when(long, |d| {
                 d.child(chrome::note(
                     "VNC passwords use only the first 8 bytes; the rest is ignored.",
                     color::TEXT_TERTIARY,
                 ))
             })
-            .children(self.transport_line())
+            .children(self.transport_line(cx))
             .children(self.note_line())
             .when_some(self.card_error.clone(), |d, e| {
                 d.child(chrome::note(e, color::ERROR))
             })
             .children(self.waiting_line())
             .child(self.buttons_row(buttons));
-        chrome::card_frame(self.prod, format!("Sign in to {}", self.address()), body)
+        chrome::card_frame(
+            self.prod,
+            tr(cx, "vnc-sign-in-host", "Sign in to %address%")
+                .replace("%address%", &self.address()),
+            body,
+        )
     }
 
     fn trust_card(&self, info: &CertInfo, cx: &mut Context<Self>) -> gpui::Div {
@@ -2548,35 +2814,50 @@ impl VncView {
 
     /// The security plate (VNC-UI-R4 M8): what the connection has once connected, else the policy in neutral text
     /// (review VNC-VIEW-R1 M6: before the first attempt too).
-    fn security_plate(&self) -> (&'static str, u32, bool) {
+    fn security_plate(&self, cx: &App) -> (String, u32, bool) {
+        if matches!(self.phase, Phase::Connected)
+            && apple_security_disclosure(self.facts.chosen).is_some()
+        {
+            return (
+                tr(
+                    cx,
+                    "vnc-apple-protection",
+                    "Apple legacy encryption · no TLS",
+                ),
+                color::WARN,
+                true,
+            );
+        }
         let plain = self
             .session
             .as_ref()
             .is_some_and(|s| s.sequence().unencrypted());
         match (&self.phase, plain) {
-            (Phase::Connected, true) => ("Not encrypted", color::ERROR, true),
+            (Phase::Connected, true) => (tr(cx, "vnc-plain", "Not encrypted"), color::ERROR, true),
             (Phase::Connected, false) if self.narrowed.pinned => {
-                ("TLS \u{00b7} trusted certificate", color::OK, false)
+                ("TLS \u{00b7} trusted certificate".into(), color::OK, false)
             }
-            (Phase::Connected, false) => ("TLS", color::OK, false),
-            _ if self.prod || self.entry.desktop.require_tls || self.narrowed.any() => {
-                ("TLS required", color::TEXT_TERTIARY, false)
-            }
-            _ => ("TLS if offered", color::TEXT_TERTIARY, false),
+            (Phase::Connected, false) => ("TLS".into(), color::OK, false),
+            _ if self.prod || self.entry.desktop.require_tls || self.narrowed.any() => (
+                tr(cx, "vnc-require-tls", "TLS required"),
+                color::TEXT_TERTIARY,
+                false,
+            ),
+            _ => (
+                tr(cx, "vnc-if-tls", "TLS if offered"),
+                color::TEXT_TERTIARY,
+                false,
+            ),
         }
     }
 
     /// How the connected session signs in, in neutral text (warning colour only for no password without TLS).
-    fn auth_plate(&self) -> Option<(&'static str, u32)> {
+    fn auth_plate(&self, cx: &App) -> Option<(String, u32)> {
         if !matches!(self.phase, Phase::Connected) {
             return None;
         }
-        Some(match self.session.as_ref()?.sequence().auth()? {
-            Auth::None => ("No password", color::WARN),
-            Auth::X509None => ("No password", color::TEXT_TERTIARY),
-            Auth::VncAuth | Auth::X509Vnc => ("VNC password", color::TEXT_TERTIARY),
-            Auth::X509Plain => ("User + password", color::TEXT_TERTIARY),
-        })
+        let (key, fallback, col) = auth_label(self.session.as_ref()?.sequence().auth()?);
+        Some((tr(cx, key, fallback), col))
     }
 
     /// What the strip's optional parts take besides the rest, for [`strip_level`].
@@ -2605,7 +2886,7 @@ impl VncView {
     fn strip(&self, focused: bool, level: StripLevel, cx: &mut Context<Self>) -> impl IntoElement {
         let spec = crate::terminal_view::strip_spec_remote(self.entry.environment.as_deref());
         let connected = matches!(self.phase, Phase::Connected);
-        let (sec_text, sec_col, sec_warn) = self.security_plate();
+        let (sec_text, sec_col, sec_warn) = self.security_plate(cx);
         let view_only_plate = connected && self.view_only;
         let hint = if level == StripLevel::Overflow || view_only_plate {
             None
@@ -2668,10 +2949,11 @@ impl VncView {
                         .child("VNC \u{00b7} built-in (experimental)"),
                 )
             })
-            .child(crate::workspace::plate(sec_text.into(), sec_col, sec_warn))
+            .child(crate::workspace::plate(sec_text, sec_col, sec_warn))
             .when_some(
-                self.auth_plate().filter(|_| level != StripLevel::Overflow),
-                |d, (text, col)| d.child(crate::workspace::plate(text.into(), col, false)),
+                self.auth_plate(cx)
+                    .filter(|_| level != StripLevel::Overflow),
+                |d, (text, col)| d.child(crate::workspace::plate(text, col, false)),
             )
             .when(view_only_plate, |d| {
                 d.child(crate::workspace::plate(
@@ -2954,6 +3236,9 @@ impl Render for VncView {
             Phase::Start => Some(self.start_card(cx)),
             Phase::Connecting(s) => Some(self.connecting_card(*s, cx)),
             Phase::Unencrypted => Some(self.unencrypted_card(cx)),
+            Phase::Password(_) if self.vault_task.is_some() => {
+                Some(self.connecting_card(Stage::Authenticating, cx))
+            }
             Phase::Password(k) => Some(self.password_card(*k, cx)),
             Phase::Trust(info) => Some(self.trust_card(info, cx)),
             Phase::Changed { pinned, presented } => Some(self.changed_card(pinned, presented, cx)),
@@ -2967,7 +3252,7 @@ impl Render for VncView {
         if menu.is_some() && std::mem::take(&mut self.focus_menu) {
             window.focus(&self.menu_stops[0], cx);
         }
-        let (sec_text, _, _) = self.security_plate();
+        let (sec_text, _, _) = self.security_plate(cx);
         div()
             .size_full()
             .relative()
@@ -3139,6 +3424,47 @@ mod tests {
         Command, FailPhase, Offered, allowed, connected_frame, failed_frame,
     };
     use std::cell::RefCell;
+
+    #[test]
+    fn apple_auth_labels_disclose_experimental_legacy_security() {
+        for (auth, expected) in [
+            (Auth::AppleRsaSrp, "vnc-auth-apple-rsa-srp"),
+            (Auth::AppleGss, "vnc-auth-apple-gss"),
+            (Auth::AppleSrp, "vnc-auth-apple-srp"),
+        ] {
+            let (key, fallback, tint) = auth_label(auth);
+            assert_eq!(key, expected);
+            assert!(fallback.contains("experimental legacy security"));
+            assert_eq!(tint, color::WARN);
+        }
+    }
+
+    #[test]
+    fn auth_labels_distinguish_tls_from_legacy_apple_security() {
+        assert_eq!(auth_label(Auth::X509Vnc).0, "vnc-auth-x509-vnc");
+        assert_eq!(auth_label(Auth::X509Plain).0, "vnc-auth-x509-plain");
+        for auth in [Auth::AppleRsaSrp, Auth::AppleGss, Auth::AppleSrp] {
+            let (_, label, _) = auth_label(auth);
+            assert!(!label.contains("TLS"));
+        }
+    }
+
+    #[test]
+    fn apple_first_connect_disclosure_names_the_profile_and_its_limits() {
+        for (security_type, expected) in [
+            (security::APPLE_RSA_SRP, "vnc-disclosure-apple-rsa-srp"),
+            (security::APPLE_GSS, "vnc-disclosure-apple-gss"),
+            (security::APPLE_SRP, "vnc-disclosure-apple-srp"),
+        ] {
+            let (key, fallback) = apple_security_disclosure(Some(security_type)).unwrap();
+            assert_eq!(key, expected);
+            assert!(fallback.contains("Experimental Apple legacy security"));
+            assert!(fallback.contains("not TLS"));
+            assert!(fallback.contains("not a keyed MAC"));
+        }
+        assert!(apple_security_disclosure(Some(security::VNC_AUTH)).is_none());
+        assert!(apple_security_disclosure(None).is_none());
+    }
 
     #[test]
     fn the_strip_folds_by_width_and_by_what_it_carries() {
@@ -3728,14 +4054,184 @@ mod tests {
         assert!(!lab.pins().exists(), "nothing was saved");
     }
 
+    #[gpui::test]
+    fn vnc_editor_password_waits_for_the_server_request(cx: &mut TestAppContext) {
+        let lab = Lab::new("vnc-one-time");
+        let mut e = entry(false);
+        e.user = Some("alice".into());
+        let (vnc, cx) = view(cx, &lab, e);
+        cx.update(|_, cx| {
+            vnc.update(cx, |v, _| {
+                v.editor_password = Some(jettyterm_ssh::Secret::new("test-only"))
+            })
+        });
+        show(&vnc, cx, true);
+        let h = lab.helper(0);
+        feed(&h, &vnc, cx, [offer(security::APPLE_SRP, &[36])]);
+        assert!(matches!(phase(&vnc, cx), Phase::Connecting(_)));
+        assert_eq!(h.sent(|c| matches!(c, Command::Credentials { .. })), 0);
+        feed(&h, &vnc, cx, [asks(CredentialKind::UserPassword)]);
+        assert_eq!(h.sent(|c|matches!(c,Command::Credentials{user:Some(user),password,..} if user.expose()=="alice" && password.expose()=="test-only")),1);
+        assert!(password_empty(&vnc, cx));
+        assert!(cx.update(|_, cx| vnc.read(cx).editor_password.is_none()));
+    }
+
+    #[gpui::test]
+    fn vnc_saved_password_obeys_transport_scope_and_current_session(cx: &mut TestAppContext) {
+        for (encrypted, allow_unencrypted, same_host, edit_during_read, presence, sends) in [
+            (true, false, true, false, false, true),
+            (true, false, false, false, false, false),
+            (true, false, true, true, false, false),
+            (true, false, true, false, true, false),
+            (false, false, true, false, false, false),
+            (false, true, true, false, false, true),
+        ] {
+            let lab = Lab::new("vnc-saved-login");
+            let mut e = entry(false);
+            let mut store = crate::credentials_view::Store::load(
+                &lab.dir.join("vault.sqlite3"),
+                Box::new(jettyterm_vault::MemoryStore::default()),
+            )
+            .unwrap();
+            let mut credential =
+                jettyterm_vault::Credential::new("Lab VNC", jettyterm_vault::Kind::Password);
+            credential.hosts = vec![if same_host { &e.host } else { "192.0.2.99" }.to_string()];
+            credential.username = Some("alice".into());
+            credential.allow_unencrypted = allow_unencrypted;
+            credential.require_presence = presence;
+            e.credential = Some(
+                store
+                    .add(
+                        credential,
+                        &jettyterm_vault::Secret::from_slice(b"test-vnc"),
+                    )
+                    .unwrap(),
+            );
+            let id = e.credential.as_ref().unwrap();
+            crate::vault_io::remember_details(&store.details(id).unwrap());
+            let (vnc, cx) = view(cx, &lab, e.clone());
+            show(&vnc, cx, true);
+            let shown_user = cx.update(|_, cx| vnc.read(cx).user.read(cx).text());
+            assert_eq!(shown_user, if same_host { "alice" } else { "" });
+            crate::vault_io::forget_details(id);
+            let h = lab.helper(0);
+            if encrypted {
+                feed(&h, &vnc, cx, [offer(security::VENCRYPT, &[19])]);
+                feed(&h, &vnc, cx, [subtype(security::X509_PLAIN), verified()]);
+            } else {
+                feed(&h, &vnc, cx, [offer(security::APPLE_RSA_SRP, &[33])]);
+            }
+            assert_eq!(h.sent(|c| matches!(c, Command::Credentials { .. })), 0);
+            cx.update(|_, cx| {
+                vnc.update(cx, |v, cx| {
+                    v.test_vault = Some(store);
+                    h.events
+                        .borrow_mut()
+                        .push(Update::Event(asks(CredentialKind::UserPassword)));
+                    v.pump(cx);
+                    assert!(v.vault_task.is_some());
+                    if edit_during_read {
+                        e.credential = None;
+                        v.set_entry(&e, cx);
+                    }
+                })
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                h.sent(|c| matches!(c, Command::Credentials { .. })),
+                usize::from(sends)
+            );
+            if sends {
+                assert_eq!(
+                    h.sent(|c| matches!(c, Command::Credentials { user, password, .. }
+                        if user.as_ref().map(Secret::expose) == Some("alice")
+                            && password.expose() == "test-vnc")),
+                    1
+                );
+                assert!(matches!(phase(&vnc, cx), Phase::Connecting(_)));
+                if !encrypted {
+                    feed(
+                        &h,
+                        &vnc,
+                        cx,
+                        [fail(FailPhase::Auth, FailKind::AuthFailed, 0)],
+                    );
+                    assert!(matches!(phase(&vnc, cx), Phase::Password(_)));
+                    assert_eq!(
+                        lab.dialled(),
+                        1,
+                        "a rejected password must not trigger a retry"
+                    );
+                    cx.simulate_input("replacement");
+                    press_enter(cx);
+                    let retry = lab.helper(1);
+                    feed(&retry, &vnc, cx, [offer(security::APPLE_RSA_SRP, &[33])]);
+                    feed(&retry, &vnc, cx, [asks(CredentialKind::UserPassword)]);
+                    assert_eq!(
+                        retry.sent(|c| matches!(c, Command::Credentials { password, .. }
+                            if password.expose() == "replacement")),
+                        1
+                    );
+                }
+            } else {
+                assert!(matches!(phase(&vnc, cx), Phase::Password(_)));
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn apple_srp_uses_attempt_credentials_and_never_records_tls(cx: &mut TestAppContext) {
+        let lab = Lab::new("apple-srp");
+        let mut e = entry(false);
+        e.user = Some("alice".into());
+        let (vnc, cx) = view(cx, &lab, e);
+        show(&vnc, cx, true);
+        let h = lab.helper(0);
+        feed(
+            &h,
+            &vnc,
+            cx,
+            [offer(security::APPLE_RSA_SRP, &[33, 35, 36])],
+        );
+        assert!(matches!(phase(&vnc, cx), Phase::Connecting(_)));
+        feed(&h, &vnc, cx, [asks(CredentialKind::UserPassword)]);
+        assert!(password_focused(&vnc, cx));
+        cx.simulate_input("test-secret");
+        press_enter(cx);
+        assert_eq!(
+            h.sent(|c| matches!(c, Command::Credentials { user: Some(_), .. })),
+            1
+        );
+        assert!(password_empty(&vnc, cx));
+        feed(&h, &vnc, cx, [up(Auth::AppleRsaSrp)]);
+        assert!(matches!(phase(&vnc, cx), Phase::Connected));
+        assert_eq!(lab.recorded(), None);
+    }
+
+    #[gpui::test]
+    fn apple_gss_requires_explicit_consent_even_after_plain_vnc(cx: &mut TestAppContext) {
+        let lab = Lab::new("apple-gss");
+        lab.record(Word::PlainOk);
+        let (vnc, cx) = view(cx, &lab, entry(false));
+        show(&vnc, cx, true);
+        let h = lab.helper(0);
+        feed(&h, &vnc, cx, [offer(security::APPLE_GSS, &[35])]);
+        assert!(matches!(phase(&vnc, cx), Phase::Unencrypted));
+        assert_eq!(h.sent(|c| matches!(c, Command::Go { .. })), 0);
+        cx.update(|_, cx| vnc.update(cx, |v, cx| v.submit_unencrypted(cx)));
+        feed(&h, &vnc, cx, [up(Auth::AppleGss)]);
+        assert!(matches!(phase(&vnc, cx), Phase::Connected));
+        assert_eq!(h.sent(|c| matches!(c, Command::Credentials { .. })), 0);
+    }
+
     /// Review VNC-VIEW-R1 B1: the unencrypted card's Enter is Cancel; `Go` is never sent.
     #[gpui::test]
-    fn enter_on_the_unencrypted_card_cancels_and_sends_nothing(cx: &mut TestAppContext) {
+    fn enter_on_the_kerberos_card_cancels_and_sends_nothing(cx: &mut TestAppContext) {
         let lab = Lab::new("plain-enter");
         let (vnc, cx) = view(cx, &lab, entry(false));
         show(&vnc, cx, true);
         let h = lab.helper(0);
-        feed(&h, &vnc, cx, [offer(security::VNC_AUTH, &[2])]);
+        feed(&h, &vnc, cx, [offer(security::APPLE_GSS, &[35])]);
         assert!(matches!(phase(&vnc, cx), Phase::Unencrypted));
         assert!(focused(&vnc, cx, 0), "Cancel is focused");
         press_enter(cx);
@@ -3846,8 +4342,7 @@ mod tests {
     }
 
     /// VNC-UI-R4 M5, review VNC-VIEW-R1 M2/M7: the server closes while the password card waits; the card stays,
-    /// and submitting starts the same request again, which answers the unencrypted card and the password by
-    /// itself once.
+    /// and submitting starts the same request again, which answers the same password request once.
     #[gpui::test]
     fn the_password_card_outlives_the_server_and_its_answer_dials_again(cx: &mut TestAppContext) {
         let lab = Lab::new("outlive");
@@ -3855,7 +4350,6 @@ mod tests {
         show(&vnc, cx, true);
         let h0 = lab.helper(0);
         feed(&h0, &vnc, cx, [offer(security::VNC_AUTH, &[2])]);
-        cx.update(|_, cx| vnc.update(cx, |v, cx| v.submit_unencrypted(cx)));
         feed(&h0, &vnc, cx, [asks(CredentialKind::Password)]);
         assert!(matches!(phase(&vnc, cx), Phase::Password(_)));
         assert!(password_focused(&vnc, cx));
@@ -3939,7 +4433,6 @@ mod tests {
         show(&vnc, cx, true);
         let h = lab.helper(0);
         feed(&h, &vnc, cx, [offer(security::NONE, &[1])]);
-        cx.update(|_, cx| vnc.update(cx, |v, cx| v.submit_unencrypted(cx)));
         feed(&h, &vnc, cx, [up(Auth::None)]);
         assert!(matches!(phase(&vnc, cx), Phase::Connected));
         cx.update(|_, cx| vnc.update(cx, |v, cx| v.set_environment(Some("prod".into()), cx)));
@@ -3961,7 +4454,7 @@ mod tests {
         assert_eq!(lab.dialled(), 1);
     }
 
-    /// Review VNC-VIEW-R1 M3: "Connect without TLS…" never writes a record (no tick either), and a retry allows no
+    /// Review VNC-VIEW-R1 M3: "Connect without TLS…" never writes a record, and a retry allows no
     /// more than the record read when it starts.
     #[gpui::test]
     fn connect_without_tls_writes_no_record_and_a_retry_takes_the_record_read_now(
@@ -3994,14 +4487,7 @@ mod tests {
         let h1 = lab.helper(1);
         feed(&h1, &vnc, cx, [offer(security::VNC_AUTH, &[19, 2])]);
         assert!(matches!(phase(&vnc, cx), Phase::Unencrypted));
-        assert!(!cx.update(|_, cx| vnc.read(cx).tick_shown()), "no tick");
-        // Even a ticked box (it is not shown) writes nothing.
-        cx.update(|_, cx| {
-            vnc.update(cx, |v, cx| {
-                v.plain_ok = true;
-                v.submit_unencrypted(cx);
-            })
-        });
+        cx.update(|_, cx| vnc.update(cx, |v, cx| v.submit_unencrypted(cx)));
         feed(&h1, &vnc, cx, [asks(CredentialKind::Password)]);
         press_enter(cx);
         feed(&h1, &vnc, cx, [up(Auth::VncAuth)]);

@@ -707,8 +707,7 @@ impl Workspace {
         for c in conns {
             c.update(cx, |c, cx| c.disconnect(cx));
         }
-        // System ssh: the panes' shared control master (ControlPersist) would outlive them, still signed in. End it
-        // when no other live pane uses it (TAB_MENU_R2 M1); a sibling pane or duplicate keeps it.
+        // End an OpenSSH master when no live pane still uses its socket, including panes opened from Files.
         let masters: Vec<(String, Vec<String>)> = views
             .iter()
             .filter_map(|v| match v.read(cx).identity() {
@@ -737,7 +736,9 @@ impl Workspace {
             .collect();
         let mut ended: Vec<String> = Vec::new();
         for (key, args) in masters {
-            if still_used.contains(&key) || ended.contains(&key) {
+            if (still_used.contains(&key) && !args.iter().any(|arg| arg == "ControlPersist=no"))
+                || ended.contains(&key)
+            {
                 continue;
             }
             ended.push(key);
@@ -769,24 +770,25 @@ impl Workspace {
         self.close_now(tabs, window, cx);
     }
 
-    /// A pane reconnected without a new engine link (system ssh): Files the user's Disconnect stopped start again.
-    pub(super) fn restart_disconnected_files(
+    /// Rebind the file panel and any Commander view to the system SSH pane's new control socket.
+    pub(super) fn rebind_system_files(
         &mut self,
         view: &Entity<TerminalView>,
         cx: &mut Context<Self>,
     ) {
-        let conn = self.tabs.iter().find_map(|t| match t {
-            Tab::Terminal(tt) => tt
-                .panes
-                .iter()
-                .find(|p| &p.view == view)
-                .and_then(|p| p.conn.clone()),
+        let Identity::Ssh(target) = view.read(cx).identity() else {
+            return;
+        };
+        let remote = target.files_remote();
+        let pane = self.tabs.iter_mut().find_map(|tab| match tab {
+            Tab::Terminal(terminal) => terminal.panes.iter_mut().find(|pane| &pane.view == view),
             _ => None,
         });
-        if let Some(c) = conn
-            && c.read(cx).user_disconnected
-        {
-            c.update(cx, |c, cx| c.connect(cx));
+        if let Some(pane) = pane {
+            pane.link = None;
+            if let Some(conn) = &pane.conn {
+                conn.update(cx, |conn, cx| conn.rebind_system(remote, cx));
+            }
         }
     }
 

@@ -229,9 +229,17 @@ impl TermTab {
     }
 }
 
+struct SshLoginTab {
+    uid: u64,
+    entry_id: String,
+    view: Entity<crate::ssh_login::SshLogin>,
+    _subscription: Subscription,
+}
+
 enum Tab {
     Home,
     Terminal(TermTab),
+    SshLogin(SshLoginTab),
     About(Entity<AboutView>),
     Credentials(Entity<CredentialsView>),
     Tunnels(Entity<TunnelsView>),
@@ -278,6 +286,7 @@ impl Tab {
             Tab::Workspaces => 3,
             Tab::Cold(t) => t.uid,
             Tab::Terminal(t) => t.uid,
+            Tab::SshLogin(v) => v.uid,
             Tab::About(v) => v.entity_id().as_u64(),
             Tab::Credentials(v) => v.entity_id().as_u64(),
             Tab::Tunnels(v) => v.entity_id().as_u64(),
@@ -293,6 +302,7 @@ impl Tab {
     /// Title of a tool tab (terminal tabs: `Workspace::tab_title`, which knows session names).
     fn tool_title(&self, cx: &App) -> String {
         match self {
+            Tab::SshLogin(v) => v.view.read(cx).entry.name.clone(),
             Tab::Terminal(t) => t.pane().view.read(cx).title().to_string(),
             Tab::About(_) => "About JettyTerm".into(),
             Tab::Credentials(_) => text(cx, "menus-command-a-creds", "Credentials"),
@@ -313,6 +323,7 @@ impl Tab {
 
     fn view(&self) -> Option<AnyView> {
         match self {
+            Tab::SshLogin(v) => Some(v.view.clone().into()),
             Tab::About(v) => Some(v.clone().into()),
             Tab::Credentials(v) => Some(v.clone().into()),
             Tab::Tunnels(v) => Some(v.clone().into()),
@@ -329,6 +340,7 @@ impl Tab {
 
     fn icon(&self, cx: &App) -> &'static str {
         match self {
+            Tab::SshLogin(_) => kind_icon(Kind::Ssh),
             Tab::Home => "home",
             Tab::About(_) => "info",
             Tab::Credentials(_) => "key",
@@ -730,17 +742,18 @@ pub(crate) fn assign_credential(
 }
 
 fn target_of(e: &Entry) -> Result<SshTarget, String> {
-    if e.user.is_none()
-        && let Some(id) = &e.credential
-        && let Some(user) = crate::vault_io::cached(id).and_then(|c| c.username)
+    let mut entry = e.clone();
+    if entry
+        .user
+        .as_deref()
+        .is_none_or(|user| user.trim().is_empty())
     {
-        // The credential's login name (from the keychain record, the authoritative copy, read off the UI thread
-        // before the session opens: BUG-019).
-        let mut e = e.clone();
-        e.user = Some(user);
-        return target_of(&e);
+        entry.user = entry
+            .credential
+            .as_deref()
+            .and_then(crate::ssh_tab::credential_username);
     }
-    target_from_entry(e)
+    target_from_entry(&entry)
 }
 
 /// The SSH target of a saved session. Entries are validated when edited; one that still fails (hand-edited or synced
@@ -763,6 +776,7 @@ pub(crate) fn target_from_entry(e: &Entry) -> Result<SshTarget, String> {
             jump: e.jump.clone(),
             identity_file: e.identity_file.clone(),
             options: Default::default(),
+            control_name: None,
         })
     })
 }
@@ -1115,10 +1129,17 @@ impl Workspace {
             return;
         }
         if !force_new
-            && let Some(i) = self
-                .tabs
-                .iter()
-                .position(|t| matches!(t, Tab::Cold(c) if c.has_session(&entry.id)))
+            && let Some(i) = self.tabs.iter().position(|tab| {
+                let Tab::Cold(cold) = tab else { return false };
+                // A restored split cannot collect a missing username for one pane. An explicit
+                // session open can still start its own login tab and leave the split intact.
+                cold.has_session(&entry.id)
+                    && (cold.saved.panes.len() == 1
+                        || entry.kind != Kind::Ssh
+                        || target_of(entry).is_ok_and(|target| {
+                            crate::ssh_tab::require_saved_username(&target).is_ok()
+                        }))
+            })
         {
             // R1 N1: opening that one session is consent for that host: its cold tab connects in place.
             self.activate(i, window, cx);
@@ -1277,6 +1298,10 @@ impl Workspace {
                 return;
             }
         };
+        if entry.kind == Kind::Ssh && crate::ssh_tab::require_saved_username(&target).is_err() {
+            self.open_ssh_login(entry, target, None, None, window, cx);
+            return;
+        }
         self.open_ssh(target, Some(entry.id.clone()), window, cx);
     }
 
@@ -1305,7 +1330,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut target = match self.saved_target(entry) {
+        let target = match self.saved_target(entry) {
             Ok(target) => target,
             Err(message) => {
                 self.banner = Some(format!("Can't open \"{}\": {message}", entry.name));
@@ -1313,7 +1338,10 @@ impl Workspace {
                 return;
             }
         };
-        target.options.engine = jettyterm_sessions::Engine::Builtin;
+        if crate::ssh_tab::require_saved_username(&target).is_err() {
+            self.open_ssh_login(entry, target, Some(password), None, window, cx);
+            return;
+        }
         match self.ssh_pane_with_password(
             target,
             Some(entry.id.clone()),
@@ -1380,6 +1408,9 @@ impl Workspace {
             .as_deref()
             .and_then(|id| self.entry_by_id(id))
             .cloned();
+        if session.is_some() {
+            crate::ssh_tab::require_saved_username(&target).map_err(std::io::Error::other)?;
+        }
         let prod = entry
             .as_ref()
             .and_then(|e| e.primary_environment())
@@ -1389,12 +1420,19 @@ impl Workspace {
             self.credential_usage();
         }
         if !target.is_builtin() {
+            let target = target.for_new_connection();
             // System OpenSSH: ssh's password prompt comes to the pane's card (saved password, "Remember this
             // password"); everything else is asked in the terminal as before (VAULT-101).
             #[cfg_attr(not(unix), allow(unused_mut))]
             let mut cmd = target.command();
             #[cfg(unix)]
-            let plan = crate::ssh_tab::system_sign_in(&target, entry.as_ref(), prod, &mut cmd);
+            let plan = crate::ssh_tab::system_sign_in_with_password(
+                &target,
+                entry.as_ref(),
+                prod,
+                &mut cmd,
+                password,
+            );
             #[cfg(not(unix))]
             let plan: Result<(), String> =
                 Err("Windows OpenSSH can't hand its password prompt to JettyTerm".into());
@@ -1487,7 +1525,22 @@ impl Workspace {
                 jettyterm_vnc::engine_path().is_some(),
                 entry.desktop.tunnel_via.is_none(),
             ) {
-                VncOpen::Tab => self.open_vnc_tab(entry, window, cx),
+                VncOpen::Tab => {
+                    if let Some(id) = &entry.credential
+                        && !jettyterm_vault::is_ssh_key_id(id)
+                        && !crate::vault_io::is_cached(id)
+                    {
+                        self.read_credentials_then(
+                            entry.clone(),
+                            vec![id.clone()],
+                            window,
+                            cx,
+                            |ws, entry, window, cx| ws.open_vnc_tab(entry, None, window, cx),
+                        );
+                    } else {
+                        self.open_vnc_tab(entry, None, window, cx);
+                    }
+                }
                 VncOpen::SystemClient => self.open_in_system_client(entry, false, window, cx),
                 VncOpen::TunnelNotYet => {
                     // Each time, so the user sees why the tab they chose isn't used (VNC-UI-R4 M7).
@@ -1549,7 +1602,13 @@ impl Workspace {
 
     /// Opens `entry` in the built-in VNC tab, at the end of the tab bar, and shows it (a live tab of the same
     /// session is shown instead).
-    fn open_vnc_tab(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_vnc_tab(
+        &mut self,
+        entry: &Entry,
+        password: Option<jettyterm_ssh::Secret>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(i) = self.tabs.iter().position(|t| {
             matches!(t, Tab::Vnc(v) if self.vnc_ids.get(&v.entity_id()) == Some(&entry.id) && v.read(cx).is_live())
         }) {
@@ -1564,7 +1623,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let view = cx.new(|cx| crate::vnc_view::VncView::new(entry, window, cx));
+        let view = cx.new(|cx| crate::vnc_view::VncView::new(entry, password, window, cx));
         let sub = cx.subscribe_in(
             &view,
             window,
@@ -2694,6 +2753,7 @@ impl Workspace {
 
     fn refocus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.tabs.get(self.active) {
+            Some(Tab::SshLogin(v)) => window.focus(&v.view.read(cx).focus(cx), cx),
             Some(Tab::Terminal(t)) => window.focus(&t.pane().view.focus_handle(cx), cx),
             Some(Tab::Home) => window.focus(&self.home_focus, cx),
             Some(Tab::Credentials(v)) => window.focus(&v.focus_handle(cx), cx),
@@ -2738,6 +2798,7 @@ impl Workspace {
             self.ensure_files(window, cx);
         }
         match &self.tabs[i] {
+            Tab::SshLogin(v) => window.focus(&v.view.read(cx).focus(cx), cx),
             Tab::Terminal(t) => window.focus(&t.pane().view.focus_handle(cx), cx),
             Tab::About(_) => window.focus(&self.focus, cx),
             Tab::Credentials(v) => window.focus(&v.focus_handle(cx), cx),
@@ -3584,6 +3645,7 @@ impl Workspace {
     fn is_open(&self, id: &str) -> bool {
         self.tabs.iter().any(|t| match t {
             Tab::Terminal(tt) => tt.panes.iter().any(|p| p.session.as_deref() == Some(id)),
+            Tab::SshLogin(v) => v.entry_id == id,
             Tab::Rdp(v) => self.rdp_session_is(v, id),
             Tab::Vnc(v) => self.vnc_ids.get(&v.entity_id()).is_some_and(|s| s == id),
             Tab::Cold(t) => t.has_session(id),
@@ -3614,6 +3676,7 @@ impl Workspace {
                     }
                     ended.get_or_insert(tt.uid);
                 }
+                Tab::SshLogin(v) if v.entry_id == id => return AlreadyOpen::Live,
                 Tab::Rdp(v) if self.rdp_session_is(v, id) => return AlreadyOpen::Live,
                 Tab::Vnc(v) if self.vnc_ids.get(&v.entity_id()).is_some_and(|s| s == id) => {
                     return AlreadyOpen::Live;
@@ -3727,7 +3790,22 @@ impl Workspace {
         if entry.ssh.jump_refs.is_empty() {
             return target_of(entry);
         }
-        target_of(&connect::resolve_jumps(entry, self.session_entries())?)
+        let resolved = connect::resolve_jumps(entry, self.session_entries())?;
+        if let Some(route) = &resolved.jump {
+            for (address, id) in route.split(',').zip(&resolved.ssh.jump_refs) {
+                if let Some(id) = id
+                    && connect::parse_destination(address)?.0.is_none()
+                {
+                    let name = self
+                        .entry_by_id(id)
+                        .map_or(id.as_str(), |e| e.name.as_str());
+                    return Err(format!(
+                        "Enter a remote SSH username in jump session \"{name}\"."
+                    ));
+                }
+            }
+        }
+        target_of(&resolved)
     }
 
     /// Preload credential metadata by stable id even when the saved host has moved.
@@ -3780,6 +3858,7 @@ impl Workspace {
             Tab::Commander(v) => v.read(cx).environment(),
             Tab::Rdp(v) => v.read(cx).environment(),
             Tab::Vnc(v) => v.read(cx).environment(),
+            Tab::SshLogin(v) => self.session_env(Some(&v.entry_id)),
             Tab::Cold(t) => self.cold_env(t),
             _ => None,
         }
@@ -4599,6 +4678,7 @@ impl Workspace {
                 | Tab::Updates
                 | Tab::Workspaces
                 | Tab::Commander(_)
+                | Tab::SshLogin(_)
                 | Tab::Vnc(_),
             ) => {}
             Some(Tab::Cold(t)) => {
@@ -6828,6 +6908,87 @@ impl Workspace {
         Ok(())
     }
 
+    fn open_ssh_login(
+        &mut self,
+        entry: &Entry,
+        target: SshTarget,
+        password: Option<jettyterm_ssh::Secret>,
+        replace: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::ssh_login::{Action, SshLogin};
+        let uid = replace.map_or_else(|| next_tab_uid(cx), |i| self.tabs[i].key());
+        let view = cx.new(|cx| SshLogin::new(entry.clone(), target, password, cx));
+        let subscription = cx.subscribe_in(&view, window, move |ws, view, action, window, cx| {
+            let Some(i) = ws.tab_index(uid) else { return };
+            if matches!(action, Action::Cancel) {
+                ws.close(i, window, cx);
+                return;
+            }
+            // A tab may have been left open while the saved session was edited.
+            let login = view.read(cx);
+            let unchanged = ws
+                .store
+                .as_ref()
+                .and_then(|store| store.get(&login.entry.id))
+                .is_some_and(|entry| {
+                    entry.kind == Kind::Ssh
+                        && entry.credential == login.entry.credential
+                        && ws
+                            .saved_target(entry)
+                            .is_ok_and(|target| target == login.target)
+                });
+            if !unchanged {
+                let error = text(
+                    cx,
+                    "session-ssh-login-changed",
+                    "The session changed. Reopen it to connect.",
+                );
+                view.update(cx, |login, cx| login.fail(error, cx));
+                return;
+            }
+            let mut target = login.target.clone();
+            let session = login.entry.id.clone();
+            let Some((user, password)) = view.update(cx, |login, cx| login.take_login(cx)) else {
+                return;
+            };
+            target.user = Some(user);
+            match ws.ssh_pane_with_password(target, Some(session), password, window, cx) {
+                Ok(pane) => {
+                    ws.tabs[i] = Tab::Terminal(TermTab::new(uid, vec![pane], 0, Layout::Columns));
+                    if ws.active == i {
+                        ws.activate(i, window, cx);
+                    }
+                    ws.tabs_changed(cx);
+                    cx.notify();
+                }
+                Err(error) => {
+                    let message = platform::start_failed_message(&error, ws.open_terminals());
+                    view.update(cx, |login, cx| login.fail(message, cx));
+                }
+            }
+        });
+        let tab = Tab::SshLogin(SshLoginTab {
+            uid,
+            entry_id: entry.id.clone(),
+            view,
+            _subscription: subscription,
+        });
+        let i = if let Some(i) = replace {
+            self.wsp.queue.release(uid);
+            self.tabs[i] = tab;
+            i
+        } else {
+            self.tabs.push(tab);
+            self.tabs.len() - 1
+        };
+        self.activate(i, window, cx);
+        self.tabs_changed(cx);
+        self.queue_event(window, cx);
+        cx.notify();
+    }
+
     /// Edits the selected session, or starts a new session in `folder`.
     fn open_editor(
         &mut self,
@@ -6918,7 +7079,19 @@ impl Workspace {
                                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                                         .take()
                                 });
-                                if e.kind == Kind::Rdp && password.is_some() {
+                                if e.kind == Kind::Vnc && password.is_some() {
+                                    if ws.desktop_leaves_app(&e) {
+                                        ws.banner = Some(text(
+                                            cx,
+                                            "session-vnc-password",
+                                            "Use a direct built-in VNC session for a one-time password.",
+                                        ));
+                                    } else {
+                                        crate::app_settings::push_recent(&mut ws.recent, &e.id);
+                                        ws.save_settings();
+                                        ws.open_vnc_tab(&e, password, window, cx);
+                                    }
+                                } else if e.kind == Kind::Rdp && password.is_some() {
                                     crate::app_settings::push_recent(&mut ws.recent, &e.id);
                                     ws.save_settings();
                                     if let Some(i) = ws.rdp_tab_for(&e, cx) {
@@ -8845,25 +9018,24 @@ impl Workspace {
             || local_command(None),
         )
         .and_then(|r| crate::reconnect::launch(r, entry.as_ref(), sessions, bound_prod, size));
-        let new_link = view.update(cx, |v, cx| {
+        let restarted = view.update(cx, |v, cx| {
             let started = planned.and_then(|(launch, identity, link)| {
                 v.restart(launch, identity, cx)
                     .map(|_| link)
                     .map_err(|e| e.to_string())
             });
             match started {
-                Ok(link) => link,
+                Ok(link) => Some(link),
                 Err(e) => {
                     v.reconnect_failed(e, cx);
                     None
                 }
             }
         });
-        if let Some(link) = new_link {
-            self.rebind_files(view, link, cx);
-        } else if !view.read(cx).exited() {
-            // A system-ssh pane the user disconnected: its Files start again on the new connection.
-            self.restart_disconnected_files(view, cx);
+        match restarted {
+            Some(Some(link)) => self.rebind_files(view, link, cx),
+            Some(None) => self.rebind_system_files(view, cx),
+            None => {}
         }
         cx.notify();
     }
@@ -9956,6 +10128,39 @@ mod hosts_ui_tests {
         cx.simulate_resize(gpui::size(px(1024.0), px(700.0)));
         cx.run_until_parked();
         (ws, cx)
+    }
+
+    #[test]
+    fn ssh_login_can_be_deferred_to_the_session_tab() {
+        in_profile("workspace::hosts_ui_tests::deferred_ssh_login_profile");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by ssh_login_can_be_deferred_to_the_session_tab"]
+    fn deferred_ssh_login_profile(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 1);
+        let (id, terminal_count) = ws.update_in(cx, |ws, window, cx| {
+            let entry = ws.session_entries()[0].clone();
+            assert!(entry.user.is_none());
+            let terminal_count = ws.open_terminals();
+            ws.open_entry(&entry, false, window, cx);
+            assert!(matches!(ws.tabs[ws.active], Tab::SshLogin(_)));
+            assert_eq!(ws.open_terminals(), terminal_count);
+            (entry.id, terminal_count)
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        ws.read_with(cx, |ws, _| {
+            assert!(matches!(ws.tabs[ws.active], Tab::SshLogin(_)));
+            assert_eq!(ws.open_terminals(), terminal_count);
+        });
+        cx.simulate_input("remote-user");
+        cx.simulate_keystrokes("escape");
+        ws.read_with(cx, |ws, _| {
+            assert!(!ws.is_open(&id));
+            assert_eq!(ws.open_terminals(), terminal_count);
+            assert!(ws.entry_by_id(&id).unwrap().user.is_none());
+        });
     }
 
     #[test]

@@ -99,32 +99,14 @@ pub fn allowed_for(
     (bits, n)
 }
 
-/// What to write to the record once an attempt reached the desktop (`tls`: with a verified certificate;
-/// `plain_ok_ticked`: the first-unencrypted card's "don't show this again" was ticked; `no_record`: this attempt
-/// came from "Connect without TLS…", which never writes a record). Never for PROD; never weaker than what is there;
-/// `plain-ok` only on a direct route (a tunnel has no first-unencrypted card, so nothing was ticked).
+/// Record verified TLS after reaching the desktop, except on PROD or an explicit retry without TLS.
 pub fn record_to_write(
     prod: bool,
-    path: Path,
     current: Option<Word>,
     tls: bool,
-    plain_ok_ticked: bool,
     no_record: bool,
 ) -> Option<Word> {
-    if prod || no_record || current == Some(Word::Tls) {
-        return None;
-    }
-    if tls {
-        return Some(Word::Tls);
-    }
-    (path == Path::Direct && plain_ok_ticked && current.is_none()).then_some(Word::PlainOk)
-}
-
-/// Whether the first-unencrypted card shows before `Go` (a direct route, a choice without TLS, no `plain-ok`). A
-/// tunnel never shows it: the route was chosen in the editor, and the plate and the password card say what is
-/// encrypted.
-pub fn ask_before_unencrypted(path: Path, unencrypted: bool, record: Option<Word>) -> bool {
-    path == Path::Direct && unencrypted && record != Some(Word::PlainOk)
+    (tls && !prod && !no_record && current != Some(Word::Tls)).then_some(Word::Tls)
 }
 
 /// A failure that means the server stopped waiting while a card waited for the user (VNC-UI-R4 M5): the card stays
@@ -422,7 +404,13 @@ pub fn card_for(kind: FailKind, numbers: &[u32; 10], ctx: &Context) -> Card {
             &retry,
         ),
         FailKind::AuthFailed => {
-            if numbers[0] == 1 {
+            if numbers[0] == 2 {
+                ended(
+                    "Kerberos sign-in failed",
+                    "Check your Kerberos ticket and the server name, or use the system VNC app.",
+                    &retry,
+                )
+            } else if numbers[0] == 1 {
                 ended(
                     "Sign-in locked",
                     "The server refuses sign-ins for now (too many failed attempts). Wait before trying again.",
@@ -699,53 +687,18 @@ mod tests {
 
     #[test]
     fn the_record_table() {
-        // (prod, current, tls, ticked) -> write, on a direct route
-        let cases = [
+        for (prod, current, tls, retry_without_tls, expected) in [
             (false, None, true, false, Some(Word::Tls)),
-            (false, None, false, true, Some(Word::PlainOk)),
-            (false, None, false, false, None),
             (false, Some(Word::PlainOk), true, false, Some(Word::Tls)),
-            (false, Some(Word::PlainOk), false, true, None),
             (false, Some(Word::Tls), true, false, None),
-            (false, Some(Word::Tls), false, true, None),
+            (false, None, false, false, None),
             (true, None, true, false, None),
-            (true, None, false, true, None),
-        ];
-        let d = Path::Direct;
-        // "Connect without TLS…" never writes, not even plain-ok.
-        assert_eq!(record_to_write(false, d, None, false, true, true), None);
-        assert_eq!(record_to_write(false, d, None, true, false, true), None);
-        for (prod, cur, tls, tick, want) in cases {
+            (false, None, true, true, None),
+        ] {
             assert_eq!(
-                record_to_write(prod, d, cur, tls, tick, false),
-                want,
-                "{prod} {cur:?} {tls} {tick}"
+                record_to_write(prod, current, tls, retry_without_tls),
+                expected
             );
-        }
-        // Through a tunnel: `tls` as on a direct route, `plain-ok` never.
-        for path in [
-            Path::TunnelLoopback,
-            Path::TunnelSameHost,
-            Path::TunnelOnward,
-        ] {
-            for (prod, cur, tls, tick, want) in cases {
-                let want = want.filter(|w| *w == Word::Tls);
-                assert_eq!(
-                    record_to_write(prod, path, cur, tls, tick, false),
-                    want,
-                    "{path:?} {prod} {cur:?} {tls} {tick}"
-                );
-            }
-        }
-        assert!(ask_before_unencrypted(d, true, None));
-        assert!(!ask_before_unencrypted(d, true, Some(Word::PlainOk)));
-        assert!(!ask_before_unencrypted(d, false, None), "TLS");
-        for path in [
-            Path::TunnelLoopback,
-            Path::TunnelSameHost,
-            Path::TunnelOnward,
-        ] {
-            assert!(!ask_before_unencrypted(path, true, None), "{path:?}");
         }
     }
 

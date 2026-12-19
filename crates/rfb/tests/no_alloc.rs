@@ -72,6 +72,7 @@ fn count(
                 Ok(Step::StartTls { .. }) => {
                     hs.start_tls(turn.len() - fed).and_then(|()| hs.tls_done())
                 }
+                Ok(Step::AppleAuth(_)) => hs.apple_done(&mut out),
                 Ok(Step::Done(_)) | Err(_) => break 'turns,
             };
             if let Err(e) = r {
@@ -156,6 +157,30 @@ fn turns() -> Vec<(Policy, Vec<Vec<u8>>, bool)> {
             true,
         ),
         (
+            Policy {
+                allowed: AllowedSet::EMPTY.with(Choice::Apple33),
+                ..POLICY
+            },
+            vec![[&b"RFB 003.889\n"[..], &[1, 33]].concat(), init.clone()],
+            true,
+        ),
+        (
+            Policy {
+                allowed: AllowedSet::EMPTY.with(Choice::Apple35),
+                ..POLICY
+            },
+            vec![[&b"RFB 003.889\n"[..], &[1, 35]].concat(), init.clone()],
+            true,
+        ),
+        (
+            Policy {
+                allowed: AllowedSet::EMPTY.with(Choice::Apple36),
+                ..POLICY
+            },
+            vec![[&b"RFB 003.889\n"[..], &[1, 36]].concat(), init.clone()],
+            true,
+        ),
+        (
             POLICY,
             vec![[&b"RFB 003.008\n"[..], &[0, 0, 0, 0, 4], b"nope"].concat()],
             true,
@@ -195,10 +220,10 @@ fn no_allocation_while_handshaking() {
         let secret = if *user { &credentials } else { &password };
         let (n, last) = count(*policy, &script, secret);
         assert_eq!(n, 0, "case {i} allocated {n} times (ended {last:?})");
-        // The first six reach ServerInit; the rest are failure paths.
+        // The first nine reach ServerInit; the rest are failure paths.
         assert_eq!(
             matches!(last, Ok(Step::Done(_))),
-            i < 6,
+            i < 9,
             "case {i}: {last:?}"
         );
     }

@@ -10,6 +10,8 @@ pub mod encoding {
     pub const RRE: i32 = 2;
     pub const HEXTILE: i32 = 5;
     pub const ZRLE: i32 = 16;
+    /// Apple Screen Sharing rekey pseudo-rectangle (experimental profile).
+    pub const APPLE_REKEY: i32 = 0x44f;
     /// The server may change the desktop size (a rectangle whose width and height are the new size).
     pub const DESKTOP_SIZE: i32 = -223;
     /// Ends a FramebufferUpdate early (servers that don't know the rectangle count in advance).

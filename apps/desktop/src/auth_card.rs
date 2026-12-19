@@ -2,7 +2,7 @@
 //! [`jettyterm_sshterm::UiBroker`].
 //!
 //! One [`AuthPane`] per connection attempt, owned by its [`crate::terminal_view::TerminalView`] and drawn as an
-//! overlay at the top of the terminal (never resizing it). It shows:
+//! overlay on the terminal (never resizing it). Password prompts are centered. It shows:
 //! - a progress line (connecting · verifying host key · signing in · opening shell) until the shell is open;
 //! - one card at a time for the broker's questions: host key (first use), password, key passphrase,
 //!   keyboard-interactive, "send stored password?";
@@ -29,6 +29,7 @@
 //!   typing was paused.
 
 use crate::assets::icon;
+use crate::i18n::text as tr;
 use crate::secure_input::SecureInput;
 use crate::text_input::TextInput;
 use crate::theme::{self, c, color, size};
@@ -748,12 +749,17 @@ impl AuthPane {
 // Rendering.
 
 /// "target root@db:22" / "jump 1/2 ops@bastion:22": the hop a card is for, always shown.
-fn hop_plate(hop: &HopLabel) -> gpui::Div {
+fn hop_plate(hop: &HopLabel, cx: &App) -> gpui::Div {
     let (tag, col) = if hop.is_target() {
-        ("TARGET".to_string(), color::ACCENT)
+        (tr(cx, "ssh-auth-target", "TARGET"), color::ACCENT)
     } else {
         (
-            format!("JUMP {}/{}", hop.index + 1, hop.count - 1),
+            format!(
+                "{} {}/{}",
+                tr(cx, "ssh-auth-jump", "JUMP"),
+                hop.index + 1,
+                hop.count - 1
+            ),
             color::WARN,
         )
     };
@@ -881,7 +887,13 @@ fn frame(prod: bool) -> gpui::Div {
         .text_color(c(color::TEXT))
 }
 
-fn header(icon_name: &'static str, title: String, hop: Option<&HopLabel>, prod: bool) -> gpui::Div {
+fn header(
+    icon_name: &'static str,
+    title: String,
+    hop: Option<&HopLabel>,
+    prod: bool,
+    cx: &App,
+) -> gpui::Div {
     div()
         .flex()
         .items_center()
@@ -895,7 +907,7 @@ fn header(icon_name: &'static str, title: String, hop: Option<&HopLabel>, prod: 
         )
         .child(div().flex_1())
         .when(prod, |d| d.child(crate::workspace::env_plate("prod", true)))
-        .when_some(hop, |d, h| d.child(hop_plate(h)))
+        .when_some(hop, |d, h| d.child(hop_plate(h, cx)))
 }
 
 fn hint(text: String) -> gpui::Div {
@@ -933,88 +945,115 @@ impl AuthPane {
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let row = div().flex().justify_end().gap_2().pt_1();
+        let row = div().flex().flex_wrap().justify_end().gap_2().pt_1();
         let Some(a) = &self.active else { return row };
         // Each button is a Tab stop with its own focus handle, in the order drawn.
         let next = std::cell::Cell::new(0usize);
         let focus = &self.button_focus;
-        let btn =
-            |id: &'static str, icon_name: &'static str, label: &'static str, primary: bool| {
-                let i = next.get();
-                next.set(i + 1);
-                Workspace::button(id, icon_name, label, primary)
-                    .h(px(26.0))
-                    .track_focus(&focus[i.min(focus.len() - 1)])
-                    .debug_selector(move || id.to_string())
-            };
+        let btn = |id: &'static str, icon_name: &'static str, label: String, primary: bool| {
+            let i = next.get();
+            next.set(i + 1);
+            Workspace::button(id, icon_name, label, primary)
+                .h(px(26.0))
+                .track_focus(&focus[i.min(focus.len() - 1)])
+                .debug_selector(move || id.to_string())
+        };
         match &a.card.ask {
             Ask::Ssh(p) => match &p.kind {
                 // No shortcut letters and no primary (default-looking) button: BUG-066, UI_SPEC §5.
-                PromptKind::HostKey { .. } => {
-                    row.child(btn("hk-save", "check", "Trust and save", false).on_click(
-                        Self::press(cx, |p, w, cx| p.finish(Reply::TrustAndSave, Some(w), cx)),
-                    ))
+                PromptKind::HostKey { .. } => row
                     .child(
-                        btn("hk-once", "check", "Trust once", false)
+                        btn("hk-save", "check", "Trust and save".into(), false).on_click(
+                            Self::press(cx, |p, w, cx| p.finish(Reply::TrustAndSave, Some(w), cx)),
+                        ),
+                    )
+                    .child(
+                        btn("hk-once", "check", "Trust once".into(), false)
                             .on_click(Self::press(cx, |p, w, cx| {
                                 p.finish(Reply::Answer(Answer::AcceptHostKey), Some(w), cx)
                             })),
                     )
                     .child(
-                        btn("hk-cancel", "close", "Cancel", false)
-                            .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
-                    )
-                }
+                        btn(
+                            "hk-cancel",
+                            "close",
+                            tr(cx, "session-cancel", "Cancel"),
+                            false,
+                        )
+                        .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
+                    ),
                 PromptKind::KeyPassphrase { .. } => row
                     .child(
-                        btn("pp-ok", "key", "Unlock key", true)
+                        btn("pp-ok", "key", "Unlock key".into(), true)
                             .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
                     )
-                    .child(btn("pp-skip", "chevron-right", "Skip key", false).on_click(
-                        Self::press(cx, |p, w, cx| {
-                            p.finish(Reply::Answer(Answer::SkipKey), Some(w), cx)
-                        }),
-                    ))
                     .child(
-                        btn("pp-cancel", "close", "Cancel", false)
-                            .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
+                        btn("pp-skip", "chevron-right", "Skip key".into(), false).on_click(
+                            Self::press(cx, |p, w, cx| {
+                                p.finish(Reply::Answer(Answer::SkipKey), Some(w), cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        btn(
+                            "pp-cancel",
+                            "close",
+                            tr(cx, "session-cancel", "Cancel"),
+                            false,
+                        )
+                        .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
                     ),
                 _ => row
                     .child(
-                        btn("pw-ok", "lock", "Sign in", true)
+                        btn("pw-ok", "lock", tr(cx, "ssh-auth-sign-in", "Sign in"), true)
                             .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
                     )
                     .child(
-                        btn("pw-cancel", "close", "Cancel", false)
-                            .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
+                        btn(
+                            "pw-cancel",
+                            "close",
+                            tr(cx, "session-cancel", "Cancel"),
+                            false,
+                        )
+                        .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
                     ),
             },
             Ask::SystemPassword { .. } => row
                 .child(
-                    btn("pw-ok", "lock", "Sign in", true)
+                    btn("pw-ok", "lock", tr(cx, "ssh-auth-sign-in", "Sign in"), true)
                         .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
                 )
                 .child(
-                    btn("pw-terminal", "terminal", "Type in terminal", false)
-                        .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
+                    btn(
+                        "pw-terminal",
+                        "terminal",
+                        tr(cx, "ssh-auth-type-terminal", "Type in terminal"),
+                        false,
+                    )
+                    .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
                 ),
             Ask::ConfirmRelease { .. } => row
                 .child(
-                    btn("cr-send", "key", "Use credential", true)
+                    btn("cr-send", "key", "Use credential".into(), true)
                         .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
                 )
                 .child(
-                    btn("cr-type", "close", "Decline", false)
+                    btn("cr-type", "close", "Decline".into(), false)
                         .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
                 ),
             Ask::ConfirmProxyRelease { .. } => row
                 .child(
-                    btn("cpr-send", "key", "Send to the proxy", true)
+                    btn("cpr-send", "key", "Send to the proxy".into(), true)
                         .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
                 )
                 .child(
-                    btn("cpr-cancel", "close", "Cancel", false)
-                        .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
+                    btn(
+                        "cpr-cancel",
+                        "close",
+                        tr(cx, "session-cancel", "Cancel"),
+                        false,
+                    )
+                    .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
                 ),
         }
     }
@@ -1046,7 +1085,7 @@ impl AuthPane {
                     algorithm,
                     fingerprint,
                 } => frame(prod)
-                    .child(header("server", "New host key".into(), Some(&p.hop), prod))
+                    .child(header("server", "New host key".into(), Some(&p.hop), prod, cx))
                     .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
                         "First connection to {}:{} from this computer: its identity can't be checked yet. Compare the fingerprint with one from the host's owner before trusting it.",
                         p.hop.host, p.hop.port
@@ -1058,25 +1097,9 @@ impl AuthPane {
                         "{}No default: click a button, or Tab to one and press Enter. Trust and save adds the key to known_hosts; Trust once is for this connection only · Esc: cancel",
                         if prod { "PROD. " } else { "" }
                     ))),
-                PromptKind::Password => frame(prod)
-                    .child(header("lock", "Password".into(), Some(&p.hop), prod))
-                    .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
-                        "Password for {}@{}{}.",
-                        p.hop.user,
-                        p.hop.host,
-                        if p.hop.is_target() { "" } else { " (a jump host, not the target)" }
-                    )))
-                    .when_some(note, |d, n| d.child(note_line(&n)))
-                    .when_some(field_el(&mut fields), |d, f| d.child(f))
-                    .children(self.remember_row(cx))
-                    .child(self.buttons(cx))
-                    .child(hint(if self.remember_offered() {
-                        "Enter: sign in · Tab: the checkbox, Space ticks it · Esc: cancel this connection".into()
-                    } else {
-                        "Enter: sign in · Esc: cancel this connection".into()
-                    })),
+                PromptKind::Password => self.password_card(&p.hop, false, note, cx),
                 PromptKind::KeyPassphrase { path, fingerprint } => frame(prod)
-                    .child(header("key", "Key passphrase".into(), Some(&p.hop), prod))
+                    .child(header("key", "Key passphrase".into(), Some(&p.hop), prod, cx))
                     .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
                         "Unlock {}{} to sign in. The passphrase never leaves this computer.",
                         path.display(),
@@ -1097,7 +1120,7 @@ impl AuthPane {
                     prompts,
                 } => {
                     let mut d = frame(prod)
-                        .child(header("lock", "Sign-in question".into(), Some(&p.hop), prod))
+                        .child(header("lock", "Sign-in question".into(), Some(&p.hop), prod, cx))
                         .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
                             "The server asks {} question{} (keyboard-interactive). The text below is the server's own; check it before answering.",
                             prompts.len(),
@@ -1149,23 +1172,9 @@ impl AuthPane {
                         ))
                 }
             },
-            Ask::SystemPassword { hop } => frame(prod)
-                .child(header("lock", "Password".into(), Some(hop), prod))
-                .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
-                    "Password for {}@{} (system OpenSSH asks for it).",
-                    hop.user, hop.host
-                )))
-                .when_some(note, |d, n| d.child(note_line(&n)))
-                .when_some(field_el(&mut fields), |d, f| d.child(f))
-                .children(self.remember_row(cx))
-                .child(self.buttons(cx))
-                .child(hint(if self.remember_offered() {
-                    "Enter: sign in · Tab: the checkbox, Space ticks it · Esc: type it in the terminal instead".into()
-                } else {
-                    "Enter: sign in · Esc: type it in the terminal instead".into()
-                })),
+            Ask::SystemPassword { hop } => self.password_card(hop, true, note, cx),
             Ask::ConfirmRelease { hop, credential } => frame(prod)
-                .child(header("key", "Use saved credential?".into(), Some(hop), prod))
+                .child(header("key", "Use saved credential?".into(), Some(hop), prod, cx))
                 .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
                     "\"{credential}\" asks for confirmation before each use. Use it to sign in to {}@{}:{}?",
                     hop.user, hop.host, hop.port
@@ -1181,7 +1190,7 @@ impl AuthPane {
                 user,
                 credential,
             } => frame(prod)
-                .child(header("key", "Sign in to the proxy?".into(), None, prod))
+                .child(header("key", "Sign in to the proxy?".into(), None, prod, cx))
                 .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
                     "\"{credential}\" asks for confirmation before each use. Send it as {user} to the {proxy} proxy?"
                 )))
@@ -1197,8 +1206,93 @@ impl AuthPane {
                 )),
         };
         Some(body.when(a.guard.paused, |d| {
-            d.child(note_line(paused_text(&a.card.ask)))
+            d.child(note_line(&if is_password(&a.card.ask) {
+                tr(cx, "ssh-auth-typing-paused", paused_text(&a.card.ask))
+            } else {
+                paused_text(&a.card.ask).into()
+            }))
         }))
+    }
+
+    fn password_card(
+        &self,
+        hop: &HopLabel,
+        system: bool,
+        note: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let label = tr(cx, "credentials-password", "Password");
+        let field = self
+            .active
+            .as_ref()
+            .and_then(|a| a.fields.first())
+            .and_then(|f| {
+                let Field::Secret(input) = f else { return None };
+                input.update(cx, |input, cx| {
+                    if input.set_placeholder(label.clone()) {
+                        cx.notify();
+                    }
+                });
+                Some(input.clone())
+            });
+        let lead = if system {
+            tr(
+                cx,
+                "ssh-auth-system-password",
+                "System OpenSSH is requesting the password for $target.",
+            )
+        } else if hop.is_target() {
+            tr(
+                cx,
+                "ssh-auth-target-password",
+                "Enter the password for $target.",
+            )
+        } else {
+            tr(
+                cx,
+                "ssh-auth-jump-password",
+                "Enter the password for jump host $target.",
+            )
+        };
+        let keyboard = if system {
+            tr(
+                cx,
+                "ssh-auth-keys-system",
+                "Enter to sign in · Esc to type in the terminal",
+            )
+        } else {
+            tr(
+                cx,
+                "ssh-auth-keys-builtin",
+                "Enter to sign in · Esc to cancel the connection",
+            )
+        };
+        let keyboard = if self.remember_offered() {
+            format!(
+                "{} · {}",
+                keyboard,
+                tr(
+                    cx,
+                    "ssh-auth-keys-remember",
+                    "Tab to the checkbox, Space to toggle"
+                )
+            )
+        } else {
+            keyboard
+        };
+        frame(self.prod)
+            .debug_selector(|| "ssh-password-card".into())
+            .child(header("lock", label, Some(hop), self.prod, cx))
+            .child(
+                div()
+                    .text_color(c(color::TEXT_SECONDARY))
+                    .child(lead.replace("$target", &format!("{}@{}", hop.user, hop.host))),
+            )
+            .when_some(note, |d, n| d.child(note_line(&n)))
+            .when_some(field, |d, f| d.child(f))
+            .children(self.remember_row(cx))
+            .child(self.buttons(cx))
+            .child(hint(keyboard))
     }
 
     fn hard_stop_view(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -1237,7 +1331,13 @@ impl AuthPane {
         Some(
             frame(self.prod)
                 .border_color(c(color::ERROR))
-                .child(header("status-error", title.into(), Some(hop), self.prod))
+                .child(header(
+                    "status-error",
+                    title.into(),
+                    Some(hop),
+                    self.prod,
+                    cx,
+                ))
                 .child(div().text_color(c(color::TEXT)).child(lead))
                 .children(rows)
                 .child(
@@ -1281,7 +1381,7 @@ impl AuthPane {
         )
     }
 
-    fn other_failure_view(&self) -> Option<gpui::Div> {
+    fn other_failure_view(&self, cx: &App) -> Option<gpui::Div> {
         let Some(Failure::Other { message, category }) = &self.failure else {
             return None;
         };
@@ -1296,6 +1396,7 @@ impl AuthPane {
                     format!("Couldn't connect ({category})"),
                     None,
                     self.prod,
+                    cx,
                 ))
                 .child(
                     div()
@@ -1332,23 +1433,46 @@ impl AuthPane {
         let a = self.active.as_ref()?;
         let (text, after) = match &a.card.remember {
             RememberOffer::None => return None,
-            RememberOffer::Unavailable(why) => return Some(hint(why.clone()).into_any_element()),
-            RememberOffer::Offered { label, store } => (
-                format!(
-                    "Remember this password in the {store} as \u{201c}{label}\u{201d} (stored only after a successful sign-in)"
-                ),
+            RememberOffer::Unavailable(why) => {
+                return Some(
+                    hint(
+                        if why == "Save this connection as a session to remember its password." {
+                            tr(cx, "ssh-auth-save-session", why)
+                        } else {
+                            why.clone()
+                        },
+                    )
+                    .into_any_element(),
+                );
+            }
+            RememberOffer::Offered { label, .. } => (
+                tr(
+                    cx,
+                    "ssh-auth-remember",
+                    "Remember this password in $store as “$label” after a successful sign-in.",
+                )
+                .replace("$store", &crate::credentials_view::localized_store_name(cx))
+                .replace("$label", label),
                 None,
             ),
             // The same credential gets the new secret (no second one); say who else uses it.
-            RememberOffer::Update { label, store, .. } => (
-                format!(
-                    "Update the saved password \u{201c}{label}\u{201d} in the {store} (only after a successful sign-in)"
-                ),
-                Some(match jettyterm_vault::remember::shared_text(a.shared) {
-                    Some(n) => format!(
-                        "It is {n}: all of them sign in with the new password. If the sign-in fails, nothing is changed."
-                    ),
-                    None => "If the sign-in fails, nothing is changed.".to_string(),
+            RememberOffer::Update { label, .. } => (
+                tr(
+                    cx,
+                    "ssh-auth-update",
+                    "Update “$label” in $store after a successful sign-in.",
+                )
+                .replace("$store", &crate::credentials_view::localized_store_name(cx))
+                .replace("$label", label),
+                Some(if a.shared > 1 {
+                    tr(cx, "ssh-auth-update-shared", "$count sessions use this credential and will use the new password. A failed sign-in changes nothing.")
+                        .replace("$count", &a.shared.to_string())
+                } else {
+                    tr(
+                        cx,
+                        "ssh-auth-update-failed",
+                        "A failed sign-in changes nothing.",
+                    )
                 }),
             ),
         };
@@ -1417,14 +1541,13 @@ impl AuthPane {
                         .when(on, |d| {
                             d.child(hint(match &after {
                                 Some(t) => t.clone(),
-                                None if prod => "PROD: the password is kept for this host only and never sent to another one.".into(),
-                                None => "Kept for this host only, never in the sessions file. If the sign-in fails, nothing is stored.".into(),
+                                None if prod => tr(cx, "ssh-auth-remember-prod", "PROD passwords are kept for this host only."),
+                                None => tr(cx, "ssh-auth-remember-scope", "Stored only for this host, outside the session file. A failed sign-in stores nothing."),
                             }))
                         })
                         .when(!on && after.is_some(), |d| {
                             d.child(hint(
-                                "Unticked: the typed password is used for this sign-in only; the saved one stays as it is."
-                                    .into(),
+                                tr(cx, "ssh-auth-update-unticked", "Leave unchecked to use the typed password once and keep the saved password unchanged."),
                             ))
                         })
                         .into_any_element(),
@@ -1458,32 +1581,37 @@ fn note_line(n: &str) -> gpui::Div {
         .child(n.to_string())
 }
 
+fn is_password(ask: &Ask) -> bool {
+    matches!(ask, Ask::SystemPassword { .. })
+        || matches!(ask, Ask::Ssh(prompt) if matches!(prompt.kind, PromptKind::Password))
+}
+
 impl Render for AuthPane {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let card = self
             .card_view(cx)
             .or_else(|| self.hard_stop_view(cx))
-            .or_else(|| self.other_failure_view());
+            .or_else(|| self.other_failure_view(cx));
         let progress = self.progress_view();
         let banner = if card.is_some() || progress.is_some() {
             self.banner_view()
         } else {
             None
         };
-        div()
-            .id("auth-pane")
-            // Drawn over the terminal: no pointer event on the card, its progress line or banner reaches the grid
-            // (selection) or the program underneath (mouse reports). Nothing is drawn, nothing is blocked.
-            .occlude()
-            .debug_selector(|| "auth-pane".into())
-            .absolute()
-            .top(px(10.0))
-            .left(px(12.0))
-            .right(px(12.0))
+        let centered = self
+            .active
+            .as_ref()
+            .is_some_and(|a| is_password(&a.card.ask));
+        let content = div()
+            .w_full()
+            .flex_none()
             .flex()
             .flex_col()
             .items_center()
             .gap_2()
+            // Drawn over the terminal: no pointer event on the card, its progress line or banner reaches the grid
+            // (selection) or the program underneath (mouse reports). Nothing is drawn, nothing is blocked.
+            .occlude()
             .when_some(progress, |d, p| d.child(p))
             .when_some(card, |d, card| {
                 d.child(
@@ -1501,7 +1629,21 @@ impl Render for AuthPane {
                         .child(card),
                 )
             })
-            .when_some(banner, |d, b| d.child(b))
+            .when_some(banner, |d, b| d.child(b));
+        div()
+            .id("auth-pane")
+            .debug_selector(|| "auth-pane".into())
+            .absolute()
+            .top(px(10.0))
+            .left(px(12.0))
+            .right(px(12.0))
+            .flex()
+            .flex_col()
+            .when(centered, |d| {
+                d.bottom(px(10.0)).overflow_y_scroll().child(div().flex_1())
+            })
+            .child(content)
+            .when(centered, |d| d.child(div().flex_1()))
     }
 }
 
@@ -1519,7 +1661,7 @@ mod tests {
             .and_then(|b| b.split("\n    fn ").next())
             .expect("fn buttons");
         // Host key 3, passphrase 3, password 2, system password 2, confirm release 2, proxy release 2.
-        assert_eq!(buttons.matches("btn(\"").count(), 3 + 3 + 2 + 2 + 2 + 2);
+        assert_eq!(buttons.matches("btn(").count(), 3 + 3 + 2 + 2 + 2 + 2);
         assert!(buttons.contains(".track_focus(&focus["));
         assert!(code.contains("v.extend(\n            self.button_focus"));
         assert!(code.contains("\"enter\" | \"space\" if on_button => return,"));
@@ -1788,6 +1930,46 @@ mod ui_tests {
         });
         cx.run_until_parked();
         (pane, reply, cx)
+    }
+
+    #[gpui::test]
+    fn password_card_centers_and_switches_language_without_losing_input(cx: &mut TestAppContext) {
+        cx.update(|app| crate::i18n::install_initial_language(crate::i18n::Language::English, app));
+        let (pane, mut reply, cx) = open(cx, false, Ask::SystemPassword { hop: hop() });
+        wait(cx, 600);
+        let repaint = |cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(gpui::point(px(1.0), px(1.0)), None, Modifiers::none());
+        };
+        let assert_centered = |cx: &mut VisualTestContext| {
+            let overlay = cx.debug_bounds("auth-pane").expect("auth overlay");
+            let card = cx.debug_bounds("ssh-password-card").expect("password card");
+            let offset = card.center() - overlay.center();
+            assert!(offset.x.abs() <= px(1.0) && offset.y.abs() <= px(1.0));
+        };
+        cx.simulate_resize(gpui::size(px(960.0), px(640.0)));
+        repaint(cx);
+        assert_centered(cx);
+        pane.read_with(cx, |pane, app| {
+            let Field::Secret(input) = &pane.active.as_ref().unwrap().fields[0] else {
+                panic!("expected masked password field");
+            };
+            assert_eq!(input.read(app).placeholder(), "Password");
+        });
+        cx.simulate_input("test-only");
+        cx.update(|_, app| {
+            crate::i18n::change_language_in_memory(crate::i18n::Language::SimplifiedChinese, app);
+        });
+        cx.simulate_resize(gpui::size(px(320.0), px(420.0)));
+        repaint(cx);
+        assert_centered(cx);
+        pane.read_with(cx, |pane, app| {
+            let Field::Secret(input) = &pane.active.as_ref().unwrap().fields[0] else {
+                panic!("expected masked password field");
+            };
+            assert_eq!(input.read(app).placeholder(), "密码");
+            assert_eq!(input.read(app).char_count(), "test-only".len());
+        });
+        unanswered(&pane, &mut reply, cx);
     }
 
     fn wait(cx: &mut VisualTestContext, ms: u64) {

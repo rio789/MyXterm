@@ -15,6 +15,7 @@
 
 #![forbid(unsafe_code)]
 
+mod apple;
 mod glue;
 
 use std::io::{self, BufWriter, Write};
@@ -248,6 +249,7 @@ impl AsyncWrite for Conn {
 
 /// The handshake's result: the connection, the server bytes already read past it, and what the app was told.
 struct Live {
+    records: Option<apple::Records>,
     conn: Conn,
     buf: Box<[u8]>,
     pos: usize,
@@ -262,6 +264,9 @@ fn policy(req: &Request) -> Policy {
         (allowed::X509_NONE, Choice::X509None),
         (allowed::X509_VNC, Choice::X509Vnc),
         (allowed::X509_PLAIN, Choice::X509Plain),
+        (allowed::APPLE_RSA_SRP, Choice::Apple33),
+        (allowed::APPLE_GSS, Choice::Apple35),
+        (allowed::APPLE_SRP, Choice::Apple36),
     ] {
         if req.allowed & bit != 0 {
             set = set.with(c);
@@ -591,7 +596,9 @@ fn auth_of(subtype: Choice) -> Option<Auth> {
         Choice::X509None => Some(Auth::X509None),
         Choice::X509Vnc => Some(Auth::X509Vnc),
         Choice::X509Plain => Some(Auth::X509Plain),
-        Choice::None | Choice::VncAuth => None,
+        Choice::None | Choice::VncAuth | Choice::Apple33 | Choice::Apple35 | Choice::Apple36 => {
+            None
+        }
     }
 }
 
@@ -613,6 +620,7 @@ async fn connect(
     let (mut pos, mut len) = (0usize, 0usize);
     let mut stage = hs.stage();
     let mut deadline = Instant::now() + STAGE_TIMEOUT;
+    let mut key = None;
     let mut went = false;
     let mut auth: Option<Auth> = None;
     loop {
@@ -671,12 +679,30 @@ async fn connect(
                 )
                 .await?;
                 hs.proceed(&mut ob).map_err(|e| hs_end(&hs, e))?;
-                write_hs(&mut conn, &mut ob, FailPhase::Negotiate).await?;
+                if matches!(chosen, Outer::Apple(_)) {
+                    if pos != len {
+                        return Err(Fail::new(
+                            FailPhase::Negotiate,
+                            FailKind::UnexpectedData,
+                            &[timeout_at::GO_WAIT],
+                        )
+                        .into());
+                    }
+                    // authenticate sends the selector together with the first frame.
+                    ob.clear();
+                } else {
+                    write_hs(&mut conn, &mut ob, FailPhase::Negotiate).await?;
+                }
                 went = true;
                 auth = match chosen {
                     Outer::None => Some(Auth::None),
                     Outer::VncAuth => Some(Auth::VncAuth),
                     Outer::VeNCrypt => None,
+                    Outer::Apple(kind) => Some(match kind {
+                        jettyterm_rfb::AppleKind::RsaSrp => Auth::AppleRsaSrp,
+                        jettyterm_rfb::AppleKind::Srp => Auth::AppleSrp,
+                        jettyterm_rfb::AppleKind::GssApi => Auth::AppleGss,
+                    }),
                 };
                 deadline = Instant::now() + STAGE_TIMEOUT;
             }
@@ -735,6 +761,51 @@ async fn connect(
                 write_hs(&mut conn, &mut ob, FailPhase::Auth).await?;
                 deadline = Instant::now() + STAGE_TIMEOUT;
             }
+            Step::AppleAuth(kind) => {
+                reported.stage(Stage::Authenticating, out);
+                let credentials = if kind == jettyterm_rfb::AppleKind::GssApi {
+                    None
+                } else {
+                    let nonce = new_nonce(FailPhase::Auth)?;
+                    out.event(&Event::NeedPassword {
+                        nonce,
+                        kind: CredentialKind::UserPassword,
+                    });
+                    out.flush();
+                    Some(
+                        wait_app(
+                            &mut conn,
+                            &mut buf,
+                            &mut hs,
+                            rx,
+                            pace,
+                            Wait::Password(nonce),
+                            &reported,
+                        )
+                        .await?,
+                    )
+                };
+                key = Some(
+                    guarded(
+                        async {
+                            tokio::time::timeout(
+                                STAGE_TIMEOUT,
+                                apple::authenticate(&mut conn, kind, credentials, &req.tls_name),
+                            )
+                            .await
+                            .map_err(|_| {
+                                Fail::new(FailPhase::Auth, FailKind::Timeout, &[timeout_at::AUTH])
+                            })?
+                        },
+                        rx,
+                        pace,
+                    )
+                    .await?,
+                );
+                hs.apple_done(&mut ob).map_err(|e| hs_end(&hs, e))?;
+                write_hs(&mut conn, &mut ob, FailPhase::Init).await?;
+                deadline = Instant::now() + STAGE_TIMEOUT;
+            }
             Step::Done(init) => {
                 let a = auth.ok_or_else(|| engine(FailPhase::Init, engine_error::OTHER))?;
                 let memory = Fail::new(
@@ -758,6 +829,28 @@ async fn connect(
                 };
                 let decoder = Decoder::new(init.width, init.height, limits, &ENCODINGS)
                     .ok_or_else(|| engine(FailPhase::Init, engine_error::OTHER))?;
+                let records = if let Some(key) = key.take() {
+                    let rest = buf.get(pos..len).ok_or_else(apple::invalid)?;
+                    let layer = guarded(
+                        async {
+                            tokio::time::timeout(
+                                STAGE_TIMEOUT,
+                                apple::Records::start(&mut conn, key, rest),
+                            )
+                            .await
+                            .map_err(|_| {
+                                Fail::new(FailPhase::Init, FailKind::Timeout, &[timeout_at::INIT])
+                            })?
+                        },
+                        rx,
+                        pace,
+                    )
+                    .await?;
+                    pos = len;
+                    Some(layer)
+                } else {
+                    None
+                };
                 let _ = out.w.write_all(&proto::connected_frame(
                     init.width,
                     init.height,
@@ -767,6 +860,7 @@ async fn connect(
                 out.flush();
                 return Ok(Connected {
                     live: Live {
+                        records,
                         conn,
                         buf,
                         pos,
@@ -782,6 +876,8 @@ async fn connect(
 
 /// The connected session's state.
 struct Sess {
+    records: Option<apple::Records>,
+    seal_failed: bool,
     wbuf: Vec<u8>,
     held: Held,
     /// The newest plain move, sent at the end of a command batch.
@@ -805,7 +901,13 @@ impl Sess {
     }
 
     fn push(&mut self, b: &[u8]) {
-        self.wbuf.extend_from_slice(b);
+        if let Some(layer) = &mut self.records {
+            if layer.send(b, &mut self.wbuf).is_err() {
+                self.seal_failed = true;
+            }
+        } else {
+            self.wbuf.extend_from_slice(b);
+        }
     }
 
     fn ask(&mut self, a: Ask) {
@@ -899,6 +1001,18 @@ impl Sess {
     }
 
     /// Server bytes: decoded into the canvas; damage is written as strips at each update's end.
+    fn receive(&mut self, data: &[u8], pace: &mut Pace, out: &mut Out) -> Result<(), End> {
+        if let Some(layer) = &mut self.records {
+            layer.feed(data);
+            while let Some(body) = self.records.as_mut().ok_or_else(apple::invalid)?.next()? {
+                self.server(&body, pace, out)?;
+            }
+            Ok(())
+        } else {
+            self.server(data, pace, out)
+        }
+    }
+
     fn server(&mut self, mut data: &[u8], pace: &mut Pace, out: &mut Out) -> Result<(), End> {
         loop {
             let (w, h) = self.size();
@@ -994,6 +1108,12 @@ impl Sess {
                     );
                     self.cut_new = true;
                 }
+                update::Event::AppleRekey(r) => {
+                    self.records
+                        .as_mut()
+                        .ok_or_else(apple::invalid)?
+                        .rotate(&r)?;
+                }
             }
         }
     }
@@ -1028,7 +1148,13 @@ async fn write_session(conn: &mut Conn, wbuf: &mut Vec<u8>, limit: Duration) -> 
 
 /// Ends the session: the release is written (briefly), then the connection is shut down.
 async fn finish(conn: &mut Conn, s: &mut Sess, end: End) -> End {
+    if s.records.is_some() && matches!(end, End::Fail(..)) {
+        return end;
+    }
     s.release();
+    if s.seal_failed {
+        return apple::invalid();
+    }
     let _ = write_session(conn, &mut s.wbuf, Duration::from_secs(1)).await;
     let _ = tokio::time::timeout(Duration::from_secs(1), conn.shutdown()).await;
     end
@@ -1046,12 +1172,15 @@ async fn session(
         pixels,
     } = c;
     let Live {
+        records,
         mut conn,
         mut buf,
         pos,
         len,
     } = live;
     let mut s = Sess {
+        records,
+        seal_failed: false,
         wbuf: Vec::with_capacity(2 * WRITE_BUF),
         held: Held::new(),
         moved: None,
@@ -1070,15 +1199,18 @@ async fn session(
     if let Some(a) = pace.connected(std::time::Instant::now()) {
         s.ask(a);
     }
+    if s.seal_failed {
+        return apple::invalid();
+    }
     if let Err(e) = write_session(&mut conn, &mut s.wbuf, WRITE_TIMEOUT).await {
         return e;
     }
-    if pos < len {
+    if pos < len || s.records.as_ref().is_some_and(apple::Records::partial) {
         if let Some(e) = pace.bytes() {
             out.small(tag::REFRESHED, &e.to_le_bytes());
         }
         let rest = buf.get(pos..len).unwrap_or(&[]).to_vec();
-        if let Err(e) = s.server(&rest, pace, out) {
+        if let Err(e) = s.receive(&rest, pace, out) {
             return finish(&mut conn, &mut s, e).await;
         }
         s.notices(out);
@@ -1107,6 +1239,7 @@ async fn session(
                 }
             },
             r = conn.read(&mut buf) => match r {
+                Ok(0) if s.records.as_ref().is_some_and(apple::Records::partial)=>Err(apple::invalid()),
                 Ok(0) => {
                     out.event(&Event::Closed { reason: CloseReason::Server });
                     out.flush();
@@ -1116,7 +1249,7 @@ async fn session(
                     if let Some(e) = pace.bytes() {
                         out.small(tag::REFRESHED, &e.to_le_bytes());
                     }
-                    s.server(buf.get(..n).unwrap_or(&[]), pace, out)
+                    s.receive(buf.get(..n).unwrap_or(&[]), pace, out)
                 }
                 Err(e) => Err(Fail::new(FailPhase::Session, FailKind::Network, &[net_code(&e)]).into()),
             },
@@ -1136,6 +1269,9 @@ async fn session(
         out.flush();
         if let Err(e) = turn {
             return finish(&mut conn, &mut s, e).await;
+        }
+        if s.seal_failed {
+            return apple::invalid();
         }
         if let Err(e) = write_session(&mut conn, &mut s.wbuf, WRITE_TIMEOUT).await {
             return e;

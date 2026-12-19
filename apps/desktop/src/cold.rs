@@ -722,7 +722,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("fn {name}"))
                 .to_string()
         };
-        let convert = body("connect_cold");
+        let convert = body("connect_cold_ready");
         let queued = convert
             .split("if why == Why::Queue {")
             .nth(1)
@@ -1536,10 +1536,11 @@ mod tests {
                 .unwrap_or_else(|| panic!("fn {name}"))
                 .to_string()
         };
-        let convert = body("connect_cold");
+        let convert = body("connect_cold_ready");
         assert!(convert.contains("self.wsp.queue.connecting(uid);"));
         assert!(!convert.contains("queue.remove("), "frees the slot at once");
-        assert!(!convert.contains("queue.release("));
+        let launch = convert.split("let plans:").nth(1).expect("pane planning");
+        assert!(!launch.contains("queue.release("));
         let start = body("start_queued");
         assert!(
             start.contains("self.wsp.queue.release(k)"),

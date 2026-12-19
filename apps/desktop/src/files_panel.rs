@@ -3006,9 +3006,9 @@ impl FilesPanel {
             Conn::Starting | Conn::Waiting => Self::state_message(
                 "server",
                 color::TEXT_TERTIARY,
-                "Waiting for the terminal to sign in".into(),
+                crate::i18n::text(cx, "ssh-auth-files-waiting", "Waiting for the terminal to sign in"),
                 vec![(
-                    "Files uses the same connection, so you won't be asked again.".into(),
+                    crate::i18n::text(cx, "ssh-auth-files-reuse", "Files uses the same connection, so you won't be asked again."),
                     false,
                 )],
             )

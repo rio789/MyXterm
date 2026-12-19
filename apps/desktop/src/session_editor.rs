@@ -188,6 +188,7 @@ enum Button {
     EngineHint,
     StorePassword,
     StoreKey,
+    AuthorizeVncCredential,
     PickKey,
     Advanced,
     More,
@@ -255,6 +256,8 @@ struct Shape {
     hop_count: usize,
     /// VNC: the tab can open the session, so Require TLS shows.
     vnc_tls: bool,
+    /// VNC: the explicit per-host credential authorization action is visible.
+    vnc_authorization: bool,
     /// VNC: something is recorded for this host and port and the session isn't PROD: "Forget TLS record…" shows.
     tls_forget: bool,
     auth: SshAuthMode,
@@ -291,21 +294,20 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
             let rdp = s.kind == Kind::Rdp;
             o.push(F::Host.into());
             o.push(if rdp { F::RdpPort } else { F::VncPort }.into());
-            if rdp {
-                o.push(G::AuthMethod.into());
-                if s.auth == SshAuthMode::Vault {
-                    o.extend([Stop::from(B::LoginHelp), G::SignIn.into()]);
-                } else {
-                    o.extend([
-                        Stop::from(F::User),
-                        F::AuthPassword.into(),
-                        B::StorePassword.into(),
-                    ]);
+            o.push(G::AuthMethod.into());
+            if s.auth == SshAuthMode::Vault {
+                o.extend([Stop::from(B::LoginHelp), G::SignIn.into()]);
+                if !rdp && s.vnc_authorization {
+                    o.push(B::AuthorizeVncCredential.into());
                 }
+            } else {
+                o.extend([
+                    Stop::from(F::User),
+                    F::AuthPassword.into(),
+                    B::StorePassword.into(),
+                ]);
             }
-            if rdp {
-                o.push(B::Advanced.into());
-            }
+            o.push(B::Advanced.into());
             o.push(G::Via.into());
             o.push(G::OpenIn.into());
             if !rdp {
@@ -1582,9 +1584,8 @@ impl SessionEditor {
         f.read(cx).text()
     }
 
-    fn ssh_username(&self, cx: &App) -> Result<String, String> {
+    fn ssh_username(&self, cx: &App) -> Option<String> {
         none_if_empty(self.text(&self.user, cx))
-            .ok_or_else(|| i18n_text(cx, "session-ssh-username-required", "Enter a username"))
     }
 
     /// The entry the form describes, validated. The error names the field.
@@ -1634,7 +1635,7 @@ impl SessionEditor {
             Kind::Rdp | Kind::Vnc => {
                 let rdp = self.kind == Kind::Rdp;
                 e.host = self.text(&self.host, cx).trim().to_string();
-                e.user = if rdp && self.ssh_auth_mode == SshAuthMode::Password {
+                e.user = if self.ssh_auth_mode == SshAuthMode::Password {
                     none_if_empty(self.text(&self.user, cx))
                 } else {
                     None
@@ -1657,8 +1658,6 @@ impl SessionEditor {
                     .filter(|p| *p != default);
                 e.jump = None;
                 e.identity_file = None;
-                // RDP in a tab can sign in with a named credential (its password goes to NLA only).
-                e.credential = if rdp { self.credential.clone() } else { None };
                 e.ssh = Default::default();
                 e.desktop = jettyterm_sessions::DesktopOptions {
                     tunnel_via: self.tunnel_via.clone(),
@@ -1777,10 +1776,12 @@ impl SessionEditor {
             }
             Kind::Ssh => {
                 e.host = self.text(&self.host, cx).trim().to_string();
-                e.user = if self.ssh_auth_mode == SshAuthMode::Vault {
-                    None
+                e.user = if self.ssh_auth_mode != SshAuthMode::Vault {
+                    self.ssh_username(cx)
+                } else if self.credential == self.base.credential {
+                    self.base.user.clone()
                 } else {
-                    Some(self.ssh_username(cx)?)
+                    None
                 };
                 e.port = parse_num("port", &self.text(&self.port, cx))?.filter(|p| *p != 22);
                 e.identity_file = (self.ssh_auth_mode == SshAuthMode::Key)
@@ -1813,9 +1814,9 @@ impl SessionEditor {
         if self.storing_password {
             return;
         }
-        let password_mode = matches!(self.kind, Kind::Ssh | Kind::Rdp)
+        let password_mode = matches!(self.kind, Kind::Ssh | Kind::Rdp | Kind::Vnc)
             && self.ssh_auth_mode == SshAuthMode::Password;
-        if matches!(self.kind, Kind::Ssh | Kind::Rdp)
+        if matches!(self.kind, Kind::Ssh | Kind::Rdp | Kind::Vnc)
             && self.ssh_auth_mode == SshAuthMode::Vault
             && self.credential.is_none()
         {
@@ -1827,11 +1828,11 @@ impl SessionEditor {
             cx.notify();
             return;
         }
-        if matches!(self.kind, Kind::Ssh | Kind::Rdp)
+        if matches!(self.kind, Kind::Ssh | Kind::Rdp | Kind::Vnc)
             && self.credential.is_some()
             && !self.credentials.iter().any(|(id, _)| {
                 Some(id) == self.credential.as_ref()
-                    && (self.kind != Kind::Rdp || !jettyterm_vault::is_ssh_key_id(id))
+                    && (self.kind == Kind::Ssh || !jettyterm_vault::is_ssh_key_id(id))
             })
         {
             self.error = Some(i18n_text(
@@ -1843,6 +1844,16 @@ impl SessionEditor {
             return;
         }
         let password_empty = self.auth_password.read(cx).is_empty();
+        let vnc_password = password_mode && self.kind == Kind::Vnc && !password_empty;
+        if vnc_password && connect && !self.vnc_security_shown() {
+            self.error = Some(i18n_text(
+                cx,
+                "session-vnc-password",
+                "Clear the password or use Save & connect with a direct built-in VNC session.",
+            ));
+            cx.notify();
+            return;
+        }
         if password_mode && !connect && !password_empty {
             self.error = Some(i18n_text(
                 cx,
@@ -1862,10 +1873,12 @@ impl SessionEditor {
             cx.notify();
             return;
         }
+        let deferred_system_login = cfg!(unix) && self.ssh_username(cx).is_none();
         if password_mode
             && self.kind == Kind::Ssh
             && connect
             && self.engine == Engine::System
+            && !deferred_system_login
             && !password_empty
         {
             let key = "session-password-engine";
@@ -1874,24 +1887,17 @@ impl SessionEditor {
             cx.notify();
             return;
         }
-        let one_time_password = rdp_password
+        let one_time_password = vnc_password
+            || rdp_password
             || (self.kind == Kind::Ssh
                 && password_mode
                 && connect
-                && self.engine == Engine::Builtin);
+                && !password_empty
+                && (self.engine == Engine::Builtin || deferred_system_login));
         if one_time_password {
             let field = self.auth_password.read(cx);
             if let Some(problem) = field.input_problem() {
                 self.error = Some(crate::secure_input::problem_text(problem).to_string());
-                cx.notify();
-                return;
-            }
-            if password_empty {
-                self.error = Some(i18n_text(
-                    cx,
-                    "session-password-required",
-                    "Enter the password for this connection.",
-                ));
                 cx.notify();
                 return;
             }
@@ -1918,6 +1924,7 @@ impl SessionEditor {
                     cx.notify();
                     return;
                 }
+                self.error = None;
                 let password = one_time_password.then(|| {
                     Arc::new(Mutex::new(Some(
                         self.auth_password
@@ -2029,6 +2036,8 @@ impl SessionEditor {
             hop_count: self.hops.len(),
             copy_cmd: self.error.is_none() && self.confirm.is_none() && self.preview(cx).is_some(),
             vnc_tls: self.vnc_security_shown(),
+            vnc_authorization: self.vnc_security_shown()
+                && self.ssh_auth_mode == SshAuthMode::Vault,
             tls_forget: self.tls_forget_shown(cx),
             auth: self.ssh_auth_mode,
         }
@@ -2286,9 +2295,7 @@ impl SessionEditor {
             Field::PwSecret,
             Field::PwAgain,
         ] {
-            let placeholder = if field == Field::User && self.kind == Kind::Ssh {
-                i18n_text(cx, "session-ssh-username-required", "Enter a username")
-            } else if field == Field::ProxyPort && self.proxy_mode == ProxyMode::Http {
+            let placeholder = if field == Field::ProxyPort && self.proxy_mode == ProxyMode::Http {
                 i18n_text(cx, "session-px-http-port-placeholder", "3128")
             } else {
                 editor_placeholder(cx, field)
@@ -2637,7 +2644,7 @@ impl SessionEditor {
         if kind != Kind::Ssh && self.uses_named_key() {
             self.credential = None;
         }
-        if kind == Kind::Rdp {
+        if matches!(kind, Kind::Rdp | Kind::Vnc) {
             self.ssh_auth_mode = if self.credential.is_some() {
                 SshAuthMode::Vault
             } else {
@@ -2787,25 +2794,50 @@ impl SessionEditor {
             return;
         }
         let host = self.text(&self.host, cx).trim().to_owned();
-        let user = self.ssh_username(cx);
-        let field = self.auth_password.read(cx);
-        let error = if host.is_empty() || host.contains('*') {
-            Some(i18n_text(
-                cx,
-                "session-store-host",
-                "Enter an exact host name or IP address.",
-            ))
-        } else if let Some(problem) = field.input_problem() {
-            Some(crate::secure_input::problem_text(problem).to_string())
-        } else if field.is_empty() {
-            Some(i18n_text(
-                cx,
-                "session-password-required",
-                "Enter the password for this connection.",
-            ))
+        let kind = self.kind;
+        let desktop = matches!(kind, Kind::Rdp | Kind::Vnc);
+        let user = if desktop {
+            let user = none_if_empty(self.text(&self.user, cx));
+            if user
+                .as_deref()
+                .is_some_and(|u| !crate::remote_desktop::valid_desktop_user(u))
+            {
+                Err(i18n_text(
+                    cx,
+                    "session-rdp-invalid-user",
+                    "Invalid username",
+                ))
+            } else if kind == Kind::Rdp && user.is_none() {
+                Err(i18n_text(
+                    cx,
+                    "session-ssh-username-required",
+                    "Enter a username",
+                ))
+            } else {
+                Ok(user)
+            }
         } else {
-            user.as_ref().err().cloned()
+            Ok(self.ssh_username(cx))
         };
+        let field = self.auth_password.read(cx);
+        let error =
+            if host.is_empty() || host.contains('*') || (desktop && !connect::valid_host(&host)) {
+                Some(i18n_text(
+                    cx,
+                    "session-store-host",
+                    "Enter an exact host name or IP address.",
+                ))
+            } else if let Some(problem) = field.input_problem() {
+                Some(crate::secure_input::problem_text(problem).to_string())
+            } else if field.is_empty() {
+                Some(i18n_text(
+                    cx,
+                    "session-password-required",
+                    "Enter the password for this connection.",
+                ))
+            } else {
+                user.as_ref().err().cloned()
+            };
         if let Some(error) = error {
             self.error = Some(error);
             cx.notify();
@@ -2814,26 +2846,13 @@ impl SessionEditor {
         let Ok(user) = user else {
             return;
         };
-        let kind = self.kind;
-        let (port_field, default_port) = if kind == Kind::Rdp {
-            if !crate::remote_desktop::valid_desktop_user(&user) {
-                self.error = Some(i18n_text(
-                    cx,
-                    "session-rdp-invalid-user",
-                    "Invalid username",
-                ));
-                cx.notify();
-                return;
-            }
-            (&self.rdp_port, jettyterm_sessions::RDP_PORT)
-        } else {
-            (&self.port, 22)
+        let (port_field, default_port) = match kind {
+            Kind::Rdp => (self.rdp_port.clone(), jettyterm_sessions::RDP_PORT),
+            Kind::Vnc => (self.vnc_port.clone(), jettyterm_sessions::VNC_PORT),
+            _ => (self.port.clone(), 22),
         };
-        let port = self.text(port_field, cx);
-        if kind == Kind::Rdp
-            && !port.trim().is_empty()
-            && !matches!(port.trim().parse::<u16>(), Ok(1..))
-        {
+        let port = self.text(&port_field, cx);
+        if desktop && !port.trim().is_empty() && !matches!(port.trim().parse::<u16>(), Ok(1..)) {
             self.error = Some(i18n_text(
                 cx,
                 "session-desktop-invalid-port",
@@ -2843,12 +2862,12 @@ impl SessionEditor {
             return;
         }
         let label = jettyterm_vault::default_label(
-            Some(&user),
+            user.as_deref(),
             &host,
             port.trim().parse().ok().filter(|p| *p != default_port),
         );
         let mut cred = jettyterm_vault::Credential::new(&label, jettyterm_vault::Kind::Password);
-        cred.username = Some(user.clone());
+        cred.username = user.clone();
         cred.hosts = vec![host.clone()];
         let secret = self.auth_password.update(cx, |p, cx| {
             p.take_with(cx, |v| jettyterm_vault::Secret::from_slice(v.as_bytes()))
@@ -2881,15 +2900,8 @@ impl SessionEditor {
                     if this.kind == kind
                         && this.ssh_auth_mode == SshAuthMode::Password
                         && this.text(&this.host, cx).trim() == host
-                        && this.text(&this.user, cx).trim() == user
-                        && this.text(
-                            if kind == Kind::Rdp {
-                                &this.rdp_port
-                            } else {
-                                &this.port
-                            },
-                            cx,
-                        ) == port
+                        && this.text(&this.user, cx).trim() == user.as_deref().unwrap_or_default()
+                        && this.text(&port_field, cx) == port
                         && this.auth_password.read(cx).is_empty()
                     {
                         this.credential = Some(id);
@@ -2941,14 +2953,7 @@ impl SessionEditor {
                 .to_string_lossy()
                 .to_string()
         };
-        let username = match self.ssh_username(cx) {
-            Ok(user) => Some(user),
-            Err(error) => {
-                self.error = Some(error);
-                cx.notify();
-                return;
-            }
-        };
+        let username = self.ssh_username(cx);
         let pass = self.key_pass.update(cx, |p, cx| {
             p.take_with(cx, |s| jettyterm_vault::Secret::from_slice(s.as_bytes()))
         });
@@ -3260,6 +3265,105 @@ impl SessionEditor {
             row.kind == jettyterm_vault::Kind::Password,
             row.provider.is_some(),
         ))
+    }
+
+    fn vnc_credential_authorized(&self, cx: &App) -> bool {
+        let Some(id) = self.credential.as_deref() else {
+            return false;
+        };
+        let host = self.text(&self.host, cx);
+        crate::vault_io::cached(id).is_some_and(|credential| {
+            credential.allow_unencrypted
+                && credential
+                    .hosts
+                    .iter()
+                    .any(|scope| scope.eq_ignore_ascii_case(host.trim()))
+        })
+    }
+
+    fn authorize_vnc_credential(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pw_busy.is_some()
+            || self.editor_prod()
+            || !self.vnc_security_shown()
+            || self.vnc_credential_authorized(cx)
+        {
+            return;
+        }
+        let Some((id, label, password, external)) = self.chosen_credential() else {
+            self.error = Some(i18n_text(
+                cx,
+                "session-vnc-auth-choose-credential",
+                "Choose a saved password credential first.",
+            ));
+            cx.notify();
+            return;
+        };
+        if !password || external || jettyterm_vault::is_ssh_key_id(&id) {
+            self.error = Some(i18n_text(
+                cx,
+                "session-vnc-auth-credential-invalid",
+                "Choose a password stored in Credentials. External credentials and SSH keys cannot be used by the built-in VNC engine.",
+            ));
+            cx.notify();
+            return;
+        }
+        let host = self.text(&self.host, cx).trim().to_owned();
+        if host.is_empty() || host.contains('*') || !connect::valid_host(&host) {
+            self.error = Some(i18n_text(
+                cx,
+                "session-store-host",
+                "Enter an exact host name or IP address.",
+            ));
+            cx.notify();
+            return;
+        }
+        let job_id = id.clone();
+        let job_host = host.clone();
+        self.error = None;
+        self.run_password_job(
+            i18n_text(
+                cx,
+                "session-vnc-auth-saving",
+                "Authorizing this credential for the VNC host…",
+            ),
+            move || {
+                let _guard = crate::vault_io::write_lock();
+                let mut store = crate::credentials_view::open_store()?;
+                let details = crate::vault_io::authorize_vnc_credential_in_store(
+                    &mut store, &job_id, &job_host,
+                )?;
+                crate::vault_io::remember_details(&details);
+                Ok(())
+            },
+            move |this, result, _window, cx| match result {
+                Ok(()) => {
+                    this.pw_notice = Some((
+                        i18n_text(
+                            cx,
+                            "session-vnc-auth-saved",
+                            "Authorized “$name” for $host.",
+                        )
+                        .replace("$name", &label)
+                        .replace("$host", &host),
+                        false,
+                    ));
+                    this.error = None;
+                }
+                Err(error) => {
+                    this.pw_notice = Some((
+                        i18n_text(
+                            cx,
+                            "session-vnc-auth-failed",
+                            "Could not authorize the credential: $error",
+                        )
+                        .replace("$error", &error),
+                        true,
+                    ));
+                }
+            },
+            window,
+            cx,
+        );
     }
 
     fn open_password_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3610,6 +3714,12 @@ impl SessionEditor {
                 "session-login-rdp",
                 "In an RDP tab, the password is sent during Network Level Authentication after certificate verification. The system client asks for the password separately.",
             )
+        } else if self.kind == Kind::Vnc {
+            i18n_text(
+                cx,
+                "session-login-vnc",
+                "Use the selected password at the built-in VNC sign-in prompt. On connections without TLS, the credential must allow unencrypted use and name this host.",
+            )
         } else if self.kind != Kind::Ssh {
             i18n_text(cx, "session-login-plain", TELNET_SAVED_HINT)
         } else if self.credentials.is_empty() {
@@ -3719,13 +3829,13 @@ impl SessionEditor {
             ),
         ]
         .into_iter()
-        .filter(|(mode, ..)| self.kind != Kind::Rdp || *mode != SshAuthMode::Key)
+        .filter(|(mode, ..)| self.kind == Kind::Ssh || *mode != SshAuthMode::Key)
         .map(|(mode, glyph, id, title, hint_id, hint)| {
             let (hint_id, hint) = match (self.kind, mode) {
-                (Kind::Rdp, SshAuthMode::Password) => {
+                (Kind::Rdp | Kind::Vnc, SshAuthMode::Password) => {
                     ("session-rdp-password-hint", "Use a one-time password")
                 }
-                (Kind::Rdp, SshAuthMode::Vault) => {
+                (Kind::Rdp | Kind::Vnc, SshAuthMode::Vault) => {
                     ("session-rdp-vault-hint", "Use a saved password")
                 }
                 _ => (hint_id, hint),
@@ -3844,7 +3954,7 @@ impl SessionEditor {
                     ))
                 },
             );
-        if self.kind == Kind::Rdp {
+        if matches!(self.kind, Kind::Rdp | Kind::Vnc) {
             return picker;
         }
         picker
@@ -3941,7 +4051,8 @@ impl SessionEditor {
             &self.credential
         };
         let glyph = if route { "link" } else { "key" };
-        let placeholder = !route && matches!(self.kind, Kind::Ssh | Kind::Rdp) && current.is_none();
+        let placeholder =
+            !route && matches!(self.kind, Kind::Ssh | Kind::Rdp | Kind::Vnc) && current.is_none();
         if self.search_picker == Some(group) {
             let q = self.login_query.read(cx).text();
             if !q.trim().is_empty() {
@@ -3986,7 +4097,7 @@ impl SessionEditor {
                         if this.credential.is_some() {
                             this.ssh_auth_mode = SshAuthMode::Vault;
                         }
-                        if matches!(this.kind, Kind::Ssh | Kind::Rdp) {
+                        if matches!(this.kind, Kind::Ssh | Kind::Rdp | Kind::Vnc) {
                             this.error = None;
                             this.auth_password.update(cx, |secret, cx| secret.clear(cx));
                             this.key_pass.update(cx, |secret, cx| secret.clear(cx));
@@ -4199,9 +4310,9 @@ impl SessionEditor {
     /// "Sign in with": a named credential from the Credentials tab, or the existing protocol default.
     fn credential_picker(&self, cx: &mut Context<Self>) -> gpui::Div {
         let ssh = self.kind == Kind::Ssh;
-        let rdp = self.kind == Kind::Rdp;
+        let desktop = matches!(self.kind, Kind::Rdp | Kind::Vnc);
         let mut options = Vec::new();
-        if !ssh && !rdp {
+        if !ssh && !desktop {
             let default = editor_label(cx, "None (type it)");
             options.push((
                 None,
@@ -4232,7 +4343,7 @@ impl SessionEditor {
             .map(|i| options[i].1.clone())
             .or_else(|| self.credential.clone())
             .unwrap_or_else(|| {
-                if ssh || rdp {
+                if ssh || desktop {
                     i18n_text(cx, "session-auth-choose-credential", "Choose a credential")
                 } else {
                     String::new()
@@ -4281,11 +4392,11 @@ impl SessionEditor {
         if self.login_help {
             let bubble = div()
                 .id("login-help-bubble")
-                .when(ssh || rdp, |d| d.w(px(320.)))
+                .when(ssh || desktop, |d| d.w(px(320.)))
                 .absolute()
                 .top(px(22.))
                 .left(px(0.))
-                .when(!ssh && !rdp, |d| d.right(px(0.)))
+                .when(!ssh && !desktop, |d| d.right(px(0.)))
                 .occlude()
                 .bg(c(color::RAISED))
                 .border_1()
@@ -4309,7 +4420,7 @@ impl SessionEditor {
                 }));
             label = label.child(gpui::deferred(bubble).priority(10));
         }
-        let fields = if ssh || rdp {
+        let fields = if ssh || desktop {
             Self::labeled_row(label, row, None, cx)
         } else {
             div().flex().flex_col().gap_1().child(label).child(row)
@@ -4318,7 +4429,7 @@ impl SessionEditor {
             .when(missing,|d|d.child(div().text_size(px(size::UI_SECONDARY)).text_color(c(color::WARN))
                 .child(i18n_text(cx,"session-login-missing","This credential no longer exists. Choose another login method."))))
             .when(ssh && self.uses_named_key(), |d|d.child(div().text_size(px(size::UI_SECONDARY)).text_color(c(color::TEXT_SECONDARY)).child(i18n_text(cx,"session-key-binding-hint","SSH keys in Credentials require the built-in engine."))))
-            .when(!rdp, |d| d.children(self.password_actions(cx)))
+            .when(!desktop, |d| d.children(self.password_actions(cx)))
             .when(cfg!(windows) && ssh && self.credential.is_some() && !missing && self.engine == Engine::System, |d| {
                 d.child(
                     self.stop(Button::EngineHint.into(), div().id("engine-hint"), cx)
@@ -4331,6 +4442,76 @@ impl SessionEditor {
                         }))
                         .child(i18n_text(cx,"session-login-windows-action","On Windows, enable the built-in SSH engine under Advanced SSH to use saved passwords.")),
                 )
+            })
+            .when(self.kind == Kind::Vnc && self.ssh_auth_mode == SshAuthMode::Vault && self.vnc_security_shown(), |d| {
+                let authorized = self.vnc_credential_authorized(cx);
+                let prod = self.editor_prod();
+                let disabled = authorized || self.pw_busy.is_some() || prod;
+                let button = self.stop(
+                    Button::AuthorizeVncCredential.into(),
+                    Workspace::button_kind(
+                        "authorize-vnc-credential",
+                        "lock",
+                        i18n_text(
+                            cx,
+                            if prod {
+                                "session-vnc-auth-prod"
+                            } else if authorized {
+                                "session-vnc-auth-authorized"
+                            } else {
+                                "session-vnc-auth-authorize"
+                            },
+                            if prod {
+                                "Unavailable for PROD"
+                            } else if authorized {
+                                "Authorized for this host"
+                            } else {
+                                "Allow unencrypted use for this VNC host"
+                            },
+                        ),
+                        crate::workspace::ButtonKind::Secondary,
+                    ),
+                    cx,
+                )
+                .opacity(if disabled { 0.6 } else { 1.0 })
+                .on_click(cx.listener(|this, _, window, cx| this.authorize_vnc_credential(window, cx)))
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if !event.keystroke.modifiers.modified()
+                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    {
+                        this.authorize_vnc_credential(window, cx);
+                        cx.stop_propagation();
+                    }
+                }));
+                let note_line = |text: String, warn: bool| {
+                    div()
+                        .pl(px(162.))
+                        .text_size(px(size::UI_SECONDARY))
+                        .text_color(c(if warn {
+                            color::WARN
+                        } else {
+                            color::TEXT_SECONDARY
+                        }))
+                        .child(text)
+                };
+                let mut section = d.child(Self::row(
+                    "Credential security",
+                    button,
+                    None,
+                    cx,
+                ));
+                section = section.child(note_line(
+                    i18n_text(
+                        cx,
+                        "session-vnc-auth-scope-hint",
+                        "Adds this host to the credential's allowed hosts. Authorization applies to its exact allowed hosts. PROD sessions still require verified TLS.",
+                    ),
+                    prod,
+                ));
+                if let Some((message, warn)) = &self.pw_notice {
+                    section = section.child(note_line(message.clone(), *warn));
+                }
+                section
             })
     }
 
@@ -4615,7 +4796,7 @@ impl SessionEditor {
             )
     }
 
-    /// RDP / VNC basic settings: host, user (RDP), port, display options and the optional SSH tunnel (SESS-111).
+    /// RDP / VNC basic settings: host, port and login fields (SESS-111).
     fn desktop_basic(&self, cx: &mut Context<Self>) -> gpui::Div {
         let rdp = self.kind == Kind::Rdp;
         let fields = div()
@@ -4632,19 +4813,12 @@ impl SessionEditor {
                 if rdp { Field::RdpPort } else { Field::VncPort },
                 cx,
             )));
-        let fields = div()
+        div()
             .flex()
             .flex_col()
             .gap_2()
             .child(fields)
-            .when(rdp, |d| d.child(self.auth_picker(cx)));
-
-        if rdp {
-            return fields;
-        }
-        fields
-            .child(self.desktop_connection(cx))
-            .children(self.vnc_security(cx))
+            .child(self.auth_picker(cx))
     }
 
     fn desktop_connection(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -4727,8 +4901,8 @@ impl SessionEditor {
         } else {
             i18n_text(
                 cx,
-                "session-vnc-password",
-                "Enter the password when the client asks. JettyTerm does not save it for VNC.",
+                "session-vnc-engine-help",
+                "Choose the built-in engine or the system VNC viewer.",
             )
         };
         let route = div().flex().flex_col().gap_1().child(vias).child(
@@ -4967,7 +5141,15 @@ impl SessionEditor {
     }
 
     /// Options for the system client and for the built-in RDP client retain their values when collapsed.
-    fn rdp_advanced(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn desktop_advanced(&self, cx: &mut Context<Self>) -> gpui::Div {
+        if self.kind == Kind::Vnc {
+            return div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(self.desktop_connection(cx))
+                .children(self.vnc_security(cx));
+        }
         let hint = |text: &str, cx: &App| {
             div()
                 .pl(px(28.))
@@ -5050,7 +5232,7 @@ impl SessionEditor {
                     i18n_text(
                         cx,
                         "session-vnc-tls-help",
-                        "Require VeNCrypt with a certificate. When off, JettyTerm asks before the first unencrypted connection.",
+                        "Require VeNCrypt with a certificate. When off, JettyTerm prefers TLS when available.",
                     ),
                     color::TEXT_TERTIARY,
                 )
@@ -5664,22 +5846,39 @@ impl Render for SessionEditor {
                                     .gap_2()
                                     .child(basic),
                             )
-                            .when(matches!(self.kind, Kind::Ssh | Kind::Rdp), |d| {
-                                d.child(div().flex_none().mx_5().mt_2().flex().flex_col().child(
-                                    self.disclosure(
+                            .when(
+                                matches!(self.kind, Kind::Ssh | Kind::Rdp | Kind::Vnc),
+                                |d| {
+                                    let toggle = self.disclosure(
                                         Button::Advanced,
                                         "advanced-settings",
                                         "session-advanced",
                                         self.advanced_open,
                                         cx,
-                                    ),
-                                ))
-                            })
-                            .when(self.kind == Kind::Rdp && self.advanced_open, |d| {
-                                d.child(
-                                    div().flex_none().mx_5().mt_2().child(self.rdp_advanced(cx)),
-                                )
-                            })
+                                    );
+                                    d.child(
+                                        div()
+                                            .flex_none()
+                                            .mx_5()
+                                            .mt_2()
+                                            .flex()
+                                            .flex_col()
+                                            .child(toggle),
+                                    )
+                                },
+                            )
+                            .when(
+                                matches!(self.kind, Kind::Rdp | Kind::Vnc) && self.advanced_open,
+                                |d| {
+                                    d.child(
+                                        div()
+                                            .flex_none()
+                                            .mx_5()
+                                            .mt_2()
+                                            .child(self.desktop_advanced(cx)),
+                                    )
+                                },
+                            )
                             // Settings pages
                             .when_some(tabs, |d, tabs| {
                                 d.child(
@@ -6034,9 +6233,82 @@ mod tests {
             hop_count: 0,
             copy_cmd: false,
             vnc_tls: kind == Kind::Vnc,
+            vnc_authorization: kind == Kind::Vnc,
             tls_forget: false,
             auth: SshAuthMode::Password,
         }
+    }
+
+    #[test]
+    fn vnc_cleartext_authorization_adds_an_exact_host_and_keeps_vault_guards() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = std::sync::Arc::new(jettyterm_vault::MemoryStore::default());
+        let mut store = crate::credentials_view::Store::load(
+            dir.path().join("credentials.sqlite3"),
+            Box::new(backend),
+        )
+        .unwrap();
+        let mut credential =
+            jettyterm_vault::Credential::new("VNC lab", jettyterm_vault::Kind::Password);
+        credential.username = Some("game".into());
+        credential.hosts = vec!["*.lab.example".into()];
+        let id = store
+            .add(
+                credential,
+                &jettyterm_vault::Secret::from_slice(b"test-vnc-password"),
+            )
+            .unwrap();
+
+        let details =
+            crate::vault_io::authorize_vnc_credential_in_store(&mut store, &id, "vnc.lab.example")
+                .expect("explicit authorization should update metadata");
+        assert!(details.allow_unencrypted);
+        assert!(details.hosts.iter().any(|host| host == "vnc.lab.example"));
+        assert!(
+            store
+                .release_to(
+                    &id,
+                    &jettyterm_vault::Destination {
+                        host: "vnc.lab.example",
+                        encrypted: false,
+                        prod: false,
+                        exact_scope: false,
+                    },
+                )
+                .is_ok()
+        );
+        assert!(
+            store
+                .release_to(
+                    &id,
+                    &jettyterm_vault::Destination {
+                        host: "other.lab.example",
+                        encrypted: false,
+                        prod: false,
+                        exact_scope: false,
+                    },
+                )
+                .is_err(),
+            "wildcard scope must not authorize unencrypted release"
+        );
+        assert!(
+            store
+                .release_to(
+                    &id,
+                    &jettyterm_vault::Destination {
+                        host: "vnc.lab.example",
+                        encrypted: false,
+                        prod: true,
+                        exact_scope: false,
+                    },
+                )
+                .is_err(),
+            "PROD must remain TLS-only"
+        );
+        assert!(
+            crate::vault_io::authorize_vnc_credential_in_store(&mut store, &id, "*.lab.example")
+                .is_err()
+        );
     }
 
     #[test]
@@ -6214,6 +6486,11 @@ mod tests {
                     g(G::Tags),
                     f(F::Host),
                     f(F::VncPort),
+                    g(G::AuthMethod),
+                    f(F::User),
+                    f(F::AuthPassword),
+                    b(B::StorePassword),
+                    b(B::Advanced),
                     g(G::Via),
                     g(G::OpenIn),
                     c(C::RequireTls),
@@ -6316,9 +6593,16 @@ mod tests {
             ]
         );
 
+        let mut s = new_shape(Kind::Vnc);
+        s.auth = SshAuthMode::Vault;
+        assert_eq!(
+            after(&s, Stop::Group(G::SignIn))[0],
+            Stop::Button(B::AuthorizeVncCredential)
+        );
+
         // The tunnel dropdown is a single tab stop.
         let s = new_shape(Kind::Vnc);
-        assert_eq!(after(&s, Stop::Field(F::VncPort))[0], Stop::Group(G::Via));
+        assert_eq!(after(&s, Stop::Button(B::Advanced))[0], Stop::Group(G::Via));
         let mut s = new_shape(Kind::Serial);
         s.ports_listed = true;
         assert_eq!(
@@ -6367,6 +6651,7 @@ mod tests {
                             copy_cmd: bit(8),
                             // Only VNC reads these; the bits of controls VNC doesn't have are reused.
                             vnc_tls: bit(0),
+                            vnc_authorization: bit(1),
                             tls_forget: bit(2),
                             auth: if bit(7) {
                                 SshAuthMode::Password
@@ -7193,6 +7478,7 @@ mod tag_ui_tests {
         let (ed, cx) = open(cx, None);
         ed.update(cx, |e, cx| {
             e.engine = Engine::System;
+            e.user.update(cx, |v, cx| v.set_text("ops", cx));
             e.ssh_auth_mode = SshAuthMode::Password;
             cx.notify();
         });
@@ -7206,6 +7492,22 @@ mod tag_ui_tests {
             assert_eq!(e.engine, Engine::System);
             assert!(!e.auth_password.read(cx).is_empty());
         });
+    }
+
+    #[gpui::test]
+    fn ssh_save_and_connect_accepts_empty_username_and_password(cx: &mut TestAppContext) {
+        let (ed, cx) = open(cx, None);
+        for engine in [Engine::Builtin, Engine::System] {
+            ed.update(cx, |e, cx| {
+                e.engine = engine;
+                e.host.update(cx, |v, cx| v.set_text("example.org", cx));
+                e.user.update(cx, |user, cx| user.set_text("", cx));
+                e.ssh_auth_mode = SshAuthMode::Password;
+                e.save(true, cx);
+                assert!(e.error.is_none());
+                assert!(e.build(cx).unwrap().user.is_none());
+            });
+        }
     }
 
     #[gpui::test]
@@ -7410,6 +7712,26 @@ mod tag_ui_tests {
     }
 
     #[gpui::test]
+    fn vnc_editor_keeps_username_and_restricts_inline_password(cx: &mut TestAppContext) {
+        let (ed, cx) = vnc_editor(cx, None);
+        ed.update(cx, |e, app| {
+            e.user.update(app, |u, app| u.set_text("alice", app));
+            e.auth_password.update(app, |p, app| {
+                p.prefill(jettyterm_ssh::Secret::new("test-only"), app)
+            });
+            assert_eq!(e.build(app).unwrap().user.as_deref(), Some("alice"));
+            e.save(true, app);
+            assert!(e.error.is_some());
+            e.set_vnc_tab_possible(true);
+            e.save(false, app);
+            assert!(e.error.is_some());
+            assert!(!e.auth_password.read(app).is_empty());
+            e.save(true, app);
+            assert!(e.auth_password.read(app).is_empty());
+        });
+    }
+
+    #[gpui::test]
     fn vnc_settings_layout_language_and_controls(cx: &mut TestAppContext) {
         use crate::i18n::{Language, change_language_in_memory, install_initial_language};
         cx.update(|app| install_initial_language(Language::English, app));
@@ -7427,6 +7749,17 @@ mod tag_ui_tests {
             });
         });
         cx.run_until_parked();
+        ed.read_with(cx, |e, _| {
+            assert!(!e.advanced_open);
+            let drawn = e.rendered.borrow();
+            assert!(
+                drawn.contains(&Field::User.into()) && drawn.contains(&Field::AuthPassword.into())
+            );
+            assert!(!drawn.contains(&Group::Via.into()) && !drawn.contains(&Group::OpenIn.into()));
+        });
+        focus(&ed, Button::Advanced.into(), cx);
+        cx.simulate_keystrokes("space");
+        assert!(ed.read_with(cx, |e, _| e.advanced_open));
         for (w, h) in [(480., 300.), (1280., 800.)] {
             cx.simulate_resize(gpui::size(px(w), px(h)));
             for lang in [Language::SimplifiedChinese, Language::English] {
@@ -7563,6 +7896,7 @@ mod tag_ui_tests {
         let (ed, cx) = vnc_editor(cx, None);
         cx.update(|window, _| window.activate_window());
         ed.update(cx, |e, app| {
+            e.advanced_open = true;
             e.set_vnc_tab_possible(true);
             e.vnc_tls_known = Some((
                 e.vnc_identity(app).unwrap(),
@@ -7850,6 +8184,12 @@ mod tag_ui_tests {
         check_password_store(cx, Kind::Rdp);
     }
 
+    #[gpui::test]
+    fn vnc_and_ssh_store_password_without_a_username(cx: &mut TestAppContext) {
+        check_password_store(cx, Kind::Vnc);
+        check_password_store(cx, Kind::Ssh);
+    }
+
     fn check_password_store(cx: &mut TestAppContext, kind: Kind) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("jettyterm.sqlite3");
@@ -7859,6 +8199,12 @@ mod tag_ui_tests {
         let (ed, cx) = open(cx, None);
         ed.update(cx, |e, cx| {
             e.set_kind(kind, cx);
+            if matches!(kind, Kind::Vnc | Kind::Ssh) {
+                e.user.update(cx, |u, cx| u.set_text("", cx));
+            }
+            if kind == Kind::Vnc {
+                e.vnc_port.update(cx, |p, cx| p.set_text("5901", cx));
+            }
             e.password_test_store = Some(reopen());
             e.ssh_auth_mode = SshAuthMode::Password;
             e.engine = Engine::System;
@@ -7897,8 +8243,13 @@ mod tag_ui_tests {
             assert!(store.release_for_host(id, "192.0.2.2").is_err());
             assert!(e.auth_password.read(cx).is_empty());
             assert_eq!(details.hosts, ["192.0.2.1"]);
-            assert_eq!(details.username.as_deref(), Some("admin"));
+            let username = matches!(kind, Kind::Rdp).then_some("admin");
+            assert_eq!(details.username.as_deref(), username);
             assert_eq!(e.build(cx).unwrap().credential.as_ref(), Some(id));
+            if kind == Kind::Vnc {
+                assert_eq!(details.label, "192.0.2.1:5901");
+                assert_eq!(e.ssh_auth_mode, SshAuthMode::Vault);
+            }
         });
     }
 
@@ -7934,22 +8285,38 @@ mod tag_ui_tests {
     }
 
     #[gpui::test]
-    fn ssh_manual_auth_requires_a_username(cx: &mut TestAppContext) {
+    fn ssh_username_is_optional_for_manual_auth(cx: &mut TestAppContext) {
         let (ed, cx) = open(cx, None);
         ed.update(cx, |e, cx| {
-            let message = i18n_text(cx, "session-ssh-username-required", "Enter a username");
-            assert_eq!(e.user.read(cx).placeholder(), message);
+            assert_eq!(
+                e.user.read(cx).placeholder(),
+                i18n_text(cx, "session-placeholder-username", "login (optional)")
+            );
             for mode in [SshAuthMode::Password, SshAuthMode::Key] {
                 e.ssh_auth_mode = mode;
                 for blank in ["", "   "] {
                     e.user.update(cx, |input, cx| input.set_text(blank, cx));
-                    assert_eq!(e.build(cx).err(), Some(message.clone()));
+                    assert_eq!(e.build(cx).unwrap().user, None);
                     e.save(false, cx);
-                    assert_eq!(e.error.as_ref(), Some(&message));
+                    assert_eq!(e.error, None);
                 }
                 e.user.update(cx, |input, cx| input.set_text(" admin ", cx));
                 assert_eq!(e.build(cx).unwrap().user.as_deref(), Some("admin"));
             }
+        });
+    }
+
+    #[gpui::test]
+    fn editing_a_session_with_no_ssh_username_keeps_it_optional(cx: &mut TestAppContext) {
+        let entry = jettyterm_sessions::entry("ssh", "server.example", None, None);
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            SessionEditor::new(Some(&entry), Vec::new(), Vec::new(), Vec::new(), window, cx)
+        });
+        cx.run_until_parked();
+        editor.update(cx, |editor, cx| {
+            assert_eq!(editor.build(cx).unwrap().user, None);
+            editor.save(false, cx);
+            assert_eq!(editor.error, None);
         });
     }
 
@@ -7980,7 +8347,7 @@ mod tag_ui_tests {
                 assert!(!e.rendered.borrow().contains(&Stop::Button(button)));
                 assert!(!tab_order(&e.shape(cx)).contains(&Stop::Button(button)));
             }
-            assert!(e.build(cx).unwrap().user.is_none());
+            assert_eq!(e.build(cx).unwrap().user, entry.user);
             assert!(!e.rendered.borrow().contains(&Stop::Field(Field::User)));
             assert!(!tab_order(&e.shape(cx)).contains(&Stop::Field(Field::User)));
         });
