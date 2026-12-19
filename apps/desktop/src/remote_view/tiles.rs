@@ -32,13 +32,18 @@ pub fn tiles_for(w: u16, h: u16) -> Vec<Rect> {
 }
 
 /// The indices of the tiles `damage` touches (all of them when it is full).
+#[cfg(test)]
 pub fn stale(tiles: &[Rect], damage: &Damage) -> Vec<usize> {
     if damage.is_empty() {
         return Vec::new();
     }
     (0..tiles.len())
-        .filter(|&i| damage.is_full() || damage.rects().iter().any(|r| r.intersects(&tiles[i])))
+        .filter(|&i| is_stale(tiles[i], damage))
         .collect()
+}
+
+fn is_stale(tile: Rect, damage: &Damage) -> bool {
+    damage.is_full() || damage.rects().iter().any(|r| r.intersects(&tile))
 }
 
 /// One tile as an image. The helper's alpha byte is forced opaque (remote pixels are never transparent).
@@ -75,10 +80,10 @@ pub fn upload(
         }
         return;
     }
-    let rects: Vec<Rect> = tiles.iter().map(|t| t.rect).collect();
-    for i in stale(&rects, &damage) {
-        let t = &mut tiles[i];
-        if let Some(image) = tile_image(fb, t.rect) {
+    for t in tiles.iter_mut() {
+        if is_stale(t.rect, &damage)
+            && let Some(image) = tile_image(fb, t.rect)
+        {
             retired.push(std::mem::replace(&mut t.image, image));
         }
     }

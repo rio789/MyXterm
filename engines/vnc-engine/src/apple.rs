@@ -5,6 +5,17 @@ use jettyterm_vnc_engine::{GssClient, MAX_TOKEN_SIZE, apple_rsa as rsa, apple_sr
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use zeroize::Zeroizing;
 
+/// Apple AutoFrameBufferUpdate v1, all displays, origin (0, 0).
+pub fn auto_framebuffer_update(width: u16, height: u16) -> [u8; 16] {
+    let mut msg = [0; 16];
+    msg[0] = 0x09;
+    msg[3] = 1;
+    msg[4..8].copy_from_slice(&u32::MAX.to_be_bytes());
+    msg[12..14].copy_from_slice(&width.to_be_bytes());
+    msg[14..].copy_from_slice(&height.to_be_bytes());
+    msg
+}
+
 pub type Key = Zeroizing<[u8; 16]>;
 fn rejected<T>(_: T) -> End {
     Fail::new(FailPhase::Auth, FailKind::AuthFailed, &[]).into()

@@ -140,6 +140,8 @@ fn protected(s: &mut TcpStream, t: u8) {
         record(s, &mut rx),
         messages::update_request(false, 0, 0, 32, 32)
     );
+    let auto = [9, 0, 0, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0, 32, 0, 32];
+    assert_eq!(record(s, &mut rx), auto);
     let mut wire = Vec::new();
     update[19] = 2;
     tx.seal(&update, &mut wire).unwrap();
@@ -152,6 +154,24 @@ fn protected(s: &mut TcpStream, t: u8) {
     let pair = [record(s, &mut rx), record(s, &mut rx)];
     assert!(pair.contains(&messages::update_request(true, 0, 0, 32, 32).to_vec()));
     assert!(pair.contains(&messages::key_event(true, 65).to_vec()));
+    // Acknowledge both messages before the app requests a manual refresh.
+    let mut bell = Vec::new();
+    tx.seal(&[2], &mut bell).unwrap();
+    s.write_all(&bell).unwrap();
+    assert_eq!(
+        record(s, &mut rx),
+        messages::update_request(false, 0, 0, 32, 32)
+    );
+    assert_eq!(record(s, &mut rx), auto);
+    // One full response can satisfy the pending incremental and the refresh.
+    let mut full = Vec::new();
+    tx.seal(&raw_update(0, 0, 32, 32, [4, 5, 6, 0]), &mut full)
+        .unwrap();
+    s.write_all(&full).unwrap();
+    assert_eq!(
+        record(s, &mut rx),
+        messages::update_request(true, 0, 0, 32, 32)
+    );
     let mut corrupt = Vec::new();
     tx.seal(&[2], &mut corrupt).unwrap();
     corrupt[5] ^= 1;
@@ -178,6 +198,8 @@ fn protected_frame_input_rotation_and_corruption() {
             keysym: 65,
             down: true,
         });
+        app.event("ready for refresh", |e| matches!(e, Event::Bell));
+        app.send(Command::Refresh);
         assert_eq!(app.failure().1, FailKind::Protocol);
         app.next("exit", |u| matches!(u, Update::Exited(_)));
         srv.join().unwrap();

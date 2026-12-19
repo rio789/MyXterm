@@ -150,6 +150,12 @@ impl Pace {
         self.full = true;
     }
 
+    /// Apple can satisfy the pending incremental request and a later full
+    /// refresh with a single framebuffer. Don't wait for a second reply.
+    pub fn coalesce_requests(&mut self) {
+        self.outstanding = self.outstanding.min(1);
+    }
+
     /// An update ended; `painted` when it changed anything. Empty updates back off, up to [`MAX_BACKOFF`].
     pub fn update_end(&mut self, painted: bool, now: Instant) {
         self.outstanding = self.outstanding.saturating_sub(1);

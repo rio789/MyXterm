@@ -913,6 +913,12 @@ impl Sess {
     fn ask(&mut self, a: Ask) {
         let (w, h) = self.size();
         self.push(&messages::update_request(a.incremental, 0, 0, w, h));
+        // Apple Screen Sharing can answer a standard full request with a black
+        // placeholder. Arm its display sender for the current geometry as well.
+        // Keep incremental pulls: some servers otherwise stop after one frame.
+        if !a.incremental && self.records.is_some() {
+            self.push(&apple::auto_framebuffer_update(w, h));
+        }
         self.decoder.requested_update();
     }
 
@@ -1046,7 +1052,11 @@ impl Sess {
                         width: u32::from(rw),
                         height: u32::from(rh),
                     };
-                    let written = match self.damage.take(w, h) {
+                    let damage = self.damage.take(w, h);
+                    if self.records.is_some() && matches!(damage, Send::Whole) {
+                        pace.coalesce_requests();
+                    }
+                    let written = match damage {
                         Send::Nothing => Ok(()),
                         Send::Whole => jettyterm_helper::write_region(
                             &mut out.w,
