@@ -3,17 +3,33 @@
 use gpui::{AppContext, Context};
 use std::path::PathBuf;
 
+fn screenshot_name(host: &str, stamp: &str) -> String {
+    // Keep IPv6 addresses and other host labels portable across filesystems.
+    let host = jettyterm_sessionlog::sanitize_piece(host.trim(), jettyterm_sessionlog::Os::Windows);
+    let host = match host.as_str() {
+        "" | "." | ".." => "remote-desktop",
+        name => name,
+    };
+    format!("{host}_{stamp}.png")
+}
+
 /// Opens the save dialog and encodes immutable framebuffer pixels on a background thread.
 pub fn save_pixels<T: 'static>(
     cx: &mut Context<T>,
     width: u16,
     height: u16,
     pixels: Vec<u8>,
-    suggested_name: &str,
+    host: &str,
     on_saved: impl Fn(&mut T, Result<PathBuf, String>, &mut Context<T>) + 'static,
 ) {
-    let directory = crate::platform::home_dir().unwrap_or_else(std::env::temp_dir);
-    let receiver = cx.prompt_for_new_path(&directory, Some(suggested_name));
+    let directory = crate::platform::home_dir()
+        .map(|home| home.join("Downloads"))
+        .unwrap_or_else(std::env::temp_dir);
+    let stamp = jiff::ZonedDateTime::now()
+        .strftime("%Y-%m-%d_%H%M%S")
+        .to_string();
+    let suggested_name = screenshot_name(host, &stamp);
+    let receiver = cx.prompt_for_new_path(&directory, Some(&suggested_name));
 
     cx.spawn(async move |this, cx| {
         let path = match receiver.await {
@@ -73,6 +89,23 @@ mod tests {
         assert_eq!(decoded.get_pixel(0, 0).0, [30, 20, 10, 255]);
     }
 
+    #[test]
+    fn screenshot_names_include_host_and_local_timestamp() {
+        let stamp = "2026-12-23_195701";
+        assert_eq!(
+            super::screenshot_name("lab.example", stamp),
+            "lab.example_2026-12-23_195701.png"
+        );
+        assert_eq!(
+            super::screenshot_name("192.0.2.1", stamp),
+            "192.0.2.1_2026-12-23_195701.png"
+        );
+        assert_eq!(
+            super::screenshot_name("2001:db8::1", stamp),
+            "2001_db8__1_2026-12-23_195701.png"
+        );
+    }
+
     #[gpui::test]
     fn screenshot_save_uses_selected_path_and_cancel_leaves_no_file(cx: &mut TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
@@ -85,7 +118,7 @@ mod tests {
                     2,
                     1,
                     vec![10, 20, 30, 0, 40, 50, 60, 0],
-                    "remote-desktop.png",
+                    "lab.example",
                     |view, result, _| *view = Some(result),
                 );
             });
@@ -93,7 +126,12 @@ mod tests {
         };
 
         prompt(cx);
-        cx.simulate_new_path_selection(|_| None);
+        cx.simulate_new_path_selection(|dir| {
+            if let Some(home) = crate::platform::home_dir() {
+                assert_eq!(dir, home.join("Downloads"));
+            }
+            None
+        });
         cx.run_until_parked();
         assert!(cx.read_entity(&view, |result, _| result.is_none()));
         assert_eq!(directory.path().read_dir().unwrap().count(), 0);

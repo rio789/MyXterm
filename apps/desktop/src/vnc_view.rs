@@ -11,7 +11,7 @@
 
 use crate::i18n::text as tr;
 use crate::remote_view::capture::{is_release_chord, mods, os_reserved, plain_tab};
-use crate::remote_view::chrome::{self, strip_button};
+use crate::remote_view::chrome;
 #[cfg(test)]
 use crate::remote_view::tiles::tile_image;
 use crate::remote_view::tiles::{self, Tile};
@@ -169,43 +169,17 @@ fn forget_tls_in(
     Ok(())
 }
 
-/// How much of the identity strip fits (VNC-UI-R4 M8): at `Full` everything; `Compact` drops the "VNC · built-in"
-/// label and shortens the capture hint; at `Overflow` the buttons fold into "⋯" and the hint and the auth plate
-/// go. The host elides in the middle when it still doesn't fit (never under 12 characters); plates never shrink.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum StripLevel {
-    Full,
-    Compact,
-    Overflow,
-}
-
-/// The level for a strip `width` wide whose optional parts (the environment plate, an armed "Press again to
-/// control") take `extra` more (review VNC-VIEW-R1 M6).
-pub(crate) fn strip_level(width: f32, extra: f32) -> StripLevel {
-    let width = width - extra;
-    if width >= 820.0 {
-        StripLevel::Full
-    } else if width >= 560.0 {
-        StripLevel::Compact
-    } else {
-        StripLevel::Overflow
-    }
-}
-
-/// About how wide the environment plate and the armed Control label are, for [`strip_level`].
-const ENV_PLATE_W: f32 = 60.0;
-const ARMED_LABEL_W: f32 = 110.0;
 /// The host never elides below this many characters.
 const HOST_MIN_CHARS: f32 = 12.0;
 
 /// What the stage of a connection is called on the connecting card and in the strip.
-fn stage_text(s: Stage) -> &'static str {
+fn stage_text(s: Stage, cx: &App) -> String {
     match s {
-        Stage::Connecting => "Connecting\u{2026}",
-        Stage::Negotiating => "Agreeing on security\u{2026}",
-        Stage::Tls => "Starting TLS\u{2026}",
-        Stage::Authenticating => "Signing in\u{2026}",
-        Stage::Initializing => "Opening the desktop\u{2026}",
+        Stage::Connecting => tr(cx, "vnc-stage-connecting", "Connecting…"),
+        Stage::Negotiating => tr(cx, "vnc-stage-negotiating", "Agreeing on security…"),
+        Stage::Tls => tr(cx, "vnc-stage-tls", "Starting TLS…"),
+        Stage::Authenticating => tr(cx, "vnc-stage-auth", "Signing in…"),
+        Stage::Initializing => tr(cx, "vnc-stage-opening", "Opening the desktop…"),
     }
 }
 
@@ -309,14 +283,6 @@ enum Dial {
     Fake(FakeDial),
 }
 
-/// Which strip menu is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Menu {
-    Keys,
-    More,
-    Quality,
-}
-
 /// What a PROD confirmation's first press armed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Armed {
@@ -326,6 +292,7 @@ enum Armed {
 }
 
 pub enum VncEvent {
+    StatusChanged,
     /// Open the session in the system VNC app.
     OpenInSystemClient(Box<Entry>),
     /// Open the session editor.
@@ -406,7 +373,6 @@ pub struct VncView {
     /// PROD opens view-only; turning it off there is a confirmed step. Every tab can turn it on.
     view_only: bool,
     armed: Option<(Armed, Instant)>,
-    menu: Option<Menu>,
     toolbar_pinned: bool,
     toolbar_visible: bool,
     toolbar_slide: toolbar::Slide,
@@ -420,14 +386,6 @@ pub struct VncView {
     toolbar_hit_areas: toolbar::HitAreas,
     toolbar_drag_pointer: Option<(f32, f32)>,
     quality: Quality,
-    /// The menu items' focus handles; the first is focused when a menu opens.
-    menu_stops: Vec<FocusHandle>,
-    focus_menu: bool,
-    /// Where "Send keys" and "⋯" were drawn, for their menus.
-    keys_anchor: Rc<Cell<Bounds<Pixels>>>,
-    more_anchor: Rc<Cell<Bounds<Pixels>>>,
-    quality_anchor: Rc<Cell<Bounds<Pixels>>>,
-    menu_bounds: Rc<Cell<Bounds<Pixels>>>,
     visible: bool,
     shown_once: bool,
     remote: (u16, u16),
@@ -622,7 +580,6 @@ impl VncView {
             captured: false,
             view_only: prod,
             armed: None,
-            menu: None,
             toolbar_pinned: false,
             toolbar_visible: false,
             toolbar_slide: toolbar::Slide::default(),
@@ -636,12 +593,6 @@ impl VncView {
             toolbar_hit_areas: toolbar::HitAreas::default(),
             toolbar_drag_pointer: None,
             quality: Quality::Auto,
-            menu_stops: (0..7).map(|_| cx.focus_handle()).collect(),
-            focus_menu: false,
-            keys_anchor: Rc::new(Cell::new(Bounds::default())),
-            more_anchor: Rc::new(Cell::new(Bounds::default())),
-            quality_anchor: Rc::new(Cell::new(Bounds::default())),
-            menu_bounds: Rc::new(Cell::new(Bounds::default())),
             visible: false,
             shown_once: false,
             remote: (0, 0),
@@ -724,6 +675,7 @@ impl VncView {
             return;
         }
         self.entry.environment = environment;
+        cx.emit(VncEvent::StatusChanged);
         if self.prod != prod {
             self.armed = None;
             self.prod = prod;
@@ -768,7 +720,7 @@ impl VncView {
         }
         if !v {
             self.release_keyboard(cx);
-            self.menu = None;
+            self.toolbar_menu = None;
             for t in self.tiles.drain(..) {
                 let _ = window.drop_image(t.image);
             }
@@ -812,7 +764,7 @@ impl VncView {
         self.keyboard.release_all();
         self.mouse.release_all();
         self.mouse_buttons = 0;
-        self.menu = None;
+        self.toolbar_menu = None;
         self.armed = None;
         self.details_open = false;
         self.stopped_waiting = None;
@@ -825,6 +777,7 @@ impl VncView {
         self.password.update(cx, |p, cx| p.clear(cx));
         self.editor_password = None;
         self.phase = Phase::Ended { card, detail };
+        cx.emit(VncEvent::StatusChanged);
         self.focus_card = true;
     }
 
@@ -1092,6 +1045,7 @@ impl VncView {
                 self.session = Some(Session::new(pipe, sequence));
                 self.request = Some(request);
                 self.phase = Phase::Connecting(Stage::Connecting);
+                cx.emit(VncEvent::StatusChanged);
                 self.remote = (0, 0);
                 self.focus_card = true;
                 window.focus(&self.focus, cx);
@@ -1223,7 +1177,9 @@ impl VncView {
                 // Sequence has validated the requested credential shape and any required TLS verdict.
                 if let Some(secret) = self.editor_password.take() {
                     self.password.update(cx, |p, cx| p.prefill(secret, cx));
-                    if kind == CredentialKind::Password || !self.user.read(cx).text().trim().is_empty() {
+                    if kind == CredentialKind::Password
+                        || !self.user.read(cx).text().trim().is_empty()
+                    {
                         self.submit_password(cx);
                     }
                     self.focus_card = true;
@@ -1247,6 +1203,7 @@ impl VncView {
                 self.editor_password = None;
                 self.submitted_password = None;
                 self.connected(width, height, tls);
+                cx.emit(VncEvent::StatusChanged);
                 // Nothing typed for a card outlives the connection (round 2, N2); the pane takes the focus (N3).
                 self.password.update(cx, |p, cx| p.clear(cx));
                 self.focus_card = true;
@@ -1256,9 +1213,10 @@ impl VncView {
                 let now = Instant::now();
                 if self.bell.is_none_or(|b| now.duration_since(b) >= BELL) {
                     self.bell = Some(now);
+                    cx.emit(VncEvent::StatusChanged);
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(BELL).await;
-                        let _ = this.update(cx, |_, cx| cx.notify());
+                        let _ = this.update(cx, |_, cx| cx.emit(VncEvent::StatusChanged));
                     })
                     .detach();
                 }
@@ -1279,12 +1237,11 @@ impl VncView {
                 }
             }
             // Input waits for the picture: `refreshing()` and `input_on()` read the sequence.
-            Event::Refreshed { .. } => {}
+            Event::Refreshed { .. } => cx.emit(VncEvent::StatusChanged),
             Event::Closed { .. } => self.end(
                 ended_card(
                     "Disconnected",
-                    "The server closed the connection (the computer was shut down, the user logged out, or the \
-                     VNC server stopped).",
+                    SERVER_CLOSED,
                     &[Button::Reconnect, Button::Close],
                 ),
                 None,
@@ -1741,7 +1698,7 @@ impl VncView {
         self.end(
             ended_card(
                 "Disconnected",
-                "You ended the session.",
+                USER_ENDED,
                 &[Button::Reconnect, Button::Close],
             ),
             None,
@@ -1815,7 +1772,8 @@ impl VncView {
             self.release_keyboard(cx);
             self.view_only = true;
         }
-        self.menu = None;
+        self.toolbar_menu = None;
+        cx.emit(VncEvent::StatusChanged);
         cx.notify();
     }
 
@@ -1826,7 +1784,7 @@ impl VncView {
         if self.prod && !self.confirm(Armed::CtrlAltDel, cx) {
             return;
         }
-        self.menu = None;
+        self.toolbar_menu = None;
         let out = self.keyboard.ctrl_alt_del();
         self.send(&out);
         cx.notify();
@@ -1835,9 +1793,10 @@ impl VncView {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = &mut self.session {
             s.refresh();
+            cx.emit(VncEvent::StatusChanged);
             let _ = self.drain.unbounded_send(());
         }
-        self.menu = None;
+        self.toolbar_menu = None;
         cx.notify();
     }
 
@@ -1909,6 +1868,12 @@ impl VncView {
             ToolbarAction::Reconnect => self.reconnect(false, window, cx),
             ToolbarAction::Disconnect => self.disconnect(cx),
             ToolbarAction::SendFiles => {}
+            ToolbarAction::ToggleViewOnly => self.toggle_view_only(cx),
+            ToolbarAction::Quality => {
+                self.toolbar_menu = (self.toolbar_menu != Some(toolbar::Menu::Quality))
+                    .then_some(toolbar::Menu::Quality);
+            }
+            ToolbarAction::SetQuality(q) => self.set_quality(q, cx),
             ToolbarAction::Clipboard => {
                 if self.input_on()
                     && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
@@ -1950,7 +1915,7 @@ impl VncView {
                         width,
                         height,
                         pixels,
-                        "remote-desktop.png",
+                        &self.host,
                         |view, result, cx| {
                             view.notice = Some((
                                 match result {
@@ -1980,7 +1945,7 @@ impl VncView {
         if let Some(session) = &mut self.session {
             session.quality(quality);
         }
-        self.menu = None;
+        self.toolbar_menu = None;
         cx.notify();
     }
 
@@ -2034,7 +1999,6 @@ impl VncView {
             Shortcut::Windows => self.keyboard.tap_platform_key(),
         };
         self.send(&out);
-        self.menu = None;
         self.toolbar_menu = None;
         cx.notify();
     }
@@ -2120,6 +2084,7 @@ impl VncView {
         window.focus(&self.focus, cx);
         if self.input_on() && !self.captured {
             self.captured = true;
+            cx.emit(VncEvent::StatusChanged);
             self.keyboard.begin_capture();
             cx.notify();
         }
@@ -2137,6 +2102,7 @@ impl VncView {
         }
         if self.captured {
             self.captured = false;
+            cx.emit(VncEvent::StatusChanged);
             cx.notify();
         }
     }
@@ -2157,15 +2123,6 @@ impl VncView {
     }
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let menu_bounds = self.menu_bounds.get();
-        if self.menu.is_some()
-            && ev.position.x >= menu_bounds.origin.x
-            && ev.position.x < menu_bounds.origin.x + menu_bounds.size.width
-            && ev.position.y >= menu_bounds.origin.y
-            && ev.position.y < menu_bounds.origin.y + menu_bounds.size.height
-        {
-            return;
-        }
         if self.toolbar_hit_areas.contains(ev.position) {
             return;
         }
@@ -2185,7 +2142,7 @@ impl VncView {
                 return;
             }
         }
-        self.menu = None;
+        self.toolbar_menu = None;
         if matches!(self.phase, Phase::Connected) || !self.focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
@@ -2370,11 +2327,6 @@ impl VncView {
                 self.sign_in(cx);
                 cx.stop_propagation();
             }
-            _ if key == "escape" && self.menu.is_some() => {
-                self.menu = None;
-                cx.notify();
-                cx.stop_propagation();
-            }
             _ if key == "escape" && self.escape_cancels() => {
                 self.disconnect(cx);
                 cx.stop_propagation();
@@ -2535,6 +2487,49 @@ fn vnc_button(b: MouseButton) -> Option<u8> {
         MouseButton::Right => Some(mouse_button::RIGHT),
         _ => None,
     }
+}
+
+const USER_ENDED: &str = "You ended the session.";
+const SERVER_CLOSED: &str = "The server closed the connection (the computer was shut down, the user logged out, or the \
+                     VNC server stopped).";
+
+fn localized_card_text(card: &Card, cx: &App) -> (String, String) {
+    let title = match card.title.as_str() {
+        "Disconnected" => tr(cx, "vnc-card-disconnected-title", "Disconnected"),
+        "Kerberos sign-in failed" => {
+            tr(cx, "vnc-kerberos-failure-title", "Kerberos sign-in failed")
+        }
+        "Could not connect" => tr(cx, "vnc-card-connect-failed-title", "Could not connect"),
+        "Not connected: TLS required" => tr(
+            cx,
+            "vnc-card-tls-required-title",
+            "Not connected: TLS required",
+        ),
+        "Security not supported" => tr(
+            cx,
+            "vnc-card-security-unsupported-title",
+            "Security not supported",
+        ),
+        _ => card.title.clone(),
+    };
+    let card_body = match card.body.as_str() {
+        USER_ENDED => tr(cx, "vnc-card-user-ended", USER_ENDED),
+        SERVER_CLOSED => tr(cx, "vnc-card-server-closed", SERVER_CLOSED),
+        "Check your Kerberos ticket and the server name, or use the system VNC app." => tr(
+            cx,
+            "vnc-kerberos-failure-body",
+            "Check your Kerberos ticket and the server name, or use the system VNC app.",
+        ),
+        "The network can't reach the host." => tr(
+            cx,
+            "vnc-card-connect-failed-body",
+            "The network can't reach the host.",
+        ),
+        _ => localized_tls_required_body(&card.body, cx)
+            .or_else(|| localized_security_unsupported_body(&card.body, cx))
+            .unwrap_or_else(|| card.body.clone()),
+    };
+    (title, card_body)
 }
 
 fn ended_card(title: &str, body: impl Into<String>, buttons: &[Button]) -> Card {
@@ -2719,38 +2714,7 @@ impl VncView {
             CardKind::Downgrade | CardKind::Policy => color::WARN,
             CardKind::Ended => color::TEXT_SECONDARY,
         };
-        let title = match card.title.as_str() {
-            "Kerberos sign-in failed" => {
-                tr(cx, "vnc-kerberos-failure-title", "Kerberos sign-in failed")
-            }
-            "Could not connect" => tr(cx, "vnc-card-connect-failed-title", "Could not connect"),
-            "Not connected: TLS required" => tr(
-                cx,
-                "vnc-card-tls-required-title",
-                "Not connected: TLS required",
-            ),
-            "Security not supported" => tr(
-                cx,
-                "vnc-card-security-unsupported-title",
-                "Security not supported",
-            ),
-            _ => card.title.clone(),
-        };
-        let card_body = match card.body.as_str() {
-            "Check your Kerberos ticket and the server name, or use the system VNC app." => tr(
-                cx,
-                "vnc-kerberos-failure-body",
-                "Check your Kerberos ticket and the server name, or use the system VNC app.",
-            ),
-            "The network can't reach the host." => tr(
-                cx,
-                "vnc-card-connect-failed-body",
-                "The network can't reach the host.",
-            ),
-            _ => localized_tls_required_body(&card.body, cx)
-                .or_else(|| localized_security_unsupported_body(&card.body, cx))
-                .unwrap_or_else(|| card.body.clone()),
-        };
+        let (title, card_body) = localized_card_text(card, cx);
         let mut body = div()
             .flex()
             .flex_col()
@@ -2870,7 +2834,7 @@ impl VncView {
             .flex_col()
             .gap_2()
             .child(chrome::note(
-                format!("{} {}", self.address(), stage_text(s)),
+                format!("{} {}", self.address(), stage_text(s, cx)),
                 color::TEXT_SECONDARY,
             ))
             .child(self.buttons_row(buttons));
@@ -3220,9 +3184,11 @@ impl VncView {
             .is_some_and(|s| s.sequence().unencrypted());
         match (&self.phase, plain) {
             (Phase::Connected, true) => (tr(cx, "vnc-plain", "Not encrypted"), color::ERROR, true),
-            (Phase::Connected, false) if self.narrowed.pinned => {
-                ("TLS \u{00b7} trusted certificate".into(), color::OK, false)
-            }
+            (Phase::Connected, false) if self.narrowed.pinned => (
+                tr(cx, "vnc-tls-trusted", "TLS · trusted certificate"),
+                color::OK,
+                false,
+            ),
             (Phase::Connected, false) => ("TLS".into(), color::OK, false),
             _ if self.prod || self.entry.desktop.require_tls || self.narrowed.any() => (
                 tr(cx, "vnc-require-tls", "TLS required"),
@@ -3246,68 +3212,55 @@ impl VncView {
         Some((tr(cx, key, fallback), col))
     }
 
-    /// What the strip's optional parts take besides the rest, for [`strip_level`].
-    fn strip_extra(&self) -> f32 {
-        let env = crate::terminal_view::strip_spec_remote(self.entry.environment.as_deref())
-            .0
-            .map_or(0.0, |_| ENV_PLATE_W);
-        let armed = if self.is_armed(Armed::Control) {
-            ARMED_LABEL_W
-        } else {
-            0.0
-        };
-        env + armed
-    }
-
-    fn view_only_label(&self) -> &'static str {
+    fn view_only_label(&self, cx: &App) -> String {
         if !self.view_only {
-            "View only"
+            tr(cx, "vnc-view-only", "View only")
         } else if self.is_armed(Armed::Control) {
-            "Press again to control"
+            tr(cx, "vnc-confirm-control", "Press again to control")
         } else {
-            "Control"
+            tr(cx, "vnc-control", "Control")
         }
     }
 
-    fn strip(&self, focused: bool, level: StripLevel, cx: &mut Context<Self>) -> impl IntoElement {
-        let spec = crate::terminal_view::strip_spec_remote(self.entry.environment.as_deref());
-        let connected = matches!(self.phase, Phase::Connected);
+    pub(crate) fn status_strip(&self, window: &Window, cx: &App) -> gpui::AnyElement {
+        let focused = self.focus.contains_focused(window, cx);
+        let (environment, _) =
+            crate::terminal_view::strip_spec_remote(self.entry.environment.as_deref());
         let (sec_text, sec_col, sec_warn) = self.security_plate(cx);
+        let full = f32::from(window.viewport_size().width) >= 820.0;
+        let mono_char = 0.62 * size::UI_SECONDARY;
+        let connected = matches!(self.phase, Phase::Connected);
         let view_only_plate = connected && self.view_only;
-        let hint = if level == StripLevel::Overflow || view_only_plate {
+        let hint = if !connected || view_only_plate {
             None
-        } else if !connected {
-            match &self.phase {
-                Phase::Connecting(s) => Some(stage_text(*s).to_string()),
-                _ => None,
-            }
         } else if self.refreshing() {
-            Some("Refreshing\u{2026}".into())
+            Some(tr(cx, "vnc-refreshing", "Refreshing…"))
         } else if self.captured {
-            Some(match level {
-                StripLevel::Full => format!("keyboard captured \u{00b7} {RELEASE_CHORD} releases"),
-                _ => format!("{RELEASE_CHORD} releases"),
-            })
+            Some(
+                tr(cx, "vnc-captured", "keyboard captured · $key releases")
+                    .replace("$key", RELEASE_CHORD),
+            )
         } else {
-            Some(match level {
-                StripLevel::Full => "click or press Enter to control".into(),
-                _ => "click to control".into(),
-            })
+            Some(tr(
+                cx,
+                "vnc-enter-control",
+                "click or press Enter to control",
+            ))
         };
         let bell = self.bell.is_some_and(|b| b.elapsed() < BELL);
-        let keys_on = self.input_on();
-        let mono_char = 0.62 * size::UI_SECONDARY;
-        let mut row = div()
-            .h(px(size::IDENTITY_STRIP))
-            .px_2()
+        div()
+            .id("vnc-status")
+            .debug_selector(|| "vnc-status".into())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_x_scroll()
+            .whitespace_nowrap()
             .flex()
             .items_center()
             .gap_2()
-            .overflow_hidden()
-            .bg(c(if focused { color::RAISED } else { color::APP }))
             .text_size(px(size::UI_SECONDARY))
-            .text_color(c(color::TEXT_SECONDARY))
-            .when_some(spec.0.clone(), |d, env| {
+            .when_some(environment, |d, env| {
                 d.child(crate::workspace::env_plate(&env, true))
             })
             // The host gives way last: elided in the middle, never under 12 characters (review VNC-VIEW-R1 M6).
@@ -3326,36 +3279,33 @@ impl VncView {
                     }))
                     .child(self.address()),
             )
-            .when(level == StripLevel::Full, |d| {
+            .when(full, |d| {
                 d.child(
                     div()
                         .flex_none()
                         .text_size(px(12.0))
                         .text_color(c(color::TEXT_TERTIARY))
-                        .child("VNC \u{00b7} built-in (experimental)"),
+                        .child(tr(cx, "vnc-builtin", "VNC · built-in (experimental)")),
                 )
             })
             .child(crate::workspace::plate(sec_text, sec_col, sec_warn))
-            .when_some(
-                self.auth_plate(cx)
-                    .filter(|_| level != StripLevel::Overflow),
-                |d, (text, col)| d.child(crate::workspace::plate(text, col, false)),
-            )
+            .when_some(self.auth_plate(cx), |d, (text, col)| {
+                d.child(crate::workspace::plate(text, col, false))
+            })
             .when(view_only_plate, |d| {
                 d.child(crate::workspace::plate(
-                    "VIEW ONLY \u{00b7} input off".into(),
+                    tr(cx, "vnc-input-off", "VIEW ONLY · input off"),
                     color::TEXT_TERTIARY,
                     false,
                 ))
             })
             .when(bell, |d| {
                 d.child(crate::workspace::plate(
-                    "Bell".into(),
+                    tr(cx, "vnc-bell", "Bell"),
                     color::TEXT_TERTIARY,
                     false,
                 ))
             })
-            .child(div().flex_1())
             .when_some(hint, |d, t| {
                 d.child(
                     div()
@@ -3369,305 +3319,9 @@ impl VncView {
                         }))
                         .child(t),
                 )
-            });
-        if connected {
-            if level == StripLevel::Overflow {
-                row = row.child(anchored(
-                    self.more_anchor.clone(),
-                    strip_button("vnc-more", "\u{22ef}")
-                        .flex_none()
-                        .debug_selector(|| "vnc-more".into())
-                        .aria_label("More")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_menu(Menu::More, cx);
-                        })),
-                ));
-            } else {
-                // View only for every tab, at every width (VNC-UI-R4 M8); turning it off on PROD takes two presses.
-                row = row
-                    .child(
-                        strip_button("vnc-view-only", self.view_only_label())
-                            .flex_none()
-                            .debug_selector(|| "vnc-view-only".into())
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_view_only(cx))),
-                    )
-                    .child({
-                        let (key, fallback) = match self.quality {
-                            Quality::Auto => ("vnc-quality-auto", "Automatic"),
-                            Quality::Smooth => ("vnc-quality-smooth", "Favor smoothness"),
-                            Quality::High => ("vnc-quality-high", "Favor image quality"),
-                        };
-                        let label = if level == StripLevel::Full {
-                            format!("{} ▾", tr(cx, key, fallback))
-                        } else {
-                            "⋯".to_string()
-                        };
-                        anchored(
-                            self.quality_anchor.clone(),
-                            strip_button("vnc-quality", label)
-                                .flex_none()
-                                .aria_label(tr(cx, "vnc-quality-menu", "Picture quality"))
-                                .debug_selector(|| "vnc-quality".into())
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.open_menu(Menu::Quality, cx)),
-                                ),
-                        )
-                    })
-                    .child(anchored(
-                        self.keys_anchor.clone(),
-                        strip_button("vnc-keys", "Send keys \u{25be}")
-                            .flex_none()
-                            .debug_selector(|| "vnc-keys".into())
-                            .when(!keys_on, |d| d.opacity(0.5))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if this.input_on() {
-                                    this.open_menu(Menu::Keys, cx);
-                                }
-                            })),
-                    ))
-                    .child(
-                        strip_button("vnc-refresh", tr(cx, "vnc-button-refresh", "Refresh"))
-                            .flex_none()
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-                    )
-                    .child(
-                        strip_button(
-                            "vnc-disconnect",
-                            tr(cx, "vnc-button-disconnect", "Disconnect"),
-                        )
-                        .flex_none()
-                        .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
-                    );
-            }
-        }
-        div().flex().flex_col().flex_none().child(row).when_some(
-            self.notice.clone(),
-            |d, (text, error)| {
-                d.child(chrome::notice_row(
-                    "vnc-notice",
-                    "vnc-notice-dismiss",
-                    text,
-                    error,
-                    cx.listener(|this, _, _, cx| {
-                        this.notice = None;
-                        cx.notify();
-                    }),
-                ))
-            },
-        )
-    }
-
-    /// Opens (or closes) a strip menu; its first item takes the focus.
-    fn open_menu(&mut self, which: Menu, cx: &mut Context<Self>) {
-        if self.menu == Some(which) {
-            self.menu = None;
-        } else {
-            self.menu = Some(which);
-            self.focus_menu = true;
-        }
-        cx.notify();
-    }
-
-    /// A menu item ran: a closed menu gives the focus back to the pane (not captured).
-    fn after_menu_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.is_none() {
-            window.focus(&self.focus, cx);
-        }
-        cx.notify();
-    }
-
-    fn menu(&self, which: Menu, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let item = |i: usize, id: &'static str, label: String| {
-            crate::workspace::focusable(div().id(id))
-                .track_focus(&self.menu_stops[i])
-                .debug_selector(move || id.into())
-                .role(Role::MenuItem)
-                .aria_label(label.clone())
-                .px_3()
-                .py_1()
-                .rounded(px(size::R_SM))
-                .cursor_pointer()
-                .text_size(px(size::UI_SECONDARY))
-                .text_color(c(color::TEXT))
-                .hover(|s| s.bg(c(color::HOVER)))
-                .child(label)
-        };
-        let cad = if self.is_armed(Armed::CtrlAltDel) {
-            format!(
-                "Send Ctrl+Alt+Del to {}? It can reboot a Linux console.",
-                self.address()
-            )
-        } else {
-            "Ctrl+Alt+Del".to_string()
-        };
-        // Under the button that opened it: Send keys from its left edge, "⋯" to its right edge.
-        let root = self.bounds.get();
-        let anchor = match which {
-            Menu::Keys => self.keys_anchor.get(),
-            Menu::More => self.more_anchor.get(),
-            Menu::Quality => self.quality_anchor.get(),
-        };
-        let mut d = div()
-            .id("vnc-menu")
-            .absolute()
-            .top(px(size::IDENTITY_STRIP))
-            .role(Role::Menu)
-            .aria_label(match which {
-                Menu::Keys => "Send keys",
-                Menu::More => "More",
-                Menu::Quality => "Picture quality",
             })
-            .p_1()
-            .flex()
-            .flex_col()
-            .rounded(px(size::R_MD))
-            .bg(c(color::RAISED))
-            .border_1()
-            .border_color(c(color::BORDER))
-            .shadow(theme::elevation(2))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                if ev.keystroke.key == "escape" {
-                    this.menu = None;
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                    cx.stop_propagation();
-                }
-            }));
-        let menu_bounds = self.menu_bounds.clone();
-        d = d.child(
-            canvas(move |bounds, _, _| menu_bounds.set(bounds), |_, _, _, _| {})
-                .absolute()
-                .size_full(),
-        );
-        d = if anchor.size.width > px(0.0) {
-            match which {
-                Menu::Keys => d.left(anchor.origin.x - root.origin.x),
-                Menu::More | Menu::Quality => d.right(
-                    (root.origin.x + root.size.width) - (anchor.origin.x + anchor.size.width),
-                ),
-            }
-        } else {
-            d.right(px(8.0))
-        };
-        if which != Menu::Quality {
-            d = d.child(
-                item(0, "vnc-menu-cad", cad)
-                    .when(!self.input_on(), |d| d.opacity(0.5))
-                    .when(!self.prod, |d| {
-                        d.tooltip(crate::files_panel::tip(
-                            "It can reboot a Linux console.",
-                            &[],
-                        ))
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.ctrl_alt_del(cx);
-                        this.after_menu_item(window, cx);
-                    })),
-            );
-        }
-        if which == Menu::More {
-            d = d
-                .child(
-                    item(1, "vnc-menu-view-only", self.view_only_label().into()).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.toggle_view_only(cx);
-                            this.after_menu_item(window, cx);
-                        }),
-                    ),
-                )
-                .child(
-                    item(
-                        2,
-                        "vnc-menu-refresh",
-                        tr(cx, "vnc-button-refresh", "Refresh"),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.refresh(cx);
-                        this.after_menu_item(window, cx);
-                    })),
-                )
-                .child(
-                    item(
-                        3,
-                        "vnc-menu-disconnect",
-                        tr(cx, "vnc-button-disconnect", "Disconnect"),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
-                )
-                .child(
-                    item(
-                        4,
-                        "vnc-menu-quality",
-                        tr(cx, "vnc-quality-menu", "Picture quality"),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.menu = Some(Menu::Quality);
-                        this.focus_menu = true;
-                        cx.notify();
-                    })),
-                );
-            if self.remote_clipboard_text.is_some() {
-                d = d.child(
-                    item(
-                        5,
-                        "vnc-menu-copy-remote-clipboard",
-                        "Copy remote clipboard text to local clipboard".into(),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.copy_remote_clipboard(cx);
-                        this.after_menu_item(window, cx);
-                    })),
-                );
-            }
-        } else if which == Menu::Quality {
-            for (index, (quality, key, fallback, id)) in [
-                (
-                    Quality::Auto,
-                    "vnc-quality-auto",
-                    "Automatic",
-                    "vnc-quality-auto",
-                ),
-                (
-                    Quality::Smooth,
-                    "vnc-quality-smooth",
-                    "Favor smoothness",
-                    "vnc-quality-smooth",
-                ),
-                (
-                    Quality::High,
-                    "vnc-quality-high",
-                    "Favor image quality",
-                    "vnc-quality-high",
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let text = tr(cx, key, fallback);
-                let label = if self.quality == quality {
-                    format!("✓  {text}")
-                } else {
-                    text
-                };
-                d = d.child(item(index, id, label).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.set_quality(quality, cx);
-                        this.after_menu_item(window, cx);
-                    },
-                )));
-            }
-        }
-        d
+            .into_any_element()
     }
-}
-
-/// `button` with its drawn bounds noted in `cell` (where its menu opens).
-fn anchored(cell: Rc<Cell<Bounds<Pixels>>>, button: gpui::Stateful<gpui::Div>) -> gpui::Div {
-    div().relative().flex_none().child(button).child(
-        canvas(move |b, _, _| cell.set(b), |_, _, _, _| {})
-            .absolute()
-            .size_full(),
-    )
 }
 
 impl Render for VncView {
@@ -3685,7 +3339,6 @@ impl Render for VncView {
         if connected && self.visible {
             self.upload();
         }
-        let focused = self.focus.contains_focused(window, cx);
         let tiles: Vec<(Rect, Arc<RenderImage>)> = if connected {
             self.tiles
                 .iter()
@@ -3699,10 +3352,7 @@ impl Render for VncView {
         let viewport_scroll = self.viewport_scroll;
         let scroll_view = cx.weak_entity();
         let bounds_cell = self.bounds.clone();
-        // The strip's level from the last frame's width; a new width that changes it draws once more (review
-        // VNC-VIEW-R1 M6).
-        let extra = self.strip_extra();
-        let level = strip_level(f32::from(self.bounds.get().size.width), extra);
+        let compact = f32::from(self.bounds.get().size.width) < toolbar::FULL_WIDTH;
         let me = cx.entity_id();
         let toolbar_view = cx.weak_entity();
         let input_entity = cx.entity();
@@ -3710,7 +3360,7 @@ impl Render for VncView {
         let surface = canvas(
             move |bounds, _, cx| {
                 bounds_cell.set(bounds);
-                if strip_level(f32::from(bounds.size.width), extra) != level {
+                if (f32::from(bounds.size.width) < toolbar::FULL_WIDTH) != compact {
                     cx.notify(me);
                 }
             },
@@ -3761,17 +3411,24 @@ impl Render for VncView {
         if overlay.is_some() && self.visible && std::mem::take(&mut self.focus_card) {
             self.focus_first_stop(window, cx);
         }
-        let menu = self.menu.filter(|_| connected).map(|m| self.menu(m, cx));
-        if menu.is_some() && std::mem::take(&mut self.focus_menu) {
-            window.focus(&self.menu_stops[0], cx);
-        }
         let (sec_text, _, _) = self.security_plate(cx);
         div()
             .size_full()
             .relative()
             .flex()
             .flex_col()
-            .child(self.strip(focused, level, cx))
+            .when_some(self.notice.clone(), |d, (text, error)| {
+                d.child(chrome::notice_row(
+                    "vnc-notice",
+                    "vnc-notice-dismiss",
+                    text,
+                    error,
+                    cx.listener(|this, _, _, cx| {
+                        this.notice = None;
+                        cx.notify();
+                    }),
+                ))
+            })
             .child(
                 div()
                     .id("vnc-desktop")
@@ -3810,9 +3467,10 @@ impl Render for VncView {
                         !self.toolbar_visible,
                         self.toolbar_zoom,
                         self.toolbar_menu,
-                        f32::from(self.bounds.get().size.width) < toolbar::FULL_WIDTH,
+                        compact,
                         self.captured,
                         self.is_armed(Armed::Control),
+                        Some((self.view_only, self.view_only_label(cx), self.quality)),
                         self.input_on(),
                         false,
                         self.remote_clipboard_text.is_some(),
@@ -3860,7 +3518,6 @@ impl Render for VncView {
                         )
                     }),
             )
-            .children(menu)
     }
 }
 
@@ -4024,19 +3681,35 @@ mod tests {
         assert!(apple_security_disclosure(None).is_none());
     }
 
-    #[test]
-    fn the_strip_folds_by_width_and_by_what_it_carries() {
-        assert_eq!(strip_level(1280.0, 0.0), StripLevel::Full);
-        assert_eq!(strip_level(820.0, 0.0), StripLevel::Full);
-        assert_eq!(strip_level(700.0, 0.0), StripLevel::Compact);
-        assert_eq!(strip_level(559.0, 0.0), StripLevel::Overflow);
-        assert_eq!(strip_level(0.0, 0.0), StripLevel::Overflow);
-        // The PROD plate and an armed "Press again to control" fold it sooner (review VNC-VIEW-R1 M6).
-        assert_eq!(
-            strip_level(820.0, ENV_PLATE_W + ARMED_LABEL_W),
-            StripLevel::Compact
-        );
-        assert_eq!(strip_level(600.0, ENV_PLATE_W), StripLevel::Overflow);
+    #[gpui::test]
+    fn disconnected_card_follows_language(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+        cx.update(|cx| {
+            install_initial_language(Language::SimplifiedChinese, cx);
+            let user = ended_card(
+                "Disconnected",
+                USER_ENDED,
+                &[Button::Reconnect, Button::Close],
+            );
+            let server = ended_card(
+                "Disconnected",
+                SERVER_CLOSED,
+                &[Button::Reconnect, Button::Close],
+            );
+            assert_eq!(
+                localized_card_text(&user, cx),
+                ("已断开连接".into(), "您已结束会话。".into())
+            );
+            assert!(
+                localized_card_text(&server, cx)
+                    .1
+                    .starts_with("服务器已关闭连接")
+            );
+            change_language_in_memory(Language::English, cx);
+            for card in [user, server] {
+                assert_eq!(localized_card_text(&card, cx), (card.title, card.body));
+            }
+        });
     }
 
     #[test]
@@ -4610,14 +4283,22 @@ mod tests {
         let (vnc, cx) = connected(cx, &lab, false);
         let helper = lab.helper(0);
 
+        cx.simulate_keystrokes("f6");
+        toolbar::finish_slide(cx);
         click_on("vnc-quality", cx);
-        assert_eq!(cx.update(|_, cx| vnc.read(cx).menu), Some(Menu::Quality));
+        assert_eq!(
+            cx.update(|_, cx| vnc.read(cx).toolbar_menu),
+            Some(toolbar::Menu::Quality)
+        );
         let option = cx
             .debug_bounds("vnc-quality-smooth")
             .expect("smooth option");
         cx.simulate_mouse_down(option.center(), MouseButton::Left, gpui::Modifiers::none());
         cx.run_until_parked();
-        assert_eq!(cx.update(|_, cx| vnc.read(cx).menu), Some(Menu::Quality));
+        assert_eq!(
+            cx.update(|_, cx| vnc.read(cx).toolbar_menu),
+            Some(toolbar::Menu::Quality)
+        );
         cx.simulate_mouse_up(option.center(), MouseButton::Left, gpui::Modifiers::none());
         cx.run_until_parked();
 
@@ -4626,13 +4307,21 @@ mod tests {
     }
 
     #[gpui::test]
-    fn compact_strip_keeps_the_quality_button_available(cx: &mut TestAppContext) {
+    fn toolbar_keeps_vnc_controls_on_one_row(cx: &mut TestAppContext) {
         let lab = Lab::new("quality-compact");
         let (_, cx) = connected(cx, &lab, false);
-        cx.simulate_resize(gpui::size(px(700.0), px(720.0)));
-        cx.run_until_parked();
-
-        assert!(cx.debug_bounds("vnc-quality").is_some());
+        cx.simulate_keystrokes("f6");
+        toolbar::finish_slide(cx);
+        for width in [700.0, 480.0] {
+            cx.simulate_resize(gpui::size(px(width), px(720.0)));
+            cx.run_until_parked();
+            let bar = cx.debug_bounds("remote-desktop-toolbar").unwrap();
+            for id in ["vnc-view-only", "vnc-quality", "remote-toolbar-shortcuts"] {
+                let button = cx.debug_bounds(id).unwrap();
+                assert!(bar.contains(&button.center()));
+                assert!((button.center().y - bar.center().y).abs() <= px(1.0));
+            }
+        }
     }
 
     #[gpui::test]
@@ -4659,7 +4348,7 @@ mod tests {
         assert!(h.sent(|c| matches!(c, Command::Pointer { buttons: 1, .. })) > 0);
     }
 
-    /// The two presses go through the strip's own button (review VNC-VIEW-R1 M7); View only is there for every tab.
+    /// The two presses go through the toolbar's own button (review VNC-VIEW-R1 M7); View only is there for every tab.
     #[gpui::test]
     fn prod_opens_view_only_and_control_takes_two_presses_of_the_button(cx: &mut TestAppContext) {
         let lab = Lab::new("prod-control");
@@ -4673,15 +4362,24 @@ mod tests {
             sent(&vnc, cx).is_empty(),
             "nothing reaches a view-only PROD desktop"
         );
+        cx.simulate_keystrokes("f6");
+        toolbar::finish_slide(cx);
         click_on("vnc-view-only", cx);
         assert!(
             cx.update(|_, cx| vnc.read(cx).view_only),
             "one press only arms"
         );
-        assert_eq!(
-            cx.update(|_, cx| vnc.read(cx).view_only_label()),
-            "Press again to control"
-        );
+        cx.update(|_, cx| {
+            use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+            install_initial_language(Language::English, cx);
+            for (language, expected) in [
+                (Language::English, "Press again to control"),
+                (Language::SimplifiedChinese, "再次点击以控制"),
+            ] {
+                change_language_in_memory(language, cx);
+                assert_eq!(vnc.read(cx).view_only_label(cx), expected);
+            }
+        });
         click_on("vnc-view-only", cx);
         assert!(!cx.update(|_, cx| vnc.read(cx).view_only));
         click(&vnc, cx);
@@ -4692,6 +4390,8 @@ mod tests {
     fn view_only_is_one_press_away_on_any_tab(cx: &mut TestAppContext) {
         let lab = Lab::new("view-only");
         let (vnc, cx) = connected(cx, &lab, false);
+        cx.simulate_keystrokes("f6");
+        toolbar::finish_slide(cx);
         click_on("vnc-view-only", cx);
         assert!(cx.update(|_, cx| vnc.read(cx).view_only));
         click(&vnc, cx);

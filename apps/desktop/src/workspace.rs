@@ -1635,6 +1635,7 @@ impl Workspace {
             &view,
             window,
             |ws, v, ev: &crate::vnc_view::VncEvent, window, cx| match ev {
+                crate::vnc_view::VncEvent::StatusChanged => cx.notify(),
                 crate::vnc_view::VncEvent::OpenInSystemClient(e) => {
                     ws.open_in_system_client(e, false, window, cx)
                 }
@@ -1682,11 +1683,29 @@ impl Workspace {
             // For "used by N sessions" when the card offers to update a refused saved password.
             self.credential_usage();
         }
+        use crate::rdp_view::RdpEvent;
+        use toasts::{RdpToast, ToastLevel};
         let view = cx.new(|cx| crate::rdp_view::RdpView::new(entry, saved, window, cx));
         let sub = cx.subscribe_in(
             &view,
             window,
-            |ws, _, ev: &crate::rdp_view::RdpEvent, window, cx| match ev {
+            |ws, view, ev: &RdpEvent, window, cx| match ev {
+                RdpEvent::Notification(level, text) => ws.notify_user(*level, text.clone(), cx),
+                RdpEvent::UploadReady(text, skipped) => {
+                    let id = view.entity_id();
+                    ws.clear_upload(id, cx);
+                    let level = if *skipped { ToastLevel::Warning } else { ToastLevel::Info };
+                    ws.enqueue_toast(level, text.clone(), None, Some(RdpToast::Offer(id)), cx);
+                }
+                RdpEvent::UploadProgress(text, starting) => ws.upload_progress(view.entity_id(), text, *starting, cx),
+                RdpEvent::ClearUpload => ws.clear_upload(view.entity_id(), cx),
+                RdpEvent::PastePrompt(message) => {
+                    let key = RdpToast::Paste(view.entity_id());
+                    ws.clear_rdp_toast(key, cx);
+                    if let Some(text) = message {
+                        ws.enqueue_toast(ToastLevel::Warning, text.clone(), None, Some(key), cx);
+                    }
+                }
                 // Asked for from the tab itself: a missing client is reported, never answered with another tab.
                 crate::rdp_view::RdpEvent::OpenInSystemClient(e) => {
                     ws.open_in_system_client(e, false, window, cx)
@@ -1704,15 +1723,15 @@ impl Workspace {
                     };
                     match result {
                         Ok(()) => {
-                            ws.info = Some(format!(
+                            ws.push_toast(format!(
                                 "Password remembered as \u{201c}{label}\u{201d} in the {}.",
                                 crate::credentials_view::store_name()
-                            ))
+                            ), cx)
                         }
                         Err(e) => {
-                            ws.banner = Some(format!(
+                            ws.notify_user(ToastLevel::Error, format!(
                                 "The password was saved as \u{201c}{label}\u{201d}, but the session couldn't be updated: {e}. Pick the credential in the session editor."
-                            ))
+                            ), cx)
                         }
                     }
                     cx.notify();
@@ -3279,6 +3298,10 @@ impl Workspace {
             if i < self.tabs.len() {
                 self.remember_closed_tab(i, cx);
                 let gone = self.tabs.remove(i);
+                if let Tab::Rdp(view) = &gone {
+                    self.clear_upload(view.entity_id(), cx);
+                    self.clear_rdp_toast(toasts::RdpToast::Paste(view.entity_id()), cx);
+                }
                 self.forget_tab(gone.key());
                 if self.active > i {
                     self.active -= 1;
@@ -4588,8 +4611,8 @@ impl Workspace {
     fn status_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         // DES-002 §5.2: right side, leftmost of the application segments; nothing when there is no update.
         let update = self.updates_indicator(cx);
-        let rdp_active = matches!(self.tabs.get(self.active), Some(Tab::Rdp(_)));
-        let hints_min_width = if rdp_active { 1160.0 } else { 760.0 };
+        let remote_active = matches!(self.tabs.get(self.active), Some(Tab::Rdp(_) | Tab::Vnc(_)));
+        let hints_min_width = if remote_active { 1160.0 } else { 760.0 };
         let mut left = div()
             .debug_selector(|| "status-left".into())
             .flex()
@@ -4674,6 +4697,15 @@ impl Workspace {
                 let strip = view.update(cx, |rdp, cx| rdp.status_strip(window, cx));
                 left = left.flex_1().min_w_0().h_full().child(strip);
             }
+            Some(Tab::Vnc(view)) => {
+                let strip = view.read(cx).status_strip(window, cx);
+                left = left
+                    .pl(px(NAV_RAIL_W))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(strip);
+            }
             // DES-007 R2 D17: tool pages don't repeat the tab's name down here.
             Some(
                 Tab::About(_)
@@ -4686,8 +4718,7 @@ impl Workspace {
                 | Tab::Updates
                 | Tab::Workspaces
                 | Tab::Commander(_)
-                | Tab::SshLogin(_)
-                | Tab::Vnc(_),
+                | Tab::SshLogin(_),
             ) => {}
             Some(Tab::Cold(t)) => {
                 if let Some(env) = self.cold_env(t) {
@@ -4732,7 +4763,7 @@ impl Workspace {
             .text_color(c(color::TEXT_TERTIARY))
             .gap_3()
             .child(left)
-            .when(!rdp_active, |d| d.child(div().flex_1()))
+            .when(!remote_active, |d| d.child(div().flex_1()))
             .children(update)
             .when(self.main_width(window, cx) >= hints_min_width, |d| {
                 // A selected host on Hosts: the keys for it, with "Connect to PROD" said out loud (R2 S1).
@@ -4885,7 +4916,10 @@ impl Render for Workspace {
             .then(|| self.command_bar(false, window, cx).into_any_element());
         let peek = (!self.bar_pinned && self.bar_peek)
             .then(|| self.command_bar(true, window, cx).into_any_element());
-        let full_width_status = matches!(self.tabs.get(self.active), Some(Tab::Home | Tab::Rdp(_)));
+        let full_width_status = matches!(
+            self.tabs.get(self.active),
+            Some(Tab::Home | Tab::Rdp(_) | Tab::Vnc(_))
+        );
         let rail = self
             .navigation_rail(full_width_status, cx)
             .into_any_element();
@@ -10239,6 +10273,54 @@ colour = "red"
     }
 
     #[test]
+    fn vnc_identity_uses_the_bottom_status_bar() {
+        in_profile("workspace::hosts_ui_tests::vnc_status_layout");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by vnc_identity_uses_the_bottom_status_bar"]
+    fn vnc_status_layout(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 0);
+        let dir = tempfile::tempdir().unwrap();
+        ws.update_in(cx, |ws, window, cx| {
+            let entry = Entry {
+                id: "lab".into(),
+                name: "Lab".into(),
+                kind: jettyterm_sessions::Kind::Vnc,
+                host: "192.0.2.10".into(),
+                ..Default::default()
+            };
+            let view = cx.new(|cx| {
+                crate::vnc_view::VncView::new_for_test(
+                    &entry,
+                    std::rc::Rc::new(|_| None),
+                    dir.path().join("records"),
+                    dir.path().join("pins"),
+                    window,
+                    cx,
+                )
+            });
+            ws.tabs.push(Tab::Vnc(view));
+            ws.activate(ws.tabs.len() - 1, window, cx);
+        });
+        for (width, sidebar_open) in [(800.0, true), (1728.0, false)] {
+            ws.update(cx, |ws, cx| {
+                ws.sidebar_open = sidebar_open;
+                cx.notify();
+            });
+            cx.simulate_resize(gpui::size(px(width), px(700.0)));
+            cx.run_until_parked();
+            let bar = cx.debug_bounds("vnc-status").unwrap();
+            let rail = cx.debug_bounds("navigation-rail").unwrap();
+            assert_eq!(bar.left(), rail.right() + px(8.0));
+            assert!(bar.top() >= px(700.0 - size::STATUS_BAR));
+        }
+        ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("vnc-status").is_none());
+    }
+
+    #[test]
     fn rdp_controls_use_the_bottom_status_bar() {
         in_profile("workspace::hosts_ui_tests::rdp_status_layout");
     }
@@ -10256,12 +10338,34 @@ colour = "red"
                     host: "192.0.2.10".into(),
                     ..Default::default()
                 };
-                let view = cx.new(|cx| crate::rdp_view::RdpView::new(&entry, true, window, cx));
+                let view = ws.new_rdp_view(&entry, window, cx).unwrap();
                 view.update(cx, |v, _| v.connected_for_test(1280, 720));
                 ws.tabs.push(Tab::Rdp(view));
                 ws.activate(ws.tabs.len() - 1, window, cx);
             });
         });
+        use crate::rdp_view::RdpEvent;
+        let view = ws.read_with(cx, |ws, _| match &ws.tabs[ws.active] {
+            Tab::Rdp(view) => view.clone(),
+            _ => panic!("expected RDP tab"),
+        });
+        cx.run_until_parked();
+        let original = cx.debug_bounds("rdp-desktop").unwrap();
+        for event in [
+            RdpEvent::UploadReady("Ready".into(), false),
+            RdpEvent::UploadProgress("10%".into(), true),
+            RdpEvent::UploadProgress("90%".into(), false),
+        ] {
+            view.update(cx, |_, cx| cx.emit(event));
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("rdp-desktop").unwrap(), original);
+            assert!(cx.debug_bounds("toast-row-0").is_some());
+            assert!(cx.debug_bounds("toast-row-1").is_none());
+        }
+        ws.read_with(cx, |ws, _| assert_eq!(ws.toasts[0].text, "90%"));
+        view.update(cx, |_, cx| cx.emit(RdpEvent::ClearUpload));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("toast-row-0").is_none());
         for (width, sidebar_open) in [(1024.0, false), (1920.0, true)] {
             ws.update(cx, |ws, cx| {
                 ws.sidebar_open = sidebar_open;

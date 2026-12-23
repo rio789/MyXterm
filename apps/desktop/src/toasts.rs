@@ -10,7 +10,15 @@ const ACTION_TTL: Duration = Duration::from_secs(8);
 const HOVER_RECHECK: Duration = Duration::from_secs(2);
 pub(super) const TOAST_MAX: usize = 3;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RdpToast {
+    Offer(gpui::EntityId),
+    Progress(gpui::EntityId),
+    Paste(gpui::EntityId),
+}
+
 pub(crate) struct Toast {
+    rdp: Option<RdpToast>,
     pub id: u64,
     pub text: String,
     pub level: ToastLevel,
@@ -71,7 +79,7 @@ impl Workspace {
     }
 
     pub(crate) fn notify_user(&mut self, level: ToastLevel, text: String, cx: &mut Context<Self>) {
-        self.enqueue_toast(level, text, None, cx);
+        self.enqueue_toast(level, text, None, None, cx);
     }
 
     pub(crate) fn push_toast_with(
@@ -80,19 +88,52 @@ impl Workspace {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        self.enqueue_toast(ToastLevel::Success, text, action, cx);
+        self.enqueue_toast(ToastLevel::Success, text, action, None, cx);
     }
 
-    fn enqueue_toast(
+    pub(super) fn clear_rdp_toast(&mut self, key: RdpToast, cx: &mut Context<Self>) {
+        if let Some(t) = self.toasts.iter().find(|t| t.rdp == Some(key)) {
+            self.dismiss_toast(t.id, cx);
+        }
+    }
+
+    pub(super) fn clear_upload(&mut self, id: gpui::EntityId, cx: &mut Context<Self>) {
+        self.clear_rdp_toast(RdpToast::Offer(id), cx);
+        self.clear_rdp_toast(RdpToast::Progress(id), cx);
+    }
+
+    pub(super) fn upload_progress(
+        &mut self,
+        id: gpui::EntityId,
+        text: &str,
+        starting: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let key = RdpToast::Progress(id);
+        if starting {
+            self.clear_upload(id, cx);
+            self.enqueue_toast(ToastLevel::Info, text.into(), None, Some(key), cx);
+        } else if let Some(t) = self.toasts.iter_mut().find(|t| t.rdp == Some(key)) {
+            // Respect manual dismissal. A later chunk must not recreate the notification.
+            if t.text != text {
+                text.clone_into(&mut t.text);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn enqueue_toast(
         &mut self,
         level: ToastLevel,
         text: String,
         action: Option<ToastAction>,
+        rdp: Option<RdpToast>,
         cx: &mut Context<Self>,
     ) {
         self.toast_seq += 1;
         let id = self.toast_seq;
         self.toasts.push(Toast {
+            rdp,
             id,
             text,
             level,
@@ -102,7 +143,7 @@ impl Workspace {
             let oldest = self.toasts[0].id;
             self.dismiss_toast(oldest, cx);
         }
-        if self.toast_seconds != 0 {
+        if self.toast_seconds != 0 && !matches!(rdp, Some(RdpToast::Progress(_))) {
             let timeout = Duration::from_secs(u64::from(self.toast_seconds));
             let timeout = if action.is_some() {
                 timeout.max(ACTION_TTL)

@@ -29,6 +29,7 @@ use crate::rdp_host_security::{self, Seen, TlsGate};
 use crate::secure_input::SecureInput;
 use crate::text_input::TextInput;
 use crate::theme::{self, c, color, size};
+use crate::workspace::toasts::ToastLevel;
 use gpui::{
     App, Bounds, ClickEvent, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
     FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, KeyboardButton, Keystroke,
@@ -153,7 +154,7 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-/// "Skipped: a (why), b (why)…" for the strip notice.
+/// "Skipped: a (why), b (why)…" for the transfer notification.
 fn skipped_text(skipped: &[(String, &'static str)]) -> String {
     if skipped.is_empty() {
         return String::new();
@@ -380,7 +381,22 @@ pub(crate) fn hangup_for(connected: bool, has_client: bool, waiting: usize) -> H
     }
 }
 
+fn notify_rdp((text, error): (String, bool), cx: &mut Context<RdpView>) {
+    let level = if error {
+        ToastLevel::Error
+    } else {
+        ToastLevel::Info
+    };
+    cx.emit(RdpEvent::Notification(level, text));
+}
+
+#[derive(Clone)]
 pub enum RdpEvent {
+    Notification(ToastLevel, String),
+    UploadReady(String, bool),
+    UploadProgress(String, bool),
+    ClearUpload,
+    PastePrompt(Option<String>),
     /// The user asked for the system client instead (fallback, RDP_EMBED_R1 Q6).
     OpenInSystemClient(Box<Entry>),
     /// "Remember this password" after a successful NLA sign-in: the credential is already in the OS keychain;
@@ -704,6 +720,11 @@ fn disconnect_message(reason: &str, cx: &gpui::App) -> String {
         .unwrap_or(reason);
     match description.trim_end_matches('.') {
         "" => tr(cx, "rdp-disconnected", "Disconnected."),
+        "user initiated disconnect" => tr(
+            cx,
+            "rdp-user-disconnected",
+            "You disconnected from the remote desktop.",
+        ),
         "Another user connected to the server, forcing the disconnection of the current connection" => {
             tr(
                 cx,
@@ -890,8 +911,6 @@ pub struct RdpView {
     /// Local files on the remote clipboard.
     offer: Option<Offer>,
     offers: u32,
-    /// The strip notice is the "files on the remote clipboard" note (cleared when the offer ends).
-    offer_notice: Option<String>,
     /// Server file requests being read now.
     serving: usize,
     /// Focus left the pane while the remote was reading the offer: it is withdrawn once that copy ends (finished,
@@ -902,9 +921,8 @@ pub struct RdpView {
     send_watch: Option<Task<()>>,
     /// An input-method composition in progress (pre-edit text; nothing of it is sent until committed).
     marked: Option<String>,
-    /// A message for this pane outside the remote's pixels ("Remember" saved / failed), until dismissed or the
-    /// next Connect: (text, is an error).
-    notice: Option<(String, bool)>,
+    // send() may run without a GPUI context. Report overflow on the next drain.
+    input_overflow: bool,
     /// Input waiting for room in the helper's queue (see [`Self::send`]).
     outbox: Outbox,
     drain: futures::channel::mpsc::UnboundedSender<()>,
@@ -1054,7 +1072,13 @@ impl RdpView {
                     cx.background_executor()
                         .timer(Duration::from_millis(4))
                         .await;
-                    match this.update(cx, |v, _| v.flush_outbox()) {
+                    match this.update(cx, |v, cx| {
+                        if std::mem::take(&mut v.input_overflow) {
+                            cx.emit(RdpEvent::Notification(ToastLevel::Warning,
+                                "Input faster than the connection accepts: some keys were not sent.".into()));
+                        }
+                        v.flush_outbox()
+                    }) {
                         Ok(true) => {}
                         Ok(false) => break,
                         Err(_) => return,
@@ -1141,12 +1165,11 @@ impl RdpView {
             copy_gesture: None,
             offer: None,
             offers: 0,
-            offer_notice: None,
             serving: 0,
             withdraw_after_copy: false,
             send_watch: None,
             marked: None,
-            notice: None,
+            input_overflow: false,
             outbox: Outbox::default(),
             drain: drain_tx,
             details_open: false,
@@ -1281,12 +1304,9 @@ impl RdpView {
             .outbox
             .push_batch(cmds.iter().map(Command::encode).collect())
         {
-            self.notice = Some((
-                "Input faster than the connection accepts: some keys were not sent.".to_string(),
-                true,
-            ));
+            self.input_overflow = true;
         }
-        if self.flush_outbox() {
+        if self.flush_outbox() || self.input_overflow {
             let _ = self.drain.unbounded_send(());
         }
     }
@@ -1313,7 +1333,7 @@ impl RdpView {
         if copying {
             self.withdraw_after_copy = true;
         } else {
-            self.withdraw_offer();
+            self.withdraw_offer(cx);
         }
         // A composition in progress is abandoned with the keyboard.
         self.marked = None;
@@ -1387,11 +1407,11 @@ impl RdpView {
         }
         if !clipboard_text_fits(&text) {
             if explicit {
-                self.notice = Some((
+                notify_rdp((
                     "The clipboard holds more than 1 MB of text: it wasn't offered to the remote."
                         .into(),
                     true,
-                ));
+                ), cx);
             }
             return;
         }
@@ -1419,18 +1439,15 @@ impl RdpView {
                 if !confirmed {
                     let lines = t.trim_end().lines().count();
                     self.prod_paste = Some((h, Instant::now()));
-                    self.notice = Some((
-                        format!(
-                            "PROD host: press paste again within 5 s to paste {lines} lines into {}.",
-                            self.host
-                        ),
-                        true,
-                    ));
+                    cx.emit(RdpEvent::PastePrompt(Some(format!(
+                        "PROD host: press paste again within 5 s to paste {lines} lines into {}.",
+                        self.host
+                    ))));
                     cx.notify();
                     return false;
                 }
                 self.prod_paste = None;
-                self.notice = None;
+                cx.emit(RdpEvent::PastePrompt(None));
             }
         }
         self.offer_clipboard(true, cx);
@@ -1502,35 +1519,44 @@ impl RdpView {
         let total = crate::rdp_files::total_size(&plan.files);
         if plan.files.is_empty() {
             if clicked {
-                self.notice = Some((
-                    format!("Nothing to copy. {}", skipped_text(&plan.skipped)),
-                    true,
-                ));
+                notify_rdp(
+                    (
+                        format!("Nothing to copy. {}", skipped_text(&plan.skipped)),
+                        true,
+                    ),
+                    cx,
+                );
                 cx.notify();
             }
             return;
         }
         let gate = crate::rdp_files::clipboard_copy(&plan.files, clicked);
         if gate == crate::rdp_files::ClipboardCopy::NeedsClick {
-            self.notice = Some((
-                format!(
-                    "The remote copied {} files ({}): click \u{201c}Copy to clipboard\u{201d} or \u{201c}Save remote files\u{2026}\u{201d}.",
-                    plan.files.len(),
-                    human_size(total)
+            notify_rdp(
+                (
+                    format!(
+                        "The remote copied {} files ({}): click \u{201c}Copy to clipboard\u{201d} or \u{201c}Save remote files\u{2026}\u{201d}.",
+                        plan.files.len(),
+                        human_size(total)
+                    ),
+                    false,
                 ),
-                false,
-            ));
+                cx,
+            );
             cx.notify();
             return;
         }
         if gate == crate::rdp_files::ClipboardCopy::TooLarge {
-            self.notice = Some((
-                format!(
-                    "{} is too much for the clipboard: use \u{201c}Save remote files\u{2026}\u{201d}.",
-                    human_size(total)
+            notify_rdp(
+                (
+                    format!(
+                        "{} is too much for the clipboard: use \u{201c}Save remote files\u{2026}\u{201d}.",
+                        human_size(total)
+                    ),
+                    true,
                 ),
-                true,
-            ));
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -1556,7 +1582,7 @@ impl RdpView {
                 Err(e) => {
                     v.saving = None;
                     v.dl_clipboard = false;
-                    v.notice = Some((format!("Couldn't copy the files: {e}."), true));
+                    notify_rdp((format!("Couldn't copy the files: {e}."), true), cx);
                     cx.notify();
                 }
             });
@@ -1572,19 +1598,25 @@ impl RdpView {
         cx: &mut Context<Self>,
     ) {
         if self.remote_files.as_ref().map(|r| r.0) != Some(list) || self.saving.is_some() {
-            self.notice = Some((
-                "The remote's clipboard changed: copy the files there again.".into(),
-                true,
-            ));
+            notify_rdp(
+                (
+                    "The remote's clipboard changed: copy the files there again.".into(),
+                    true,
+                ),
+                cx,
+            );
             cx.notify();
             return;
         }
         let plan = crate::rdp_files::plan(files);
         if plan.files.is_empty() {
-            self.notice = Some((
-                format!("Nothing to save. {}", skipped_text(&plan.skipped)),
-                true,
-            ));
+            notify_rdp(
+                (
+                    format!("Nothing to save. {}", skipped_text(&plan.skipped)),
+                    true,
+                ),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -1658,14 +1690,17 @@ impl RdpView {
             cx.background_spawn(async move { crate::rdp_files::put_files_on_clipboard(&paths) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |v, cx| {
-                v.notice = Some(match result {
-                    Ok(()) => ("Files on your clipboard.".into(), false),
-                    Err(e) => (
-                        format!("Couldn't put the files on the clipboard: {e}."),
-                        true,
-                    ),
-                });
+            let _ = this.update(cx, |_, cx| {
+                notify_rdp(
+                    match result {
+                        Ok(()) => ("Files on your clipboard.".into(), false),
+                        Err(e) => (
+                            format!("Couldn't put the files on the clipboard: {e}."),
+                            true,
+                        ),
+                    },
+                    cx,
+                );
                 cx.notify();
             });
         })
@@ -1701,14 +1736,17 @@ impl RdpView {
             drop(d);
             cx.background_spawn(async move { crate::rdp_files::remove_staged(&dir) })
                 .detach();
-            self.notice = Some((
-                if stopped {
-                    "Copy stopped.".to_string()
-                } else {
-                    format!("Couldn't copy the files: {}.", failed.join(", "))
-                },
-                !stopped,
-            ));
+            notify_rdp(
+                (
+                    if stopped {
+                        "Copy stopped.".to_string()
+                    } else {
+                        format!("Couldn't copy the files: {}.", failed.join(", "))
+                    },
+                    !stopped,
+                ),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -1716,13 +1754,16 @@ impl RdpView {
             // You copied something else meanwhile: that stays on your clipboard (R2 B3).
             let n = d.saved.len();
             self.staged_ready = Some(d.saved.clone());
-            self.notice = Some((
-                format!(
-                    "{n} file{} from the remote are ready, but your clipboard changed meanwhile, so it was left alone.",
-                    if n == 1 { "" } else { "s" }
+            notify_rdp(
+                (
+                    format!(
+                        "{n} file{} from the remote are ready, but your clipboard changed meanwhile, so it was left alone.",
+                        if n == 1 { "" } else { "s" }
+                    ),
+                    false,
                 ),
-                false,
-            ));
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -1734,8 +1775,8 @@ impl RdpView {
                 .background_spawn(async move { crate::rdp_files::put_files_on_clipboard(&paths) });
             cx.spawn(async move |this, cx| {
                 let result = task.await;
-                let _ = this.update(cx, |v, cx| {
-                    v.notice = Some(match result {
+                let _ = this.update(cx, |_, cx| {
+                    notify_rdp(match result {
                         Ok(()) => (
                             format!(
                                 "{n} file{} on your clipboard: paste {} in {} ({}). {skipped}",
@@ -1752,7 +1793,7 @@ impl RdpView {
                             format!("Couldn't put the files on the clipboard: {e}. Use \u{201c}Save remote files\u{2026}\u{201d}."),
                             true,
                         ),
-                    });
+                    }, cx);
                     cx.notify();
                 });
             })
@@ -1780,7 +1821,7 @@ impl RdpView {
             text.push_str(&skipped_text(&d.skipped));
         }
         let problem = stopped || !d.failed.is_empty() || !d.skipped.is_empty();
-        self.notice = Some((text, problem));
+        notify_rdp((text, problem), cx);
         cx.notify();
     }
 
@@ -1803,14 +1844,17 @@ impl RdpView {
     /// Puts local files on the remote clipboard (an explicit act: Send files, drop, or paste with files copied).
     fn offer_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if !self.clip_files || !self.clip_ready || !matches!(self.phase, Phase::Connected) {
-            self.notice = Some((
-                if self.prod {
-                    "Files aren't copied to PROD hosts.".into()
-                } else {
-                    "This session can't take files (the clipboard is off or the server doesn't support it).".into()
-                },
-                true,
-            ));
+            notify_rdp(
+                (
+                    if self.prod {
+                        "Files aren't copied to PROD hosts.".into()
+                    } else {
+                        "This session can't take files (the clipboard is off or the server doesn't support it).".into()
+                    },
+                    true,
+                ),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -1825,7 +1869,10 @@ impl RdpView {
         cx: &mut Context<Self>,
     ) {
         if files.is_empty() {
-            self.notice = Some((format!("Nothing to copy. {}", skipped_text(&skipped)), true));
+            notify_rdp(
+                (format!("Nothing to copy. {}", skipped_text(&skipped)), true),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -1845,42 +1892,42 @@ impl RdpView {
         }]);
         let n = offer.files.len();
         self.offer = Some(offer);
-        let mut text = format!(
-            "{n} file{} on the remote clipboard: paste {} into a remote folder (Ctrl+V).",
-            if n == 1 { "" } else { "s" },
-            if n == 1 { "it" } else { "them" }
-        );
+        let mut text = if n == 1 {
+            tr(
+                cx,
+                "rdp-upload-ready-one",
+                "1 file on the remote clipboard: paste it into a remote folder (Ctrl+V).",
+            )
+        } else {
+            tr(
+                cx,
+                "rdp-upload-ready-many",
+                "$count files on the remote clipboard: paste them into a remote folder (Ctrl+V).",
+            )
+            .replace("$count", &n.to_string())
+        };
         if !skipped.is_empty() {
             text.push(' ');
             text.push_str(&skipped_text(&skipped));
         }
-        self.offer_notice = Some(text.clone());
-        self.notice = Some((text, !skipped.is_empty()));
+        cx.emit(RdpEvent::UploadReady(text, !skipped.is_empty()));
         cx.notify();
     }
 
     /// Takes the files off the remote clipboard.
-    fn withdraw_offer(&mut self) {
+    fn withdraw_offer(&mut self, cx: &mut Context<Self>) {
         self.withdraw_after_copy = false;
         self.send_watch = None;
         if self.offer.take().is_some() {
             self.send(&[Command::WithdrawFiles]);
         }
-        self.clear_offer_notice();
+        cx.emit(RdpEvent::ClearUpload);
     }
 
     /// The remote copied something: it owns the clipboard now, so our offer is gone (the helper dropped it too).
-    fn remote_took_clipboard(&mut self) {
+    fn remote_took_clipboard(&mut self, cx: &mut Context<Self>) {
         self.offer = None;
-        self.clear_offer_notice();
-    }
-
-    fn clear_offer_notice(&mut self) {
-        if let Some(text) = self.offer_notice.take()
-            && self.notice.as_ref().is_some_and(|(t, _)| *t == text)
-        {
-            self.notice = None;
-        }
+        cx.emit(RdpEvent::ClearUpload);
     }
 
     /// The server reads an offered file: checked against the offer, read on a background task (R1 B11). Each piece
@@ -1904,7 +1951,7 @@ impl RdpView {
             .filter(|o| o.generation == generation)
             .map(|o| o.sending.name(index).to_string());
         if expired {
-            self.withdraw_offer();
+            self.withdraw_offer(cx);
         }
         let reader = self
             .offer
@@ -1948,13 +1995,14 @@ impl RdpView {
         let Some(o) = self.offer.as_mut().filter(|o| o.generation == generation) else {
             return;
         };
+        let starting = self.send_watch.is_none();
+        let before = o.sending.totals();
         o.sending.served(index, offset, len);
         let copying = o.sending.in_progress();
-        if let Some(text) = o.sending.text() {
-            self.offer_notice = Some(text.clone());
-            self.notice = Some((text, false));
-        }
         if copying {
+            if let Some(text) = o.sending.text(|key, fallback| tr(cx, key, fallback)) {
+                cx.emit(RdpEvent::UploadProgress(text, starting));
+            }
             let at = o.sending.totals();
             self.send_watch = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor()
@@ -1974,11 +2022,15 @@ impl RdpView {
             }));
         } else {
             self.send_watch = None;
+            // A server may request the final range again after completion.
+            if o.sending.totals() != before
+                && let Some(text) = o.sending.text(|key, fallback| tr(cx, key, fallback))
+            {
+                cx.emit(RdpEvent::ClearUpload);
+                cx.emit(RdpEvent::Notification(ToastLevel::Success, text));
+            }
             if self.withdraw_after_copy && self.serving == 0 {
-                // Withdrawing clears the offer's own notice; the "Copied" line stays as a plain notice.
-                let done = self.notice.clone();
-                self.withdraw_offer();
-                self.notice = done;
+                self.withdraw_offer(cx);
             }
         }
         cx.notify();
@@ -1989,10 +2041,10 @@ impl RdpView {
     fn send_failed(&mut self, text: String, cx: &mut Context<Self>) {
         self.send_watch = None;
         if self.withdraw_after_copy {
-            self.withdraw_offer();
+            self.withdraw_offer(cx);
         }
-        self.offer_notice = None;
-        self.notice = Some((text, true));
+        cx.emit(RdpEvent::ClearUpload);
+        notify_rdp((text, true), cx);
         cx.notify();
     }
 
@@ -2074,7 +2126,8 @@ impl RdpView {
     /// Connect pressed (or Reconnect).
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.card_error = None;
-        self.notice = None;
+        cx.emit(RdpEvent::ClearUpload);
+        cx.emit(RdpEvent::PastePrompt(None));
         self.ended_system_first = false;
         self.pending_remember = None;
         self.vault_task = None;
@@ -2373,10 +2426,13 @@ impl RdpView {
         let seen = match seen {
             Ok(seen) => seen,
             Err(error) => {
-                self.notice = Some((
-                    format!("Couldn't read the RDP security record: {error}"),
-                    true,
-                ));
+                notify_rdp(
+                    (
+                        format!("Couldn't read the RDP security record: {error}"),
+                        true,
+                    ),
+                    cx,
+                );
                 Seen::Nla // Require the stronger consent prompt when the previous state is unknown.
             }
         };
@@ -2397,17 +2453,17 @@ impl RdpView {
     /// server's own sign-in screen).
     fn supply_tls(&mut self, source: Source, nonce: u64, cx: &mut Context<Self>) {
         if self.remember && self.can_remember() {
-            self.notice = Some((
+            notify_rdp((
                 "Not remembered: without NLA JettyTerm can't tell whether the password was right."
                     .into(),
                 false,
-            ));
+            ), cx);
         } else if source == Source::Typed && self.updating().is_some() {
-            self.notice = Some((
+            notify_rdp((
                 "The saved password wasn't updated: without NLA JettyTerm can't tell whether the new one was right."
                     .into(),
                 false,
-            ));
+            ), cx);
         }
         if source == Source::Typed && self.password.read(cx).is_empty() {
             return self.send_password(nonce, Zeroizing::new(String::new()), cx);
@@ -2426,7 +2482,10 @@ impl RdpView {
         if send && let Some(path) = host_security_path() {
             let saved = rdp_host_security::accept_tls(&path, &self.host, self.port);
             if let Err(e) = saved {
-                self.notice = Some((format!("Couldn't save the choice for this host: {e}"), true));
+                notify_rdp(
+                    (format!("Couldn't save the choice for this host: {e}"), true),
+                    cx,
+                );
             }
         }
         self.phase = Phase::Connecting(Stage::Negotiating);
@@ -2598,10 +2657,13 @@ impl RdpView {
             let (saved, username) = write.await;
             let _ = this.update(cx, |v, cx| {
                 if updating {
-                    v.notice = Some(jettyterm_vault::remember::update_notice(
-                        &saved,
-                        crate::credentials_view::store_name(),
-                    ));
+                    notify_rdp(
+                        jettyterm_vault::remember::update_notice(
+                            &saved,
+                            crate::credentials_view::store_name(),
+                        ),
+                        cx,
+                    );
                     if saved.is_ok() {
                         // Same credential, now usable again: the next connect releases it.
                         v.use_credential = true;
@@ -2611,7 +2673,9 @@ impl RdpView {
                     return;
                 }
                 let connected = matches!(v.phase, Phase::Connected);
-                v.notice = Some(remember_notice(&saved, connected));
+                if saved.is_err() {
+                    notify_rdp(remember_notice(&saved, connected), cx);
+                }
                 // Never retried by itself: a failure is shown and the password is already wiped.
                 if let Ok((id, label)) = saved {
                     v.credential = Some((id.clone(), label.clone(), Some(username)));
@@ -2743,7 +2807,7 @@ impl RdpView {
                     }
                     // The new desktop gets a fresh clipboard channel: nothing the old one announced or was offered
                     // carries over, and a download from it stops (RDP_LAND_R1 C-3). ClipboardReady offers again.
-                    self.forget_clipboard();
+                    self.forget_clipboard(cx);
                     self.phase = Phase::Connecting(Stage::Redirecting);
                 }
                 Update::Event(Event::Stage(s)) => self.phase = Phase::Connecting(s),
@@ -2763,10 +2827,13 @@ impl RdpView {
                         && let Some(path) = host_security_path()
                         && let Err(e) = rdp_host_security::record_nla(&path, &self.host, self.port)
                     {
-                        self.notice = Some((
-                            format!("Couldn't record that this host uses NLA: {e}"),
-                            true,
-                        ));
+                        notify_rdp(
+                            (
+                                format!("Couldn't record that this host uses NLA: {e}"),
+                                true,
+                            ),
+                            cx,
+                        );
                     }
                     self.phase = Phase::Connected;
                     self.remote = (width, height);
@@ -2835,10 +2902,13 @@ impl RdpView {
                 }
                 Update::Event(Event::ResizeUnavailable) => self.resize_unavailable = true,
                 Update::Event(Event::RefreshUnavailable) => {
-                    self.notice = Some((
-                        "The remote session could not refresh the display.".into(),
-                        false,
-                    ));
+                    notify_rdp(
+                        (
+                            "The remote session could not refresh the display.".into(),
+                            false,
+                        ),
+                        cx,
+                    );
                 }
                 Update::Event(Event::ClipboardReady) => {
                     self.clip_ready = true;
@@ -2848,11 +2918,11 @@ impl RdpView {
                 }
                 Update::Event(Event::NeedText { id }) => self.answer_need_text(id, cx),
                 Update::Event(Event::RemoteText(t)) => {
-                    self.remote_took_clipboard();
+                    self.remote_took_clipboard(cx);
                     self.remote_text(t, cx)
                 }
                 Update::Event(Event::RemoteFiles { list, files }) => {
-                    self.remote_took_clipboard();
+                    self.remote_took_clipboard(cx);
                     if self.clip_files {
                         // Right after your own copy gesture in this tab (one list per gesture), small copies come to
                         // your clipboard; otherwise they wait for "Copy to clipboard" / "Save remote files…".
@@ -2869,12 +2939,15 @@ impl RdpView {
                     }
                 }
                 Update::Event(Event::RemoteFilesRefused { count }) => {
-                    self.notice = Some((
-                        format!(
-                            "The remote copied {count} files, more than JettyTerm takes at once (4000): nothing was transferred."
+                    notify_rdp(
+                        (
+                            format!(
+                                "The remote copied {count} files, more than JettyTerm takes at once (4000): nothing was transferred."
+                            ),
+                            true,
                         ),
-                        true,
-                    ));
+                        cx,
+                    );
                 }
                 Update::Event(Event::RemoteChunk { data }) => self.download_step(Some(data), cx),
                 Update::Event(Event::ChunkFailed) => self.download_step(None, cx),
@@ -2891,10 +2964,14 @@ impl RdpView {
                     why,
                 }) => self.serve_refused(generation, index, why, cx),
                 Update::Event(Event::RemoteTextTooLarge) => {
-                    self.notice = Some((
-                        "The remote copied more than 1 MB of text: it wasn't transferred.".into(),
-                        true,
-                    ));
+                    notify_rdp(
+                        (
+                            "The remote copied more than 1 MB of text: it wasn't transferred."
+                                .into(),
+                            true,
+                        ),
+                        cx,
+                    );
                 }
                 Update::Event(_) => {}
                 Update::Exited(why) => {
@@ -2908,7 +2985,7 @@ impl RdpView {
                     self.client = None;
                     self.captured = false;
                     self.prod_paste = None;
-                    self.forget_clipboard();
+                    self.forget_clipboard(cx);
                     self.saving = None;
                     // A keychain read still running belongs to this finished attempt: drop it.
                     self.vault_task = None;
@@ -2921,7 +2998,9 @@ impl RdpView {
     }
 
     /// Clipboard state that belongs to one remote desktop's clipboard channel (the helper ended, or handed over).
-    fn forget_clipboard(&mut self) {
+    fn forget_clipboard(&mut self, cx: &mut Context<Self>) {
+        cx.emit(RdpEvent::ClearUpload);
+        cx.emit(RdpEvent::PastePrompt(None));
         self.clip_ready = false;
         self.copy_gesture = None;
         self.clip_offered = None;
@@ -2992,6 +3071,9 @@ impl RdpView {
                     self.capture(window, cx);
                 }
             }
+            ToolbarAction::ToggleViewOnly
+            | ToolbarAction::Quality
+            | ToolbarAction::SetQuality(_) => {}
             ToolbarAction::SendFiles => {
                 if matches!(self.phase, Phase::Connected)
                     && self.visible
@@ -3030,7 +3112,7 @@ impl RdpView {
                 if !matches!(self.phase, Phase::Card) {
                     self.disconnect(cx);
                     self.client = None;
-                    self.forget_clipboard();
+                    self.forget_clipboard(cx);
                     self.toolbar_shortcut_armed = None;
                     self.phase = Phase::Card;
                 }
@@ -3070,15 +3152,16 @@ impl RdpView {
                         width,
                         height,
                         pixels,
-                        "remote-desktop.png",
-                        |view, result, cx| {
-                            view.notice = Some((
-                                match result {
-                                    Ok(path) => format!("Saved screenshot to {}", path.display()),
-                                    Err(error) => error,
-                                },
-                                false,
-                            ));
+                        &self.host,
+                        |_, result, cx| {
+                            let (level, message) = match result {
+                                Ok(path) => (
+                                    ToastLevel::Success,
+                                    format!("Saved screenshot to {}", path.display()),
+                                ),
+                                Err(error) => (ToastLevel::Error, error),
+                            };
+                            cx.emit(RdpEvent::Notification(level, message));
                             cx.notify();
                         },
                     );
@@ -3104,13 +3187,16 @@ impl RdpView {
             && !prod_confirmed(self.toolbar_shortcut_armed, Instant::now())
         {
             self.toolbar_shortcut_armed = Some(Instant::now());
-            self.notice = Some((
-                format!(
-                    "PROD: Ctrl+Alt+Del can reboot a remote console. Select it again within {} s to send it.",
-                    PROD_ARM.as_secs()
+            notify_rdp(
+                (
+                    format!(
+                        "PROD: Ctrl+Alt+Del can reboot a remote console. Select it again within {} s to send it.",
+                        PROD_ARM.as_secs()
+                    ),
+                    false,
                 ),
-                false,
-            ));
+                cx,
+            );
             return;
         }
         self.toolbar_shortcut_armed = None;
@@ -3636,20 +3722,6 @@ impl RdpView {
                 )
             })
             .into_any_element()
-    }
-
-    /// Notices stay outside the remote's pixels and never move focus.
-    fn notice_row(&self, text: String, error: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
-        chrome::notice_row(
-            "rdp-notice",
-            "rdp-notice-dismiss",
-            text,
-            error,
-            cx.listener(|this, _, _, cx| {
-                this.notice = None;
-                cx.notify();
-            }),
-        )
     }
 
     fn card_frame(&self, title: String, body: gpui::Div) -> gpui::Div {
@@ -4367,6 +4439,7 @@ impl Render for RdpView {
             f32::from(self.bounds.get().size.width) < toolbar::FULL_WIDTH,
             self.captured,
             false,
+            None,
             self.clip_ready,
             self.clip_files && self.clip_ready,
             self.remote_held.is_some(),
@@ -4423,9 +4496,6 @@ impl Render for RdpView {
                 self.entry.environment.as_deref(),
                 false,
             ))
-            .when_some(self.notice.clone(), |d, (text, error)| {
-                d.child(self.notice_row(text, error, cx))
-            })
             .child(
                 div()
                     .id("rdp-desktop")
@@ -6121,6 +6191,34 @@ mod pane_ui_tests {
     }
 
     #[gpui::test]
+    fn upload_emits_progress_and_one_completion(cx: &mut TestAppContext) {
+        let (rdp, _, cx) = connected(cx);
+        let mut events = cx.events(&rdp);
+        rdp.update(cx, |v, cx| {
+            v.offer = Some(Offer {
+                generation: 1,
+                files: Vec::new(),
+                since: std::time::Instant::now(),
+                sending: Sending::of([("example.zip".into(), 10)]),
+            });
+            v.sent_piece(1, 0, 0, 5, cx);
+            v.sent_piece(1, 0, 5, 5, cx);
+            v.sent_piece(1, 0, 5, 5, cx);
+        });
+        cx.run_until_parked();
+        assert!(matches!(
+            events.try_recv(),
+            Ok(RdpEvent::UploadProgress(_, true))
+        ));
+        assert!(matches!(events.try_recv(), Ok(RdpEvent::ClearUpload)));
+        assert!(matches!(
+            events.try_recv(),
+            Ok(RdpEvent::Notification(ToastLevel::Success, _))
+        ));
+        assert!(events.try_recv().is_err());
+    }
+
+    #[gpui::test]
     fn disconnect_card_follows_language(cx: &mut TestAppContext) {
         use crate::i18n::{Language, change_language_in_memory};
         let reason = "[Protocol independent error] Another user connected to the server, forcing the disconnection of the current connection";
@@ -6130,9 +6228,17 @@ mod pane_ui_tests {
                 disconnect_message(reason, cx),
                 "其他用户已连接到服务器，当前会话已断开。"
             );
+            assert_eq!(
+                disconnect_message("user initiated disconnect", cx),
+                "您已主动断开远程桌面连接。"
+            );
             assert_eq!(disconnect_message("", cx), "已断开连接。");
             assert_eq!(disconnect_message("E123", cx), "连接已断开，原因：E123");
             change_language_in_memory(Language::English, cx);
+            assert_eq!(
+                disconnect_message("user initiated disconnect", cx),
+                "You disconnected from the remote desktop."
+            );
             assert_eq!(
                 disconnect_message(reason, cx),
                 "Disconnected because another user connected to the server."

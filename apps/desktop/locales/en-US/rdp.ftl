@@ -1,6 +1,7 @@
 rdp-title = Remote Desktop
 rdp-system = Open in system client
 rdp-disconnected = Disconnected.
+rdp-user-disconnected = You disconnected from the remote desktop.
 rdp-other-user = Disconnected because another user connected to the server.
 rdp-server-closed = The server closed the connection.
 rdp-idle-limit = Disconnected because the session was idle for too long.
@@ -77,3 +78,9 @@ remote-toolbar-clipboard = Send local clipboard
 remote-toolbar-copy = Copy remote text
 remote-toolbar-fit = Fit
 remote-toolbar-current = Zoom, currently %value%
+
+rdp-upload-count = $count files
+rdp-upload-progress = Copying $what to the remote: $done of $total…
+rdp-upload-complete = Copied $what to the remote ($total).
+rdp-upload-ready-one = 1 file on the remote clipboard: paste it into a remote folder (Ctrl+V).
+rdp-upload-ready-many = $count files on the remote clipboard: paste them into a remote folder (Ctrl+V).

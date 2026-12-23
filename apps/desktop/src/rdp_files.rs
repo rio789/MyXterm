@@ -740,26 +740,32 @@ impl Sending {
 
     /// "Copying a.zip to the remote: 4.0 MB of 16 MB" / "Copied a.zip to the remote (16 MB)", over the files the remote
     /// has started reading; `None` before it reads anything.
-    pub fn text(&self) -> Option<String> {
+    pub fn text(&self, translate: impl Fn(&str, &str) -> String) -> Option<String> {
         let started: Vec<usize> = self.started().collect();
         let what = match started.as_slice() {
             [] => return None,
             [i] => format!("\u{201c}{}\u{201d}", self.names[*i]),
-            many => format!("{} files", many.len()),
+            many => translate("rdp-upload-count", "$count files")
+                .replace("$count", &many.len().to_string()),
         };
         let (done, total) = self.totals();
-        Some(if self.in_progress() {
-            format!(
-                "Copying {what} to the remote: {} of {}\u{2026}",
-                crate::file_list::human_size(done),
-                crate::file_list::human_size(total)
+        let message = if self.in_progress() {
+            translate(
+                "rdp-upload-progress",
+                "Copying $what to the remote: $done of $total…",
             )
+            .replace("$done", &crate::file_list::human_size(done))
         } else {
-            format!(
-                "Copied {what} to the remote ({}).",
-                crate::file_list::human_size(total)
+            translate(
+                "rdp-upload-complete",
+                "Copied $what to the remote ($total).",
             )
-        })
+        };
+        Some(
+            message
+                .replace("$total", &crate::file_list::human_size(total))
+                .replace("$what", &what),
+        )
     }
 
     /// The copy stopped without an error from either side: the remote stopped asking.
@@ -1256,7 +1262,11 @@ mod tests {
             16_873_216,
         ] {
             let mut s = Sending::of([("rc1.zip".to_string(), size)]);
-            assert_eq!(s.text(), None, "nothing read yet: no notice");
+            assert_eq!(
+                s.text(|_, fallback| fallback.to_owned()),
+                None,
+                "nothing read yet: no notice"
+            );
             assert!(!s.in_progress());
             let piece = MAX_CHUNK as u64;
             let mut offsets: Vec<u64> = (0..size.div_ceil(piece)).map(|i| i * piece).collect();
@@ -1266,7 +1276,9 @@ mod tests {
             for (k, at) in offsets.iter().enumerate() {
                 let len = (size - at).min(piece) as u32;
                 s.served(0, *at, len);
-                let text = s.text().expect("a notice once reading started");
+                let text = s
+                    .text(|_, fallback| fallback.to_owned())
+                    .expect("a notice once reading started");
                 let last = k + 1 >= offsets.len() - 1;
                 if last {
                     assert!(!s.in_progress(), "{size}: done");
@@ -1294,7 +1306,7 @@ mod tests {
         assert_eq!(s.totals(), (5 + MAX_CHUNK as u64, 10 + 16_873_216));
         assert!(s.in_progress());
         assert_eq!(
-            s.text().unwrap(),
+            s.text(|_, fallback| fallback.to_owned()).unwrap(),
             "Copying 2 files to the remote: 1.0 MB of 16 MB\u{2026}"
         );
         assert_eq!(

@@ -7,6 +7,7 @@ use gpui::{
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, Role, WeakEntity, Window,
     canvas, div, prelude::*, px,
 };
+use jettyterm_vnc::proto::Quality;
 use std::{cell::Cell, rc::Rc};
 
 #[cfg(test)]
@@ -92,7 +93,7 @@ pub(crate) fn observe_pointer<T: 'static>(
 }
 /// Window bounds for the bar, the open menu, then the three menu triggers.
 #[derive(Clone, Default)]
-pub(crate) struct HitAreas(Rc<Cell<[Option<Bounds<Pixels>>; 5]>>);
+pub(crate) struct HitAreas(Rc<Cell<[Option<Bounds<Pixels>>; 6]>>);
 
 impl HitAreas {
     pub(crate) fn contains(&self, point: Point<Pixels>) -> bool {
@@ -121,6 +122,7 @@ impl HitAreas {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Menu {
     Zoom,
+    Quality,
     Shortcuts,
     More,
 }
@@ -148,6 +150,9 @@ pub(crate) enum ToolbarAction {
     Disconnect,
     Clipboard,
     SendFiles,
+    ToggleViewOnly,
+    Quality,
+    SetQuality(Quality),
     CopyRemoteClipboard,
     More,
     DismissMenus,
@@ -270,6 +275,7 @@ pub(crate) fn render<T: 'static, F, D, P>(
     compact: bool,
     input_captured: bool,
     confirm_input: bool,
+    vnc: Option<(bool, String, Quality)>,
     can_send_clipboard: bool,
     can_send_files: bool,
     can_copy_clipboard: bool,
@@ -291,8 +297,10 @@ where
     let menu = menu.filter(|menu| *menu != Menu::More || has_more_actions);
     let shortcuts_open = menu == Some(Menu::Shortcuts);
     let more_open = menu == Some(Menu::More);
+    let quality_open = menu == Some(Menu::Quality);
+    let selected_quality = vnc.as_ref().map(|v| v.2);
     let zoom_open = menu == Some(Menu::Zoom);
-    let previous = hit_areas.0.replace([None; 5]);
+    let previous = hit_areas.0.replace([None; 6]);
     let bar_height = previous[0].map_or(px(42.0), |bounds| bounds.size.height);
     let menu_width = px(if zoom_open { 144.0 } else { 210.0 });
     let menu_left = menu
@@ -347,9 +355,12 @@ where
                     if menu {
                         return button
                             .justify_start()
-                            .when(action == ToolbarAction::SetZoom(selected_zoom), |b| {
-                                b.bg(c(color::SELECTED)).text_color(c(color::ACCENT))
-                            })
+                            .when(
+                                action == ToolbarAction::SetZoom(selected_zoom)
+                                    || selected_quality.map(ToolbarAction::SetQuality)
+                                        == Some(action),
+                                |b| b.bg(c(color::SELECTED)).text_color(c(color::ACCENT)),
+                            )
                             .child(label);
                     }
                     let (icon, active) = match action {
@@ -366,6 +377,8 @@ where
                         ToolbarAction::ToggleInput => ("cursor", input_captured || confirm_input),
                         ToolbarAction::Shortcuts => ("keyboard", shortcuts_open),
                         ToolbarAction::Clipboard => ("clipboard", false),
+                        ToolbarAction::ToggleViewOnly => ("eye", vnc.as_ref().is_some_and(|v| v.0)),
+                        ToolbarAction::Quality => ("monitor", quality_open),
                         ToolbarAction::SendFiles => ("upload", false),
                         ToolbarAction::Screenshot => ("capture-camera", false),
                         ToolbarAction::Refresh => ("refresh", false),
@@ -386,6 +399,10 @@ where
                     button
                         .when(show_tips, |d| {
                             d.tooltip(crate::files_panel::tip(label, &[]))
+                        })
+                        .when(action == ToolbarAction::Quality, |d| {
+                            d.child(hit_areas.track(Menu::Quality.anchor()))
+                                .aria_expanded(quality_open)
                         })
                         .when(action == ToolbarAction::Shortcuts, |d| {
                             d.child(hit_areas.track(Menu::Shortcuts.anchor()))
@@ -632,6 +649,26 @@ where
             .bg(c(color::SEPARATOR))
     };
     toolbar = toolbar.child(divider()).child(zoom_control);
+    let qualities = [
+        (Quality::Auto, "vnc-quality-auto", "Automatic"),
+        (Quality::Smooth, "vnc-quality-smooth", "Favor smoothness"),
+        (Quality::High, "vnc-quality-high", "Favor image quality"),
+    ];
+    if quality_open {
+        let mut options = menu_frame(
+            "vnc-quality-menu",
+            text(cx, "vnc-quality-menu", "Picture quality"),
+        )
+        .child(hit_areas.track(1));
+        for (q, key, fallback) in qualities {
+            options = options.child(menu_item(
+                key,
+                text(cx, key, fallback),
+                ToolbarAction::SetQuality(q),
+            ));
+        }
+        toolbar = toolbar.child(options);
+    }
     if zoom_open {
         toolbar = toolbar.child(
             menu_frame(
@@ -674,6 +711,24 @@ where
             input_label,
             ToolbarAction::ToggleInput,
         ))
+        .when_some(vnc.as_ref(), |bar, (_, label, current)| {
+            let (_, key, fallback) = qualities.iter().find(|(q, _, _)| q == current).unwrap();
+            let quality_label = format!(
+                "{} · {}",
+                text(cx, "vnc-quality-menu", "Picture quality"),
+                text(cx, key, fallback)
+            );
+            bar.child(control(
+                "vnc-view-only",
+                label.clone(),
+                ToolbarAction::ToggleViewOnly,
+            ))
+            .child(control(
+                "vnc-quality",
+                quality_label,
+                ToolbarAction::Quality,
+            ))
+        })
         .child(control(
             "remote-toolbar-shortcuts",
             text(cx, "remote-toolbar-shortcuts", "Send keyboard shortcuts"),

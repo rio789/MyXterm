@@ -1,6 +1,7 @@
 rdp-title = 远程桌面
 rdp-system = 使用系统客户端打开
 rdp-disconnected = 已断开连接。
+rdp-user-disconnected = 您已主动断开远程桌面连接。
 rdp-other-user = 其他用户已连接到服务器，当前会话已断开。
 rdp-server-closed = 服务器已断开连接。
 rdp-idle-limit = 会话空闲超时，连接已断开。
@@ -89,3 +90,9 @@ remote-toolbar-clipboard = 发送本地剪贴板内容
 remote-toolbar-copy = 复制远程文本
 remote-toolbar-fit = 适应
 remote-toolbar-current = 缩放，当前为 %value%
+
+rdp-upload-count = $count 个文件
+rdp-upload-progress = 正在将$what复制到远程桌面（$done / $total）…
+rdp-upload-complete = 已将$what复制到远程桌面（$total）。
+rdp-upload-ready-one = 1 个文件已放入远程剪贴板，请在远程文件夹中按 Ctrl+V 粘贴。
+rdp-upload-ready-many = $count 个文件已放入远程剪贴板，请在远程文件夹中按 Ctrl+V 粘贴。
