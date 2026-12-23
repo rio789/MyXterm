@@ -12,7 +12,7 @@
 //!   security (NLA / TLS only), keyboard state. The environment band stays above the desktop. PROD: Connect needs a second press; closing asks.
 //! - **Keyboard** (Q4): *released* until a click in the desktop or Enter; *captured* then: every key goes to the
 //!   remote (an app-level keystroke interceptor runs before the keymap) except the release chord
-//!   ([`RELEASE_CHORD`]) and the OS's own (⌘Q, ⌘Tab, ⌘H, ⌘M on macOS). Focus loss releases every key. Text keys
+//!   ([`RELEASE_CHORD`](crate::remote_view::capture::RELEASE_CHORD)) and the OS's own (⌘Q, ⌘Tab, ⌘H, ⌘M on macOS). Focus loss releases every key. Text keys
 //!   are left to the OS text-input system and what it commits is sent as Unicode (the pane is an
 //!   [`EntityInputHandler`]), so synthetic typing, IME, dead keys, dictation and the character viewer type the
 //!   right characters; key-ups recover a named key's press the platform dropped (`jettyterm_rdp::input`).
@@ -37,7 +37,7 @@ use gpui::{
     Window, canvas, div, prelude::*, px, size as gsize,
 };
 use jettyterm_rdp::client::{Flush, Outbox};
-use jettyterm_rdp::input::{Fit, Keyboard, Mods, Wheel, is_text_key};
+use jettyterm_rdp::input::{Keyboard, Mods, Wheel, is_text_key};
 use jettyterm_rdp::proto::{
     ClipboardMode, Command, ConnectRequest, Event, NlaPolicy, RemoteFile, SecretText, Stage,
     clipboard_text_fits,
@@ -53,7 +53,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-pub use crate::remote_view::capture::RELEASE_CHORD;
 use crate::remote_view::capture::{
     clipboard_chord, is_release_chord, mods, os_reserved, plain_tab,
 };
@@ -62,6 +61,7 @@ use crate::remote_view::chrome::{self, strip_button};
 use crate::remote_view::tiles::tile_image;
 use crate::remote_view::tiles::{self, Tile};
 use crate::remote_view::toolbar::{self, Shortcut, ToolbarAction};
+use crate::remote_view::viewport::Scroll;
 
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(300);
 /// Desktop size before the pane has been measured.
@@ -695,6 +695,39 @@ struct FailureSummary {
     rejected: Option<String>,
 }
 
+// The engine supplies English descriptions. Match known reasons at render time
+// so an open disconnect card follows language changes.
+fn disconnect_message(reason: &str, cx: &gpui::App) -> String {
+    let reason = reason.trim();
+    let description = reason
+        .strip_prefix("[Protocol independent error] ")
+        .unwrap_or(reason);
+    match description.trim_end_matches('.') {
+        "" => tr(cx, "rdp-disconnected", "Disconnected."),
+        "Another user connected to the server, forcing the disconnection of the current connection" => {
+            tr(
+                cx,
+                "rdp-other-user",
+                "Disconnected because another user connected to the server.",
+            )
+        }
+        "the server closed the connection" => {
+            tr(cx, "rdp-server-closed", "The server closed the connection.")
+        }
+        "The idle session limit timer on the server has elapsed" => tr(
+            cx,
+            "rdp-idle-limit",
+            "Disconnected because the session was idle for too long.",
+        ),
+        "The active session limit timer on the server has elapsed" => tr(
+            cx,
+            "rdp-session-limit",
+            "Disconnected because the session reached its time limit.",
+        ),
+        _ => tr(cx, "rdp-closed-reason", "Disconnected: $reason").replace("$reason", reason),
+    }
+}
+
 impl FailureSummary {
     fn localized(&self, cx: &gpui::App) -> String {
         use jettyterm_rdp::{FailKind, FailPhase};
@@ -894,18 +927,18 @@ pub struct RdpView {
     resize_unavailable: bool,
     visible: bool,
     toolbar_pinned: bool,
-    toolbar_collapsed: bool,
-    toolbar_shortcuts_open: bool,
-    toolbar_more_open: bool,
+    toolbar_menu: Option<toolbar::Menu>,
     toolbar_shortcut_armed: Option<Instant>,
     toolbar_position: (f32, f32),
     toolbar_hit_areas: toolbar::HitAreas,
     toolbar_drag_pointer: Option<(f32, f32)>,
     toolbar_visible: bool,
+    toolbar_slide: toolbar::Slide,
     toolbar_drag_focus: FocusHandle,
     toolbar_pending: bool,
     toolbar_reveal_generation: u64,
     toolbar_zoom: Option<u16>,
+    viewport_scroll: Scroll,
     wake: futures::channel::mpsc::UnboundedSender<()>,
     _wake_task: Task<()>,
     _drain_task: Task<()>,
@@ -1041,8 +1074,7 @@ impl RdpView {
         });
         let blur = cx.on_focus_out(&focus, window, |this, _, _, cx| {
             this.release_keyboard(cx);
-            this.toolbar_shortcuts_open = false;
-            this.toolbar_more_open = false;
+            this.toolbar_menu = None;
             this.toolbar_shortcut_armed = None;
             cx.notify();
         });
@@ -1133,18 +1165,18 @@ impl RdpView {
             resize_unavailable: false,
             visible: true,
             toolbar_pinned: false,
-            toolbar_collapsed: false,
-            toolbar_shortcuts_open: false,
-            toolbar_more_open: false,
+            toolbar_menu: None,
             toolbar_shortcut_armed: None,
             toolbar_position: (-1.0, 12.0),
             toolbar_hit_areas: toolbar::HitAreas::default(),
             toolbar_drag_pointer: None,
             toolbar_visible: false,
+            toolbar_slide: toolbar::Slide::default(),
             toolbar_drag_focus,
             toolbar_pending: false,
             toolbar_reveal_generation: 0,
             toolbar_zoom: None,
+            viewport_scroll: Scroll::default(),
             wake: tx,
             _wake_task: wake_task,
             _drain_task: drain_task,
@@ -2624,7 +2656,7 @@ impl RdpView {
                 self.pending_remember = None;
                 self.end_attempt();
                 self.phase = Phase::Ended {
-                    text: "Disconnected.".into(),
+                    text: String::new(),
                     error: false,
                     summary: None,
                 };
@@ -2796,11 +2828,7 @@ impl RdpView {
                 }
                 Update::Event(Event::Closed { reason }) => {
                     self.phase = Phase::Ended {
-                        text: if reason.is_empty() {
-                            "Disconnected.".into()
-                        } else {
-                            format!("Disconnected: {reason}.")
-                        },
+                        text: reason,
                         error: false,
                         summary: None,
                     }
@@ -2872,7 +2900,7 @@ impl RdpView {
                 Update::Exited(why) => {
                     if self.is_live() {
                         self.phase = Phase::Ended {
-                            text: why.clone().unwrap_or_else(|| "Disconnected.".into()),
+                            text: why.clone().unwrap_or_default(),
                             error: why.is_some(),
                             summary: None,
                         };
@@ -2922,17 +2950,17 @@ impl RdpView {
                 self.toolbar_pinned = !self.toolbar_pinned;
                 self.toolbar_visible = self.toolbar_pinned;
                 if !self.toolbar_pinned {
-                    self.toolbar_more_open = false;
-                    self.toolbar_shortcuts_open = false;
+                    self.toolbar_menu = None;
                     self.toolbar_shortcut_armed = None;
                 }
                 self.toolbar_pending = false;
                 self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
             }
             ToolbarAction::ToggleCollapsed => {
-                self.toolbar_collapsed = !self.toolbar_collapsed;
-                self.toolbar_shortcuts_open = false;
-                self.toolbar_more_open = false;
+                self.toolbar_visible = !self.toolbar_visible;
+                self.toolbar_pending = false;
+                self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
+                self.toolbar_menu = None;
                 self.toolbar_shortcut_armed = None;
                 window.focus(&self.toolbar_drag_focus, cx);
             }
@@ -2952,8 +2980,7 @@ impl RdpView {
                 );
             }
             ToolbarAction::DismissMenus => {
-                self.toolbar_shortcuts_open = false;
-                self.toolbar_more_open = false;
+                self.toolbar_menu = None;
                 self.toolbar_shortcut_armed = None;
                 window.focus(&self.toolbar_drag_focus, cx);
             }
@@ -2965,11 +2992,20 @@ impl RdpView {
                     self.capture(window, cx);
                 }
             }
+            ToolbarAction::SendFiles => {
+                if matches!(self.phase, Phase::Connected)
+                    && self.visible
+                    && self.clip_files
+                    && self.clip_ready
+                {
+                    self.send_files_dialog(cx);
+                }
+            }
             ToolbarAction::Clipboard
                 if matches!(self.phase, Phase::Connected) && self.visible && self.clip_ready =>
             {
                 if self.before_paste(cx) {
-                    self.toolbar_more_open = false;
+                    self.toolbar_menu = None;
                     self.capture(window, cx);
                     let out = self.keyboard.key_down(
                         "v",
@@ -3003,10 +3039,20 @@ impl RdpView {
             ToolbarAction::Refresh if self.visible && matches!(self.phase, Phase::Connected) => {
                 self.send(&[Command::Refresh]);
             }
-            ToolbarAction::SetZoom(zoom) => self.toolbar_zoom = zoom,
+            ToolbarAction::SetZoom(zoom) => {
+                self.toolbar_zoom = zoom;
+                self.viewport_scroll = Scroll::default();
+                self.toolbar_menu = None;
+                window.focus(&self.toolbar_drag_focus, cx);
+            }
+            ToolbarAction::Zoom => {
+                self.toolbar_shortcut_armed = None;
+                self.toolbar_menu =
+                    (self.toolbar_menu != Some(toolbar::Menu::Zoom)).then_some(toolbar::Menu::Zoom);
+            }
             ToolbarAction::Shortcuts => {
-                self.toolbar_shortcuts_open = !self.toolbar_shortcuts_open;
-                self.toolbar_more_open = false;
+                self.toolbar_menu = (self.toolbar_menu != Some(toolbar::Menu::Shortcuts))
+                    .then_some(toolbar::Menu::Shortcuts);
             }
             ToolbarAction::SendShortcut(shortcut) => {
                 self.send_toolbar_shortcut(shortcut, cx);
@@ -3040,8 +3086,8 @@ impl RdpView {
             }
             ToolbarAction::Screenshot => {}
             ToolbarAction::More => {
-                self.toolbar_more_open = !self.toolbar_more_open;
-                self.toolbar_shortcuts_open = false;
+                self.toolbar_menu =
+                    (self.toolbar_menu != Some(toolbar::Menu::More)).then_some(toolbar::Menu::More);
                 self.toolbar_shortcut_armed = None;
             }
             ToolbarAction::Clipboard | ToolbarAction::Refresh => {}
@@ -3099,7 +3145,7 @@ impl RdpView {
             Shortcut::Windows => self.keyboard.tap_platform_key(),
         };
         self.send(&out);
-        self.toolbar_shortcuts_open = false;
+        self.toolbar_menu = None;
         cx.notify();
     }
 
@@ -3139,14 +3185,14 @@ impl RdpView {
             return None;
         }
         let b = self.bounds.get();
-        let fit = Fit::zoomed(
-            f32::from(b.size.width),
-            f32::from(b.size.height),
-            self.remote.0,
-            self.remote.1,
-            self.toolbar_zoom,
-        );
-        Some(fit.to_remote(f32::from(pos.x - b.origin.x), f32::from(pos.y - b.origin.y)))
+        let viewport = self
+            .viewport_scroll
+            .layout(b, self.remote, self.toolbar_zoom);
+        Some(
+            viewport
+                .fit
+                .to_remote(f32::from(pos.x - b.origin.x), f32::from(pos.y - b.origin.y)),
+        )
     }
 
     /// Before a mouse or wheel event goes to the remote: it holds exactly the modifiers the event reports, so a
@@ -3162,6 +3208,22 @@ impl RdpView {
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.toolbar_hit_areas.contains(ev.position) {
             return;
+        }
+        if matches!(self.phase, Phase::Connected) {
+            let viewport =
+                self.viewport_scroll
+                    .layout(self.bounds.get(), self.remote, self.toolbar_zoom);
+            if !viewport.content.contains(&ev.position) {
+                if self.viewport_scroll.press(
+                    &viewport,
+                    ev.position,
+                    ev.button == MouseButton::Left,
+                ) {
+                    cx.notify();
+                }
+                cx.stop_propagation();
+                return;
+            }
         }
         // Over a card, a click on its background must not take the keyboard from the card's field (owner review
         // 2026-11-30: clicking a sign-in field seemed to do nothing). The desktop itself takes it on any click.
@@ -3193,6 +3255,11 @@ impl RdpView {
     }
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.button == MouseButton::Left && self.viewport_scroll.release() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         let Some(b) = button_index(ev.button) else {
             return;
         };
@@ -3217,12 +3284,9 @@ impl RdpView {
         if self.toolbar_pinned || !self.visible || !matches!(self.phase, Phase::Connected) {
             return;
         }
-        let desktop = self.bounds.get();
-        let at_top = pointer
-            .is_some_and(|point| desktop.contains(&point) && point.y < desktop.origin.y + px(28.0));
-        let in_toolbar = pointer.is_some_and(|point| self.toolbar_hit_areas.contains(point));
-        let show = at_top || in_toolbar;
-        if show == self.toolbar_visible {
+        if !self.toolbar_visible
+            || pointer.is_some_and(|point| self.toolbar_hit_areas.contains(point))
+        {
             if self.toolbar_pending {
                 self.toolbar_pending = false;
                 self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
@@ -3236,7 +3300,7 @@ impl RdpView {
         self.toolbar_pending = true;
         self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
         let generation = self.toolbar_reveal_generation;
-        let delay = Duration::from_millis(if show { 350 } else { 500 });
+        let delay = toolbar::hide_delay(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |view, cx| {
@@ -3247,12 +3311,9 @@ impl RdpView {
                 if !view.visible || !matches!(view.phase, Phase::Connected) {
                     return;
                 }
-                view.toolbar_visible = show;
-                if !show {
-                    view.toolbar_shortcuts_open = false;
-                    view.toolbar_more_open = false;
-                    view.toolbar_shortcut_armed = None;
-                }
+                view.toolbar_visible = false;
+                view.toolbar_menu = None;
+                view.toolbar_shortcut_armed = None;
                 cx.notify();
             });
         })
@@ -3260,7 +3321,19 @@ impl RdpView {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, _: &mut Context<Self>) {
+        if self.viewport_scroll.dragging() {
+            return;
+        }
         if self.toolbar_hit_areas.contains(ev.position) {
+            return;
+        }
+        if self.buttons == 0
+            && !self
+                .viewport_scroll
+                .layout(self.bounds.get(), self.remote, self.toolbar_zoom)
+                .content
+                .contains(&ev.position)
+        {
             return;
         }
         let Some((x, y)) = self.remote_point(ev.position) else {
@@ -3284,6 +3357,12 @@ impl RdpView {
     }
 
     fn scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let viewport =
+            self.viewport_scroll
+                .layout(self.bounds.get(), self.remote, self.toolbar_zoom);
+        if self.viewport_scroll.dragging() || !viewport.content.contains(&ev.position) {
+            return;
+        }
         if self.toolbar_hit_areas.contains(ev.position) || self.remote_point(ev.position).is_none()
         {
             return;
@@ -3303,7 +3382,7 @@ impl RdpView {
             && !ev.keystroke.modifiers.modified()
             && matches!(self.phase, Phase::Connected)
         {
-            let focus_toolbar = if self.toolbar_pinned {
+            let focus_toolbar = if self.toolbar_pinned && self.toolbar_visible {
                 !self.toolbar_drag_focus.contains_focused(window, cx)
             } else {
                 self.toolbar_visible = !self.toolbar_visible;
@@ -3313,8 +3392,7 @@ impl RdpView {
                 self.release_keyboard(cx);
                 window.focus(&self.toolbar_drag_focus, cx);
             } else {
-                self.toolbar_shortcuts_open = false;
-                self.toolbar_more_open = false;
+                self.toolbar_menu = None;
                 self.toolbar_shortcut_armed = None;
                 window.focus(&self.focus, cx);
             }
@@ -3436,13 +3514,6 @@ impl RdpView {
             ),
         };
         let connected = matches!(self.phase, Phase::Connected);
-        let kb = if !connected {
-            None
-        } else if self.captured {
-            Some(format!("keyboard captured · {RELEASE_CHORD} releases"))
-        } else {
-            Some("click or press Enter to control".to_string())
-        };
         div()
             .id("rdp-status")
             .debug_selector(|| "rdp-status".into())
@@ -3484,29 +3555,6 @@ impl RdpView {
                 )
             })
             .child(div().flex_1())
-            .when_some(kb, |d, t| {
-                d.child(
-                    div()
-                        .min_w_0().truncate().text_color(c(if self.captured {
-                            color::ACCENT
-                        } else {
-                            color::TEXT_TERTIARY
-                        }))
-                        .child(t),
-                )
-            })
-            .when(connected && self.clip_files && self.clip_ready, |d| {
-                d.child(
-                    strip_button("rdp-send-files", "Send files…")
-                        .tooltip(crate::files_panel::tip(
-                            "Puts files on the remote clipboard; then paste them into a remote folder with \
-                             Ctrl+V. You can also drop files on the desktop, or copy them in Finder and \
-                             paste here. They are taken off again when you leave this tab.",
-                            &[],
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| this.send_files_dialog(cx))),
-                )
-            })
             .when_some(self.saving, |d, (done, total)| {
                 let pct = (done * 100).checked_div(total).unwrap_or(100).min(100);
                 let verb = if self.dl_clipboard { "Copying" } else { "Saving" };
@@ -3585,28 +3633,6 @@ impl RdpView {
                                 cx.notify();
                             }
                         })),
-                )
-            })
-            .when(connected, |d| {
-                d.child(
-                    strip_button("rdp-cad", "Ctrl+Alt+Del")
-                        .tooltip(crate::files_panel::tip(
-                            "Sends Ctrl+Alt+Del to the remote computer. Clicking also releases the \
-                             keyboard: click the desktop or press Enter to control it again.",
-                            &[],
-                        ))
-                        .on_click(cx.listener(
-                        |this, _, window, cx| {
-                            let out = this.keyboard.ctrl_alt_del();
-                            this.send(&out);
-                            window.focus(&this.focus, cx);
-                        },
-                    )),
-                )
-                .child(
-                    strip_button("rdp-disconnect", "Disconnect")
-                        .debug_selector(|| "rdp-disconnect".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx))),
                 )
             })
             .into_any_element()
@@ -4165,6 +4191,7 @@ impl RdpView {
         };
         let mut body = div().flex().flex_col().gap_2();
         body = match summary {
+            None if !error => body.child(Self::note(disconnect_message(text, cx), col)),
             None => body.child(Self::note(text.to_string(), col)),
             Some(s) => {
                 let open = self.details_open;
@@ -4284,6 +4311,8 @@ impl Render for RdpView {
         };
         let remote = self.remote;
         let zoom = self.toolbar_zoom;
+        let viewport_scroll = self.viewport_scroll;
+        let scroll_view = cx.weak_entity();
         let bounds_cell = self.bounds.clone();
         let weak = cx.weak_entity();
         let toolbar_view = cx.weak_entity();
@@ -4307,10 +4336,20 @@ impl Render for RdpView {
                     ElementInputHandler::new(bounds, input_entity),
                     cx,
                 );
-                if zoom.is_none() {
-                    tiles::paint(bounds, remote, tiles, window);
-                } else {
-                    tiles::paint_zoomed(bounds, remote, tiles, zoom, window);
+                if connected {
+                    let viewport = viewport_scroll.layout(bounds, remote, zoom);
+                    window.with_content_mask(
+                        Some(gpui::ContentMask {
+                            bounds: viewport.content,
+                        }),
+                        |window| {
+                            tiles::paint(bounds, viewport.fit, tiles, window);
+                        },
+                    );
+                    viewport.paint_scrollbars(window);
+                    if viewport_scroll.dragging() {
+                        viewport.track_drag(window, scroll_view, |view| &mut view.viewport_scroll);
+                    }
                 }
             },
         )
@@ -4319,16 +4358,17 @@ impl Render for RdpView {
 
         let toolbar = toolbar::render(
             cx,
-            connected && self.toolbar_visible,
+            window,
+            connected,
             self.toolbar_pinned,
-            self.toolbar_collapsed,
+            !self.toolbar_visible,
             self.toolbar_zoom,
-            self.toolbar_shortcuts_open,
-            self.toolbar_more_open,
+            self.toolbar_menu,
             f32::from(self.bounds.get().size.width) < toolbar::FULL_WIDTH,
             self.captured,
             false,
             self.clip_ready,
+            self.clip_files && self.clip_ready,
             self.remote_held.is_some(),
             toolbar::constrain_position(self.toolbar_position, {
                 let bounds = self.bounds.get();
@@ -4337,6 +4377,7 @@ impl Render for RdpView {
             self.bounds.get().size.height,
             self.toolbar_hit_areas.clone(),
             &self.toolbar_drag_focus,
+            &mut self.toolbar_slide,
             |view, pointer, cx| {
                 view.toolbar_drag_pointer = Some((f32::from(pointer.x), f32::from(pointer.y)));
                 cx.notify();
@@ -5850,10 +5891,49 @@ mod pane_ui_tests {
     }
 
     #[gpui::test]
+    fn toolbar_menus_follow_their_buttons_in_both_languages(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory};
+        cx.update(|cx| crate::i18n::install_initial_language(Language::English, cx));
+        let (rdp, _, cx) = connected(cx);
+        cx.update(|_, cx| {
+            rdp.update(cx, |view, cx| {
+                view.remote_held = Some(Zeroizing::new("remote".into()));
+                cx.notify();
+            });
+        });
+        cx.simulate_keystrokes("f6");
+        toolbar::finish_slide(cx);
+        for lang in [Language::English, Language::SimplifiedChinese] {
+            cx.update(|_, cx| change_language_in_memory(lang, cx));
+            cx.refresh().unwrap();
+            cx.run_until_parked();
+            for (trigger, menu) in [
+                ("remote-toolbar-zoom-fit", "remote-toolbar-zoom-menu"),
+                ("remote-toolbar-shortcuts", "remote-toolbar-shortcuts-menu"),
+                ("remote-toolbar-more", "remote-toolbar-more-menu"),
+            ] {
+                let button = cx.debug_bounds(trigger).unwrap();
+                cx.simulate_click(button.center(), gpui::Modifiers::none());
+                cx.run_until_parked();
+                let panel = cx.debug_bounds(menu).unwrap();
+                assert!(
+                    (panel.center().x - button.center().x).abs() <= px(2.0),
+                    "{trigger}: {button:?} {panel:?}"
+                );
+                assert!(panel.origin.y >= button.bottom());
+                cx.simulate_click(button.center(), gpui::Modifiers::none());
+                cx.run_until_parked();
+            }
+        }
+    }
+
+    #[gpui::test]
     fn toolbar_refresh_requests_remote_redraw_without_resize(cx: &mut TestAppContext) {
         let (rdp, _, cx) = connected(cx);
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
+        let bar = cx.debug_bounds("remote-desktop-toolbar").unwrap();
+        assert!(bar.size.height <= px(44.0), "{bar:?}");
         let refresh = cx.debug_bounds("remote-toolbar-refresh").unwrap();
         sent(&rdp, cx);
         cx.simulate_click(refresh.center(), gpui::Modifiers::none());
@@ -5866,6 +5946,9 @@ mod pane_ui_tests {
     fn toolbar_zoom_keeps_rdp_input_and_resolution_local(cx: &mut TestAppContext) {
         let (rdp, _, cx) = connected(cx);
         cx.simulate_keystrokes("f6");
+        toolbar::finish_slide(cx);
+        let trigger = cx.debug_bounds("remote-toolbar-zoom-fit").unwrap();
+        cx.simulate_click(trigger.center(), gpui::Modifiers::none());
         cx.run_until_parked();
         let zoom = cx
             .debug_bounds("remote-toolbar-zoom-125")
@@ -5874,6 +5957,14 @@ mod pane_ui_tests {
         cx.simulate_click(zoom.center(), gpui::Modifiers::none());
         cx.run_until_parked();
 
+        assert!(cx.debug_bounds("remote-toolbar-zoom-menu").is_none());
+        assert!(
+            cx.debug_bounds("remote-desktop-toolbar")
+                .unwrap()
+                .size
+                .height
+                <= px(44.0)
+        );
         assert_eq!(rdp.read_with(cx, |v, _| v.toolbar_zoom), Some(125));
         assert_eq!(rdp.read_with(cx, |v, _| v.remote), (1280, 720));
         assert!(!captured(&rdp, cx));
@@ -5887,7 +5978,49 @@ mod pane_ui_tests {
     }
 
     #[gpui::test]
-    fn rdp_toolbar_reveals_and_hides_after_hover_delays(cx: &mut TestAppContext) {
+    fn toolbar_zoom_scrollbars_pan_locally_and_map_remote_clicks(cx: &mut TestAppContext) {
+        let (rdp, _, cx) = connected(cx);
+        cx.update(|_, cx| {
+            rdp.update(cx, |view, cx| {
+                view.toolbar_zoom = Some(125);
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        let desktop = cx.debug_bounds("rdp-desktop").unwrap();
+        let h = gpui::point(desktop.center().x, desktop.bottom() - px(11.0));
+        let v = gpui::point(desktop.right() - px(6.0), desktop.center().y);
+        for (grab, end) in [
+            (h, gpui::point(desktop.right(), h.y)),
+            (v, gpui::point(v.x, desktop.bottom())),
+        ] {
+            cx.simulate_mouse_move(grab, None, gpui::Modifiers::none());
+            sent(&rdp, cx);
+            cx.simulate_mouse_down(grab, MouseButton::Left, gpui::Modifiers::none());
+            cx.run_until_parked();
+            assert!(rdp.read_with(cx, |view, _| view.viewport_scroll.dragging()));
+            cx.simulate_mouse_move(end, MouseButton::Left, gpui::Modifiers::none());
+            cx.simulate_mouse_up(end, MouseButton::Left, gpui::Modifiers::none());
+            cx.run_until_parked();
+            assert!(!rdp.read_with(cx, |view, _| view.viewport_scroll.dragging()));
+            assert!(sent(&rdp, cx).is_empty());
+        }
+        assert!(!captured(&rdp, cx));
+        let edge = gpui::point(desktop.right() - px(13.0), desktop.bottom() - px(13.0));
+        cx.simulate_click(edge, gpui::Modifiers::none());
+        let commands = sent(&rdp, cx);
+        assert!(
+            commands
+                .iter()
+                .any(|cmd| cmd == "MouseMove { x: 1279, y: 719 }"),
+            "{commands:?}"
+        );
+        assert!(!commands.iter().any(|cmd| cmd.starts_with("Resize")));
+        assert_eq!(rdp.read_with(cx, |view, _| view.remote), (1280, 720));
+    }
+
+    #[gpui::test]
+    fn rdp_toolbar_requires_click_and_hides_after_delay(cx: &mut TestAppContext) {
         let (rdp, _, cx) = connected(cx);
         let desktop = cx.debug_bounds("rdp-desktop").unwrap();
         cx.simulate_mouse_move(
@@ -5895,11 +6028,14 @@ mod pane_ui_tests {
             None,
             gpui::Modifiers::none(),
         );
-        cx.executor().advance_clock(Duration::from_millis(349));
+        cx.executor().advance_clock(Duration::from_millis(600));
         cx.run_until_parked();
-        assert!(!rdp.read_with(cx, |view, _| view.toolbar_visible));
-        cx.executor().advance_clock(Duration::from_millis(1));
-        cx.run_until_parked();
+        assert!(cx.debug_bounds("remote-desktop-toolbar").is_none());
+        let button = cx.debug_bounds("remote-toolbar-expand").unwrap();
+        assert_eq!(button.origin.y, desktop.origin.y);
+        assert!((button.center().x - desktop.center().x).abs() <= px(1.0));
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        toolbar::finish_slide(cx);
         assert!(rdp.read_with(cx, |view, _| view.toolbar_visible));
 
         cx.simulate_mouse_move(
@@ -5916,7 +6052,7 @@ mod pane_ui_tests {
             None,
             gpui::Modifiers::none(),
         );
-        cx.executor().advance_clock(Duration::from_millis(249));
+        cx.executor().advance_clock(Duration::from_millis(4749));
         cx.run_until_parked();
         assert!(rdp.read_with(cx, |view, _| view.toolbar_visible));
         cx.executor().advance_clock(Duration::from_millis(1));
@@ -5924,19 +6060,19 @@ mod pane_ui_tests {
         assert!(!rdp.read_with(cx, |view, _| view.toolbar_visible));
         assert!(cx.update(|window, cx| rdp.read(cx).focus.is_focused(window)));
 
-        cx.simulate_mouse_move(
-            gpui::point(desktop.origin.x + px(10.0), desktop.origin.y + px(5.0)),
-            None,
-            gpui::Modifiers::none(),
-        );
-        cx.executor().advance_clock(Duration::from_millis(350));
-        cx.run_until_parked();
-        assert!(rdp.read_with(cx, |view, _| view.toolbar_visible));
+        toolbar::finish_slide(cx);
+        let button = cx.debug_bounds("remote-toolbar-expand").unwrap();
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        toolbar::finish_slide(cx);
+        cx.update(|_, cx| cx.set_global(toolbar::HideDelay(10)));
         cx.simulate_event(gpui::MouseExitEvent {
             position: gpui::point(px(-1.0), px(-1.0)),
             ..Default::default()
         });
-        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+        assert!(rdp.read_with(cx, |view, _| view.toolbar_visible));
+        cx.executor().advance_clock(Duration::from_secs(5));
         cx.run_until_parked();
         assert!(!rdp.read_with(cx, |view, _| view.toolbar_visible));
     }
@@ -5949,7 +6085,7 @@ mod pane_ui_tests {
         sent(&rdp, cx);
 
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
         assert!(cx.update(|window, cx| rdp.read(cx).toolbar_drag_focus.is_focused(window)));
         let initial_position = rdp.read_with(cx, |v, _| v.toolbar_position);
         cx.simulate_keystrokes("down");
@@ -5958,11 +6094,14 @@ mod pane_ui_tests {
             rdp.read_with(cx, |v, _| v.toolbar_position.1),
             initial_position.1 + 8.0
         );
-        cx.simulate_keystrokes("tab tab tab enter");
-        cx.simulate_event(KeyUpEvent {
-            keystroke: Keystroke::parse("enter").unwrap(),
-        });
-        cx.run_until_parked();
+        // Open the zoom menu, then tab past Fit to 75%.
+        for _ in 0..2 {
+            cx.simulate_keystrokes("tab tab enter");
+            cx.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse("enter").unwrap(),
+            });
+            cx.run_until_parked();
+        }
         assert_eq!(rdp.read_with(cx, |v, _| v.toolbar_zoom), Some(75));
         assert!(!captured(&rdp, cx));
         assert!(!sent(&rdp, cx).iter().any(|cmd| cmd.starts_with("Key")));
@@ -5976,9 +6115,57 @@ mod pane_ui_tests {
         assert!(!captured(&rdp, cx));
 
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
         assert!(!rdp.read_with(cx, |v, _| v.toolbar_visible));
         assert!(cx.update(|window, cx| rdp.read(cx).focus.is_focused(window)));
+    }
+
+    #[gpui::test]
+    fn disconnect_card_follows_language(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory};
+        let reason = "[Protocol independent error] Another user connected to the server, forcing the disconnection of the current connection";
+        cx.update(|cx| {
+            crate::i18n::install_initial_language(Language::SimplifiedChinese, cx);
+            assert_eq!(
+                disconnect_message(reason, cx),
+                "其他用户已连接到服务器，当前会话已断开。"
+            );
+            assert_eq!(disconnect_message("", cx), "已断开连接。");
+            assert_eq!(disconnect_message("E123", cx), "连接已断开，原因：E123");
+            change_language_in_memory(Language::English, cx);
+            assert_eq!(
+                disconnect_message(reason, cx),
+                "Disconnected because another user connected to the server."
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn toolbar_file_upload_requires_file_clipboard(cx: &mut TestAppContext) {
+        let (rdp, _, cx) = connected(cx);
+        cx.simulate_keystrokes("f6");
+        toolbar::finish_slide(cx);
+        for (files, ready) in [(false, true), (true, false), (true, true)] {
+            rdp.update(cx, |view, cx| {
+                view.clip_files = files;
+                view.clip_ready = ready;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let upload = cx.debug_bounds("remote-toolbar-send-files");
+            assert_eq!(upload.is_some(), files && ready);
+            if let Some(bounds) = upload {
+                let clipboard = cx.debug_bounds("remote-toolbar-clipboard").unwrap();
+                let screenshot = cx.debug_bounds("remote-toolbar-screenshot").unwrap();
+                assert!(clipboard.center().x < bounds.center().x);
+                assert!(bounds.center().x < screenshot.center().x);
+                assert_eq!(bounds.center().y, screenshot.center().y);
+                let exit = cx.debug_bounds("remote-toolbar-exit").unwrap();
+                let bar = cx.debug_bounds("remote-desktop-toolbar").unwrap();
+                assert_eq!(exit.center().y, bounds.center().y);
+                assert!(exit.right() <= bar.right());
+            }
+        }
     }
 
     #[gpui::test]
@@ -5992,13 +6179,14 @@ mod pane_ui_tests {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string("first\nsecond".into()));
         });
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
         let click = |cx: &mut VisualTestContext, selector| {
             let bounds = cx.debug_bounds(selector).unwrap();
             cx.simulate_click(bounds.center(), gpui::Modifiers::none());
             cx.run_until_parked();
         };
-        click(cx, "remote-toolbar-more");
+        assert!(cx.debug_bounds("remote-toolbar-more").is_none());
+        assert!(cx.debug_bounds("remote-toolbar-exit").is_some());
         sent(&rdp, cx);
         click(cx, "remote-toolbar-clipboard");
         assert!(!captured(&rdp, cx));
@@ -6020,7 +6208,7 @@ mod pane_ui_tests {
         let (rdp, _, cx) = connected(cx);
         click_desktop(&rdp, cx);
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
         assert!(!captured(&rdp, cx));
         rdp.update(cx, |v, _| v.prod = true);
 

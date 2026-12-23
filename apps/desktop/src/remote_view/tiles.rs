@@ -89,35 +89,17 @@ pub fn upload(
     }
 }
 
-/// Paints `tiles` of a `remote` desktop letterboxed into `bounds`, aspect kept.
+/// Paints the tiles using the same viewport geometry as pointer input.
 pub fn paint(
     bounds: Bounds<Pixels>,
-    remote: (u16, u16),
+    fit: Fit,
     tiles: Vec<(Rect, Arc<RenderImage>)>,
     window: &mut Window,
 ) {
-    paint_zoomed(bounds, remote, tiles, None, window);
-}
-
-/// Paints tiles at the selected local zoom. This never requests a remote resize.
-pub fn paint_zoomed(
-    bounds: Bounds<Pixels>,
-    remote: (u16, u16),
-    tiles: Vec<(Rect, Arc<RenderImage>)>,
-    zoom: Option<u16>,
-    window: &mut Window,
-) {
-    if remote.0 == 0 || remote.1 == 0 {
+    if fit.remote_w == 0 || fit.remote_h == 0 {
         return;
     }
-    let fit = Fit::zoomed(
-        f32::from(bounds.size.width),
-        f32::from(bounds.size.height),
-        remote.0,
-        remote.1,
-        zoom,
-    );
-    let scale = fit.w / f32::from(remote.0);
+    let scale = fit.w / f32::from(fit.remote_w);
     for (r, img) in tiles {
         let origin = point(
             bounds.origin.x + px(fit.x + f32::from(r.x) * scale),

@@ -25,7 +25,7 @@ pub(crate) struct SettingDef {
     pub needs: Needs,
 }
 
-pub(crate) const SETTINGS: [SettingDef; 35] = [
+pub(crate) const SETTINGS: [SettingDef; 36] = [
     SettingDef {
         id: "theme",
         section: "Appearance",
@@ -354,6 +354,14 @@ pub(crate) const SETTINGS: [SettingDef; 35] = [
         needs: Needs::Reconnect,
     },
     SettingDef {
+        id: "toolbar_seconds",
+        section: "Remote desktop",
+        label: "Remote toolbar auto-hide delay",
+        help: "How long the unpinned RDP or VNC toolbar stays visible after the pointer leaves it.",
+        synonyms: &["rdp", "vnc", "toolbar", "delay", "工具栏", "自动隐藏"],
+        needs: Needs::Now,
+    },
+    SettingDef {
         id: "rdp_clipboard",
         section: "Remote desktop",
         label: "Clipboard in RDP tabs",
@@ -605,6 +613,7 @@ impl Workspace {
         match id {
             "theme" => self.theme_choice != d.theme,
             "language" => language(cx) != d.language,
+            "toolbar_seconds" => self.toolbar_seconds != d.toolbar_seconds,
             "toast_seconds" => self.toast_seconds != d.toast_seconds,
             "command_bar_pinned" => self.bar_pinned != d.command_bar_pinned,
             "command_bar_labels" => self.bar_labels != d.command_bar_labels,
@@ -653,6 +662,10 @@ impl Workspace {
         match id {
             "theme" => return self.set_theme_choice(d.theme, window, cx),
             "language" => return self.set_settings_language(d.language, cx),
+            "toolbar_seconds" => {
+                self.toolbar_seconds = d.toolbar_seconds;
+                cx.set_global(crate::remote_view::toolbar::HideDelay(self.toolbar_seconds));
+            }
             "toast_seconds" => self.toast_seconds = d.toast_seconds,
             "command_bar_pinned" => self.bar_pinned = d.command_bar_pinned,
             "command_bar_labels" => self.bar_labels = d.command_bar_labels,
@@ -890,6 +903,30 @@ impl Workspace {
             "language" => self
                 .language_picker(locked.is_none(), cx)
                 .into_any_element(),
+            "toolbar_seconds" => {
+                let options = crate::app_settings::TOOLBAR_SECONDS_OPTIONS;
+                let labels = options.map(|seconds| {
+                    text(cx, "settings-toast-timeout-seconds", "%seconds% s")
+                        .replace("%seconds%", &seconds.to_string())
+                });
+                self.segmented_control(
+                    "set-toolbar-seconds",
+                    &labels,
+                    options
+                        .iter()
+                        .position(|&s| s == self.toolbar_seconds)
+                        .unwrap_or(2),
+                    locked.is_none(),
+                    cx,
+                    move |ws, i, cx| {
+                        ws.toolbar_seconds = options[i];
+                        cx.set_global(crate::remote_view::toolbar::HideDelay(ws.toolbar_seconds));
+                        ws.save_settings();
+                        cx.notify();
+                    },
+                )
+                .into_any_element()
+            }
             "toast_seconds" => {
                 let options = crate::app_settings::TOAST_SECONDS_OPTIONS;
                 let labels = options.map(|seconds| {
@@ -1796,7 +1833,7 @@ impl Workspace {
 }
 
 /// Element ids of the per-row Reset buttons, in [`SETTINGS`] order.
-const SETTING_RESET_IDS: [&str; 35] = [
+const SETTING_RESET_IDS: [&str; 36] = [
     "reset-theme",
     "reset-language",
     "reset-toast-seconds",
@@ -1824,6 +1861,7 @@ const SETTING_RESET_IDS: [&str; 35] = [
     "reset-tree-lock",
     "reset-rdp-tab",
     "reset-vnc-client",
+    "reset-toolbar-seconds",
     "reset-rdp-clipboard",
     "reset-more-session-types",
     "reset-restore-last",

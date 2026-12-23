@@ -234,6 +234,8 @@ settings-row-rdp-client-help = Built-in: RDP sessions open in a JettyTerm tab, w
 settings-row-vnc-client-label = VNC client
 settings-row-vnc-client-help = System app (default): VNC sessions open in the VNC app of this computer (Screen Sharing, TigerVNC, Remmina). Built-in: they open in a JettyTerm tab with the identity strip; available where JettyTerm's VNC engine is installed. The built-in tab is new: it has no clipboard, no file transfer and no SSH tunnel yet, and a session that uses an SSH tunnel always opens in the system app. With Built-in, a session's VNC Engine choice can still send it to the system app.
 
+settings-row-toolbar-seconds-label = Remote toolbar auto-hide delay
+settings-row-toolbar-seconds-help = How long the unpinned RDP or VNC toolbar stays visible after the pointer leaves it.
 settings-row-rdp-clipboard-label = Clipboard in RDP tabs
 settings-row-rdp-clipboard-help = Copy and paste text between this computer and the remote session. Your text goes to the remote only when it asks while you are working in that tab; text the remote copies reaches your clipboard only right after you used the tab (otherwise “Copy remote text” appears). PROD hosts get your text only when you paste, and multi-line text needs a second paste press. On macOS, ⌘C, ⌘X and ⌘V are sent as Ctrl. Files (not for PROD hosts): files the remote copies appear as “Save N remote files…” and download only when you choose a folder, never replacing a file; your files go over with “Send files…”, by dropping them on the desktop, or by pasting files copied in Finder or Explorer, and are taken off the remote clipboard when you leave the tab. Folders: not yet.
 

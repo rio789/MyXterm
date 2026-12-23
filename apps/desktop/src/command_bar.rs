@@ -296,7 +296,11 @@ pub(crate) fn files_button(
 
 impl Workspace {
     /// The vertical rail keeps the six frequent session and tool commands within reach.
-    pub(super) fn navigation_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn navigation_rail(
+        &mut self,
+        full_width_status: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let cmds = crate::palette::commands();
         let item_height = if self.navigation_labels { 54.0 } else { 40.0 };
         let item_gap = if self.navigation_labels { 4.0 } else { 2.0 };
@@ -304,14 +308,18 @@ impl Workspace {
             .id("navigation-rail")
             .debug_selector(|| "navigation-rail".into())
             .w(px(super::NAV_RAIL_W))
-            .h_full()
-            .flex_none()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .items_center()
             .gap(px(item_gap))
             // Reserve the same space above the buttons when the command bar hides or overlays the rail.
-            .pt(px(10.0 + size::COMMAND_BAR - self.bar_height()))
+            .pt(px(10.0))
+            .when(self.sidebar_open, |d| {
+                d.pt(px(10.0 + size::COMMAND_BAR - self.bar_height()))
+            })
             .pb(px(10.0))
             .bg(c(color::SURFACE))
             .border_r_1()
@@ -452,7 +460,31 @@ impl Workspace {
             rail = rail.child(item);
         }
 
-        rail
+        // Only the topmost row spans the window above the rail.
+        let column = div()
+            .w(px(super::NAV_RAIL_W))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col();
+        if self.sidebar_open {
+            return column.child(rail);
+        }
+        let extension = || {
+            div()
+                .w_full()
+                .flex_none()
+                .bg(c(color::APP))
+                .border_color(c(color::SEPARATOR))
+        };
+        column
+            .when(!self.bar_pinned, |d| {
+                d.child(extension().h(px(size::TAB_BAR)).border_b_1())
+            })
+            .child(rail)
+            .when(!full_width_status, |d| {
+                d.child(extension().h(px(size::STATUS_BAR)).border_t_1())
+            })
     }
 
     /// The focused pane's SSH target as shown to the user (`user@host[:port]`, plus `via jump`), and whether that

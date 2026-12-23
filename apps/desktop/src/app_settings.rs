@@ -99,6 +99,8 @@ impl MousePaste {
 pub struct Settings {
     #[serde(default = "default_toast_seconds")]
     pub toast_seconds: u8,
+    #[serde(default = "default_toolbar_seconds")]
+    pub toolbar_seconds: u8,
     #[serde(default)]
     pub theme: ThemeChoice,
     #[serde(default)]
@@ -365,6 +367,12 @@ fn yes() -> bool {
 
 pub(crate) const TOAST_SECONDS_OPTIONS: [u8; 5] = [3, 5, 10, 30, 0];
 
+pub(crate) const TOOLBAR_SECONDS_OPTIONS: [u8; 5] = [1, 3, 5, 10, 30];
+
+pub(crate) const fn default_toolbar_seconds() -> u8 {
+    5
+}
+
 const fn default_toast_seconds() -> u8 {
     5
 }
@@ -373,6 +381,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             toast_seconds: default_toast_seconds(),
+            toolbar_seconds: default_toolbar_seconds(),
             theme: ThemeChoice::default(),
             language: crate::i18n::Language::default(),
             command_bar_pinned: true,
@@ -725,6 +734,15 @@ mod tests {
         assert_eq!(settings.language, Language::SimplifiedChinese);
         assert_eq!(settings.theme, ThemeChoice::Light);
         assert!(notice.expect("invalid value notice").contains("language"));
+    }
+
+    #[test]
+    fn toolbar_seconds_default_and_round_trip() {
+        let mut settings: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.toolbar_seconds, 5);
+        settings.toolbar_seconds = 10;
+        let json = serde_json::to_string(&settings).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), settings);
     }
 
     #[test]

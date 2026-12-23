@@ -382,6 +382,18 @@ mod tests {
             ("rdp-unreachable", "Connection:", "无法连接到远程计算机"),
             ("rdp-details", "Details", "详细信息"),
             ("rdp-reconnect", "Reconnect", "重新连接"),
+            ("remote-toolbar-fit", "Fit", "适应"),
+            (
+                "remote-toolbar-shortcuts",
+                "Send keyboard shortcuts",
+                "发送快捷键",
+            ),
+            (
+                "remote-toolbar-clipboard",
+                "Send local clipboard",
+                "发送本地剪贴板内容",
+            ),
+            ("remote-toolbar-send-files", "Send files", "发送文件"),
             ("rdp-system", "Open in system client", "使用系统客户端打开"),
         ] {
             assert!(

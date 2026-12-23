@@ -567,6 +567,7 @@ pub struct Workspace {
     toasts: Vec<toasts::Toast>,
     toast_seq: u64,
     toast_seconds: u8,
+    toolbar_seconds: u8,
     /// The toast under the pointer (its timer waits).
     toast_hover: Option<u64>,
     /// Saved sessions deleted while open in a tab: the tab keeps their identity (environment, PROD guards).
@@ -915,6 +916,12 @@ impl Workspace {
             toasts: Vec::new(),
             toast_seq: 0,
             toast_seconds: settings.toast_seconds,
+            toolbar_seconds: {
+                cx.set_global(crate::remote_view::toolbar::HideDelay(
+                    settings.toolbar_seconds,
+                ));
+                settings.toolbar_seconds
+            },
             toast_hover: None,
             detached: Vec::new(),
             safety_seen: None,
@@ -4584,6 +4591,7 @@ impl Workspace {
         let rdp_active = matches!(self.tabs.get(self.active), Some(Tab::Rdp(_)));
         let hints_min_width = if rdp_active { 1160.0 } else { 760.0 };
         let mut left = div()
+            .debug_selector(|| "status-left".into())
             .flex()
             .items_center()
             .gap_2()
@@ -4694,24 +4702,18 @@ impl Workspace {
             }
             Some(Tab::Home) => {
                 // DES-007 R2 S1: the selected host's identity, drawn like an identity strip.
-                match self
+                if let Some(e) = self
                     .selected
                     .as_deref()
                     .filter(|id| *id != "local")
                     .and_then(|id| self.entry_by_id(id))
                 {
-                    Some(e) => {
-                        if let Some(env) = e.primary_environment() {
-                            left = left.child(env_plate(env, true));
-                        }
-                        left = left
-                            .child(div().text_color(c(color::TEXT)).child(e.name.clone()))
-                            .child(hop_chain(&e.label(), e.jump.as_deref()));
+                    if let Some(env) = e.primary_environment() {
+                        left = left.child(env_plate(env, true));
                     }
-                    None => {
-                        let total = self.store.as_ref().map_or(0, |s| s.entries().len());
-                        left = left.child(sidebar_tree::session_count(cx, total));
-                    }
+                    left = left
+                        .child(div().text_color(c(color::TEXT)).child(e.name.clone()))
+                        .child(hop_chain(&e.label(), e.jump.as_deref()));
                 }
             }
             None => {}
@@ -4883,7 +4885,10 @@ impl Render for Workspace {
             .then(|| self.command_bar(false, window, cx).into_any_element());
         let peek = (!self.bar_pinned && self.bar_peek)
             .then(|| self.command_bar(true, window, cx).into_any_element());
-        let rail = self.navigation_rail(cx).into_any_element();
+        let full_width_status = matches!(self.tabs.get(self.active), Some(Tab::Home | Tab::Rdp(_)));
+        let rail = self
+            .navigation_rail(full_width_status, cx)
+            .into_any_element();
         let edges = self.csd_resize_edges(window);
         div()
             .size_full()
@@ -5207,9 +5212,10 @@ impl Render for Workspace {
                                         )
                                     }),
                             )
-                            .child(self.status_bar(window, cx)),
+                            .when(!full_width_status, |d| d.child(self.status_bar(window, cx))),
                     ),
             )
+            .when(full_width_status, |d| d.child(self.status_bar(window, cx)))
             .children(peek)
             .children(edges)
             .when_some(self.editor.clone(), |d, e| d.child(e))
@@ -5925,9 +5931,17 @@ impl Workspace {
             )
             .child(
                 div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .pl(px(11.0))
+                    .child(icon(kind_icon(e.kind), 44.0, color::TEXT_TERTIARY)),
+            )
+            .child(
+                div()
                     .flex_1()
                     .min_w_0()
-                    .pl(px(11.0))
+                    .pl_2()
                     .pr(px(12.0))
                     .flex()
                     .flex_col()
@@ -7419,6 +7433,7 @@ impl Workspace {
         let s = crate::app_settings::Settings {
             language: Default::default(),
             toast_seconds: self.toast_seconds,
+            toolbar_seconds: self.toolbar_seconds,
             theme: self.theme_choice,
             command_bar_pinned: self.bar_pinned,
             command_bar_labels: self.bar_labels,
@@ -10200,6 +10215,30 @@ colour = "red"
     }
 
     #[test]
+    fn home_status_shows_only_the_selected_session() {
+        in_profile("workspace::hosts_ui_tests::home_status_layout");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by home_status_shows_only_the_selected_session"]
+    fn home_status_layout(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 1);
+        for sidebar_open in [true, false] {
+            for selected in [true, false] {
+                ws.update(cx, |ws, cx| {
+                    ws.sidebar_open = sidebar_open;
+                    ws.selected = selected.then(|| ws.session_entries()[0].id.clone());
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let left = cx.debug_bounds("status-left").unwrap();
+                assert_eq!(left.left(), px(8.0));
+                assert_eq!(left.size.width > px(0.0), selected);
+            }
+        }
+    }
+
+    #[test]
     fn rdp_controls_use_the_bottom_status_bar() {
         in_profile("workspace::hosts_ui_tests::rdp_status_layout");
     }
@@ -10223,15 +10262,22 @@ colour = "red"
                 ws.activate(ws.tabs.len() - 1, window, cx);
             });
         });
-        for width in [1024.0, 1920.0] {
+        for (width, sidebar_open) in [(1024.0, false), (1920.0, true)] {
+            ws.update(cx, |ws, cx| {
+                ws.sidebar_open = sidebar_open;
+                cx.notify();
+            });
             cx.simulate_resize(gpui::size(px(width), px(700.0)));
             cx.run_until_parked();
             let desktop = cx.debug_bounds("rdp-desktop").unwrap();
             let bar = cx.debug_bounds("rdp-status").unwrap();
-            let button = cx.debug_bounds("rdp-disconnect").unwrap();
-            assert!(bar.origin.y >= px(700.0 - size::STATUS_BAR));
-            assert!(desktop.bottom() <= bar.origin.y);
-            assert!(bar.contains(&button.center()));
+            let rail = cx.debug_bounds("navigation-rail").unwrap();
+            assert!(bar.left() > rail.left() && bar.left() <= rail.left() + px(12.0));
+            assert!(bar.left() < desktop.left());
+            assert!(bar.top() >= px(700.0 - size::STATUS_BAR));
+            assert!(desktop.bottom() <= bar.top());
+            assert_eq!(rail.bottom(), desktop.bottom());
+            assert!(cx.debug_bounds("rdp-disconnect").is_none());
         }
         cx.update(|window, cx| ws.update(cx, |ws, cx| ws.activate(0, window, cx)));
         cx.run_until_parked();
@@ -10528,6 +10574,23 @@ colour = "red"
             .x;
         assert!(closed_content_x < open_content_x);
 
+        for pinned in [false, true] {
+            ws.update(cx, |ws, cx| {
+                ws.bar_pinned = pinned;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let rail = cx.debug_bounds("navigation-rail").unwrap();
+            let top = if pinned {
+                size::COMMAND_BAR
+            } else {
+                size::TAB_BAR
+            };
+            assert_eq!(rail.origin.y, px(top));
+            let height = cx.update(|window, _| window.viewport_size().height);
+            assert_eq!(rail.bottom(), height - px(size::STATUS_BAR));
+            assert!(cx.debug_bounds("nav-sidebar").unwrap().bottom() <= rail.bottom());
+        }
         let sidebar_toggle = cx
             .debug_bounds("nav-sidebar")
             .expect("sidebar toggle button remains visible")

@@ -16,6 +16,7 @@ use crate::remote_view::chrome::{self, strip_button};
 use crate::remote_view::tiles::tile_image;
 use crate::remote_view::tiles::{self, Tile};
 use crate::remote_view::toolbar::{self, Shortcut, ToolbarAction};
+use crate::remote_view::viewport::Scroll;
 use crate::secure_input::SecureInput;
 use crate::text_input::TextInput;
 use crate::theme::{self, c, color, size};
@@ -27,7 +28,6 @@ use gpui::{
     ScrollEvent, Subscription, Task, UTF16Selection, Window, canvas, div, prelude::*, px,
     size as gsize,
 };
-use jettyterm_remote_display::fit::Fit;
 use jettyterm_remote_display::framebuffer::Rect;
 use jettyterm_remote_display::supervisor::Update;
 use jettyterm_sessions::{Entry, VNC_PORT};
@@ -408,14 +408,14 @@ pub struct VncView {
     armed: Option<(Armed, Instant)>,
     menu: Option<Menu>,
     toolbar_pinned: bool,
-    toolbar_collapsed: bool,
     toolbar_visible: bool,
+    toolbar_slide: toolbar::Slide,
     toolbar_drag_focus: FocusHandle,
     toolbar_pending: bool,
     toolbar_reveal_generation: u64,
-    toolbar_shortcuts_open: bool,
-    toolbar_more_open: bool,
+    toolbar_menu: Option<toolbar::Menu>,
     toolbar_zoom: Option<u16>,
+    viewport_scroll: Scroll,
     toolbar_position: (f32, f32),
     toolbar_hit_areas: toolbar::HitAreas,
     toolbar_drag_pointer: Option<(f32, f32)>,
@@ -570,8 +570,7 @@ impl VncView {
         });
         let blur = cx.on_focus_out(&focus, window, |this, _, _, cx| {
             this.release_keyboard(cx);
-            this.toolbar_shortcuts_open = false;
-            this.toolbar_more_open = false;
+            this.toolbar_menu = None;
             cx.notify();
         });
         // The 8-byte note follows what is typed.
@@ -625,14 +624,14 @@ impl VncView {
             armed: None,
             menu: None,
             toolbar_pinned: false,
-            toolbar_collapsed: false,
             toolbar_visible: false,
+            toolbar_slide: toolbar::Slide::default(),
             toolbar_drag_focus,
             toolbar_pending: false,
             toolbar_reveal_generation: 0,
-            toolbar_shortcuts_open: false,
-            toolbar_more_open: false,
+            toolbar_menu: None,
             toolbar_zoom: None,
+            viewport_scroll: Scroll::default(),
             toolbar_position: (-1.0, 12.0),
             toolbar_hit_areas: toolbar::HitAreas::default(),
             toolbar_drag_pointer: None,
@@ -1853,16 +1852,16 @@ impl VncView {
                 self.toolbar_pinned = !self.toolbar_pinned;
                 self.toolbar_visible = self.toolbar_pinned;
                 if !self.toolbar_pinned {
-                    self.toolbar_more_open = false;
-                    self.toolbar_shortcuts_open = false;
+                    self.toolbar_menu = None;
                 }
                 self.toolbar_pending = false;
                 self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
             }
             ToolbarAction::ToggleCollapsed => {
-                self.toolbar_collapsed = !self.toolbar_collapsed;
-                self.toolbar_shortcuts_open = false;
-                self.toolbar_more_open = false;
+                self.toolbar_visible = !self.toolbar_visible;
+                self.toolbar_pending = false;
+                self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
+                self.toolbar_menu = None;
                 window.focus(&self.toolbar_drag_focus, cx);
             }
             ToolbarAction::MoveBy(dx, dy) => {
@@ -1881,8 +1880,7 @@ impl VncView {
                 );
             }
             ToolbarAction::DismissMenus => {
-                self.toolbar_shortcuts_open = false;
-                self.toolbar_more_open = false;
+                self.toolbar_menu = None;
                 window.focus(&self.toolbar_drag_focus, cx);
             }
             ToolbarAction::Fullscreen => window.toggle_fullscreen(),
@@ -1899,17 +1897,18 @@ impl VncView {
                 }
             }
             ToolbarAction::Shortcuts => {
-                self.toolbar_shortcuts_open = !self.toolbar_shortcuts_open;
-                self.toolbar_more_open = false;
+                self.toolbar_menu = (self.toolbar_menu != Some(toolbar::Menu::Shortcuts))
+                    .then_some(toolbar::Menu::Shortcuts);
             }
             ToolbarAction::SendShortcut(shortcut) => self.send_toolbar_shortcut(shortcut, cx),
             ToolbarAction::More => {
-                self.toolbar_more_open = !self.toolbar_more_open;
-                self.toolbar_shortcuts_open = false;
+                self.toolbar_menu =
+                    (self.toolbar_menu != Some(toolbar::Menu::More)).then_some(toolbar::Menu::More);
             }
             ToolbarAction::Refresh => self.refresh(cx),
             ToolbarAction::Reconnect => self.reconnect(false, window, cx),
             ToolbarAction::Disconnect => self.disconnect(cx),
+            ToolbarAction::SendFiles => {}
             ToolbarAction::Clipboard => {
                 if self.input_on()
                     && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
@@ -1929,7 +1928,16 @@ impl VncView {
                 }
             }
             ToolbarAction::CopyRemoteClipboard => self.copy_remote_clipboard(cx),
-            ToolbarAction::SetZoom(zoom) => self.toolbar_zoom = zoom,
+            ToolbarAction::SetZoom(zoom) => {
+                self.toolbar_zoom = zoom;
+                self.viewport_scroll = Scroll::default();
+                self.toolbar_menu = None;
+                window.focus(&self.toolbar_drag_focus, cx);
+            }
+            ToolbarAction::Zoom => {
+                self.toolbar_menu =
+                    (self.toolbar_menu != Some(toolbar::Menu::Zoom)).then_some(toolbar::Menu::Zoom);
+            }
             ToolbarAction::Screenshot if matches!(self.phase, Phase::Connected) => {
                 let frame = self.session.as_ref().and_then(|session| {
                     session.with_framebuffer(|frame| {
@@ -1991,7 +1999,7 @@ impl VncView {
         }
         if shortcut == Shortcut::CtrlAltDelete {
             self.ctrl_alt_del(cx);
-            self.toolbar_shortcuts_open = false;
+            self.toolbar_menu = None;
             return;
         }
         use jettyterm_remote_display::input::Mods;
@@ -2027,7 +2035,7 @@ impl VncView {
         };
         self.send(&out);
         self.menu = None;
-        self.toolbar_shortcuts_open = false;
+        self.toolbar_menu = None;
         cx.notify();
     }
 
@@ -2138,14 +2146,14 @@ impl VncView {
             return None;
         }
         let b = self.bounds.get();
-        let fit = Fit::zoomed(
-            f32::from(b.size.width),
-            f32::from(b.size.height),
-            self.remote.0,
-            self.remote.1,
-            self.toolbar_zoom,
-        );
-        Some(fit.to_remote(f32::from(pos.x - b.origin.x), f32::from(pos.y - b.origin.y)))
+        let viewport = self
+            .viewport_scroll
+            .layout(b, self.remote, self.toolbar_zoom);
+        Some(
+            viewport
+                .fit
+                .to_remote(f32::from(pos.x - b.origin.x), f32::from(pos.y - b.origin.y)),
+        )
     }
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2160,6 +2168,22 @@ impl VncView {
         }
         if self.toolbar_hit_areas.contains(ev.position) {
             return;
+        }
+        if matches!(self.phase, Phase::Connected) {
+            let viewport =
+                self.viewport_scroll
+                    .layout(self.bounds.get(), self.remote, self.toolbar_zoom);
+            if !viewport.content.contains(&ev.position) {
+                if self.viewport_scroll.press(
+                    &viewport,
+                    ev.position,
+                    ev.button == MouseButton::Left,
+                ) {
+                    cx.notify();
+                }
+                cx.stop_propagation();
+                return;
+            }
         }
         self.menu = None;
         if matches!(self.phase, Phase::Connected) || !self.focus.contains_focused(window, cx) {
@@ -2184,6 +2208,11 @@ impl VncView {
     }
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.button == MouseButton::Left && self.viewport_scroll.release() {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         let Some(b) = vnc_button(ev.button) else {
             return;
         };
@@ -2203,12 +2232,9 @@ impl VncView {
         if self.toolbar_pinned || !self.visible || !matches!(self.phase, Phase::Connected) {
             return;
         }
-        let desktop = self.bounds.get();
-        let at_top = pointer
-            .is_some_and(|point| desktop.contains(&point) && point.y < desktop.origin.y + px(28.0));
-        let in_toolbar = pointer.is_some_and(|point| self.toolbar_hit_areas.contains(point));
-        let show = at_top || in_toolbar;
-        if show == self.toolbar_visible {
+        if !self.toolbar_visible
+            || pointer.is_some_and(|point| self.toolbar_hit_areas.contains(point))
+        {
             if self.toolbar_pending {
                 self.toolbar_pending = false;
                 self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
@@ -2222,7 +2248,7 @@ impl VncView {
         self.toolbar_pending = true;
         self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
         let generation = self.toolbar_reveal_generation;
-        let delay = Duration::from_millis(if show { 350 } else { 500 });
+        let delay = toolbar::hide_delay(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |view, cx| {
@@ -2233,11 +2259,8 @@ impl VncView {
                 if !view.visible || !matches!(view.phase, Phase::Connected) {
                     return;
                 }
-                view.toolbar_visible = show;
-                if !show {
-                    view.toolbar_shortcuts_open = false;
-                    view.toolbar_more_open = false;
-                }
+                view.toolbar_visible = false;
+                view.toolbar_menu = None;
                 cx.notify();
             });
         })
@@ -2245,11 +2268,23 @@ impl VncView {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, _: &mut Context<Self>) {
+        if self.viewport_scroll.dragging() {
+            return;
+        }
         // No hover moves before capture (VNC-UI-R4 M1): passing over a tab never moves the remote pointer.
         if !self.captured || !self.input_on() {
             return;
         }
         if self.toolbar_hit_areas.contains(ev.position) {
+            return;
+        }
+        if self.mouse_buttons == 0
+            && !self
+                .viewport_scroll
+                .layout(self.bounds.get(), self.remote, self.toolbar_zoom)
+                .content
+                .contains(&ev.position)
+        {
             return;
         }
         let Some((x, y)) = self.remote_point(ev.position) else {
@@ -2260,6 +2295,12 @@ impl VncView {
     }
 
     fn scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let viewport =
+            self.viewport_scroll
+                .layout(self.bounds.get(), self.remote, self.toolbar_zoom);
+        if self.viewport_scroll.dragging() || !viewport.content.contains(&ev.position) {
+            return;
+        }
         if self.toolbar_hit_areas.contains(ev.position)
             || !self.captured
             || !self.input_on()
@@ -2294,7 +2335,7 @@ impl VncView {
             && !ev.keystroke.modifiers.modified()
             && matches!(self.phase, Phase::Connected)
         {
-            let focus_toolbar = if self.toolbar_pinned {
+            let focus_toolbar = if self.toolbar_pinned && self.toolbar_visible {
                 !self.toolbar_drag_focus.contains_focused(window, cx)
             } else {
                 self.toolbar_visible = !self.toolbar_visible;
@@ -2304,8 +2345,7 @@ impl VncView {
                 self.release_keyboard(cx);
                 window.focus(&self.toolbar_drag_focus, cx);
             } else {
-                self.toolbar_shortcuts_open = false;
-                self.toolbar_more_open = false;
+                self.toolbar_menu = None;
                 window.focus(&self.focus, cx);
             }
             self.toolbar_pending = false;
@@ -3656,6 +3696,8 @@ impl Render for VncView {
         };
         let remote = self.remote;
         let zoom = self.toolbar_zoom;
+        let viewport_scroll = self.viewport_scroll;
+        let scroll_view = cx.weak_entity();
         let bounds_cell = self.bounds.clone();
         // The strip's level from the last frame's width; a new width that changes it draws once more (review
         // VNC-VIEW-R1 M6).
@@ -3679,10 +3721,20 @@ impl Render for VncView {
                     ElementInputHandler::new(bounds, input_entity),
                     cx,
                 );
-                if zoom.is_none() {
-                    tiles::paint(bounds, remote, tiles, window);
-                } else {
-                    tiles::paint_zoomed(bounds, remote, tiles, zoom, window);
+                if connected {
+                    let viewport = viewport_scroll.layout(bounds, remote, zoom);
+                    window.with_content_mask(
+                        Some(gpui::ContentMask {
+                            bounds: viewport.content,
+                        }),
+                        |window| {
+                            tiles::paint(bounds, viewport.fit, tiles, window);
+                        },
+                    );
+                    viewport.paint_scrollbars(window);
+                    if viewport_scroll.dragging() {
+                        viewport.track_drag(window, scroll_view, |view| &mut view.viewport_scroll);
+                    }
                 }
             },
         )
@@ -3752,16 +3804,17 @@ impl Render for VncView {
                     .child(surface)
                     .child(toolbar::render(
                         cx,
-                        connected && self.toolbar_visible,
+                        window,
+                        connected,
                         self.toolbar_pinned,
-                        self.toolbar_collapsed,
+                        !self.toolbar_visible,
                         self.toolbar_zoom,
-                        self.toolbar_shortcuts_open,
-                        self.toolbar_more_open,
+                        self.toolbar_menu,
                         f32::from(self.bounds.get().size.width) < toolbar::FULL_WIDTH,
                         self.captured,
                         self.is_armed(Armed::Control),
                         self.input_on(),
+                        false,
                         self.remote_clipboard_text.is_some(),
                         toolbar::constrain_position(self.toolbar_position, {
                             let bounds = self.bounds.get();
@@ -3770,6 +3823,7 @@ impl Render for VncView {
                         self.bounds.get().size.height,
                         self.toolbar_hit_areas.clone(),
                         &self.toolbar_drag_focus,
+                        &mut self.toolbar_slide,
                         |view, pointer, cx| {
                             view.toolbar_drag_pointer =
                                 Some((f32::from(pointer.x), f32::from(pointer.y)));
@@ -4307,10 +4361,10 @@ mod tests {
         let lab = Lab::new("toolbar-f6");
         let (vnc, cx) = connected(cx, &lab, false);
         assert!(!cx.update(|_, cx| vnc.read(cx).toolbar_visible));
-        cx.simulate_resize(gpui::size(px(700.0), px(720.0)));
+        cx.simulate_resize(gpui::size(px(480.0), px(720.0)));
         cx.run_until_parked();
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
         assert!(cx.update(|_, cx| vnc.read(cx).toolbar_visible));
         assert!(cx.debug_bounds("remote-desktop-toolbar").is_some());
         assert!(cx.debug_bounds("remote-toolbar-zoom-fit").is_some());
@@ -4343,15 +4397,17 @@ mod tests {
         cx.update(|window, cx| window.focus(&vnc.read(cx).toolbar_drag_focus.clone(), cx));
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
-        assert!(!vnc.read_with(cx, |view, _| view.toolbar_shortcuts_open));
+        assert!(vnc.read_with(cx, |view, _| view.toolbar_menu.is_none()));
         assert!(cx.update(|window, cx| vnc.read(cx).toolbar_drag_focus.is_focused(window)));
 
         click_on("remote-toolbar-more", cx);
         click_on("remote-toolbar-collapse", cx);
-        assert!(vnc.read_with(cx, |view, _| view.toolbar_collapsed));
-        assert!(!vnc.read_with(cx, |view, _| view.toolbar_more_open));
+        toolbar::finish_slide(cx);
+        assert!(vnc.read_with(cx, |view, _| !view.toolbar_visible));
+        assert!(vnc.read_with(cx, |view, _| view.toolbar_menu.is_none()));
         click_on("remote-toolbar-expand", cx);
-        assert!(!vnc.read_with(cx, |view, _| view.toolbar_collapsed));
+        toolbar::finish_slide(cx);
+        assert!(vnc.read_with(cx, |view, _| view.toolbar_visible));
         click_on("remote-toolbar-pin", cx);
         assert!(vnc.read_with(cx, |view, _| view.toolbar_pinned));
         let desktop = vnc.read_with(cx, |view, _| view.bounds.get());
@@ -4368,25 +4424,31 @@ mod tests {
         assert!(vnc.read_with(cx, |view, _| view.toolbar_visible));
         cx.update(|window, cx| window.focus(&vnc.focus_handle(cx), cx));
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
         assert!(cx.update(|window, cx| vnc.read(cx).toolbar_drag_focus.is_focused(window)));
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
         assert!(cx.update(|window, cx| vnc.read(cx).focus.is_focused(window)));
         assert!(vnc.read_with(cx, |view, _| view.toolbar_visible));
+        click_on("remote-toolbar-collapse", cx);
+        toolbar::finish_slide(cx);
+        assert!(!vnc.read_with(cx, |view, _| view.toolbar_visible));
+        cx.simulate_keystrokes("f6");
+        toolbar::finish_slide(cx);
+        assert!(vnc.read_with(cx, |view, _| view.toolbar_visible && view.toolbar_pinned));
         click_on("remote-toolbar-pin", cx);
         assert!(!vnc.read_with(cx, |view, _| view.toolbar_pinned));
         assert!(!vnc.read_with(cx, |view, _| view.toolbar_visible));
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
         assert!(vnc.read_with(cx, |view, _| view.toolbar_visible));
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
         assert!(!cx.update(|_, cx| vnc.read(cx).toolbar_visible));
     }
 
     #[gpui::test]
-    fn vnc_toolbar_reveals_and_hides_after_hover_delays(cx: &mut TestAppContext) {
+    fn vnc_toolbar_requires_click_and_hides_after_delay(cx: &mut TestAppContext) {
         let lab = Lab::new("toolbar-hover");
         let (vnc, cx) = connected(cx, &lab, false);
         cx.simulate_mouse_move(gpui::point(px(1.0), px(1.0)), None, gpui::Modifiers::none());
@@ -4398,11 +4460,14 @@ mod tests {
             None,
             gpui::Modifiers::none(),
         );
-        cx.executor().advance_clock(Duration::from_millis(349));
+        cx.executor().advance_clock(Duration::from_millis(600));
         cx.run_until_parked();
-        assert!(!vnc.read_with(cx, |view, _| view.toolbar_visible));
-        cx.executor().advance_clock(Duration::from_millis(1));
-        cx.run_until_parked();
+        assert!(cx.debug_bounds("remote-desktop-toolbar").is_none());
+        let button = cx.debug_bounds("remote-toolbar-expand").unwrap();
+        assert_eq!(button.origin.y, desktop.origin.y);
+        assert!((button.center().x - desktop.center().x).abs() <= px(1.0));
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        toolbar::finish_slide(cx);
         assert!(vnc.read_with(cx, |view, _| view.toolbar_visible));
 
         cx.simulate_mouse_move(
@@ -4419,7 +4484,7 @@ mod tests {
             None,
             gpui::Modifiers::none(),
         );
-        cx.executor().advance_clock(Duration::from_millis(249));
+        cx.executor().advance_clock(Duration::from_millis(4749));
         cx.run_until_parked();
         assert!(vnc.read_with(cx, |view, _| view.toolbar_visible));
         cx.executor().advance_clock(Duration::from_millis(1));
@@ -4427,19 +4492,19 @@ mod tests {
         assert!(!vnc.read_with(cx, |view, _| view.toolbar_visible));
         assert!(cx.update(|window, cx| vnc.read(cx).focus.is_focused(window)));
 
-        cx.simulate_mouse_move(
-            gpui::point(desktop.origin.x + px(10.0), desktop.origin.y + px(5.0)),
-            None,
-            gpui::Modifiers::none(),
-        );
-        cx.executor().advance_clock(Duration::from_millis(350));
-        cx.run_until_parked();
-        assert!(vnc.read_with(cx, |view, _| view.toolbar_visible));
+        toolbar::finish_slide(cx);
+        let button = cx.debug_bounds("remote-toolbar-expand").unwrap();
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        toolbar::finish_slide(cx);
+        cx.update(|_, cx| cx.set_global(toolbar::HideDelay(10)));
         cx.simulate_event(gpui::MouseExitEvent {
             position: gpui::point(px(-1.0), px(-1.0)),
             ..Default::default()
         });
-        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+        assert!(vnc.read_with(cx, |view, _| view.toolbar_visible));
+        cx.executor().advance_clock(Duration::from_secs(5));
         cx.run_until_parked();
         assert!(!vnc.read_with(cx, |view, _| view.toolbar_visible));
     }
@@ -4450,7 +4515,7 @@ mod tests {
         let (vnc, cx) = connected(cx, &lab, false);
         cx.simulate_resize(gpui::size(px(480.0), px(300.0)));
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
         cx.update(|_, cx| {
             vnc.update(cx, |view, cx| {
                 view.toolbar_position = (0.0, f32::from(view.bounds.get().size.height) - 90.0);
@@ -4485,10 +4550,12 @@ mod tests {
         cx.update(|window, cx| window.focus(&vnc.focus_handle(cx), cx));
         cx.run_until_parked();
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
-        click_on("remote-toolbar-more", cx);
+        toolbar::finish_slide(cx);
         click_on("remote-toolbar-clipboard", cx);
         assert!(helper.sent(|cmd| matches!(cmd, Command::CutText(text) if text == b"local")) > 0);
+        click_on("remote-toolbar-more", cx);
+        assert!(cx.debug_bounds("remote-toolbar-disconnect").is_none());
+        assert!(cx.debug_bounds("remote-toolbar-exit").is_some());
         click_on("remote-toolbar-copy-clipboard", cx);
         assert_eq!(clipboard(cx).as_deref(), Some("café"));
     }
@@ -4498,7 +4565,7 @@ mod tests {
         let lab = Lab::new("toolbar-input");
         let (vnc, cx) = connected(cx, &lab, true);
         cx.simulate_keystrokes("f6");
-        cx.run_until_parked();
+        toolbar::finish_slide(cx);
         click_on("remote-toolbar-input", cx);
         assert!(vnc.read_with(cx, |view, _| view.view_only));
         assert!(!vnc.read_with(cx, |view, _| view.captured));

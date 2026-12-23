@@ -234,6 +234,8 @@ settings-row-rdp-client-help = 内置客户端在 JettyTerm 标签页中打开 R
 settings-row-vnc-client-label = VNC 客户端
 settings-row-vnc-client-help = 默认使用此电脑上的 VNC 应用，例如屏幕共享、TigerVNC 或 Remmina。安装 JettyTerm VNC 引擎后，可在带身份栏的 JettyTerm 标签页中打开。内置客户端暂不支持剪贴板、文件传输或 SSH 隧道。使用 SSH 隧道的会话始终在系统应用中打开，其他会话也可通过“VNC 引擎”指定系统应用。
 
+settings-row-toolbar-seconds-label = 远程工具栏自动隐藏时间
+settings-row-toolbar-seconds-help = 鼠标移出后，未固定的 RDP 或 VNC 工具栏会在指定时间后收起。
 settings-row-rdp-clipboard-label = RDP 标签页剪贴板
 settings-row-rdp-clipboard-help = 可在此电脑与远程会话之间复制和粘贴文本。只有你正在操作该标签页且远程会话请求文本时，才会发送本地文本。只有刚操作过标签页时，远程复制的文本才会进入本地剪贴板，否则会显示“复制远程文本”。PROD 主机仅在你执行粘贴时接收文本，多行文本需要再次粘贴确认。在 macOS 上，⌘C、⌘X 和 ⌘V 会转为 Ctrl 组合键。非 PROD 主机支持文件传输：远程复制文件后会显示“保存 N 个远程文件…”，选择目录后才下载，且不会覆盖文件。可通过“发送文件…”，将文件拖到远程桌面，或粘贴在 Finder 或文件资源管理器中复制的文件。离开该标签页时，本地文件会从远程剪贴板移除。暂不支持文件夹。
 
