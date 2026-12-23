@@ -61,6 +61,7 @@ use crate::remote_view::chrome::{self, strip_button};
 #[cfg(test)]
 use crate::remote_view::tiles::tile_image;
 use crate::remote_view::tiles::{self, Tile};
+use crate::remote_view::toolbar::{self, Shortcut, ToolbarAction};
 
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(300);
 /// Desktop size before the pane has been measured.
@@ -892,6 +893,19 @@ pub struct RdpView {
     resize_task: Option<Task<()>>,
     resize_unavailable: bool,
     visible: bool,
+    toolbar_pinned: bool,
+    toolbar_collapsed: bool,
+    toolbar_shortcuts_open: bool,
+    toolbar_more_open: bool,
+    toolbar_shortcut_armed: Option<Instant>,
+    toolbar_position: (f32, f32),
+    toolbar_hit_areas: toolbar::HitAreas,
+    toolbar_drag_pointer: Option<(f32, f32)>,
+    toolbar_visible: bool,
+    toolbar_drag_focus: FocusHandle,
+    toolbar_pending: bool,
+    toolbar_reveal_generation: u64,
+    toolbar_zoom: Option<u16>,
     wake: futures::channel::mpsc::UnboundedSender<()>,
     _wake_task: Task<()>,
     _drain_task: Task<()>,
@@ -988,6 +1002,7 @@ impl RdpView {
             cx.new(|cx| TextInput::new("User name (DOMAIN\\user or user@domain)", &user_value, cx));
         let password = cx.new(|cx| SecureInput::new("Password", cx));
         let focus = cx.focus_handle();
+        let toolbar_drag_focus = cx.focus_handle();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
         let wake_task = cx.spawn(async move |this, cx| {
             use futures::StreamExt;
@@ -1024,7 +1039,13 @@ impl RdpView {
                 cx.stop_propagation();
             }
         });
-        let blur = cx.on_blur(&focus, window, |this, _, cx| this.release_keyboard(cx));
+        let blur = cx.on_focus_out(&focus, window, |this, _, _, cx| {
+            this.release_keyboard(cx);
+            this.toolbar_shortcuts_open = false;
+            this.toolbar_more_open = false;
+            this.toolbar_shortcut_armed = None;
+            cx.notify();
+        });
         // Opening the tab, switching to it or clicking the pane focuses the view itself; while the sign-in card is
         // up, hand that focus to the field the user types next, so typing never goes nowhere (lab finding).
         let to_field = cx.on_focus(&focus, window, |this, window, cx| {
@@ -1111,6 +1132,19 @@ impl RdpView {
             resize_task: None,
             resize_unavailable: false,
             visible: true,
+            toolbar_pinned: false,
+            toolbar_collapsed: false,
+            toolbar_shortcuts_open: false,
+            toolbar_more_open: false,
+            toolbar_shortcut_armed: None,
+            toolbar_position: (-1.0, 12.0),
+            toolbar_hit_areas: toolbar::HitAreas::default(),
+            toolbar_drag_pointer: None,
+            toolbar_visible: false,
+            toolbar_drag_focus,
+            toolbar_pending: false,
+            toolbar_reveal_generation: 0,
+            toolbar_zoom: None,
             wake: tx,
             _wake_task: wake_task,
             _drain_task: drain_task,
@@ -1188,6 +1222,7 @@ impl RdpView {
         }
         if !v {
             self.release_keyboard(cx);
+            self.toolbar_shortcut_armed = None;
             for t in self.tiles.drain(..) {
                 let _ = window.drop_image(t.image);
             }
@@ -1273,6 +1308,9 @@ impl RdpView {
         }
         if self.marked.is_some() {
             return false; // An IME composition is in progress: every key belongs to the input method.
+        }
+        if k.key == "f6" && !k.modifiers.modified() {
+            return false;
         }
         self.keyboard.note_down(&k.key);
         if is_release_chord(k) {
@@ -2768,6 +2806,12 @@ impl RdpView {
                     }
                 }
                 Update::Event(Event::ResizeUnavailable) => self.resize_unavailable = true,
+                Update::Event(Event::RefreshUnavailable) => {
+                    self.notice = Some((
+                        "The remote session could not refresh the display.".into(),
+                        false,
+                    ));
+                }
                 Update::Event(Event::ClipboardReady) => {
                     self.clip_ready = true;
                     if self.captured {
@@ -2853,6 +2897,7 @@ impl RdpView {
         self.clip_ready = false;
         self.copy_gesture = None;
         self.clip_offered = None;
+        self.prod_paste = None;
         self.remote_held = None;
         self.remote_files = None;
         self.offer = None;
@@ -2864,6 +2909,198 @@ impl RdpView {
 
     fn pane_resized(&mut self, cx: &mut Context<Self>) {
         self.schedule_resize(cx);
+    }
+
+    fn toolbar_action(
+        &mut self,
+        action: ToolbarAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            ToolbarAction::TogglePinned => {
+                self.toolbar_pinned = !self.toolbar_pinned;
+                self.toolbar_visible = self.toolbar_pinned;
+                if !self.toolbar_pinned {
+                    self.toolbar_more_open = false;
+                    self.toolbar_shortcuts_open = false;
+                    self.toolbar_shortcut_armed = None;
+                }
+                self.toolbar_pending = false;
+                self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
+            }
+            ToolbarAction::ToggleCollapsed => {
+                self.toolbar_collapsed = !self.toolbar_collapsed;
+                self.toolbar_shortcuts_open = false;
+                self.toolbar_more_open = false;
+                self.toolbar_shortcut_armed = None;
+                window.focus(&self.toolbar_drag_focus, cx);
+            }
+            ToolbarAction::MoveBy(dx, dy) => {
+                let bounds = self.bounds.get();
+                let (x, y) = toolbar::constrain_position(
+                    self.toolbar_position,
+                    (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+                );
+                self.toolbar_position = (
+                    (x + f32::from(dx) * 8.0).clamp(
+                        0.0,
+                        (f32::from(bounds.size.width) - toolbar::FULL_WIDTH).max(0.0),
+                    ),
+                    (y + f32::from(dy) * 8.0)
+                        .clamp(0.0, (f32::from(bounds.size.height) - 48.0).max(0.0)),
+                );
+            }
+            ToolbarAction::DismissMenus => {
+                self.toolbar_shortcuts_open = false;
+                self.toolbar_more_open = false;
+                self.toolbar_shortcut_armed = None;
+                window.focus(&self.toolbar_drag_focus, cx);
+            }
+            ToolbarAction::Fullscreen => window.toggle_fullscreen(),
+            ToolbarAction::ToggleInput => {
+                if self.captured {
+                    self.release_keyboard(cx);
+                } else {
+                    self.capture(window, cx);
+                }
+            }
+            ToolbarAction::Clipboard
+                if matches!(self.phase, Phase::Connected) && self.visible && self.clip_ready =>
+            {
+                if self.before_paste(cx) {
+                    self.toolbar_more_open = false;
+                    self.capture(window, cx);
+                    let out = self.keyboard.key_down(
+                        "v",
+                        None,
+                        Mods {
+                            control: true,
+                            ..Default::default()
+                        },
+                    );
+                    self.send(&out);
+                }
+            }
+            ToolbarAction::CopyRemoteClipboard => {
+                if self.visible
+                    && let Some(text) = self.remote_held.take()
+                {
+                    self.copy_remote(text.to_string(), cx);
+                }
+            }
+            ToolbarAction::Disconnect => self.disconnect(cx),
+            ToolbarAction::Reconnect => {
+                if !matches!(self.phase, Phase::Card) {
+                    self.disconnect(cx);
+                    self.client = None;
+                    self.forget_clipboard();
+                    self.toolbar_shortcut_armed = None;
+                    self.phase = Phase::Card;
+                }
+                self.connect(window, cx);
+            }
+            ToolbarAction::Refresh if self.visible && matches!(self.phase, Phase::Connected) => {
+                self.send(&[Command::Refresh]);
+            }
+            ToolbarAction::SetZoom(zoom) => self.toolbar_zoom = zoom,
+            ToolbarAction::Shortcuts => {
+                self.toolbar_shortcuts_open = !self.toolbar_shortcuts_open;
+                self.toolbar_more_open = false;
+            }
+            ToolbarAction::SendShortcut(shortcut) => {
+                self.send_toolbar_shortcut(shortcut, cx);
+                window.focus(&self.focus, cx);
+            }
+            ToolbarAction::Screenshot if matches!(self.phase, Phase::Connected) => {
+                let frame = self.client.as_ref().map(|client| {
+                    client.with_framebuffer(|frame| {
+                        (frame.width(), frame.height(), frame.data().to_vec())
+                    })
+                });
+                if let Some((width, height, pixels)) = frame {
+                    crate::remote_view::screenshot::save_pixels(
+                        cx,
+                        width,
+                        height,
+                        pixels,
+                        "remote-desktop.png",
+                        |view, result, cx| {
+                            view.notice = Some((
+                                match result {
+                                    Ok(path) => format!("Saved screenshot to {}", path.display()),
+                                    Err(error) => error,
+                                },
+                                false,
+                            ));
+                            cx.notify();
+                        },
+                    );
+                }
+            }
+            ToolbarAction::Screenshot => {}
+            ToolbarAction::More => {
+                self.toolbar_more_open = !self.toolbar_more_open;
+                self.toolbar_shortcuts_open = false;
+                self.toolbar_shortcut_armed = None;
+            }
+            ToolbarAction::Clipboard | ToolbarAction::Refresh => {}
+        }
+        cx.notify();
+    }
+
+    fn send_toolbar_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) {
+        if !matches!(self.phase, Phase::Connected) || !self.visible {
+            return;
+        }
+        if shortcut == Shortcut::CtrlAltDelete
+            && self.prod
+            && !prod_confirmed(self.toolbar_shortcut_armed, Instant::now())
+        {
+            self.toolbar_shortcut_armed = Some(Instant::now());
+            self.notice = Some((
+                format!(
+                    "PROD: Ctrl+Alt+Del can reboot a remote console. Select it again within {} s to send it.",
+                    PROD_ARM.as_secs()
+                ),
+                false,
+            ));
+            return;
+        }
+        self.toolbar_shortcut_armed = None;
+        let out = match shortcut {
+            Shortcut::CtrlAltDelete => self.keyboard.ctrl_alt_del(),
+            Shortcut::Escape => self.keyboard.key_down("escape", None, Default::default()),
+            Shortcut::AltTab => self.keyboard.key_down(
+                "tab",
+                None,
+                Mods {
+                    alt: true,
+                    ..Default::default()
+                },
+            ),
+            Shortcut::CtrlAltTab => self.keyboard.key_down(
+                "tab",
+                None,
+                Mods {
+                    control: true,
+                    alt: true,
+                    ..Default::default()
+                },
+            ),
+            Shortcut::AltF4 => self.keyboard.key_down(
+                "f4",
+                None,
+                Mods {
+                    alt: true,
+                    ..Default::default()
+                },
+            ),
+            Shortcut::Windows => self.keyboard.tap_platform_key(),
+        };
+        self.send(&out);
+        self.toolbar_shortcuts_open = false;
+        cx.notify();
     }
 
     /// Debounced: overlays and transient layout changes never resize the remote, only a settled pane size.
@@ -2902,11 +3139,12 @@ impl RdpView {
             return None;
         }
         let b = self.bounds.get();
-        let fit = Fit::new(
+        let fit = Fit::zoomed(
             f32::from(b.size.width),
             f32::from(b.size.height),
             self.remote.0,
             self.remote.1,
+            self.toolbar_zoom,
         );
         Some(fit.to_remote(f32::from(pos.x - b.origin.x), f32::from(pos.y - b.origin.y)))
     }
@@ -2922,6 +3160,9 @@ impl RdpView {
     }
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.toolbar_hit_areas.contains(ev.position) {
+            return;
+        }
         // Over a card, a click on its background must not take the keyboard from the card's field (owner review
         // 2026-11-30: clicking a sign-in field seemed to do nothing). The desktop itself takes it on any click.
         if matches!(self.phase, Phase::Connected) || !self.focus.contains_focused(window, cx) {
@@ -2972,7 +3213,56 @@ impl RdpView {
         cx.stop_propagation();
     }
 
+    fn toolbar_pointer(&mut self, pointer: Option<gpui::Point<Pixels>>, cx: &mut Context<Self>) {
+        if self.toolbar_pinned || !self.visible || !matches!(self.phase, Phase::Connected) {
+            return;
+        }
+        let desktop = self.bounds.get();
+        let at_top = pointer
+            .is_some_and(|point| desktop.contains(&point) && point.y < desktop.origin.y + px(28.0));
+        let in_toolbar = pointer.is_some_and(|point| self.toolbar_hit_areas.contains(point));
+        let show = at_top || in_toolbar;
+        if show == self.toolbar_visible {
+            if self.toolbar_pending {
+                self.toolbar_pending = false;
+                self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
+            }
+            return;
+        }
+        if self.toolbar_pending {
+            return;
+        }
+
+        self.toolbar_pending = true;
+        self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
+        let generation = self.toolbar_reveal_generation;
+        let delay = Duration::from_millis(if show { 350 } else { 500 });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |view, cx| {
+                if view.toolbar_reveal_generation != generation {
+                    return;
+                }
+                view.toolbar_pending = false;
+                if !view.visible || !matches!(view.phase, Phase::Connected) {
+                    return;
+                }
+                view.toolbar_visible = show;
+                if !show {
+                    view.toolbar_shortcuts_open = false;
+                    view.toolbar_more_open = false;
+                    view.toolbar_shortcut_armed = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, _: &mut Context<Self>) {
+        if self.toolbar_hit_areas.contains(ev.position) {
+            return;
+        }
         let Some((x, y)) = self.remote_point(ev.position) else {
             return;
         };
@@ -2994,7 +3284,8 @@ impl RdpView {
     }
 
     fn scroll(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.remote_point(ev.position).is_none() {
+        if self.toolbar_hit_areas.contains(ev.position) || self.remote_point(ev.position).is_none()
+        {
             return;
         }
         self.pointer_modifiers(&ev.modifiers);
@@ -3008,8 +3299,35 @@ impl RdpView {
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
+        if key == "f6"
+            && !ev.keystroke.modifiers.modified()
+            && matches!(self.phase, Phase::Connected)
+        {
+            let focus_toolbar = if self.toolbar_pinned {
+                !self.toolbar_drag_focus.contains_focused(window, cx)
+            } else {
+                self.toolbar_visible = !self.toolbar_visible;
+                self.toolbar_visible
+            };
+            if focus_toolbar {
+                self.release_keyboard(cx);
+                window.focus(&self.toolbar_drag_focus, cx);
+            } else {
+                self.toolbar_shortcuts_open = false;
+                self.toolbar_more_open = false;
+                self.toolbar_shortcut_armed = None;
+                window.focus(&self.focus, cx);
+            }
+            self.toolbar_pending = false;
+            self.toolbar_reveal_generation = self.toolbar_reveal_generation.wrapping_add(1);
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         match &self.phase {
-            Phase::Connected if !self.captured && key == "enter" => {
+            Phase::Connected
+                if !self.captured && self.focus.is_focused(window) && key == "enter" =>
+            {
                 self.capture(window, cx);
                 cx.stop_propagation();
             }
@@ -3946,6 +4264,9 @@ impl Render for RdpView {
         for img in self.retired.drain(..) {
             let _ = window.drop_image(img);
         }
+        if !self.toolbar_visible && self.toolbar_drag_focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
         if std::mem::take(&mut self.focus_field) {
             self.focus_card_field(window, cx);
         }
@@ -3962,8 +4283,10 @@ impl Render for RdpView {
             Vec::new()
         };
         let remote = self.remote;
+        let zoom = self.toolbar_zoom;
         let bounds_cell = self.bounds.clone();
         let weak = cx.weak_entity();
+        let toolbar_view = cx.weak_entity();
         let input_entity = cx.entity();
         let input_focus = self.focus.clone();
         let surface = canvas(
@@ -3977,17 +4300,63 @@ impl Render for RdpView {
                 }
             },
             move |bounds, _, window, cx| {
+                toolbar::observe_pointer(window, toolbar_view.clone(), Self::toolbar_pointer);
                 // Committed text (typing, IME, dictation) reaches the pane only through the OS text-input system.
                 window.handle_input(
                     &input_focus,
                     ElementInputHandler::new(bounds, input_entity),
                     cx,
                 );
-                tiles::paint(bounds, remote, tiles, window);
+                if zoom.is_none() {
+                    tiles::paint(bounds, remote, tiles, window);
+                } else {
+                    tiles::paint_zoomed(bounds, remote, tiles, zoom, window);
+                }
             },
         )
         .absolute()
         .size_full();
+
+        let toolbar = toolbar::render(
+            cx,
+            connected && self.toolbar_visible,
+            self.toolbar_pinned,
+            self.toolbar_collapsed,
+            self.toolbar_zoom,
+            self.toolbar_shortcuts_open,
+            self.toolbar_more_open,
+            f32::from(self.bounds.get().size.width) < toolbar::FULL_WIDTH,
+            self.captured,
+            false,
+            self.clip_ready,
+            self.remote_held.is_some(),
+            toolbar::constrain_position(self.toolbar_position, {
+                let bounds = self.bounds.get();
+                (f32::from(bounds.size.width), f32::from(bounds.size.height))
+            }),
+            self.bounds.get().size.height,
+            self.toolbar_hit_areas.clone(),
+            &self.toolbar_drag_focus,
+            |view, pointer, cx| {
+                view.toolbar_drag_pointer = Some((f32::from(pointer.x), f32::from(pointer.y)));
+                cx.notify();
+            },
+            |view, pointer, cx| {
+                if let Some((last_x, last_y)) = view.toolbar_drag_pointer {
+                    let bounds = view.bounds.get();
+                    let (position, pointer) = toolbar::drag_position(
+                        view.toolbar_position,
+                        (last_x, last_y),
+                        pointer,
+                        (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+                    );
+                    view.toolbar_position = position;
+                    view.toolbar_drag_pointer = Some(pointer);
+                }
+                cx.notify();
+            },
+            |view, action, window, cx| view.toolbar_action(action, window, cx),
+        );
 
         let overlay = match &self.phase {
             Phase::Connected => None,
@@ -4052,6 +4421,7 @@ impl Render for RdpView {
                     .on_scroll(cx.listener(Self::scroll))
                     .when(connected, |d| d.cursor_default())
                     .child(surface)
+                    .child(toolbar)
                     .when_some(overlay, |d, card| {
                         d.child(
                             div()
@@ -5427,6 +5797,7 @@ mod pane_ui_tests {
             div()
                 .size_full()
                 .key_context("Workspace")
+                .on_action(|_: &crate::FocusNextControl, window, cx| window.focus_next(cx))
                 .child(div().track_focus(&self.other).h(px(10.0)))
                 .child(self.rdp.clone())
         }
@@ -5476,6 +5847,205 @@ mod pane_ui_tests {
         cx.simulate_mouse_down(at, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(at, MouseButton::Left, gpui::Modifiers::none());
         cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn toolbar_refresh_requests_remote_redraw_without_resize(cx: &mut TestAppContext) {
+        let (rdp, _, cx) = connected(cx);
+        cx.simulate_keystrokes("f6");
+        cx.run_until_parked();
+        let refresh = cx.debug_bounds("remote-toolbar-refresh").unwrap();
+        sent(&rdp, cx);
+        cx.simulate_click(refresh.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(sent(&rdp, cx), ["Refresh"]);
+        assert_eq!(rdp.read_with(cx, |view, _| view.remote), (1280, 720));
+    }
+
+    #[gpui::test]
+    fn toolbar_zoom_keeps_rdp_input_and_resolution_local(cx: &mut TestAppContext) {
+        let (rdp, _, cx) = connected(cx);
+        cx.simulate_keystrokes("f6");
+        cx.run_until_parked();
+        let zoom = cx
+            .debug_bounds("remote-toolbar-zoom-125")
+            .expect("125% zoom");
+        sent(&rdp, cx);
+        cx.simulate_click(zoom.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        assert_eq!(rdp.read_with(cx, |v, _| v.toolbar_zoom), Some(125));
+        assert_eq!(rdp.read_with(cx, |v, _| v.remote), (1280, 720));
+        assert!(!captured(&rdp, cx));
+        let commands = sent(&rdp, cx);
+        assert!(
+            !commands
+                .iter()
+                .any(|cmd| cmd.starts_with("Mouse") || cmd.starts_with("Resize")),
+            "{commands:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn rdp_toolbar_reveals_and_hides_after_hover_delays(cx: &mut TestAppContext) {
+        let (rdp, _, cx) = connected(cx);
+        let desktop = cx.debug_bounds("rdp-desktop").unwrap();
+        cx.simulate_mouse_move(
+            gpui::point(desktop.origin.x + px(10.0), desktop.origin.y + px(5.0)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        cx.executor().advance_clock(Duration::from_millis(349));
+        cx.run_until_parked();
+        assert!(!rdp.read_with(cx, |view, _| view.toolbar_visible));
+        cx.executor().advance_clock(Duration::from_millis(1));
+        cx.run_until_parked();
+        assert!(rdp.read_with(cx, |view, _| view.toolbar_visible));
+
+        cx.simulate_mouse_move(
+            gpui::point(
+                desktop.origin.x + desktop.size.width / 2.0,
+                desktop.origin.y + desktop.size.height / 2.0,
+            ),
+            None,
+            gpui::Modifiers::none(),
+        );
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.simulate_mouse_move(
+            gpui::point(desktop.origin.x + px(20.0), desktop.center().y),
+            None,
+            gpui::Modifiers::none(),
+        );
+        cx.executor().advance_clock(Duration::from_millis(249));
+        cx.run_until_parked();
+        assert!(rdp.read_with(cx, |view, _| view.toolbar_visible));
+        cx.executor().advance_clock(Duration::from_millis(1));
+        cx.run_until_parked();
+        assert!(!rdp.read_with(cx, |view, _| view.toolbar_visible));
+        assert!(cx.update(|window, cx| rdp.read(cx).focus.is_focused(window)));
+
+        cx.simulate_mouse_move(
+            gpui::point(desktop.origin.x + px(10.0), desktop.origin.y + px(5.0)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        cx.executor().advance_clock(Duration::from_millis(350));
+        cx.run_until_parked();
+        assert!(rdp.read_with(cx, |view, _| view.toolbar_visible));
+        cx.simulate_event(gpui::MouseExitEvent {
+            position: gpui::point(px(-1.0), px(-1.0)),
+            ..Default::default()
+        });
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+        assert!(!rdp.read_with(cx, |view, _| view.toolbar_visible));
+    }
+
+    #[gpui::test]
+    fn f6_moves_captured_rdp_keyboard_to_toolbar_controls(cx: &mut TestAppContext) {
+        let (rdp, _, cx) = connected(cx);
+        click_desktop(&rdp, cx);
+        assert!(captured(&rdp, cx));
+        sent(&rdp, cx);
+
+        cx.simulate_keystrokes("f6");
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| rdp.read(cx).toolbar_drag_focus.is_focused(window)));
+        let initial_position = rdp.read_with(cx, |v, _| v.toolbar_position);
+        cx.simulate_keystrokes("down");
+        cx.run_until_parked();
+        assert_eq!(
+            rdp.read_with(cx, |v, _| v.toolbar_position.1),
+            initial_position.1 + 8.0
+        );
+        cx.simulate_keystrokes("tab tab tab enter");
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("enter").unwrap(),
+        });
+        cx.run_until_parked();
+        assert_eq!(rdp.read_with(cx, |v, _| v.toolbar_zoom), Some(75));
+        assert!(!captured(&rdp, cx));
+        assert!(!sent(&rdp, cx).iter().any(|cmd| cmd.starts_with("Key")));
+        let input = cx.debug_bounds("remote-toolbar-input").unwrap();
+        cx.simulate_click(input.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(captured(&rdp, cx));
+        let input = cx.debug_bounds("remote-toolbar-input").unwrap();
+        cx.simulate_click(input.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(!captured(&rdp, cx));
+
+        cx.simulate_keystrokes("f6");
+        cx.run_until_parked();
+        assert!(!rdp.read_with(cx, |v, _| v.toolbar_visible));
+        assert!(cx.update(|window, cx| rdp.read(cx).focus.is_focused(window)));
+    }
+
+    #[gpui::test]
+    fn toolbar_rdp_paste_preserves_prod_multiline_confirmation(cx: &mut TestAppContext) {
+        let (rdp, _, cx) = connected(cx);
+        cx.update(|_, cx| {
+            rdp.update(cx, |view, _| {
+                view.prod = true;
+                view.clip_ready = true;
+            });
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("first\nsecond".into()));
+        });
+        cx.simulate_keystrokes("f6");
+        cx.run_until_parked();
+        let click = |cx: &mut VisualTestContext, selector| {
+            let bounds = cx.debug_bounds(selector).unwrap();
+            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+        click(cx, "remote-toolbar-more");
+        sent(&rdp, cx);
+        click(cx, "remote-toolbar-clipboard");
+        assert!(!captured(&rdp, cx));
+        assert!(!sent(&rdp, cx).iter().any(|cmd| cmd == "ClipboardAvailable"));
+
+        click(cx, "remote-toolbar-clipboard");
+        assert!(captured(&rdp, cx));
+        assert!(sent(&rdp, cx).iter().any(|cmd| cmd == "ClipboardAvailable"));
+        cx.update(|_, cx| rdp.update(cx, |view, cx| view.answer_need_text(1, cx)));
+        assert!(
+            sent(&rdp, cx)
+                .iter()
+                .any(|cmd| cmd.starts_with("ClipboardText"))
+        );
+    }
+
+    #[gpui::test]
+    fn toolbar_sends_explicit_shortcut_after_releasing_desktop_capture(cx: &mut TestAppContext) {
+        let (rdp, _, cx) = connected(cx);
+        click_desktop(&rdp, cx);
+        cx.simulate_keystrokes("f6");
+        cx.run_until_parked();
+        assert!(!captured(&rdp, cx));
+        rdp.update(cx, |v, _| v.prod = true);
+
+        let shortcuts = cx.debug_bounds("remote-toolbar-shortcuts").unwrap();
+        cx.simulate_click(shortcuts.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        let cad = cx.debug_bounds("remote-toolbar-send-cad").unwrap();
+        cx.simulate_click(cad.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(rdp.read_with(cx, |v, _| v.toolbar_shortcut_armed.is_some()));
+        assert!(!sent(&rdp, cx).iter().any(|cmd| cmd.starts_with("Key")));
+        assert!(cx.update(|window, cx| rdp.read(cx).focus.is_focused(window)));
+
+        let cad = cx.debug_bounds("remote-toolbar-send-cad").unwrap();
+        cx.simulate_click(cad.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        let commands = sent(&rdp, cx);
+        assert!(
+            commands
+                .iter()
+                .any(|cmd| cmd.starts_with("Key") && cmd.contains("down: true")),
+            "{commands:?}"
+        );
+        assert!(!captured(&rdp, cx));
+        assert!(cx.update(|window, cx| rdp.read(cx).focus.is_focused(window)));
     }
 
     #[gpui::test]

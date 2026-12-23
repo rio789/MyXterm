@@ -162,6 +162,33 @@ impl<P: Pipe> Session<P> {
         }
     }
 
+    /// Queues standard RFB clipboard text. Rejects characters outside Latin-1 without truncating.
+    pub fn cut_text(&mut self, text: &str) -> bool {
+        let limit = crate::proto::MAX_CLIENT_CLIPBOARD_TEXT;
+        if !self.sequence.input_allowed() || text.len() > 2 * limit {
+            return false;
+        }
+        let mut bytes = Vec::with_capacity(text.len().min(limit));
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            let ch = if ch == '\r' {
+                chars.next_if_eq(&'\n');
+                '\n'
+            } else {
+                ch
+            };
+            let Ok(byte) = u8::try_from(ch) else {
+                return false;
+            };
+            if bytes.len() == limit {
+                return false;
+            }
+            bytes.push(byte);
+        }
+        self.queue(Command::CutText(bytes).encode());
+        true
+    }
+
     /// A key press or release (an X11 keysym). Dropped while input is not allowed; a key-down is refused when the
     /// backlog is full, a key-up never.
     pub fn key(&mut self, keysym: u32, down: bool) -> bool {
@@ -373,6 +400,22 @@ mod tests {
         let t: Vec<u8> = tags(&f).iter().map(|(t, _)| *t).collect();
         assert_eq!(t, vec![tag::KEY, tag::KEY, tag::RELEASE_ALL, tag::VISIBLE]);
         assert_eq!(tags(&f)[1].1, vec![0x61, 0, 0, 0, 0], "the key-up");
+    }
+
+    #[test]
+    fn clipboard_text_uses_the_ordered_helper_command_queue() {
+        let f = Fake::default();
+        let mut s = connected_session(&f);
+        assert!(s.cut_text("café\r\nnext\rline"));
+        let queued = tags(&f);
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].0, tag::CUT_TEXT);
+        assert_eq!(
+            Command::decode(queued[0].0, &queued[0].1).unwrap(),
+            Command::CutText(b"caf\xe9\nnext\nline".to_vec())
+        );
+        assert!(!s.cut_text("✓"));
+        assert!(!s.cut_text(&"a".repeat(crate::proto::MAX_CLIENT_CLIPBOARD_TEXT + 1)));
     }
 
     #[test]

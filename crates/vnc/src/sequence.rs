@@ -263,7 +263,10 @@ impl Sequence {
                 self.size = (*width, *height);
                 Ok(())
             }
-            (Connected, Event::FrameEnd | Event::Bell | Event::CutTextDropped { .. }) => Ok(()),
+            (
+                Connected,
+                Event::FrameEnd | Event::Bell | Event::CutTextDropped { .. } | Event::RemoteText(_),
+            ) => Ok(()),
             (Connected, Event::Refreshed { epoch }) => {
                 if *epoch > self.epoch || (*epoch == self.epoch && self.refreshed) {
                     return Err(Violation("refreshed for an epoch never sent, or twice"));
@@ -603,6 +606,7 @@ mod tests {
             ],
         );
         assert!(s.input_allowed());
+        ok(&mut s, &[Event::RemoteText(b"remote clipboard".to_vec())]);
         ok(
             &mut s,
             &[

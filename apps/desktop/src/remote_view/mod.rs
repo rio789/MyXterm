@@ -4,4 +4,6 @@
 
 pub mod capture;
 pub mod chrome;
+pub mod screenshot;
 pub mod tiles;
+pub mod toolbar;

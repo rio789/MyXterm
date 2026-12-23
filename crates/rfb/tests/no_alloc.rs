@@ -250,7 +250,7 @@ fn header(x: u16, y: u16, w: u16, h: u16, enc: i32) -> Vec<u8> {
 
 #[test]
 fn no_allocation_while_decoding_updates() {
-    // Built before counting: one update with every encoding, a bell, discarded clipboard text, a resize.
+    // Built before counting: one update with every encoding, a bell, a resize.
     let mut raw = header(0, 0, 32, 32, encoding::RAW);
     raw.extend((0..32 * 32 * 4).map(|i| i as u8));
     let mut copy = header(32, 0, 32, 32, encoding::COPY_RECT);
@@ -280,7 +280,6 @@ fn no_allocation_while_decoding_updates() {
         stream.extend_from_slice(r);
     }
     stream.push(2);
-    stream.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0, 3, b'a', b'b', b'c']);
     stream.extend_from_slice(&[0, 0, 0, 1]);
     stream.extend_from_slice(&header(0, 0, 100, 50, encoding::DESKTOP_SIZE));
 
@@ -316,7 +315,7 @@ fn no_allocation_while_decoding_updates() {
     }
     let n = allocs() - before;
     assert_eq!(n, 0, "decoding allocated {n} times");
-    assert_eq!(events.len(), 9, "{events:?}");
+    assert_eq!(events.len(), 8, "{events:?}");
     assert_eq!(
         events.last(),
         Some(&Event::Resize {

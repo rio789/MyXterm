@@ -17,7 +17,7 @@ use std::io::{self, Read, Write};
 use zeroize::Zeroizing;
 
 /// Bumped on any layout change; the helper refuses a different version.
-pub const VERSION: u16 = 9;
+pub const VERSION: u16 = 10;
 // Framing and the desktop limits are shared with every remote-desktop protocol (crates/remote-display).
 pub use jettyterm_remote_display::framebuffer::{MAX_HEIGHT, MAX_PIXELS, MAX_WIDTH};
 pub use jettyterm_remote_display::pipe::{
@@ -336,6 +336,8 @@ pub enum Command {
     },
     /// Hidden tab: ask the server to stop sending graphics; shown again: resume and repaint.
     Visible(bool),
+    /// Request a redraw of the current desktop at its existing resolution.
+    Refresh,
     /// The answer to [`Event::NeedPassword`]: sent once per connection, only after the helper asked, carrying the
     /// helper's nonce. The helper discards a password that arrived before it asked or carries another nonce. Empty
     /// on the TLS-only path = no autologon: the server shows its own sign-in screen.
@@ -417,6 +419,7 @@ pub enum Event {
     },
     /// Dynamic resize is not available on this server: the pane scales locally.
     ResizeUnavailable,
+    RefreshUnavailable,
     /// The certificate is verified (OS trust or the pin): the helper now needs the password, for CredSSP (`nla`) or
     /// for the Client Info PDU (TLS without NLA, the server selected PROTOCOL_SSL). Sent on both paths. The app
     /// answers with [`Command::Password`]; no password exists in the helper before. `nla` is relayed from the
@@ -520,6 +523,7 @@ pub mod tag {
     pub const SYNC_LOCKS: u8 = 0x16;
     pub const RESIZE: u8 = 0x20;
     pub const VISIBLE: u8 = 0x21;
+    pub const REFRESH: u8 = 0x22;
     pub const PASSWORD: u8 = 0x17;
     pub const DISCONNECT: u8 = 0x30;
     pub const CLIPBOARD_AVAILABLE: u8 = 0x40;
@@ -542,6 +546,7 @@ pub mod tag {
     pub const RESIZE_UNAVAILABLE: u8 = 0x8B;
     pub const NEED_PASSWORD: u8 = 0x8C;
     pub const REDIRECTED: u8 = 0x8D;
+    pub const REFRESH_UNAVAILABLE: u8 = 0x8E;
     pub const CLIPBOARD_READY: u8 = 0x90;
     pub const REMOTE_TEXT: u8 = 0x91;
     pub const REMOTE_TEXT_TOO_LARGE: u8 = 0x92;
@@ -738,6 +743,7 @@ impl Command {
                 w.bool(*v);
                 w.finish()
             }
+            Command::Refresh => Writer::new(REFRESH).finish(),
             Command::Password { nonce, secret: p } => {
                 let mut w = Writer::new(PASSWORD);
                 w.u64(*nonce);
@@ -860,6 +866,7 @@ impl Command {
                 scale: r.u16()?,
             },
             tag::VISIBLE => Command::Visible(r.bool()?),
+            tag::REFRESH => Command::Refresh,
             tag::PASSWORD => {
                 let nonce = r.u64()?;
                 Command::Password {
@@ -978,6 +985,7 @@ impl Event {
                 w.finish()
             }
             Event::ResizeUnavailable => Writer::new(RESIZE_UNAVAILABLE).finish(),
+            Event::RefreshUnavailable => Writer::new(REFRESH_UNAVAILABLE).finish(),
             Event::NeedPassword { nonce, nla } => {
                 let mut w = Writer::new(NEED_PASSWORD);
                 w.u64(*nonce).bool(*nla);
@@ -1089,6 +1097,7 @@ impl Event {
             },
             tag::CLOSED => Event::Closed { reason: r.str()? },
             tag::RESIZE_UNAVAILABLE => Event::ResizeUnavailable,
+            tag::REFRESH_UNAVAILABLE => Event::RefreshUnavailable,
             tag::NEED_PASSWORD => Event::NeedPassword {
                 nonce: r.u64()?,
                 nla: r.bool()?,
@@ -1237,6 +1246,7 @@ mod tests {
                 scale: 100,
             },
             Command::Visible(false),
+            Command::Refresh,
             Command::Disconnect,
             Command::ClipboardAvailable,
             Command::ClipboardText { id: 7, text: None },
@@ -1410,6 +1420,7 @@ mod tests {
                 reason: "bye".into(),
             },
             Event::ResizeUnavailable,
+            Event::RefreshUnavailable,
             Event::NeedPassword {
                 nonce: u64::MAX,
                 nla: true,

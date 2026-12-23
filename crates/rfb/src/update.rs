@@ -8,15 +8,15 @@
 //! inside their rectangle or tile, palette indices inside the palette, run lengths inside the tile; only requested
 //! encodings are accepted; inflated ZRLE data never exceeds what the rectangle's tiles need; and the pixels one
 //! update may write are capped (a few bytes of RRE or Hextile can each fill a whole rectangle). Raw rectangles stream
-//! straight into the canvas, so no message is ever buffered whole. All buffers are made by [`Decoder::new`]: decoding
-//! allocates nothing.
+//! straight into the canvas, so no framebuffer message is buffered whole. ServerCutText is buffered separately up to
+//! [`MAX_CUT_TEXT`] because its validated UTF-8 bytes must cross the helper pipe.
 
 use crate::messages::encoding;
 use miniz_oxide::inflate::stream::{InflateState, inflate};
 use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
 use zeroize::Zeroize;
 
-/// The largest ServerCutText accepted (read and discarded: the clipboard is not built yet).
+/// The largest ServerCutText accepted and relayed as clipboard text.
 pub const MAX_CUT_TEXT: u32 = 1 << 20;
 /// Pixels one FramebufferUpdate may write (backgrounds, sub-rectangles, copies), as a multiple of the desktop's area.
 pub const WORK_FACTOR: u64 = 16;
@@ -158,8 +158,8 @@ pub enum Event {
     Resize { width: u16, height: u16 },
     /// The server rang the bell.
     Bell,
-    /// The server sent clipboard text of this many bytes; it was discarded (no clipboard yet).
-    CutText { len: u32 },
+    /// Latin-1 clipboard text from ServerCutText, bounded by [`MAX_CUT_TEXT`].
+    CutText(Vec<u8>),
     /// Apple 33/35/36 rekey material. Generation is opaque protocol data, not a trust verdict.
     AppleRekey(AppleRekey),
 }
@@ -360,6 +360,7 @@ pub struct Decoder {
     /// One decoded ZRLE tile (BGRA), blitted only when complete.
     tile: Box<[u8; TILE as usize * TILE as usize * 4]>,
     pending: Option<Event>,
+    cut_text: Vec<u8>,
 }
 
 enum Progress {
@@ -404,6 +405,7 @@ impl Decoder {
             zend: 0,
             tile: Box::new([0; TILE as usize * TILE as usize * 4]),
             pending: None,
+            cut_text: Vec::new(),
         })
     }
 
@@ -566,6 +568,14 @@ impl Decoder {
             State::Skip { rest, cut } => {
                 let avail = data.len().saturating_sub(*c);
                 let take = u32::try_from(avail).unwrap_or(u32::MAX).min(rest);
+                if cut.is_some() && take > 0 {
+                    let start = *c;
+                    let end = start
+                        .checked_add(usize::try_from(take).map_err(|_| DecodeError::Internal)?)
+                        .ok_or(DecodeError::Internal)?;
+                    let bytes = data.get(start..end).ok_or(DecodeError::Internal)?;
+                    self.cut_text.extend_from_slice(bytes);
+                }
                 *c = c
                     .checked_add(usize::try_from(take).map_err(|_| DecodeError::Internal)?)
                     .ok_or(DecodeError::Internal)?;
@@ -573,7 +583,9 @@ impl Decoder {
                 if rest == 0 {
                     self.expect(State::MsgType, 1);
                     return Ok(match cut {
-                        Some(len) => Progress::Event(Event::CutText { len }),
+                        Some(_) => {
+                            Progress::Event(Event::CutText(std::mem::take(&mut self.cut_text)))
+                        }
                         None => Progress::More,
                     });
                 }
@@ -632,8 +644,12 @@ impl Decoder {
                 }
                 if len == 0 {
                     self.expect(State::MsgType, 1);
-                    return Ok(Progress::Event(Event::CutText { len }));
+                    return Ok(Progress::Event(Event::CutText(Vec::new())));
                 }
+                self.cut_text.clear();
+                self.cut_text
+                    .try_reserve_exact(usize::try_from(len).map_err(|_| DecodeError::Internal)?)
+                    .map_err(|_| DecodeError::Internal)?;
                 self.state = State::Skip {
                     rest: len,
                     cut: Some(len),

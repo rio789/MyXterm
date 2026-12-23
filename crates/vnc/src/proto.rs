@@ -13,8 +13,8 @@ use jettyterm_remote_display::pipe::{DecodeError, MAX_STRING, Reader, Writer};
 use jettyterm_tlstrust::CertInfo;
 use zeroize::Zeroizing;
 
-/// Pipe version both sides must agree on. Version 3 adds runtime quality selection.
-pub const VERSION: u16 = 3;
+/// Pipe version both sides must agree on. Version 5 carries bounded clipboard text as Latin-1.
+pub const VERSION: u16 = 5;
 /// "VNC1": tells a VNC hello from an RDP one (RDP's hello has no magic).
 pub const MAGIC: u32 = 0x564E_4331;
 /// Largest desktop side the helper accepts (the app's framebuffer cap).
@@ -60,6 +60,7 @@ pub mod tag {
     pub const REFRESH: u8 = 0x21;
     pub const QUALITY: u8 = 0x22;
     pub const DISCONNECT: u8 = 0x30;
+    pub const CUT_TEXT: u8 = 0x31;
 
     pub const HELLO_ACK: u8 = 0x81;
     pub const STAGE: u8 = 0x82;
@@ -78,7 +79,13 @@ pub mod tag {
     pub const REFRESHED: u8 = 0x8F;
     pub const CLOSED: u8 = 0x90;
     pub const FAILED: u8 = 0x91;
+    pub const REMOTE_TEXT: u8 = 0x92;
 }
+
+/// Maximum server clipboard text relayed by the helper, matching RFB's `MAX_CUT_TEXT`.
+pub const MAX_CLIPBOARD_TEXT: usize = 1 << 20;
+/// Maximum text accepted from the app per command, keeping the helper's bounded command queue within its memory cap.
+pub const MAX_CLIENT_CLIPBOARD_TEXT: usize = 64 << 10;
 
 /// RFB security type numbers the app reasons about.
 pub mod security {
@@ -222,6 +229,8 @@ pub enum Command {
     Refresh,
     /// Changes lossless encoding preference and update pacing for this connection.
     Quality(Quality),
+    /// Bounded Latin-1 clipboard text.
+    CutText(Vec<u8>),
     Disconnect,
 }
 
@@ -568,11 +577,13 @@ pub enum Event {
     },
     FrameEnd,
     Bell,
-    /// Clipboard text from the server is not used in this version: counted, dropped (cumulative, saturating).
+    /// Clipboard text discarded by the helper (cumulative, saturating counts).
     CutTextDropped {
         count: u32,
         bytes: u64,
     },
+    /// Bounded Latin-1 clipboard text.
+    RemoteText(Vec<u8>),
     /// The first server byte after the full update for this epoch's `Visible` was asked for.
     Refreshed {
         epoch: u32,
@@ -829,6 +840,10 @@ impl Command {
                 w.u8(q.code());
                 w.finish()
             }
+            Command::CutText(text) => exact(CUT_TEXT, 4 + text.len(), |v| {
+                v.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                v.extend_from_slice(text);
+            }),
             Command::Disconnect => Writer::new(DISCONNECT).finish(),
         }
     }
@@ -906,6 +921,14 @@ impl Command {
             tag::REFRESH => Command::Refresh,
             tag::QUALITY => {
                 Command::Quality(Quality::from_code(r.u8()?).ok_or(DecodeError("quality mode"))?)
+            }
+            tag::CUT_TEXT => {
+                let len = usize::try_from(r.u32()?).map_err(|_| DecodeError("clipboard text"))?;
+                if len > MAX_CLIENT_CLIPBOARD_TEXT {
+                    return Err(DecodeError("clipboard text"));
+                }
+                let text = r.take(len)?;
+                Command::CutText(text.to_vec())
             }
             tag::DISCONNECT => Command::Disconnect,
             _ => return Err(DecodeError("unknown command")),
@@ -1019,6 +1042,10 @@ impl Event {
                 w.u32(*count).u64(*bytes);
                 w.finish()
             }
+            Event::RemoteText(text) => exact(REMOTE_TEXT, 4 + text.len(), |v| {
+                v.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                v.extend_from_slice(text);
+            }),
             Event::Refreshed { epoch } => {
                 let mut w = Writer::new(REFRESHED);
                 w.u32(*epoch);
@@ -1097,6 +1124,14 @@ impl Event {
                 count: r.u32()?,
                 bytes: r.u64()?,
             },
+            tag::REMOTE_TEXT => {
+                let len = usize::try_from(r.u32()?).map_err(|_| DecodeError("clipboard text"))?;
+                if len > MAX_CLIPBOARD_TEXT {
+                    return Err(DecodeError("clipboard text"));
+                }
+                let text = r.take(len)?;
+                Event::RemoteText(text.to_vec())
+            }
             tag::REFRESHED => Event::Refreshed { epoch: r.u32()? },
             tag::CLOSED => Event::Closed {
                 reason: match r.u8()? {
@@ -1193,6 +1228,7 @@ pub(crate) mod tests {
             },
             Command::Refresh,
             Command::Quality(Quality::Smooth),
+            Command::CutText(vec![b'c', 0xe9]),
             Command::Disconnect,
         ]
     }
@@ -1276,6 +1312,7 @@ pub(crate) mod tests {
                 count: 3,
                 bytes: 1 << 40,
             },
+            Event::RemoteText(vec![b'r', 0xe9]),
             Event::Refreshed { epoch: 2 },
             Event::Closed {
                 reason: CloseReason::Server,
@@ -1317,10 +1354,10 @@ pub(crate) mod tests {
 
     #[test]
     fn byte_fixtures() {
-        // Hello: version 3 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
+        // Hello: version 4 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
         assert_eq!(
             &Command::Hello.encode()[..],
-            &[7, 0, 0, 0, 0x01, 3, 0, 0x31, 0x43, 0x4E, 0x56]
+            &[7, 0, 0, 0, 0x01, 5, 0, 0x31, 0x43, 0x4E, 0x56]
         );
         assert!(Command::decode(0x01, &[9, 0]).is_err(), "an RDP hello");
         assert!(Event::decode(0x81, &[9, 0]).is_err(), "an RDP hello ack");
@@ -1350,6 +1387,18 @@ pub(crate) mod tests {
             Event::decode(tag::RECT, &[]).is_err(),
             "rects are the reader's, never an event"
         );
+    }
+
+    #[test]
+    fn clipboard_frames_reject_oversized_payloads() {
+        let mut command = (MAX_CLIENT_CLIPBOARD_TEXT as u32 + 1)
+            .to_le_bytes()
+            .to_vec();
+        command.extend(vec![b'a'; MAX_CLIENT_CLIPBOARD_TEXT + 1]);
+        assert!(Command::decode(tag::CUT_TEXT, &command).is_err());
+        let mut event = (MAX_CLIPBOARD_TEXT as u32 + 1).to_le_bytes().to_vec();
+        event.extend(vec![b'a'; MAX_CLIPBOARD_TEXT + 1]);
+        assert!(Event::decode(tag::REMOTE_TEXT, &event).is_err());
     }
 
     #[test]

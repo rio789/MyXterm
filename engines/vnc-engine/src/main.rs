@@ -61,8 +61,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// TCP keepalive: probes after this idle time, then every [`KEEPALIVE_INTERVAL`] (kernel timers: idle costs 0 %).
 const KEEPALIVE_TIME: Duration = Duration::from_secs(15);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
-/// The largest command frame (a Connect with two names of at most 4 KiB each; credentials are at most 2 KiB).
-const MAX_COMMAND: usize = 16 << 10;
+/// The largest command payload, allowing the bounded 64 KiB client clipboard command.
+const MAX_COMMAND: usize = jettyterm_vnc::proto::MAX_CLIENT_CLIPBOARD_TEXT + 5;
 /// Commands waiting for the loop.
 const COMMAND_QUEUE: usize = 512;
 /// Server bytes read at once.
@@ -892,8 +892,6 @@ struct Sess {
     damage: Damage,
     resizes: Resizes,
     bell: bool,
-    cut: (u32, u64),
-    cut_new: bool,
     pending_quality: Option<Quality>,
 }
 
@@ -1030,6 +1028,13 @@ impl Sess {
                     self.pending_quality = Some(quality);
                 }
             }
+            Command::CutText(text) => {
+                if input_ok(pace)
+                    && let Some(message) = messages::cut_text(&text)
+                {
+                    self.push(&message);
+                }
+            }
             Command::Disconnect => {
                 self.release();
                 return Some(End::Quiet);
@@ -1150,13 +1155,7 @@ impl Sess {
                     self.held.y = self.held.y.min(height.saturating_sub(1));
                 }
                 update::Event::Bell => self.bell = true,
-                update::Event::CutText { len } => {
-                    self.cut = (
-                        self.cut.0.saturating_add(1),
-                        self.cut.1.saturating_add(u64::from(len)),
-                    );
-                    self.cut_new = true;
-                }
+                update::Event::CutText(text) => out.event(&Event::RemoteText(text)),
                 update::Event::AppleRekey(r) => {
                     self.records
                         .as_mut()
@@ -1171,12 +1170,6 @@ impl Sess {
     fn notices(&mut self, out: &mut Out) {
         if std::mem::take(&mut self.bell) {
             out.small(tag::BELL, &[]);
-        }
-        if std::mem::take(&mut self.cut_new) {
-            let mut p = [0u8; 12];
-            p[..4].copy_from_slice(&self.cut.0.to_le_bytes());
-            p[4..].copy_from_slice(&self.cut.1.to_le_bytes());
-            out.small(tag::CUT_TEXT_DROPPED, &p);
         }
     }
 }
@@ -1238,8 +1231,6 @@ async fn session(
         damage: Damage::new(),
         resizes: Resizes::default(),
         bell: false,
-        cut: (0, 0),
-        cut_new: false,
         pending_quality: None,
     };
     s.push(&messages::set_pixel_format(&PixelFormat::BGRX32));

@@ -9,7 +9,7 @@
 //! - `NeedPassword` only during the TLS stage, once, on both paths; `nla: false` is refused when the session
 //!   requires NLA.
 //! - `Connected` only after `NeedPassword`, once, and its `nla` flag must equal the one `NeedPassword` carried.
-//! - `DesktopSize`, `FrameEnd`, `ResizeUnavailable` only while connected.
+//! - `DesktopSize`, `FrameEnd`, `ResizeUnavailable`, `RefreshUnavailable` only while connected.
 //! - A server handover (`Stage(Redirecting)` then `Redirected`) only while connected, only after an NLA sign-in, at
 //!   most [`MAX_HANDOVERS`] times; during it nothing but `Redirected`, `Failed` (redirection or engine phase) and
 //!   `Closed`: no password request, no certificate card, no frames.
@@ -152,9 +152,18 @@ impl Sequence {
             }
             (
                 Connected(_),
-                Event::DesktopSize { .. } | Event::FrameEnd | Event::ResizeUnavailable,
+                Event::DesktopSize { .. }
+                | Event::FrameEnd
+                | Event::ResizeUnavailable
+                | Event::RefreshUnavailable,
             ) => self.step,
-            (_, Event::DesktopSize { .. } | Event::FrameEnd | Event::ResizeUnavailable) => {
+            (
+                _,
+                Event::DesktopSize { .. }
+                | Event::FrameEnd
+                | Event::ResizeUnavailable
+                | Event::RefreshUnavailable,
+            ) => {
                 return Err(OutOfOrder("desktop update before connecting"));
             }
             // Clipboard traffic only exists in a connected session: a server can't push text into the local

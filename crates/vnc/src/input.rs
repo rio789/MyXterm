@@ -321,6 +321,22 @@ impl Keyboard {
         }
         out
     }
+
+    /// Taps the remote Windows/Super key, then restores the modifiers held before the tap.
+    pub fn tap_platform_key(&mut self) -> Vec<Command> {
+        let held = self.remote;
+        let mut out = Vec::new();
+        self.sync(
+            Mods {
+                platform: true,
+                ..Default::default()
+            },
+            &mut out,
+        );
+        Self::set(&mut out, &mut self.remote.platform, false, keysym::SUPER_L);
+        self.sync(held, &mut out);
+        out
+    }
 }
 
 /// Mouse buttons in the RFB mask.
@@ -618,6 +634,24 @@ mod tests {
                 (keysym::DELETE, false),
                 (keysym::ALT_L, false),
                 (keysym::CONTROL_L, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn platform_key_tap_restores_held_modifiers() {
+        let mut keyboard = Keyboard::new();
+        keyboard.modifiers_changed(Mods {
+            shift: true,
+            ..Mods::default()
+        });
+        assert_eq!(
+            keys(&keyboard.tap_platform_key()),
+            vec![
+                (keysym::SHIFT_L, false),
+                (keysym::SUPER_L, true),
+                (keysym::SUPER_L, false),
+                (keysym::SHIFT_L, true),
             ]
         );
     }

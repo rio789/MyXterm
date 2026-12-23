@@ -1635,6 +1635,25 @@ acceptance = '''
 '''
 
 [[feature]]
+id = "PROTO-112"
+name = "Shared floating toolbar for embedded RDP and VNC sessions"
+area = "protocols"
+tier = "P1"
+status = "in_progress"
+test_status = "partial"
+mobaxterm = "both"
+source = "docs/design/REMOTE_DESKTOP_TOOLBAR.md; user-provided reference images"
+acceptance = '''
+1. Embedded RDP and VNC panes share a movable toolbar with delayed top-edge reveal, F6 visibility, pin, collapse, arrow-key movement, and overflow actions in More at narrow sizes. [all]
+2. Fit, native-size and zoom controls, plus window fullscreen, work without changing remote desktop resolution; pointer mapping remains correct after zoom. [all]
+3. Explicit special-key actions reach the remote through the protocol input layer; local OS shortcuts do not consume them first, and PROD/input-lock policy still applies. [all]
+4. Screenshots exclude the toolbar and use a user-selected save path. Refresh, reconnect and disconnect leave the pane and helper in the correct state. [all]
+5. RDP uses existing clipboard support and policy. VNC supports bounded RFB text clipboard actions with explicit user action before local clipboard writes. [all]
+6. Controls work with keyboard and screen readers in dark, light and high-contrast themes, narrow windows, high-DPI displays and fullscreen. [all]
+'''
+notes = "Requirement and acceptance criteria: docs/design/REMOTE_DESKTOP_TOOLBAR.md. Session-local UI only; no system-wide overlay, no toolbar-triggered remote resize, and no VNC file clipboard in the first release."
+
+[[feature]]
 id = "PROTO-005"
 name = "X11 server detection and status (XQuartz, WSLg, VcXsrv, native)"
 area = "protocols"

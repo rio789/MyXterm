@@ -160,6 +160,40 @@ fn wait_for_frame(c: &Client, rx: &Receiver<()>) -> (u16, u16) {
     panic!("no frame from xrdp within 30 s");
 }
 
+fn refresh_logon_screen(c: &Client, rx: &Receiver<()>, size: (u16, u16)) {
+    c.with_framebuffer(|fb| fb.take_damage());
+    assert!(c.send(&Command::Refresh));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let _ = rx.recv_timeout(Duration::from_millis(200));
+        let mut batch = Vec::new();
+        c.poll(&mut batch);
+        assert!(
+            !batch.iter().any(|update| matches!(
+                update,
+                Update::Event(Event::Failed { .. } | Event::DesktopSize { .. }) | Update::Exited(_)
+            )),
+            "refresh changed the desktop or ended the session: {batch:?}"
+        );
+        let drew = c.with_framebuffer(|fb| {
+            assert_eq!((fb.width(), fb.height()), size);
+            !fb.take_damage().is_empty()
+        });
+        if drew {
+            eprintln!("xrdp refreshed the logon screen at {}x{}", size.0, size.1);
+            return;
+        }
+        if batch
+            .iter()
+            .any(|update| matches!(update, Update::Event(Event::RefreshUnavailable)))
+        {
+            eprintln!("xrdp refresh did not produce a new frame and reported it as unavailable");
+            return;
+        }
+    }
+    panic!("refresh neither delivered a frame nor reported that xrdp couldn't refresh");
+}
+
 fn send_input_and_disconnect(c: &Client, rx: &Receiver<()>, size: (u16, u16)) {
     let (w, h) = size;
     c.send_all(&[
@@ -247,6 +281,7 @@ fn xrdp_end_to_end() {
     });
     let size = wait_for_frame(&c, &rx);
     eprintln!("logon screen: {}x{}", size.0, size.1);
+    refresh_logon_screen(&c, &rx, size);
     send_input_and_disconnect(&c, &rx, size);
     drop(c);
 

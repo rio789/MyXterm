@@ -462,6 +462,22 @@ impl Keyboard {
         }
         out
     }
+
+    /// Taps the remote Windows/Super key, then restores the modifiers held before the tap.
+    pub fn tap_platform_key(&mut self) -> Vec<Command> {
+        let held = self.remote;
+        let mut out = Vec::new();
+        self.sync(
+            Mods {
+                platform: true,
+                ..Default::default()
+            },
+            &mut out,
+        );
+        Self::set(&mut out, &mut self.remote.platform, false, LWIN);
+        self.sync(held, &mut out);
+        out
+    }
 }
 
 /// Scroll deltas → RDP wheel units (120 per notch, at most 255 per event).
@@ -784,6 +800,19 @@ mod tests {
                 (LALT, false),
                 (LCTRL, false)
             ]
+        );
+    }
+
+    #[test]
+    fn platform_key_tap_restores_held_modifiers() {
+        let mut keyboard = Keyboard::new();
+        keyboard.modifiers_changed(Mods {
+            shift: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            keys(&keyboard.tap_platform_key()),
+            vec![(LSHIFT, false), (LWIN, true), (LWIN, false), (LSHIFT, true),]
         );
     }
 

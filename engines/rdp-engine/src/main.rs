@@ -1346,7 +1346,9 @@ async fn write(framed: &mut ironrdp_tokio::TokioFramed<Tls>, frame: &[u8]) -> Re
 }
 
 enum Flow {
-    Continue,
+    Continue {
+        drew: bool,
+    },
     Closed(String),
     /// The server handed the session over (Server Redirection PDU).
     Redirect(Box<ironrdp_pdu::rdp::server_redirection::ServerRedirectionPdu>),
@@ -1358,6 +1360,7 @@ async fn session_loop(mut s: Session, rx: &mut mpsc::Receiver<Command>, out: &mu
     // Graphics arrived while hidden: repaint everything when shown.
     let mut stale = false;
     let mut pending_resize: Option<(u16, u16, u16)> = None;
+    let mut refresh_deadline = None;
     let mut resize_reported = false;
     let connected_at = Instant::now();
     let mut closing: Option<Instant> = None;
@@ -1383,7 +1386,10 @@ async fn session_loop(mut s: Session, rx: &mut mpsc::Receiver<Command>, out: &mu
                     }
                 };
                 match process(&mut s, action, &payload, visible, &mut stale, out).await {
-                    Ok(Flow::Continue) => {
+                    Ok(Flow::Continue { drew }) => {
+                        if drew {
+                            refresh_deadline = None;
+                        }
                         if let Err(f) = clip_flush(&mut s, out).await {
                             return out.fail(f);
                         }
@@ -1400,6 +1406,7 @@ async fn session_loop(mut s: Session, rx: &mut mpsc::Receiver<Command>, out: &mu
                                 db = Database::new();
                                 stale = false;
                                 pending_resize = None;
+                                refresh_deadline = None;
                                 if !visible {
                                     // The new server doesn't know the tab is hidden.
                                     let _ = set_visible(&mut s, true, &mut visible, &mut stale, out).await;
@@ -1464,7 +1471,23 @@ async fn session_loop(mut s: Session, rx: &mut mpsc::Receiver<Command>, out: &mu
                             Err(e) => Err(e),
                         }
                     }
-                    Command::Visible(v) => set_visible(&mut s, v, &mut visible, &mut stale, out).await,
+                    Command::Visible(v) => {
+                        if !v {
+                            refresh_deadline = None;
+                        }
+                        set_visible(&mut s, v, &mut visible, &mut stale, out).await
+                    }
+                    Command::Refresh if visible && refresh_deadline.is_none() => {
+                        match request_refresh(&mut s).await {
+                            Ok(true) => {
+                                refresh_deadline = Some(Instant::now() + Duration::from_secs(3));
+                                Ok(())
+                            }
+                            Ok(false) => refresh_unavailable(out),
+                            Err(f) => Err(f),
+                        }
+                    }
+                    Command::Refresh => Ok(()),
                     Command::ClipboardAvailable => {
                         lock_clip(&s).offer_text();
                         clip_flush(&mut s, out).await
@@ -1498,6 +1521,12 @@ async fn session_loop(mut s: Session, rx: &mut mpsc::Receiver<Command>, out: &mu
             _ = sleep_until(clip_deadline), if closing.is_none() => {
                 lock_clip(&s).expire(Instant::now());
                 if let Err(f) = clip_flush(&mut s, out).await {
+                    return out.fail(f);
+                }
+            }
+            _ = sleep_until(refresh_deadline), if closing.is_none() => {
+                refresh_deadline = None;
+                if let Err(f) = refresh_unavailable(out) {
                     return out.fail(f);
                 }
             }
@@ -1706,6 +1735,32 @@ async fn try_resize(s: &mut Session, w: u16, h: u16, scale: u16) -> Result<bool,
     }
 }
 
+async fn request_refresh(s: &mut Session) -> Result<bool, Fail> {
+    let (width, height) = (s.image.width(), s.image.height());
+    if width > 0
+        && height > 0
+        && let Ok(frames) = s.stage.request_full_redraw(
+            width,
+            height,
+            s.refresh_rect_support,
+            s.suppress_output_support,
+        )
+        && !frames.is_empty()
+    {
+        for frame in frames {
+            write(&mut s.framed, &frame).await?;
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn refresh_unavailable(out: &mut Out) -> Result<(), Fail> {
+    out.event(&Event::RefreshUnavailable)
+        .and_then(|_| out.flush())
+        .map_err(|e| engine_fail(e.to_string()))
+}
+
 async fn set_visible(
     s: &mut Session,
     v: bool,
@@ -1911,7 +1966,7 @@ async fn process(
             .and_then(|_| out.flush())
             .map_err(|e| engine_fail(e.to_string()))?;
     }
-    Ok(Flow::Continue)
+    Ok(Flow::Continue { drew })
 }
 
 /// A session error's phase: the graphics pipeline when the pipeline is on and the error is about graphics (IronRDP's

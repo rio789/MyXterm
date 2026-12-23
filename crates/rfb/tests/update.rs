@@ -693,14 +693,35 @@ fn every_encoding_in_one_update_then_more_messages() {
     let mut s = update(&bodies);
     s.push(2); // Bell
     s.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0, 5]);
-    s.extend_from_slice(b"hello"); // ServerCutText, discarded
+    s.extend_from_slice(b"hello"); // ServerCutText
     s.extend_from_slice(&update(&[])); // An empty update
     let out = run(96, 64, &s);
     assert_eq!(out.error, None);
     assert_eq!(out.canvas, expected(&img, &rects));
     let mut want = damage_then_end(&rects);
-    want.extend([Event::Bell, Event::CutText { len: 5 }, Event::UpdateEnd]);
+    want.extend([
+        Event::Bell,
+        Event::CutText(b"hello".to_vec()),
+        Event::UpdateEnd,
+    ]);
     assert_eq!(out.events, want);
+}
+
+#[test]
+fn server_cut_text_preserves_latin1_across_splits() {
+    let mut stream = vec![3, 0, 0, 0];
+    stream.extend_from_slice(&2u32.to_be_bytes());
+    stream.extend_from_slice(&[b'h', 0xe9]);
+    for split in 0..=stream.len() {
+        let mut dec = Decoder::new(4, 4, LIMITS, &ENCODINGS).unwrap();
+        dec.requested_update();
+        let mut pixels = vec![0; 4 * 4 * 4];
+        let mut canvas = Canvas::new(4, 4, &mut pixels).unwrap();
+        let first = dec.feed(&stream[..split], &mut canvas).unwrap();
+        let second = dec.feed(&stream[split..], &mut canvas).unwrap();
+        let event = second.event.or(first.event);
+        assert_eq!(event, Some(Event::CutText(vec![b'h', 0xe9])));
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -91,6 +91,21 @@ pub fn pointer_event(buttons: u8, x: u16, y: u16) -> [u8; 6] {
     b
 }
 
+/// ClientCutText (type 6) carrying Latin-1 bytes, limited to [`crate::update::MAX_CUT_TEXT`] bytes.
+pub fn cut_text(text: &[u8]) -> Option<Vec<u8>> {
+    if text.len() > crate::update::MAX_CUT_TEXT as usize {
+        return None;
+    }
+    let len = u32::try_from(text.len()).ok()?;
+    let capacity = 8usize.checked_add(text.len())?;
+    let mut message = Vec::new();
+    message.try_reserve_exact(capacity).ok()?;
+    message.extend_from_slice(&[6, 0, 0, 0]);
+    message.extend_from_slice(&len.to_be_bytes());
+    message.extend_from_slice(text);
+    Some(message)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +128,10 @@ mod tests {
         );
         assert_eq!(key_event(true, 0xff0d), [4, 1, 0, 0, 0, 0, 0xff, 0x0d]);
         assert_eq!(pointer_event(0b101, 300, 7), [5, 5, 1, 44, 0, 7]);
+        assert_eq!(
+            cut_text(b"hello").unwrap(),
+            [vec![6, 0, 0, 0, 0, 0, 0, 5], b"hello".to_vec()].concat()
+        );
+        assert_eq!(cut_text(&[0xff]).unwrap(), [6, 0, 0, 0, 0, 0, 0, 1, 0xff]);
     }
 }
