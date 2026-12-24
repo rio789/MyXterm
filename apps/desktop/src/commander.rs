@@ -1396,21 +1396,21 @@ impl CommanderView {
         let Some(id) = self.conflict_keys.0 else {
             return;
         };
-        let directory = self
+        let overwrite_only = self
             .fc
             .read(cx)
             .transfers
             .conflicts
             .first()
-            .is_some_and(|c| c.directory);
-        let actions = if directory {
+            .is_some_and(|c| c.directory || c.edit);
+        let actions = if overwrite_only {
             MERGE_ACTIONS
         } else {
             CONFLICT_ACTIONS
         };
         let k = &ev.keystroke;
         let key = nav_key(k.key.as_str(), k.modifiers.shift);
-        if key == NavKey::ToggleAll && !directory {
+        if key == NavKey::ToggleAll && !overwrite_only {
             self.fc.update(cx, |c, cx| c.toggle_apply_all(cx));
         } else if key == NavKey::Ignored {
             return;
@@ -2264,23 +2264,23 @@ impl CommanderView {
             tm.batch_rest(card)
         };
         let mut buttons = div().flex().flex_wrap().gap(px(8.0));
-        let actions = if card.directory {
+        let actions = if card.directory || card.edit {
             MERGE_ACTIONS
         } else {
             CONFLICT_ACTIONS
         };
         for (i, &a) in actions.iter().enumerate() {
             let label = match a {
-                CardAction::Skip if card.directory && zh => "跳过",
+                CardAction::Skip if (card.directory || card.edit) && zh => "跳过",
                 CardAction::Skip => "Skip",
                 CardAction::Rename => "Keep both",
                 CardAction::NewerOnly => "Newer only",
-                CardAction::Overwrite if card.directory && zh => "覆盖",
+                CardAction::Overwrite if (card.directory || card.edit) && zh => "覆盖",
                 CardAction::Overwrite => "Overwrite",
                 _ => unreachable!(),
             };
             let armed = self.conflict_keys.1.armed == Some(a);
-            let label = if armed && card.directory && zh {
+            let label = if armed && (card.directory || card.edit) && zh {
                 format!("再次按下以在 PROD {label}")
             } else if armed {
                 format!("Press again: {label} on PROD")

@@ -676,6 +676,7 @@ sftp-menu-set = 已设置主显示目录
 sftp-menu-filename = 输入文件名称…
 sftp-menu-foldername = 输入文件夹名称…
 sftp-menu-invalid = 名称无效
+sftp-edit-local-copy = 本机编辑副本已保留在
 sftp-menu-saved = 修改已上传
 sftp-menu-missing = 本地副本不可用
 sftp-menu-save = 上传修改

@@ -10,8 +10,8 @@ use crate::connect::SshTarget;
 use futures::StreamExt;
 use gpui::{Context, EventEmitter, Task};
 use jettyterm_files::{
-    Channels, ConflictChoice, Event, FileEntry, Files, FolderSummary, Mode, Remote, SourceAfter,
-    Verified,
+    Channels, ConflictChoice, EditSession, Event, FileEntry, Files, FolderSummary, Mode, Remote,
+    SourceAfter, Verified,
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -94,6 +94,7 @@ pub(crate) enum Source {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Transfer {
+    edit: bool,
     pub id: u64,
     pub name: String,
     pub upload: bool,
@@ -128,6 +129,7 @@ impl Transfer {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConflictCard {
     pub directory: bool,
+    pub edit: bool,
     pub id: u64,
     pub name: String,
     pub upload: bool,
@@ -241,6 +243,7 @@ impl TransferModel {
         self.next_batch += 1;
         for (id, name, total) in items {
             self.active.push(Transfer {
+                edit: false,
                 id,
                 name,
                 upload,
@@ -338,13 +341,16 @@ impl TransferModel {
                 let known = self
                     .active
                     .iter()
-                    .any(|t| t.id == *id || Some(t.id) == *folder);
-                if known && !self.conflicts.iter().any(|c| c.id == *id) {
+                    .find(|t| t.id == *id || Some(t.id) == *folder);
+                if let Some(transfer) = known
+                    && !self.conflicts.iter().any(|c| c.id == *id)
+                {
                     if self.conflicts.is_empty() {
                         self.apply_all = false;
                     }
                     self.conflicts.push(ConflictCard {
                         directory: *directory,
+                        edit: transfer.edit,
                         id: *id,
                         name: name.clone(),
                         upload: *upload,
@@ -396,7 +402,7 @@ impl TransferModel {
     /// Other transfers of `id`'s batch still waiting or running (what "apply to all" would cover). For a file of a
     /// folder transfer, the rest of its folder counts as one more.
     pub(crate) fn batch_rest(&self, card: &ConflictCard) -> usize {
-        if card.directory {
+        if card.directory || card.edit {
             return 0;
         }
         let key = card.folder.unwrap_or(card.id);
@@ -810,6 +816,41 @@ impl FileConn {
             .started(started, false, mode, local_dir.display().to_string());
         cx.notify();
         first
+    }
+
+    pub(crate) fn download_edit(
+        &mut self,
+        remote: String,
+        name: String,
+        size: u64,
+        local_dir: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> Option<(u64, EditSession)> {
+        let destination = local_dir.display().to_string();
+        let (id, edit) = self.files()?.download_edit(remote, local_dir);
+        self.transfers
+            .started(vec![(id, name, size)], false, Mode::Copy, destination);
+        cx.notify();
+        Some((id, edit))
+    }
+
+    pub(crate) fn upload_edit(
+        &mut self,
+        edit: &EditSession,
+        local: PathBuf,
+        name: String,
+        dir: String,
+        size: u64,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        let id = self.files()?.upload_edit(edit, local, self.is_prod())?;
+        self.transfers
+            .started(vec![(id, name, size)], true, Mode::Copy, dir);
+        if let Some(transfer) = self.transfers.active.last_mut() {
+            transfer.edit = true;
+        }
+        cx.notify();
+        Some(id)
     }
 
     /// Uploads local files or folders into `remote_dir` as one batch.

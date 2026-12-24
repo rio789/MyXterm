@@ -1123,6 +1123,7 @@ acceptance = '''
 4. Files are tracked by host+identity+full path; two same-named files from different paths or hosts never cross-save (REG-044); change detection uses OS file events (idle wakeups unchanged). [all]
 Regression requirements: REG-010, REG-024, REG-044
 '''
+notes = "Files dock watches the private edit copy and queues saves to its original session and path. It checks the remote revision before replacing, keeps unsuccessful edits locally, and still asks for PROD. The richer remote-change conflict sheet, crash cleanup, Windows ACL verification and desktop editor acceptance remain open."
 wave = 2
 
 [[feature]]

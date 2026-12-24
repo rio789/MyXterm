@@ -570,6 +570,21 @@ enum Answer {
 /// the file is still exactly that one (M1).
 type Given = (ConflictChoice, (u64, Option<u32>));
 
+/// A remote edit is bound to the original connection and full path.
+#[derive(Debug, Clone)]
+pub struct EditSession {
+    connection: std::sync::Weak<Control>,
+    remote: String,
+    revision: Arc<Mutex<Option<EditRevision>>>,
+}
+
+#[derive(Debug, Clone)]
+struct EditRevision {
+    canonical: String,
+    meta: Meta,
+    hash: String,
+}
+
 #[derive(Debug, Clone)]
 enum TransferRequest {
     Download {
@@ -581,6 +596,7 @@ enum TransferRequest {
         mode: Mode,
         /// The folder transfer this file belongs to (its files never follow links, see [`tree`]).
         folder: Option<u64>,
+        edit: Option<EditSession>,
     },
     Upload {
         id: u64,
@@ -592,6 +608,7 @@ enum TransferRequest {
         confirm_folder: bool,
         /// Write straight onto the final name (R1 B6), only when the user chose it after [`Event::NeedsDirectWrite`].
         direct: bool,
+        edit: Option<(EditSession, bool)>,
     },
 }
 
@@ -1081,10 +1098,54 @@ impl Files {
                     answer: None,
                     mode,
                     folder: None,
+                    edit: None,
                 }));
                 id
             })
             .collect()
+    }
+
+    /// Download an editable copy and capture the revision of the file that was read.
+    pub fn download_edit(&self, remote: String, local_dir: PathBuf) -> (u64, EditSession) {
+        let id = self.next_id(self.next_batch());
+        let edit = EditSession {
+            connection: Arc::downgrade(&self.control),
+            remote: remote.clone(),
+            revision: Arc::default(),
+        };
+        let _ = self.tx.send(Request::Transfer(TransferRequest::Download {
+            id,
+            remote,
+            local_dir,
+            answer: None,
+            mode: Mode::Copy,
+            folder: None,
+            edit: Some(edit.clone()),
+        }));
+        (id, edit)
+    }
+
+    /// Replace the exact revision opened for editing. A PROD save still requires approval.
+    pub fn upload_edit(&self, edit: &EditSession, local: PathBuf, confirm: bool) -> Option<u64> {
+        if !edit.connection.ptr_eq(&Arc::downgrade(&self.control))
+            || local.file_name()?.to_str()? != basename(&edit.remote)
+            || edit.revision.lock().ok()?.is_none()
+        {
+            return None;
+        }
+        let id = self.next_id(self.next_batch());
+        let _ = self.tx.send(Request::Transfer(TransferRequest::Upload {
+            id,
+            local,
+            remote_dir: parent_remote(&edit.remote),
+            answer: None,
+            mode: Mode::Copy,
+            folder: None,
+            confirm_folder: false,
+            direct: false,
+            edit: Some((edit.clone(), confirm)),
+        }));
+        Some(id)
     }
 
     pub fn upload(&self, local: PathBuf, remote_dir: impl Into<String>) -> u64 {
@@ -1133,6 +1194,7 @@ impl Files {
                     folder: None,
                     confirm_folder,
                     direct: false,
+                    edit: None,
                 }));
                 id
             })
@@ -1155,6 +1217,7 @@ impl Files {
             folder: None,
             confirm_folder: false,
             direct: true,
+            edit: None,
         }));
         id
     }
@@ -2987,24 +3050,7 @@ fn decide<F>(
         _ => ctx.control.policy_for(id),
     };
     if policy == ConflictPolicy::Ask {
-        let ((local_size, local_mtime), (remote_size, remote_mtime)) = if upload {
-            (sides.source, sides.existing)
-        } else {
-            (sides.existing, sides.source)
-        };
-        (ctx.notify)(Event::Conflict {
-            directory: false,
-            id,
-            name: name.to_string(),
-            upload,
-            target: target.to_string(),
-            local_size,
-            local_mtime,
-            remote_size,
-            remote_mtime,
-            folder: ctx.control.parent_of(id),
-        });
-        return Err(Stop::Park(sides.existing));
+        return Err(ask_conflict(ctx, id, name, upload, target, sides));
     }
     Ok(match policy {
         ConflictPolicy::Overwrite => Resolved::Overwrite,
@@ -3016,6 +3062,34 @@ fn decide<F>(
             _ => Resolved::Skip("the dates can't be compared, so nothing was replaced".into()),
         },
     })
+}
+
+fn ask_conflict<F>(
+    ctx: &Ctx<'_, F>,
+    id: u64,
+    name: &str,
+    upload: bool,
+    target: &str,
+    sides: Sides,
+) -> Stop {
+    let ((local_size, local_mtime), (remote_size, remote_mtime)) = if upload {
+        (sides.source, sides.existing)
+    } else {
+        (sides.existing, sides.source)
+    };
+    (ctx.notify)(Event::Conflict {
+        directory: false,
+        id,
+        name: name.to_string(),
+        upload,
+        target: target.to_string(),
+        local_size,
+        local_mtime,
+        remote_size,
+        remote_mtime,
+        folder: ctx.control.parent_of(id),
+    });
+    Stop::Park(sides.existing)
 }
 
 /// The first free `name (N).ext` in a remote folder.
@@ -3295,8 +3369,10 @@ async fn download<F: RemoteFs>(
     name: &str,
     answer: Option<Given>,
     strict: bool,
+    edit: Option<&EditSession>,
 ) -> Result<Done, Stop> {
     let fs = ctx.fs;
+    let strict = strict || edit.is_some();
     let local = local_name(name).ok_or("invalid file name")?;
     let meta: Meta = if strict {
         let m = fs.lstat(remote).await.map_err(|e| e.to_string())?;
@@ -3310,6 +3386,12 @@ async fn download<F: RemoteFs>(
     if meta.is_dir() {
         return Err("a folder is copied as a folder transfer, not as a file".into());
     }
+    let canonical = if edit.is_some() {
+        Some(fs.canonicalize(remote).await.map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
+    let mut revision = None;
     let total = meta.size.unwrap_or(0);
     let mut final_path = local_dir.join(&local);
     let mut replace = false;
@@ -3442,6 +3524,21 @@ async fn download<F: RemoteFs>(
                 checksum_unavailable: None,
             }
         };
+        if let Some(canonical) = canonical {
+            let hash = match &verified {
+                Verified::Sha256(hash) => hash.clone(),
+                _ => hash_handle(ctx, &mut dst, id).await?,
+            };
+            let current = fs.lstat(remote).await.map_err(|e| e.to_string())?;
+            if current != meta || fs.canonicalize(remote).await.ok().as_ref() != Some(&canonical) {
+                return Err("the remote file changed while opening it for editing".into());
+            }
+            revision = Some(EditRevision {
+                canonical,
+                meta: current,
+                hash,
+            });
+        }
         if !still_ours(&part, ident).await {
             return Err(
                 "the temporary file was replaced by something else; nothing was saved".into(),
@@ -3534,6 +3631,9 @@ async fn download<F: RemoteFs>(
             }
         }
     }
+    if let Some(edit) = edit {
+        *edit.revision.lock().expect("edit revision") = revision;
+    }
     Ok(Done {
         at: final_path.display().to_string(),
         bytes: total,
@@ -3554,6 +3654,67 @@ enum UploadKind {
     InPlace,
 }
 
+/// Compare the path, attributes and content with the version opened by the editor.
+async fn check_edit_revision<F: RemoteFs>(
+    ctx: &Ctx<'_, F>,
+    target: &str,
+    expected: &EditRevision,
+    id: u64,
+) -> Result<(), Stop> {
+    use sha2::Digest;
+    let changed = || {
+        Stop::Failed(format!(
+            "Remote file changed or is unavailable. Edit was not uploaded to {target}"
+        ))
+    };
+    let fs = ctx.fs;
+    let matches_path = || async {
+        fs.lstat(target)
+            .await
+            .is_ok_and(|m| m == expected.meta && m.is_regular())
+            && fs
+                .canonicalize(target)
+                .await
+                .is_ok_and(|p| p == expected.canonical)
+    };
+    if !matches_path().await {
+        return Err(changed());
+    }
+    let total = expected.meta.size.unwrap_or(0);
+    let hash = match hash_remote(ctx, target, total, id).await? {
+        Ok(hash) => hash,
+        Err(_) => {
+            let mut input = fs.open_read(target).await.map_err(|_| changed())?;
+            let mut hash = sha2::Sha256::new();
+            let mut seen = 0;
+            let mut buf = vec![0; CHUNK];
+            loop {
+                if ctx.control.stopped(id) {
+                    return Err(Stop::Cancelled);
+                }
+                let n = input.read(&mut buf).await.map_err(|_| changed())?;
+                if n == 0 {
+                    break;
+                }
+                seen += n as u64;
+                if seen > total {
+                    return Err(changed());
+                }
+                hash.update(&buf[..n]);
+            }
+            fs.finish_read(&mut input).await.map_err(|_| changed())?;
+            if seen != total {
+                return Err(changed());
+            }
+            hex(&hash.finalize())
+        }
+    };
+    if hash != expected.hash || !matches_path().await {
+        return Err(changed());
+    }
+    Ok(())
+}
+
 async fn upload<F: RemoteFs>(
     ctx: &Ctx<'_, F>,
     local: &Path,
@@ -3562,14 +3723,37 @@ async fn upload<F: RemoteFs>(
     name: &str,
     answer: Option<Given>,
     kind: UploadKind,
+    edit: Option<&(EditSession, bool)>,
 ) -> Result<Done, Stop> {
     use sha2::Digest;
     let fs = ctx.fs;
     let caps = fs.caps();
-    let strict = kind == UploadKind::InFolder;
+    let strict = kind == UploadKind::InFolder || edit.is_some();
     let direct = kind == UploadKind::InPlace;
     let mut target = join_remote(remote_dir, name).ok_or("invalid file name")?;
     let mut dir = remote_dir.to_string();
+    let revision = if let Some((session, _)) = edit {
+        if target != session.remote || !caps.lstat || caps.noclobber_commit == NoclobberCommit::None
+        {
+            return Err("This connection cannot safely replace the edited file".into());
+        }
+        let revision = session
+            .revision
+            .lock()
+            .expect("edit revision")
+            .clone()
+            .ok_or("Missing original revision for the edited file")?;
+        let current = fs.lstat(&target).await.map_err(|e| e.to_string())?;
+        if current != revision.meta
+            || fs.canonicalize(&target).await.ok().as_ref() != Some(&revision.canonical)
+        {
+            return Err(format!("Remote file changed. Edit was not uploaded to {target}").into());
+        }
+        Some(revision)
+    } else {
+        None
+    };
+
     let meta = if strict {
         let m = tokio::fs::symlink_metadata(local)
             .await
@@ -3648,7 +3832,9 @@ async fn upload<F: RemoteFs>(
     let mut mode: Option<u32> = None;
     let mut owner: Option<(u32, u32)> = None;
     // A name the device just reported free isn't probed again here (the in-place write re-checks it).
-    let existing = if new_in_place {
+    let existing = if let Some(revision) = &revision {
+        Ok(revision.meta.clone())
+    } else if new_in_place {
         Err(FsError::other("free"))
     } else {
         fs.lstat(&target).await
@@ -3677,7 +3863,18 @@ async fn upload<F: RemoteFs>(
             source: (meta.len(), mtime_secs(&meta)),
             existing: (existing.size.unwrap_or(0), existing.mtime),
         };
-        match decide(ctx, id, name, true, &target, sides, answer)? {
+        let decision = match edit {
+            Some((_, false)) => Resolved::Overwrite,
+            Some((_, true)) => match answer {
+                Some((ConflictChoice::Overwrite, shown)) if shown == sides.existing => {
+                    Resolved::Overwrite
+                }
+                Some(_) => return Err(Stop::Skipped("edit overwrite declined".into())),
+                None => return Err(ask_conflict(ctx, id, name, true, &target, sides)),
+            },
+            None => decide(ctx, id, name, true, &target, sides, answer)?,
+        };
+        match decision {
             Resolved::Overwrite => {
                 replace = true;
                 approved = Some(sides.existing);
@@ -3706,11 +3903,8 @@ async fn upload<F: RemoteFs>(
     }
     let (part, mut dst) = create_remote_part(fs, &dir, &basename(&target)).await?;
     let result: Result<(Verified, Commit), Stop> = async {
-        let mut hasher = ctx
-            .control
-            .checksum
-            .load(Ordering::Relaxed)
-            .then(sha2::Sha256::new);
+        let checksum = ctx.control.checksum.load(Ordering::Relaxed);
+        let mut hasher = (checksum || edit.is_some()).then(sha2::Sha256::new);
         let done = pump(
             ctx,
             &mut src,
@@ -3760,13 +3954,41 @@ async fn upload<F: RemoteFs>(
             );
         }
         let local_hash = hasher.map(|h| hex(&h.finalize()));
-        let verified = verify_checksum(ctx, local_hash, &part, total, id).await?;
+        let verified = verify_checksum(
+            ctx,
+            if checksum { local_hash.clone() } else { None },
+            &part,
+            total,
+            id,
+        )
+        .await?;
         // Without handles the checks above went by name: say so (R1 Q1).
         let verified = if caps.verify_by_handle {
             verified
         } else {
             verified.by_name()
         };
+        if let (Some((session, _)), Some(revision), Some(hash)) = (edit, &revision, local_hash) {
+            check_edit_revision(ctx, &target, revision, id).await?;
+            if ctx.control.stopped(id) {
+                return Err(Stop::Cancelled);
+            }
+            let commit = commit_remote(ctx, &part, &target, true)
+                .await
+                .map_err(|e| {
+                    if e.direct.is_some() {
+                        Stop::Failed(e.message)
+                    } else {
+                        e.into()
+                    }
+                })?;
+            *session.revision.lock().expect("edit revision") = Some(EditRevision {
+                canonical: revision.canonical.clone(),
+                meta: m,
+                hash,
+            });
+            return Ok((verified, commit));
+        }
         // M1: replace only the file the user approved; ask again if it changed or appeared meanwhile (also when it
         // appears in the instant before the no-clobber commit, which then refuses).
         for attempt in 0.. {
@@ -4985,6 +5207,88 @@ mod tests {
         assert_eq!(numbered("report.txt", 2), "report (2).txt");
         assert_eq!(numbered(".bashrc", 1), ".bashrc (1)");
         assert_eq!(numbered("archive", 3), "archive (3)");
+    }
+
+    #[test]
+    fn editor_saves_replace_the_original_only_and_reject_an_independent_change() {
+        let Some(h) = Harness::start("edit-save") else {
+            return;
+        };
+        let Some(other) = Harness::start("edit-other-session") else {
+            return;
+        };
+        let remote = format!("{}/edit.txt", h.remote());
+        let alt = h.dir.join("remote/elsewhere");
+        std::fs::create_dir(&alt).unwrap();
+        std::fs::write(alt.join("edit.txt"), b"elsewhere").unwrap();
+        std::fs::write(&remote, b"original").unwrap();
+        let local = h.local().join("edit.txt");
+        let (download, edit) = h.files.download_edit(remote.clone(), h.local());
+        assert!(matches!(h.next(), Event::TransferDone { id, .. } if id == download));
+        assert!(
+            other
+                .files
+                .upload_edit(&edit, local.clone(), false)
+                .is_none()
+        );
+        assert!(
+            h.files
+                .upload_edit(&edit, h.local().join("wrong.txt"), false)
+                .is_none()
+        );
+
+        for content in [b"first".as_slice(), b"next edit".as_slice()] {
+            std::fs::write(&local, content).unwrap();
+            let upload = h.files.upload_edit(&edit, local.clone(), false).unwrap();
+            assert!(matches!(h.next(), Event::TransferDone { id, .. } if id == upload));
+            assert_eq!(std::fs::read(&remote).unwrap(), content);
+        }
+        assert_eq!(std::fs::read(alt.join("edit.txt")).unwrap(), b"elsewhere");
+
+        let mtime = std::fs::metadata(&remote).unwrap().modified().unwrap();
+        std::fs::write(&remote, b"elsewhere").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&remote)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        std::fs::write(&local, b"my edit").unwrap();
+
+        let upload = h.files.upload_edit(&edit, local.clone(), false).unwrap();
+        assert!(matches!(h.next(), Event::TransferFailed { id, .. } if id == upload));
+        assert_eq!(std::fs::read(&remote).unwrap(), b"elsewhere");
+        assert_eq!(std::fs::read(&local).unwrap(), b"my edit");
+        assert_eq!(std::fs::read_dir(h.remote()).unwrap().count(), 2);
+
+        let upload = h.files.upload(local, h.remote());
+        assert_eq!(h.conflict().0, upload, "an ordinary upload still asks");
+    }
+
+    #[test]
+    fn editor_save_in_prod_requires_an_explicit_overwrite() {
+        let Some(h) = Harness::start("edit-confirm") else {
+            return;
+        };
+        let remote = format!("{}/edit.txt", h.remote());
+        std::fs::write(&remote, b"original").unwrap();
+        let local = h.local().join("edit.txt");
+        let (download, edit) = h.files.download_edit(remote.clone(), h.local());
+        assert!(matches!(h.next(), Event::TransferDone { id, .. } if id == download));
+        h.files.set_conflict_policy(ConflictPolicy::Overwrite);
+        std::fs::write(&local, b"saved").unwrap();
+        let upload = h.files.upload_edit(&edit, local.clone(), true).unwrap();
+        assert_eq!(h.conflict().0, upload);
+        assert_eq!(std::fs::read(&remote).unwrap(), b"original");
+        h.files.resolve(upload, ConflictChoice::Rename, false);
+        assert_eq!(h.skipped(), upload);
+        assert_eq!(std::fs::read_dir(h.remote()).unwrap().count(), 1);
+
+        let upload = h.files.upload_edit(&edit, local, true).unwrap();
+        assert_eq!(h.conflict().0, upload);
+        h.files.resolve(upload, ConflictChoice::Overwrite, false);
+        assert!(matches!(h.next(), Event::TransferDone { id, .. } if id == upload));
+        assert_eq!(std::fs::read(&remote).unwrap(), b"saved");
     }
 
     // ---- XFER-102: conflict policy ----

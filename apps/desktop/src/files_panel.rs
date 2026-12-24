@@ -459,7 +459,7 @@ pub struct FilesPanel {
     list_focus: FocusHandle,
     path_field: Option<Field>,
     popup: Option<context_menu::Popup>,
-    edit: Option<context_menu::EditCopy>,
+    edits: std::collections::HashMap<String, context_menu::EditCopy>,
     creating_file: bool,
     start_dir: Option<String>,
     new_folder: Option<Field>,
@@ -890,7 +890,7 @@ impl FilesPanel {
             list_focus: cx.focus_handle(),
             path_field: None,
             popup: None,
-            edit: None,
+            edits: Default::default(),
             creating_file: false,
             start_dir,
             new_folder: None,
@@ -944,7 +944,7 @@ impl FilesPanel {
         self.popup = None;
         self.home = home;
         if self.conn != Conn::Ready {
-            self.interrupt_edit();
+            self.interrupt_edits(cx);
         }
         self.ever_ready = ever_ready;
         self.environment = environment;
@@ -1208,6 +1208,7 @@ impl FilesPanel {
     pub(crate) fn test_upload_conflict(&mut self, directory: bool, cx: &mut Context<Self>) {
         self.fc.update(cx, |conn, cx| {
             conn.transfers.conflicts.push(ConflictCard {
+                edit: false,
                 directory,
                 id: 42,
                 name: "example.txt".into(),
@@ -1234,7 +1235,7 @@ impl FilesPanel {
             return None;
         }
         self.fc.read(cx).transfers.conflicts.first().map(|c| {
-            if c.directory {
+            if c.directory || c.edit {
                 CardId::FolderMerge(c.id)
             } else {
                 CardId::Conflict(c.id)
@@ -3818,7 +3819,7 @@ impl FilesPanel {
                     .text_color(c(color::TEXT_SECONDARY))
                     .child(lines.incoming),
             );
-        if card.directory {
+        if card.directory || card.edit {
             let buttons = div()
                 .flex()
                 .gap_2()
@@ -4308,7 +4309,6 @@ impl Render for FilesPanel {
             .child(self.toolbar(cx))
             .child(self.path_row(window, cx))
             .children(self.notice_row(cx))
-            .children(self.edit_row(cx))
             .children(self.create_dialog(window, cx))
             .children(self.delete_dialog(window, cx))
             .children(self.conflict_dialog(window, cx))
@@ -4845,6 +4845,7 @@ mod tests {
     #[test]
     fn folder_download_conflict_names_the_local_destination_in_both_languages() {
         let card = ConflictCard {
+            edit: false,
             directory: true,
             id: 1,
             name: "docs".into(),
@@ -4871,6 +4872,7 @@ mod tests {
     fn conflict_cards_name_both_sides_and_the_host() {
         let now = 1_800_000_000u64;
         let card = ConflictCard {
+            edit: false,
             directory: false,
             id: 1,
             name: "app.conf".into(),
@@ -4921,6 +4923,7 @@ mod tests {
     #[test]
     fn conflict_cards_show_control_and_bidi_characters_in_names() {
         let card = ConflictCard {
+            edit: false,
             directory: false,
             id: 1,
             name: "invoice\u{202E}fdp.exe".into(),
@@ -4939,6 +4942,7 @@ mod tests {
     #[test]
     fn the_conflict_destination_keeps_the_file_name_whole() {
         let card = ConflictCard {
+            edit: false,
             directory: false,
             id: 1,
             name: "small.txt".into(),

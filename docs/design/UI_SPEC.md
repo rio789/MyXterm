@@ -53,8 +53,10 @@ Folder transfers count successfully copied files, including nested and empty fil
 Download in the toolbar and the context menu works for files and folders. Folder downloads preserve the directory structure, including empty folders, in the local Downloads folder. Symbolic links inside the folder are skipped. Enter and double-click still open folders for browsing.
 Folder history summaries and the download history tooltip's file-manager hint follow the interface language. Names, paths and diagnostic text are kept as received.
 The start folder is saved per saved SSH session. A missing start folder falls back to the server home.
-Edit opens a temporary local copy in a text editor. Save locally and choose Upload changes to send it to the original
-folder with the usual transfer conflict checks. Closing the panel entity removes the temporary copy.
+Edit opens a private local copy in a text editor. Saving queues an upload to the original path. Consecutive saves are
+combined while the current upload finishes. The dock uses transfer history for the result and adds no edit controls.
+The original remote revision is checked before committing. PROD still requires overwrite confirmation. If a save fails,
+keep the local edit copy and show its path. Closing the panel entity removes clean copies.
 The Files toolbar replaces the host title row above the path. Narrow docks hide the SFTP badge to keep actions accessible.
 Drag the divider at the left edge of Files to change its width. The window keeps the chosen width while it is open
 and reduces it when space is limited. The terminal applies its new grid size when the drag ends.
@@ -122,7 +124,7 @@ settings. v1.0 ships "Export all sessions to a TOML tree" and "Convert folder to
 | **P2** | RDP/VNC 2.29 · X11 status 2.30 (system X server, none bundled) · built-in servers 2.41 (TFTP/HTTP; FTP server only if justified) · monitoring 2.42 · incident workspace 2.37 (MVP: bookmarks + auto timeline + export) · session recording · FTP/FTPS/S3 as Files back ends · optional AI (no affordances at all when off) · OS-native policy deployment |
 
 Hard conditions carried with the tiers:
-- **External-editor safe save** = private 0700 temp dir per session; OS file watch; before upload compare remote mtime/size/hash with values at download; on mismatch show Overwrite / Keep mine as `name.local` / Open both; temp+rename upload; temp files deleted on close and after crash. Without this logic it doesn't ship.
+- **External-editor safe save** uses a private temporary directory and OS file events. Compare the remote path, attributes and content with the downloaded or last saved revision before replacing it from a temporary file. If the revision changed, stop the save and keep the local copy. The conflict choices for comparing or saving both versions and crash cleanup remain tracked in SFTP-006.
 - **A logging failure is loud** (identity-strip state + toast) with an option to lock input until resolved; never a silent gap. Policy can force logging for PROD.
 
 ## 9. Design tokens (R1 §3)

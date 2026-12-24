@@ -675,6 +675,7 @@ sftp-menu-set = Start folder set
 sftp-menu-filename = Enter a file name…
 sftp-menu-foldername = Enter a folder name…
 sftp-menu-invalid = Invalid name
+sftp-edit-local-copy = Local edit copy kept at
 sftp-menu-saved = Changes uploaded
 sftp-menu-missing = Local copy unavailable
 sftp-menu-save = Upload changes

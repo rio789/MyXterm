@@ -270,6 +270,12 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
             Err(Stop::Failed("the SSH connection ended".into()))
         } else if ctx.control.stopped(id) {
             Err(Stop::Cancelled)
+        } else if matches!(
+            &t,
+            TransferRequest::Download { edit: Some(_), .. }
+                | TransferRequest::Upload { edit: Some(_), .. }
+        ) {
+            self.transfer(&t).await
         } else if t.folder().is_none() {
             match self.folder_root(&t).await {
                 Ok(true) if matches!(t, TransferRequest::Upload { direct: true, .. }) => Err(
@@ -331,14 +337,28 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                 remote,
                 local_dir,
                 answer,
+                edit,
                 ..
-            } => download(&ctx, remote, local_dir, *id, &name, *answer, strict).await,
+            } => {
+                download(
+                    &ctx,
+                    remote,
+                    local_dir,
+                    *id,
+                    &name,
+                    *answer,
+                    strict,
+                    edit.as_ref(),
+                )
+                .await
+            }
             TransferRequest::Upload {
                 id,
                 local,
                 remote_dir,
                 answer,
                 direct,
+                edit,
                 ..
             } => {
                 let kind = match (strict, *direct) {
@@ -346,7 +366,17 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                     (false, true) => UploadKind::InPlace,
                     (false, false) => UploadKind::File,
                 };
-                upload(&ctx, local, remote_dir, *id, &name, *answer, kind).await
+                upload(
+                    &ctx,
+                    local,
+                    remote_dir,
+                    *id,
+                    &name,
+                    *answer,
+                    kind,
+                    edit.as_ref(),
+                )
+                .await
             }
         }
     }
@@ -571,6 +601,7 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                                 folder: Some(tid),
                                 confirm_folder: false,
                                 direct: false,
+                                edit: None,
                             }
                         } else {
                             match join_remote(&pair.remote, &name) {
@@ -581,6 +612,7 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                                     answer: None,
                                     mode,
                                     folder: Some(tid),
+                                    edit: None,
                                 },
                                 None => {
                                     ctx.control.finish(child);
