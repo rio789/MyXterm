@@ -1067,6 +1067,7 @@ acceptance = '''
 2. Modes follow terminal / follow browser / independent / manual sync work; follow terminal uses OSC 7 only for the bound host; duplicate sessions to one host and login-script output never change the binding (REG-026). [all]
 3. steps: "Open Files for current pane" ceiling 1, 0 extra auth prompts, bound host named before the listing, first listing <= 500 ms on LAN. [all]
 4. Rapid tab switching with pending listings never shows another session's listing (REG-004). [all]
+5. Follow terminal folder and Show hidden files default to off and restore independently per saved SSH session when Files reopens. [all]
 Regression requirements: REG-004, REG-008, REG-026
 '''
 wave = 1
@@ -1078,7 +1079,7 @@ area = "files"
 tier = "P0"
 status = "partial"
 test_status = "partial"
-notes = "v0.3 (2026-11-27, design review R1 fixes): F2 rename (never replaces: hardlink+remove or checked rename), delete confirmation with host, full path, item count and recursive scope, chmod confirmation old to new (symlinks refused), copy path; PROD plate, no Enter default and a second press for delete/chmod on PROD; cards keyboard-operable; recursive delete re-checks lstat/realpath before each read/remove and enforces the 10k cap while deleting. Not done: favorites/recent, back/forward, chown, previews, context menu, owner/sticky checks before descending; not visually verified. 2026-11-28 (owner lab test, fix/files-parent-row): a `..` row first in every folder but the root (Enter/double-click = Up/Backspace; never marked, dragged, renamed, deleted or counted; type-to-find skips it; every sort keeps it first; also above the empty-folder message); SIZE/MODIFIED/PERMS cells now sit under their headers (rows are stretched to the list width: a uniform_list item is laid out as its own flex root and shrank to its content; header and rows share one frame of inset, padding, icon slot and gutter; fact cells clip). Tests: file_list unit tests for the `..` row model and the column budget; no visual check run"
+notes = "v0.3 (2026-11-27, design review R1 fixes): F2 rename (never replaces: hardlink+remove or checked rename), delete confirmation with host, full path, item count and recursive scope, chmod confirmation old to new (symlinks refused), copy path; PROD plate, no Enter default and a second press for delete/chmod on PROD; cards keyboard-operable; recursive delete re-checks lstat/realpath before each read/remove and enforces the 10k cap while deleting. Not done: favorites/recent, back/forward, chown, previews, context menu, owner/sticky checks before descending; not visually verified. 2026-11-28 (owner lab test, fix/files-parent-row): a `..` row first in every folder but the root (Enter/double-click = Up/Backspace; never marked, dragged, renamed, deleted or counted; type-to-find skips it; every sort keeps it first; also above the empty-folder message); SIZE/MODIFIED/PERMS cells now sit under their headers (rows are stretched to the list width: a uniform_list item is laid out as its own flex root and shrank to its content; header and rows share one frame of inset, padding, icon slot and gutter; fact cells clip). Tests: file_list unit tests for the `..` row model and the column budget; no visual check run | Files dock: standard folder deletion counts after confirmation. Quick Delete (rm) uses the bound SSH shell after confirmation, skips the count and retains the PROD second confirmation. Shell access is required for Quick Delete."
 mobaxterm = "both"
 source = "M08 T8.3; mandate §14"
 acceptance = '''
@@ -2891,7 +2892,7 @@ status = "partial"
 test_status = "partial"
 mobaxterm = "none"
 source = "USER_PAIN_POINTS top requests #10 (Submarine #226, #72)"
-notes = "v0.3 (2026-11-27, design review R1 B2 fixed): Open a terminal here opens a pane next to the bound pane with the same connection options (control master), -o RemoteCommand=none, -t, and a constant remote script that decodes the folder from a base64 word (ADR-0006: no data in the command string); tested with hostile names under sh, bash, zsh, dash, tcsh (fish and busybox not installed here). The cd-the-bound-pane variant is not done. Only on the Files panel bound host+identity (REG-026)."
+notes = "v0.3 (2026-11-27, design review R1 B2 fixed): Open a terminal here opens a pane next to the bound pane with the same connection options (control master), -o RemoteCommand=none, -t, and a constant remote script that decodes the folder from a base64 word (ADR-0006: no data in the command string); tested with hostile names under sh, bash, zsh, dash, tcsh (fish and busybox not installed here). The cd-the-bound-pane variant is not done. Only on the Files panel bound host+identity (REG-026). The Files toolbar entry has since been removed."
 acceptance = '''
 1. From a Files folder, "Open terminal here" opens a new pane on the panel's bound host and identity (same control master: 0 extra prompts) whose shell starts in that folder. [macos, linux]
 2. The path is passed as one quoted literal: names with spaces, quotes, $(...), backticks and newlines never execute anything (REG-016, REG-026). [all]

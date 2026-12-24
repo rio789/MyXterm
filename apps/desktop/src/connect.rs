@@ -256,7 +256,8 @@ impl SshTarget {
     /// control master: no second sign-in), a TTY, and a constant remote command that `cd`s into `dir` (sent as base64
     /// data, never quoted into the command line: design review R1 B2) and starts the login shell. The saved session's
     /// own remote command is left out for this pane.
-    pub fn command_in_dir(&self, dir: &str) -> Option<Command> {
+    #[cfg(test)]
+    fn command_in_dir(&self, dir: &str) -> Option<Command> {
         let remote = jettyterm_files::terminal_here_command(dir)?;
         let mut cmd = self.command();
         let mut args = Vec::with_capacity(cmd.args.len() + 4);

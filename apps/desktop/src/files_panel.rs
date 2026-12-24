@@ -490,22 +490,20 @@ pub struct FilesPanel {
     chmod: Option<Chmod>,
     /// chmod waiting for confirmation (old → new mode).
     confirm_chmod: Option<ChmodConfirm>,
-    /// Request generation of the pending delete count (separate from listing generations: minor 13).
-    count_gen: u64,
     /// Keyboard state of the card that owns the keyboard (conflict, delete, chmod).
     nav: CardNav,
     width: Rc<Cell<f32>>,
     _subs: Vec<Subscription>,
 }
 
-/// "Delete … ?" for one entry. Folders are deleted only after the count is known and the button names it.
+/// A confirmed delete is scoped to the entry and folder shown by this card.
 #[derive(Debug, Clone, PartialEq)]
 struct DeleteConfirm {
     name: String,
     is_dir: bool,
     generation: u64,
-    /// `None` while counting; `(items, truncated)` once known.
-    count: Option<(u64, bool)>,
+    dir: String,
+    quick: bool,
 }
 
 /// "Change permissions of … from 644 to 755?" (design review R1 B3: chmod is confirmed like delete).
@@ -694,8 +692,8 @@ struct Chmod {
 /// What the Files panel asks the workspace to do.
 pub enum FilesEvent {
     StartDirectory(String),
-    /// Open a new pane on the bound host in this folder (SFTP-105). The path is data: it is quoted, never interpreted.
-    OpenTerminalHere(String),
+    Follow(bool),
+    ShowHidden(bool),
     /// [`FilesPanel::sftp`] changed (the dock follows it: files_auto).
     SftpChanged,
     /// "Open in Commander" was pressed in the dock header.
@@ -860,6 +858,8 @@ impl FilesPanel {
         fc: Entity<FileConn>,
         target: &SshTarget,
         start_dir: Option<String>,
+        prefs: crate::app_settings::FilesPreferences,
+        cwd: Option<WorkingDir>,
         cx: &mut Context<Self>,
     ) -> FilesPanel {
         let subs = vec![
@@ -872,6 +872,8 @@ impl FilesPanel {
             let f = fc.read(cx);
             (f.label.clone(), f.remote_host.clone())
         };
+        let mut list = FileList::new();
+        list.show_hidden = prefs.show_hidden;
         let mut panel = FilesPanel {
             fc,
             conn: Conn::Starting,
@@ -879,7 +881,7 @@ impl FilesPanel {
             home: String::new(),
             label,
             environment: None,
-            list: FileList::new(),
+            list,
             generation: 0,
             loading: false,
             pending: Pending::Browse,
@@ -897,9 +899,9 @@ impl FilesPanel {
             scp_field: None,
             bound_hosts: vec![target.host.clone()],
             target_host: target.host.clone(),
-            follow: false,
-            term_cwd: None,
-            osc7_seen: false,
+            follow: prefs.follow,
+            osc7_seen: cwd.is_some(),
+            term_cwd: cwd,
             probe_unknown: false,
             goto_pending: false,
             transfer_tick: None,
@@ -908,7 +910,6 @@ impl FilesPanel {
             confirm_delete: None,
             chmod: None,
             confirm_chmod: None,
-            count_gen: 0,
             nav: CardNav {
                 id: None,
                 selected: None,
@@ -959,6 +960,9 @@ impl FilesPanel {
                     _ => self.list.path.clone(), // reconnected: stay where the user was
                 };
                 self.navigate(start, Pending::Browse, cx);
+                if self.follow {
+                    self.probe_now(cx);
+                }
             }
             Conn::Ready => {}
             Conn::Starting | Conn::Waiting => self.loading = false,
@@ -1009,17 +1013,7 @@ impl FilesPanel {
                 }
             }
             ConnEvent::TermFolder(t) => self.on_term_folder(t, cx),
-            ConnEvent::Counted {
-                generation,
-                items,
-                truncated,
-            } => {
-                if let Some(c) = self.confirm_delete.as_mut()
-                    && c.generation == generation
-                {
-                    c.count = Some((items, truncated));
-                }
-            }
+            ConnEvent::Counted { .. } => {}
             ConnEvent::Listing {
                 generation,
                 path,
@@ -1303,15 +1297,6 @@ impl FilesPanel {
     /// Presses a card button (click or keyboard). Destructive ones on PROD arm first (B3).
     fn press(&mut self, action: CardAction, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.nav.id else { return };
-        // A folder delete can't be pressed until its count is known (and isn't over the cap).
-        if action == CardAction::Delete
-            && !self
-                .confirm_delete
-                .as_ref()
-                .is_some_and(|d| matches!(d.count, Some((_, false))))
-        {
-            return;
-        }
         if press_outcome(action, self.is_prod(), self.nav.armed) == PressOutcome::Arm {
             self.nav.armed = Some(action);
             self.nav.selected = card_actions(id).iter().position(|&a| a == action);
@@ -1373,8 +1358,19 @@ impl FilesPanel {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_preferences(&self) -> (bool, bool) {
+        (self.follow, self.list.show_hidden)
+    }
+
+    fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
+        self.list.toggle_hidden();
+        cx.emit(FilesEvent::ShowHidden(self.list.show_hidden));
+    }
+
     fn toggle_follow(&mut self, cx: &mut Context<Self>) {
         self.follow = !self.follow;
+        cx.emit(FilesEvent::Follow(self.follow));
         if self.follow {
             self.go_to_terminal_folder(cx);
             self.probe_now(cx);
@@ -1520,30 +1516,22 @@ impl FilesPanel {
         cx.notify();
     }
 
-    fn begin_delete(&mut self, cx: &mut Context<Self>) {
-        let Some(e) = self.list.selected_entry().cloned() else {
+    fn begin_delete(&mut self, quick: bool, cx: &mut Context<Self>) {
+        let Some(e) = self.list.selected_entry() else {
             return;
         };
-        if self.conn != Conn::Ready {
+        if self.conn != Conn::Ready
+            || self.loading
+            || join_remote(&self.list.path, &e.name).is_none()
+        {
             return;
         }
-        let path = self.list.path.clone();
-        let name = e.name.clone();
-        let is_dir = e.is_dir;
-        let generation = self.fc.update(cx, |c, _| {
-            let g = c.generation();
-            // Folders: count first, so the button can say exactly what goes.
-            if is_dir {
-                c.count(path, vec![name], g);
-            }
-            g
-        });
-        self.count_gen = generation;
         self.confirm_delete = Some(DeleteConfirm {
-            name: e.name,
+            name: e.name.clone(),
             is_dir: e.is_dir,
-            generation,
-            count: (!e.is_dir).then_some((1, false)),
+            generation: self.fc.update(cx, |c, _| c.generation()),
+            dir: self.list.path.clone(),
+            quick,
         });
     }
 
@@ -1551,16 +1539,22 @@ impl FilesPanel {
         let Some(c) = self.confirm_delete.take() else {
             return;
         };
-        match c.count {
-            Some((_, false)) => self.operate(
-                Op::Delete {
-                    names: vec![c.name],
-                    recursive: c.is_dir,
-                },
-                cx,
-            ),
-            _ => self.confirm_delete = Some(c), // still counting, or too big: nothing happens
+        if self.list.path != c.dir || self.loading || self.conn != Conn::Ready {
+            return;
         }
+        let op = if c.quick {
+            Op::QuickDelete {
+                name: c.name,
+                recursive: c.is_dir,
+            }
+        } else {
+            // The engine counts folders now, before its bounded recursive delete.
+            Op::Delete {
+                names: vec![c.name],
+                recursive: c.is_dir,
+            }
+        };
+        self.operate(op, cx);
     }
 
     fn begin_chmod(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1628,23 +1622,6 @@ impl FilesPanel {
             None => {
                 self.notice = Some("Permissions are 3 or 4 octal digits, like 644 or 0755".into())
             }
-        }
-    }
-
-    /// The folder to open a terminal in: the selected folder, else the current one.
-    fn terminal_target(&self) -> Option<String> {
-        match self.list.selected_entry() {
-            Some(e) if e.is_dir => join_remote(&self.list.path, &e.name),
-            _ => (!self.list.path.is_empty()).then(|| self.list.path.clone()),
-        }
-    }
-
-    fn open_terminal_here(&mut self, cx: &mut Context<Self>) {
-        if self.conn != Conn::Ready {
-            return;
-        }
-        if let Some(dir) = self.terminal_target() {
-            cx.emit(FilesEvent::OpenTerminalHere(dir));
         }
     }
 
@@ -1850,9 +1827,9 @@ impl FilesPanel {
             k if k == keys::REFRESH || k == "f5" => self.refresh(cx),
             k if k == keys::EDIT_PATH => self.begin_path_edit(window, cx),
             k if k == keys::NEW_FOLDER => self.begin_new_folder(window, cx),
-            k if k == keys::TOGGLE_HIDDEN => self.list.toggle_hidden(),
+            k if k == keys::TOGGLE_HIDDEN => self.toggle_hidden(cx),
             k if k == keys::PERMISSIONS => self.begin_chmod(window, cx),
-            k if k == keys::DELETE => self.begin_delete(cx),
+            k if k == keys::DELETE => self.begin_delete(false, cx),
             "f2" => self.begin_rename(window, cx),
             "down" => self.list.select(cur.map_or(0, |i| i + 1)),
             "up" => self.list.select(cur.map_or(0, |i| i.saturating_sub(1))),
@@ -2252,16 +2229,6 @@ impl FilesPanel {
             )
             .when(!compact, |d| d.child(separator()))
             .child(
-                button("files-term-here", "split-right", ready, false)
-                    .tooltip(tip(
-                        crate::i18n::text(cx, "sftp-toolbar-terminal", "Open a terminal here (new pane on this host, in the selected or current folder)"),
-                        &[],
-                    ))
-                    .when(ready, |d| {
-                        d.on_click(cx.listener(|p, _, _, cx| p.open_terminal_here(cx)))
-                    }),
-            )
-            .child(
                 button("files-follow", "link", true, self.follow)
                     .tooltip(tip(
                         if self.follow && self.probe_unknown {
@@ -2307,10 +2274,6 @@ impl FilesPanel {
                         }))
                     })
             })
-            .child(div().flex_1())
-            .when_some(self.environment.as_deref(), |d, env| {
-                d.child(plate(env_label(env), env_style(env).0, true))
-            })
             .child(
                 button("files-checksum", "check", true, checksum)
                     .tooltip(tip(
@@ -2342,10 +2305,14 @@ impl FilesPanel {
                     keys::TOGGLE_HIDDEN_CAPS,
                 ))
                 .on_click(cx.listener(|p, _, _, cx| {
-                    p.list.toggle_hidden();
+                    p.toggle_hidden(cx);
                     cx.notify();
                 })),
             )
+            .child(div().flex_1())
+            .when_some(self.environment.as_deref(), |d, env| {
+                d.child(plate(env_label(env), env_style(env).0, true))
+            })
             .when(!compact, |d| d.child(plate("SFTP".into(), color::TEXT_TERTIARY, false)))
             .child(
                 button("files-commander", "columns", ready, false)
@@ -2740,7 +2707,7 @@ impl FilesPanel {
     fn delete_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let target = self.confirm_delete.as_ref()?;
         let name = display_name(&target.name);
-        let path = join_remote(&self.list.path, &target.name)?;
+        let path = join_remote(&target.dir, &target.name)?;
         let question = if target.is_dir {
             tr(
                 cx,
@@ -2751,17 +2718,14 @@ impl FilesPanel {
             tr(cx, "sftp-delete-file", "Delete “$name”?")
         }
         .replace("$name", &name);
-        let ready = matches!(target.count, Some((_, false)));
-        let detail = match target.count {
-            None => tr(cx, "sftp-delete-counting", "Counting items…"),
-            Some((_, true)) => tr(cx, "sftp-delete-limit", "Too many items to delete here."),
-            Some((n, false)) if target.is_dir => tr(
+        let detail = if target.quick {
+            tr(
                 cx,
-                "sftp-delete-total",
-                "$count items. This cannot be undone.",
+                "sftp-delete-quick-warning",
+                "Runs rm on the remote host. This cannot be undone.",
             )
-            .replace("$count", &n.to_string()),
-            _ => tr(cx, "sftp-delete-warning", "This cannot be undone."),
+        } else {
+            tr(cx, "sftp-delete-warning", "This cannot be undone.")
         };
         let armed = self.nav.armed == Some(CardAction::Delete);
         let confirm = if armed {
@@ -2796,7 +2760,11 @@ impl FilesPanel {
                     .items_center()
                     .gap_2()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr(cx, "sftp-delete-title", "Confirm deletion"))
+                    .child(if target.quick {
+                        tr(cx, "sftp-menu-quick-delete", "Quick Delete (rm)")
+                    } else {
+                        tr(cx, "sftp-delete-title", "Confirm deletion")
+                    })
                     .when(self.is_prod(), |d| {
                         d.child(plate("PROD".into(), color::PROD, true))
                     }),
@@ -2841,7 +2809,7 @@ impl FilesPanel {
                         .bg(c(color::BORDER)),
                     )
                     .child(
-                        self.card_button(1, CardAction::Delete, confirm, ready, cx)
+                        self.card_button(1, CardAction::Delete, confirm, true, cx)
                             .debug_selector(|| "delete-confirm".into())
                             .flex_1()
                             .border_2()
@@ -3643,7 +3611,7 @@ impl FilesPanel {
                         d.child(div().pt(px(8.0)).child(
                             text_button("files-show-hidden", crate::i18n::text(cx, "file-list-show", "Show hidden files"), false).on_click(
                                 cx.listener(|p, _, _, cx| {
-                                    p.list.toggle_hidden();
+                                    p.toggle_hidden(cx);
                                     cx.notify();
                                 }),
                             ),

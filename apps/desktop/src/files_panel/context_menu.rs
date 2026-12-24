@@ -18,8 +18,9 @@ enum Action {
     Folder,
     File,
     Rename,
-    Permissions,
     Delete,
+    QuickDelete,
+    Permissions,
 }
 use Action::*;
 
@@ -35,6 +36,7 @@ const ENTRY: &[Action] = &[
     Rename,
     Permissions,
     Delete,
+    QuickDelete,
 ];
 
 impl Action {
@@ -51,6 +53,7 @@ impl Action {
             Rename => ("sftp-menu-rename", "Rename", "file"),
             Permissions => ("sftp-menu-permissions", "Permissions", "lock"),
             Delete => ("sftp-menu-delete", "Delete", "trash"),
+            QuickDelete => ("sftp-menu-quick-delete", "Quick Delete (rm)", "trash"),
         }
     }
 }
@@ -119,7 +122,8 @@ impl FilesPanel {
             }
             Rename => self.begin_rename(window, cx),
             Permissions => self.begin_chmod(window, cx),
-            Delete => self.begin_delete(cx),
+            Delete => self.begin_delete(false, cx),
+            QuickDelete => self.begin_delete(true, cx),
         }
     }
 
@@ -161,7 +165,7 @@ impl FilesPanel {
                 Download => self.download_entry().is_some(),
                 _ => true,
             };
-            let fg = if action == Delete {
+            let fg = if matches!(action, Delete | QuickDelete) {
                 color::ERROR
             } else {
                 color::TEXT

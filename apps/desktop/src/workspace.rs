@@ -599,6 +599,7 @@ pub struct Workspace {
     /// column already in place (files_auto, BUG-075).
     files_seen: Vec<String>,
     files_start_dirs: std::collections::BTreeMap<String, String>,
+    files_preferences: std::collections::BTreeMap<String, crate::app_settings::FilesPreferences>,
     /// Keyword highlighting of terminal output (TERM-015), app-wide.
     highlight: bool,
     /// The Rich highlighting profile (ENV_COLOUR_R1 §4.2), app-wide.
@@ -951,6 +952,7 @@ impl Workspace {
             files_auto: settings.files_auto_open,
             files_seen: settings.files_seen.clone(),
             files_start_dirs: settings.files_start_dirs.clone(),
+            files_preferences: settings.files_preferences.clone(),
             highlight: {
                 crate::terminal_view::set_highlight(settings.highlight_output);
                 settings.highlight_output
@@ -2971,20 +2973,19 @@ impl Workspace {
             .as_ref()
             .and_then(|id| self.files_start_dirs.get(id))
             .cloned();
-        let panel = cx.new(|cx| {
-            let mut panel = FilesPanel::new(fc, &target, start, cx);
-            if let Some(wd) = cwd {
-                panel.set_terminal_cwd(wd, cx);
-            }
-            panel
-        });
+        let prefs = pane
+            .session
+            .as_ref()
+            .and_then(|id| self.files_preferences.get(id))
+            .copied()
+            .unwrap_or_default();
+        let panel = cx.new(|cx| FilesPanel::new(fc, &target, start, prefs, cwd, cx));
         pane.files = Some(panel.clone());
         self.wire_files(view, &panel, window, cx);
         cx.notify();
     }
 
-    /// The Files panel hears its own pane's OSC 7 reports (SFTP-003; the panel checks the host) and asks for
-    /// "Open terminal here" (SFTP-105).
+    /// The Files panel hears its own pane's OSC 7 reports (SFTP-003; the panel checks the host).
     fn wire_files(
         &mut self,
         view: &Entity<TerminalView>,
@@ -3009,7 +3010,9 @@ impl Workspace {
             panel,
             window,
             move |ws, _, ev: &FilesEvent, window, cx| match ev {
-                FilesEvent::StartDirectory(path) => {
+                FilesEvent::StartDirectory(_)
+                | FilesEvent::Follow(_)
+                | FilesEvent::ShowHidden(_) => {
                     if let Some(view) = source.upgrade()
                         && let Some(id) = ws.tabs.iter().find_map(|tab| match tab {
                             Tab::Terminal(t) => t
@@ -3020,13 +3023,19 @@ impl Workspace {
                             _ => None,
                         })
                     {
-                        ws.files_start_dirs.insert(id, path.clone());
+                        match ev {
+                            FilesEvent::StartDirectory(path) => {
+                                ws.files_start_dirs.insert(id, path.clone());
+                            }
+                            FilesEvent::Follow(on) => {
+                                ws.files_preferences.entry(id).or_default().follow = *on
+                            }
+                            FilesEvent::ShowHidden(on) => {
+                                ws.files_preferences.entry(id).or_default().show_hidden = *on
+                            }
+                            _ => unreachable!(),
+                        }
                         ws.save_settings();
-                    }
-                }
-                FilesEvent::OpenTerminalHere(dir) => {
-                    if let Some(view) = source.upgrade() {
-                        ws.open_terminal_here(&view, dir, window, cx);
                     }
                 }
                 // Nothing moves: not the dock (files_auto, BUG-075), not the keyboard.
@@ -3112,63 +3121,6 @@ impl Workspace {
                     "Open the Commander from an SSH tab: it uses that tab's connection, so there is no second sign-in."
                         .into(),
                 );
-                cx.notify();
-            }
-        }
-    }
-
-    /// Opens a pane next to `source` on the same host (same control master: no second sign-in) that starts in `dir`.
-    fn open_terminal_here(
-        &mut self,
-        source: &Entity<TerminalView>,
-        dir: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let identity = source.read(cx).identity().clone();
-        let Identity::Ssh(target) = &identity else {
-            return;
-        };
-        let Some(pos) = self.tabs.iter().position(
-            |t| matches!(t, Tab::Terminal(t) if t.panes.iter().any(|p| &p.view == source)),
-        ) else {
-            return;
-        };
-        let Some(cmd) = target.command_in_dir(dir) else {
-            self.banner = Some("That folder name can't be passed to a shell.".into());
-            cx.notify();
-            return;
-        };
-        let session = match &self.tabs[pos] {
-            Tab::Terminal(t) if t.panes.len() >= MAX_PANES => {
-                self.banner = Some(format!("A tab holds at most {MAX_PANES} panes."));
-                cx.notify();
-                return;
-            }
-            Tab::Terminal(t) => t
-                .panes
-                .iter()
-                .find(|p| &p.view == source)
-                .and_then(|p| p.session.clone()),
-            _ => None,
-        };
-        match self.new_pane(cmd, identity.clone(), session, window, cx) {
-            Ok(pane) => {
-                let focus = pane.view.focus_handle(cx);
-                let at = match self.tabs.get(pos) {
-                    Some(Tab::Terminal(t)) => t
-                        .panes
-                        .iter()
-                        .position(|p| &p.view == source)
-                        .map_or(t.panes.len(), |i| i + 1),
-                    _ => 0,
-                };
-                self.insert_pane(pos, at, pane, None, cx);
-                window.focus(&focus, cx);
-                cx.notify();
-            }
-            Err(e) => {
-                self.banner = Some(format!("Couldn't open a terminal here: {e}"));
                 cx.notify();
             }
         }
@@ -7686,6 +7638,7 @@ impl Workspace {
             files_auto_open: self.files_auto,
             files_seen: self.files_seen.clone(),
             files_start_dirs: self.files_start_dirs.clone(),
+            files_preferences: self.files_preferences.clone(),
             highlight_output: self.highlight,
             highlight_rich: self.highlight_rich,
             copy_on_select: self.copy_on_select,
@@ -11865,6 +11818,74 @@ mod close_guard_ui_tests {
     }
 
     #[test]
+    fn files_preferences_survive_reopening() {
+        in_profile("workspace::close_guard_ui_tests::files_preferences_round_trip");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by files_preferences_survive_reopening"]
+    fn files_preferences_round_trip(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 0);
+        ws.update_in(cx, |ws, window, cx| {
+            live_tab(ws, "preferences", None, cx);
+            ws.active = ws.tabs.len() - 1;
+            ws.files_auto = false;
+            ws.files_open = true;
+            ws.ensure_files(window, cx);
+            cx.notify();
+        });
+        for (expected, width) in [(true, 1440.0), (false, 1400.0)] {
+            // Lay out the newly created panel before reading its button bounds.
+            cx.simulate_resize(gpui::size(px(width), px(700.0)));
+            cx.run_until_parked();
+            for button in ["files-follow", "files-hidden"] {
+                let pos = cx.debug_bounds(button).expect(button).center();
+                cx.simulate_click(pos, gpui::Modifiers::none());
+                cx.run_until_parked();
+            }
+            let (saved, warning) = crate::app_settings::load();
+            assert!(warning.is_none(), "{warning:?}");
+            ws.update_in(cx, |ws, window, cx| {
+                let Tab::Terminal(tab) = &mut ws.tabs[ws.active] else {
+                    unreachable!()
+                };
+                let id = tab.pane().session.as_ref().unwrap();
+                assert_eq!(
+                    tab.pane()
+                        .files
+                        .as_ref()
+                        .unwrap()
+                        .read(cx)
+                        .test_preferences(),
+                    (expected, expected),
+                    "after click"
+                );
+                assert_eq!(ws.files_preferences[id].follow, expected);
+                assert_eq!(saved.files_preferences[id].follow, expected);
+                assert_eq!(saved.files_preferences[id].show_hidden, expected);
+                ws.files_preferences = saved.files_preferences;
+                tab.pane_mut().files = None;
+                ws.ensure_files(window, cx);
+                let Tab::Terminal(tab) = &ws.tabs[ws.active] else {
+                    unreachable!()
+                };
+                assert_eq!(
+                    tab.pane()
+                        .files
+                        .as_ref()
+                        .unwrap()
+                        .read(cx)
+                        .test_preferences(),
+                    (expected, expected),
+                    "after reopen"
+                );
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+    }
+
+    #[test]
     fn files_dock_width_can_be_dragged() {
         in_profile("workspace::close_guard_ui_tests::files_dock_drag");
     }
@@ -11894,13 +11915,13 @@ mod close_guard_ui_tests {
             if dock.size.width >= px(260.0) {
                 assert_eq!(bar.size.height, px(36.0), "dock {dock:?}");
             }
+            assert!(cx.debug_bounds("files-term-here").is_none());
             for id in [
                 "files-up",
                 "files-refresh",
                 "files-mkdir",
                 "files-upload",
                 "files-download",
-                "files-term-here",
                 "files-follow",
                 "files-goto-term",
                 "files-checksum",
@@ -11985,6 +12006,7 @@ mod close_guard_ui_tests {
             "sftp-menu-rename",
             "sftp-menu-permissions",
             "sftp-menu-delete",
+            "sftp-menu-quick-delete",
         ] {
             assert!(cx.debug_bounds(key).is_some(), "{key}");
         }
@@ -12066,6 +12088,7 @@ mod close_guard_ui_tests {
             ("sftp-menu-rename", "files-rename"),
             ("sftp-menu-permissions", "files-chmod"),
             ("sftp-menu-delete", "files-delete-card"),
+            ("sftp-menu-quick-delete", "files-delete-card"),
         ] {
             right_click(cx, "file-row-2");
             let row = cx.debug_bounds("file-row-2").unwrap();
@@ -12150,6 +12173,13 @@ mod close_guard_ui_tests {
             assert!((files - expected).abs() <= 3.0, "Files width was {files}");
             assert!((files + terminal - default_files - default_terminal).abs() <= 1.0);
         }
+
+        // A folder's confirmation can be accepted without a count response.
+        right_click(cx, "file-row-1");
+        click(cx, "sftp-menu-delete");
+        assert!(cx.debug_bounds("files-delete-card").is_some());
+        click(cx, "delete-confirm");
+        assert!(cx.debug_bounds("files-delete-card").is_none());
 
         let restored = widths(cx);
         cx.simulate_resize(gpui::size(px(680.0), px(700.0)));

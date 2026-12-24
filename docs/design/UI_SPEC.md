@@ -43,7 +43,7 @@ setting. Chosen over "reserve for every SSH tab" (an empty column beside every n
 setting exists for). What is remembered is the session id only (`files_seen` in settings.toml, capped), never a host name.
 Right-click the Files list background to refresh, copy the current path, set the start folder, upload or create a folder or file.
 New file and New folder open the same window-centered modal with the destination, a focused name field, Cancel and Create. Enter submits, Esc cancels.
-Right-click an entry to select it and act on that entry. Delete opens a centered confirmation dialog. Folder deletion waits for the recursive count and PROD still requires a second confirmation.
+Right-click an entry to select it and act on that entry. Delete opens a centered confirmation dialog immediately. Standard SFTP deletion counts a folder after confirmation and before deleting it. Quick Delete (rm) uses the remote SSH shell and skips the count. Both are permanent and require a second confirmation on PROD.
 Rename edits the name in its original list row. Enter saves, and Esc or a click outside cancels.
 Transfer conflicts open a centered dialog comparing both files. Esc skips the current conflict. Batch choices retain PROD overwrite safeguards.
 For folder uploads and downloads, ask once before merging each existing destination root. Skip writes nothing. Overwrite includes matching nested files and preserves entries found only at the destination. PROD confirms the root twice. Downloads into new folders need no confirmation. If a conflicting file appears in a new download folder during transfer, leave it untouched and report it as skipped.
@@ -52,7 +52,7 @@ The active transfer row shows bytes and percentage between the name and the fold
 Folder transfers count successfully copied files, including nested and empty files. Uploads count the local source before copying. Downloads start copying from each directory as soon as it is listed. The total is shown once all source directories have been listed successfully.
 Download in the toolbar and the context menu works for files and folders. Folder downloads preserve the directory structure, including empty folders, in the local Downloads folder. Symbolic links inside the folder are skipped. Enter and double-click still open folders for browsing.
 Folder history summaries and the download history tooltip's file-manager hint follow the interface language. Names, paths and diagnostic text are kept as received.
-The start folder is saved per saved SSH session. A missing start folder falls back to the server home.
+Each saved SSH session remembers its start folder, Follow terminal folder and Show hidden files. Both switches default to off. When following, a known directory on the bound host takes precedence over the start folder. A missing start folder falls back to the server home.
 Edit opens a private local copy in a text editor. Saving queues an upload to the original path. Consecutive saves are
 combined while the current upload finishes. The dock uses transfer history for the result and adds no edit controls.
 The original remote revision is checked before committing. PROD still requires overwrite confirmation. If a save fails,

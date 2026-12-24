@@ -256,6 +256,8 @@ pub enum Op {
     /// Files and symlinks are removed (a link, never its target). Folders only with `recursive`, which removes
     /// at most [`MAX_DELETE_ENTRIES`] entries and refuses (deleting nothing more) beyond that.
     Delete { names: Vec<String>, recursive: bool },
+    /// Use the remote shell to remove one confirmed entry without a recursive SFTP walk.
+    QuickDelete { name: String, recursive: bool },
     /// Permission bits (`mode & 0o7777`).
     Chmod { name: String, mode: u32 },
 }
@@ -1812,6 +1814,10 @@ async fn serve<F: RemoteFs>(
             _ => None,
         }
     };
+    let quick_delete_transport = match commands {
+        Commands::WithHostname(t) => Some(t),
+        _ => None,
+    };
     let commands = match commands {
         Commands::None => None,
         Commands::Run(t) | Commands::WithHostname(t) => Some(t),
@@ -1854,7 +1860,9 @@ async fn serve<F: RemoteFs>(
                     op,
                     generation,
                 } => {
-                    if let Err(message) = run_op(fs, &dir, &op, options).await {
+                    if let Err(message) =
+                        run_op(fs, &dir, &op, options, quick_delete_transport).await
+                    {
                         notify(Event::OperationFailed { message });
                     }
                     notify(list_event(fs, &dir, generation).await);
@@ -1977,6 +1985,7 @@ enum Helper {
     Hostname,
     Hash,
     TermFolder,
+    QuickDelete,
 }
 
 /// Runs a helper on the bound host through the terminal's connection: writes `stdin`, then EOF, and reads at most
@@ -1996,6 +2005,7 @@ async fn run_helper(
                 // The script has no quote, backslash or `!`: single quotes are literal in every login shell.
                 Helper::Hash => c.arg(format!("sh -c '{HASH_SCRIPT}'")),
                 Helper::TermFolder => c.arg(format!("sh -c '{TERM_FOLDER_SCRIPT}'")),
+                Helper::QuickDelete => c.arg(format!("sh -c '{QUICK_DELETE_SCRIPT}'")),
             };
             c
         }
@@ -2005,6 +2015,7 @@ async fn run_helper(
                 Helper::Hostname => vec!["hostname".to_string()],
                 Helper::Hash => vec!["sh".into(), "-c".into(), HASH_SCRIPT.into()],
                 Helper::TermFolder => vec!["sh".into(), "-c".into(), TERM_FOLDER_SCRIPT.into()],
+                Helper::QuickDelete => vec!["sh".into(), "-c".into(), QUICK_DELETE_SCRIPT.into()],
             };
             return ch.exec(argv, stdin.to_vec(), max).await;
         }
@@ -2016,6 +2027,7 @@ async fn run_helper(
                     Helper::Hostname => "hostname",
                     Helper::Hash => HASH_SCRIPT,
                     Helper::TermFolder => TERM_FOLDER_SCRIPT,
+                    Helper::QuickDelete => QUICK_DELETE_SCRIPT,
                 })
                 .kill_on_drop(true);
             c
@@ -2042,6 +2054,65 @@ async fn run_helper(
             .and_then(|s| s.code())
             .and_then(|c| u32::try_from(c).ok()),
     })
+}
+
+// The mode and absolute path are data on stdin. The path ends in a double slash so short reads are rejected
+// and command substitution leaves any trailing newlines in the name intact. The Rust side disallows an interior
+// double slash. Use a relative operand only after pinning the confirmed physical parent as the working directory.
+const QUICK_DELETE_SCRIPT: &str = concat!(
+    r#"IFS= read -r mode || exit 2; p=$(cat) || exit 2; "#,
+    r#"case "$p" in /*//) p=${p%//};; *) exit 2;; esac; "#,
+    r#"name=${p##*/}; dir=${p%/*}; dir=${dir:-/}; "#,
+    r#"case "$name" in ""|.|..) exit 2;; esac; "#,
+    r#"cd -P "$dir" && [ "$PWD" = "$dir" ] || exit 3; "#,
+    r#"case "$mode" in "#,
+    r#"d) [ -L "./$name" ] && exit 3; [ -d "./$name" ] || exit 3; command rm -rf "./$name" || exit 4;; "#,
+    r#"f) command rm -f "./$name" || exit 4;; "#,
+    r#"*) exit 2;; esac; printf "%s" jettyterm-deleted"#
+);
+
+fn quick_delete_input(dir: &str, name: &str, recursive: bool) -> Option<Vec<u8>> {
+    if !dir.starts_with('/')
+        || dir.contains('\0')
+        || (dir != "/" && dir[1..].split('/').any(|p| matches!(p, "" | "." | "..")))
+    {
+        return None;
+    }
+    let path = join_remote(dir, name)?;
+    let mode = if recursive { 'd' } else { 'f' };
+    Some(format!("{mode}\n{path}//").into_bytes())
+}
+
+async fn quick_delete<F: RemoteFs>(
+    fs: &F,
+    transport: &Transport,
+    dir: &str,
+    name: &str,
+    recursive: bool,
+) -> Result<(), String> {
+    let input = quick_delete_input(dir, name, recursive)
+        .ok_or("Quick Delete requires a valid entry in an absolute, canonical folder.")?;
+    if fs.canonicalize(dir).await.ok().as_deref() != Some(dir) {
+        return Err("The parent folder changed. Quick Delete did not run.".into());
+    }
+    match tokio::time::timeout(
+        Duration::from_secs(300),
+        run_helper(transport, Helper::QuickDelete, &input, 512),
+    ).await {
+        Ok(Ok(out)) if out.exit_status == Some(0) && out.stdout == b"jettyterm-deleted" => Ok(()),
+        Ok(Ok(out)) if out.exit_status == Some(3) => Err(
+            "The target or its parent folder changed or could not be opened. Quick Delete stopped.".into()
+        ),
+        Ok(Ok(out)) if out.exit_status == Some(4) => Err(
+            "Remote rm failed. Some items may have been removed. Check the refreshed folder.".into()
+        ),
+        Ok(_) => Err(
+            "The server did not confirm Quick Delete. Check shell access and the refreshed folder before retrying.".into()
+        ),
+        Err(_) => Err(
+            "Quick Delete timed out. Some items may have been removed. Check the refreshed folder before retrying.".into()
+        ),
+    }
 }
 
 /// Finds the terminal's folder on a Linux server without the shell's help (for shells that send no OSC 7). It runs on
@@ -2292,7 +2363,13 @@ async fn list<F: RemoteFs>(fs: &F, path: &str) -> Result<(String, Vec<FileEntry>
     Ok((path, entries))
 }
 
-async fn run_op<F: RemoteFs>(fs: &F, dir: &str, op: &Op, options: Options) -> Result<(), String> {
+async fn run_op<F: RemoteFs>(
+    fs: &F,
+    dir: &str,
+    op: &Op,
+    options: Options,
+    quick_delete_transport: Option<&Transport>,
+) -> Result<(), String> {
     let path = |name: &str| {
         join_remote(dir, name)
             .ok_or_else(|| format!("“{name}” isn't a valid name (no “/”, “.” or “..”)"))
@@ -2352,6 +2429,10 @@ async fn run_op<F: RemoteFs>(fs: &F, dir: &str, op: &Op, options: Options) -> Re
             fs.set_mode(&p, mode & 0o7777)
                 .await
                 .map_err(|e| format!("couldn't change permissions of {p}: {e}"))
+        }
+        Op::QuickDelete { name, recursive } => {
+            let transport = quick_delete_transport.ok_or("Quick Delete requires an SSH shell.")?;
+            quick_delete(fs, transport, dir, name, *recursive).await
         }
         Op::Delete { names, recursive } => {
             let targets: Vec<String> = names.iter().map(|n| path(n)).collect::<Result<_, _>>()?;
@@ -5020,6 +5101,102 @@ mod tests {
             b"keep",
             "link target kept"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quick_delete_runs_rm_on_the_confirmed_literal_path_without_following_links() {
+        let Some(server) = sftp_server() else { return };
+        let h = channels_harness("quick-delete", FakeChannels::new(server, true, true));
+        assert!(matches!(h.next(), Event::Ready { .. }));
+
+        let name = "-空间 ' \" $ ` []\n";
+        let root = h.dir.join("remote");
+        let target = root.join(name);
+        let sibling = root.join(name.trim_end());
+        let outside = h.dir.join("outside");
+        std::fs::create_dir_all(outside.join("nested")).unwrap();
+        std::fs::write(outside.join("nested/keep"), b"keep").unwrap();
+        std::fs::create_dir(&sibling).unwrap();
+        std::fs::create_dir_all(target.join("nested")).unwrap();
+        std::fs::write(target.join("nested/remove"), b"remove").unwrap();
+        std::os::unix::fs::symlink(&outside, target.join("outside-link")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("linked-parent")).unwrap();
+
+        let quick = |name: &str, recursive| Op::QuickDelete {
+            name: name.into(),
+            recursive,
+        };
+        h.files.operate(h.remote(), quick(name, false), 1);
+        assert!(matches!(h.next(), Event::OperationFailed { .. }));
+        assert!(matches!(h.next(), Event::Listing { generation: 1, .. }));
+        assert!(
+            target.is_dir(),
+            "a file confirmation must not delete a folder"
+        );
+
+        h.files.operate(h.remote(), quick(name, true), 2);
+        assert!(matches!(h.next(), Event::Listing { generation: 2, .. }));
+        assert!(!target.exists());
+        assert!(sibling.is_dir(), "the last newline is part of the name");
+
+        h.files.operate(
+            format!("{}/linked-parent", h.remote()),
+            quick("nested", true),
+            3,
+        );
+        assert!(matches!(h.next(), Event::OperationFailed { .. }));
+        assert!(matches!(h.next(), Event::Listing { generation: 3, .. }));
+        h.files.operate(h.remote(), quick("linked-parent", true), 4);
+        assert!(matches!(h.next(), Event::OperationFailed { .. }));
+        assert!(matches!(h.next(), Event::Listing { generation: 4, .. }));
+        h.files
+            .operate(h.remote(), quick("linked-parent", false), 5);
+        assert!(matches!(h.next(), Event::Listing { generation: 5, .. }));
+        assert!(!root.join("linked-parent").exists());
+        assert_eq!(std::fs::read(outside.join("nested/keep")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn quick_delete_rejects_invalid_paths_and_preserves_root_entry_framing() {
+        for dir in [
+            "",
+            "relative",
+            "/tmp//else",
+            "//",
+            "/tmp/..",
+            "/tmp/.",
+            "/tmp/",
+        ] {
+            assert!(quick_delete_input(dir, "entry", true).is_none(), "{dir}");
+        }
+        for name in ["", ".", "..", "/etc", "some/path", "a\0b"] {
+            assert!(quick_delete_input("/", name, true).is_none(), "{name}");
+        }
+        assert_eq!(
+            quick_delete_input("/", "-entry", false).as_deref(),
+            Some(b"f\n/-entry//".as_slice())
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn quick_delete_refuses_an_incomplete_path_on_stdin() {
+        let Some(server) = sftp_server() else { return };
+        let h = Harness::start("quick-delete-short-input").unwrap();
+        let sub = h.dir.join("remote/keep");
+        std::fs::create_dir(&sub).unwrap();
+        let input = format!("d\n{}/keep/", h.remote());
+        let out = run_helper(
+            &Transport::Local(server),
+            Helper::QuickDelete,
+            input.as_bytes(),
+            512,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.exit_status, Some(2));
+        assert!(sub.is_dir());
     }
 
     /// M4: a folder reached through a link (or swapped for one) is refused, not followed; the cap holds while deleting.

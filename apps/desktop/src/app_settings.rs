@@ -13,6 +13,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Files toolbar preferences keyed by saved SSH session ID.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilesPreferences {
+    pub follow: bool,
+    pub show_hidden: bool,
+}
+
 /// User's theme choice. `System` follows the OS light/dark appearance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -157,6 +165,8 @@ pub struct Settings {
     pub files_seen: Vec<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub files_start_dirs: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub files_preferences: std::collections::BTreeMap<String, FilesPreferences>,
     /// Keyword highlighting of terminal output (TERM-015): errors, warnings, state changes, quiet timestamps.
     #[serde(default = "yes")]
     pub highlight_output: bool,
@@ -433,6 +443,7 @@ impl Default for Settings {
             files_auto_open: true,
             files_seen: Vec::new(),
             files_start_dirs: Default::default(),
+            files_preferences: Default::default(),
             highlight_output: true,
             highlight_rich: false,
             recent: Vec::new(),
