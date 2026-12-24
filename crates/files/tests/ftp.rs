@@ -455,6 +455,7 @@ fn folders_copy_both_ways_over_ftp() {
     assert!(h.mock.is_dir(b"/site/empty"));
     assert_eq!(h.mock.file(b"/site/css/a.css").unwrap(), b"p{}");
 
+    let before = h.mock.log().len();
     h.files.download_batch(vec!["/site".into()], h.local());
     let s = match h.next() {
         Event::FolderDone { summary, .. } => summary,
@@ -464,6 +465,25 @@ fn folders_copy_both_ways_over_ftp() {
     let l = h.local().join("site");
     assert_eq!(std::fs::read(l.join("css/a.css")).unwrap(), b"p{}");
     assert!(l.join("empty").is_dir());
+    let log = h.mock.log();
+    let commands = &log[before..];
+    let root_file = commands
+        .iter()
+        .position(|line| line == "RETR /site/index.html")
+        .expect("root file downloaded");
+    let subdir_listing = commands
+        .iter()
+        .position(|line| line == "MLSD /site/css")
+        .expect("nested directory listed");
+    assert!(root_file < subdir_listing, "{commands:?}");
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|line| *line == "MLSD /site/css")
+            .count(),
+        1,
+        "directory listing is not repeated",
+    );
     assert!(no_temp_files(&h.dir) && h.leftovers().is_empty());
 }
 

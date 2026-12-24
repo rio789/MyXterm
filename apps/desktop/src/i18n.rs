@@ -410,6 +410,53 @@ mod tests {
     }
 
     #[test]
+    fn sftp_toolbar_strings_resolve_in_both_languages() {
+        check_file_strings("sftp-toolbar-", "$path", 18);
+    }
+
+    #[test]
+    fn file_list_strings_resolve_in_both_languages() {
+        check_file_strings("file-list-", "$count", 26);
+    }
+
+    #[test]
+    fn sftp_menu_strings_resolve_in_both_languages() {
+        check_file_strings("sftp-menu-", "$count", 25);
+        check_file_strings("sftp-new-", "$path", 4);
+        check_file_strings("sftp-delete-", "$name", 9);
+    }
+
+    #[test]
+    fn sftp_transfer_reveal_hint_follows_interface_language() {
+        let key = "sftp-transfer-reveal";
+        assert_eq!(
+            resolve(None, Language::English, key).as_deref(),
+            Some("Click to open in file manager")
+        );
+        assert_eq!(
+            resolve(None, Language::SimplifiedChinese, key).as_deref(),
+            Some("点击在文件管理器中打开")
+        );
+    }
+
+    fn check_file_strings(prefix: &str, marker: &str, expected: usize) {
+        let settings = include_str!("../locales/en-US/settings.ftl");
+        let mut count = 0;
+        for (key, _) in settings
+            .lines()
+            .filter_map(|line| line.split_once(" = "))
+            .filter(|(key, _)| key.starts_with(prefix))
+        {
+            let en = resolve(None, Language::English, key).expect(key);
+            let zh = resolve(None, Language::SimplifiedChinese, key).expect(key);
+            assert_ne!(en, zh, "{key}");
+            assert_eq!(en.contains(marker), zh.contains(marker), "{key}");
+            count += 1;
+        }
+        assert_eq!(count, expected);
+    }
+
+    #[test]
     fn ssh_password_card_strings_resolve_in_both_languages() {
         let settings = include_str!("../locales/en-US/settings.ftl");
         for (key, _) in settings

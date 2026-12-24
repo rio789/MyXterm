@@ -18,14 +18,17 @@
 //! and after own operations, ENGINEERING_RULES §4).
 
 use crate::assets::icon;
-use crate::file_conn::{ConflictCard, Conn, ConnEvent, FileConn, Outcome, TransferModel};
+use crate::file_conn::{
+    ConflictCard, Conn, ConnEvent, FileConn, Outcome, TransferModel, folder_history_summary,
+};
 use crate::file_list::{
     Columns, DraggedFiles, FileList, ListHost, MONO_CHAR_PX, Side, crumbs, display_name,
     fit_crumbs, human_size, local_crumbs, middle_ellipsis, now_secs,
 };
 use crate::files_panel::{
-    CONFLICT_ACTIONS, CardAction, Field, FieldKey, NavKey, PressOutcome, combo, conflict_choice,
-    conflict_lines, conflict_target_line, keys, move_selection, nav_key, press_outcome, tip,
+    CONFLICT_ACTIONS, CardAction, Field, FieldKey, MERGE_ACTIONS, NavKey, PressOutcome, combo,
+    conflict_choice, conflict_lines, conflict_target_line, folder_conflict_lines, keys,
+    move_selection, nav_key, press_outcome, tip,
 };
 use crate::terminal_view::TerminalView;
 use crate::theme::{self, c, color, size};
@@ -1393,15 +1396,27 @@ impl CommanderView {
         let Some(id) = self.conflict_keys.0 else {
             return;
         };
+        let directory = self
+            .fc
+            .read(cx)
+            .transfers
+            .conflicts
+            .first()
+            .is_some_and(|c| c.directory);
+        let actions = if directory {
+            MERGE_ACTIONS
+        } else {
+            CONFLICT_ACTIONS
+        };
         let k = &ev.keystroke;
         let key = nav_key(k.key.as_str(), k.modifiers.shift);
-        if key == NavKey::ToggleAll {
+        if key == NavKey::ToggleAll && !directory {
             self.fc.update(cx, |c, cx| c.toggle_apply_all(cx));
         } else if key == NavKey::Ignored {
             return;
         } else if let Some(a) = {
             let prod = self.is_prod();
-            card_input(&mut self.conflict_keys.1, key, CONFLICT_ACTIONS, prod)
+            card_input(&mut self.conflict_keys.1, key, actions, prod)
         } {
             self.answer_conflict(id, a, window, cx);
         }
@@ -2236,21 +2251,38 @@ impl CommanderView {
     ) -> Option<gpui::AnyElement> {
         let card: &ConflictCard = tm.conflicts.first()?;
         let id = card.id;
-        let lines = conflict_lines(card, &self.label, now_secs());
+        let zh = crate::i18n::language(cx) == crate::i18n::Language::SimplifiedChinese;
+        let lines = if card.directory {
+            folder_conflict_lines(card, &self.label, zh)
+        } else {
+            conflict_lines(card, &self.label, now_secs())
+        };
         let prod = self.is_prod();
-        let rest = tm.batch_rest(card);
+        let rest = if card.directory {
+            0
+        } else {
+            tm.batch_rest(card)
+        };
         let mut buttons = div().flex().flex_wrap().gap(px(8.0));
-        for (i, (a, label)) in [
-            (CardAction::Skip, "Skip"),
-            (CardAction::Rename, "Keep both"),
-            (CardAction::NewerOnly, "Newer only"),
-            (CardAction::Overwrite, "Overwrite"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        let actions = if card.directory {
+            MERGE_ACTIONS
+        } else {
+            CONFLICT_ACTIONS
+        };
+        for (i, &a) in actions.iter().enumerate() {
+            let label = match a {
+                CardAction::Skip if card.directory && zh => "跳过",
+                CardAction::Skip => "Skip",
+                CardAction::Rename => "Keep both",
+                CardAction::NewerOnly => "Newer only",
+                CardAction::Overwrite if card.directory && zh => "覆盖",
+                CardAction::Overwrite => "Overwrite",
+                _ => unreachable!(),
+            };
             let armed = self.conflict_keys.1.armed == Some(a);
-            let label = if armed {
+            let label = if armed && card.directory && zh {
+                format!("再次按下以在 PROD {label}")
+            } else if armed {
                 format!("Press again: {label} on PROD")
             } else {
                 label.to_string()
@@ -2267,7 +2299,7 @@ impl CommanderView {
                 .on_click(cx.listener(move |v, _, window, cx| {
                     let prod = v.is_prod();
                     v.conflict_keys.1.selected = Some(i);
-                    if let Some(a) = card_press(&mut v.conflict_keys.1, a, CONFLICT_ACTIONS, prod) {
+                    if let Some(a) = card_press(&mut v.conflict_keys.1, a, actions, prod) {
                         v.answer_conflict(id, a, window, cx);
                     }
                     cx.notify();
@@ -2373,6 +2405,7 @@ impl CommanderView {
             return None;
         }
         let mut rows = div().flex().flex_col();
+        let zh = crate::i18n::language(cx) == crate::i18n::Language::SimplifiedChinese;
         for t in &tm.active {
             let id = t.id;
             let frac = if t.total > 0 {
@@ -2380,8 +2413,8 @@ impl CommanderView {
             } else {
                 0.0
             };
-            let what = match t.folder {
-                Some((done, seen)) => format!("{done} / {seen}+ files"),
+            let what = match t.folder_count_label(zh) {
+                Some(count) => count,
                 None if t.total == 0 && t.done == 0 => "queued".into(),
                 None => format!("{} / {}", human_size(t.done), human_size(t.total)),
             };
@@ -2453,15 +2486,18 @@ impl CommanderView {
         for f in tm.history.iter().take(5) {
             let (icon_name, col, detail) = match &f.outcome {
                 Outcome::Done(at, check) => ("status-ok", color::OK, format!("{check} · {at}")),
-                Outcome::Folder(at, line, complete) => (
-                    if *complete {
-                        "status-ok"
+                Outcome::Folder(at, summary) => {
+                    let (icon, color) = if summary.complete() {
+                        ("status-ok", color::OK)
                     } else {
-                        "status-error"
-                    },
-                    if *complete { color::OK } else { color::WARN },
-                    format!("{line} · {at}"),
-                ),
+                        ("status-error", color::WARN)
+                    };
+                    (
+                        icon,
+                        color,
+                        format!("{} · {at}", folder_history_summary(summary, zh)),
+                    )
+                }
                 Outcome::Failed(m) => ("status-error", color::ERROR, m.clone()),
                 Outcome::Skipped(w) => ("info", color::TEXT_TERTIARY, format!("skipped: {w}")),
                 Outcome::Cancelled => ("close", color::TEXT_TERTIARY, "cancelled".into()),

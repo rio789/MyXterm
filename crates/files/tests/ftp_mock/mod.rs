@@ -443,7 +443,8 @@ async fn handle(sock: TcpStream, opts: Opts, st: Arc<Mutex<State>>) {
                         {
                             let mut st = c.st.lock().unwrap();
                             st.fs.times.remove(&arg);
-                            let temp = arg.windows(9).any(|w| w == b".jettyterm-");
+                            let marker = b".jettyterm-";
+                            let temp = arg.windows(marker.len()).any(|w| w == marker);
                             st.fs.files.insert(arg, buf);
                             if temp && let Some((p, data)) = c.opts.plant_on_temp_stor.take() {
                                 st.fs.files.insert(p, data);

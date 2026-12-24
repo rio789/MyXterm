@@ -181,9 +181,10 @@ fn search_field_w(text_w: f32) -> f32 {
     (2.0 * SEARCH_PAD + SEARCH_ICON + LABEL_GAP + text_w + LABEL_GAP + SEARCH_CAPS).max(SEARCH_W)
 }
 
-/// Measured text widths (UI font, 12 px), cached for the current language and language pack.
+/// Measured text widths (UI font), cached for the current language and language pack.
 pub(super) struct Metrics {
     revision: u64,
+    buttons: [f32; BUTTONS.len()],
     menus: [f32; 6],
     search: f32,
 }
@@ -542,9 +543,9 @@ impl Workspace {
             self.bar_metrics = None;
         }
         self.bar_metrics.get_or_insert_with(|| {
-            let measure = |t: &str, weight: FontWeight| -> f32 {
+            let measure = |t: &str, font_size: f32| -> f32 {
                 let mut font = gpui::font(theme::UI_FONT);
-                font.weight = weight;
+                font.weight = FontWeight::NORMAL;
                 let run = gpui::TextRun {
                     len: t.len(),
                     font,
@@ -555,7 +556,7 @@ impl Workspace {
                 };
                 let line = window.text_system().shape_line(
                     t.to_string().into(),
-                    px(size::UI_SECONDARY),
+                    px(font_size),
                     &[run],
                     None,
                 );
@@ -564,15 +565,16 @@ impl Workspace {
             };
             Metrics {
                 revision,
+                buttons: std::array::from_fn(|i| measure(&BUTTONS[i].label(cx), size::UI_TEXT)),
                 menus: std::array::from_fn(|i| {
                     measure(
                         &menu_label(crate::palette::MENUS[i], cx),
-                        FontWeight::NORMAL,
+                        size::UI_SECONDARY,
                     )
                 }),
                 search: measure(
                     &text(cx, SEARCH_LABEL_KEY, SEARCH_LABEL),
-                    FontWeight::NORMAL,
+                    size::UI_SECONDARY,
                 ),
             }
         })
@@ -774,16 +776,18 @@ impl Workspace {
     }
 
     /// The tab bar's right end holds the moved command buttons and any unpinned window controls.
-    pub(super) fn tab_bar_tail_w(&self, window: &Window, cx: &App) -> f32 {
-        let show_labels = self.bar_labels && f32::from(window.viewport_size().width) >= 1200.0;
-        let labels_w = if show_labels {
-            BUTTONS
-                .iter()
-                .map(|button| button.label(cx).chars().count() as f32 * 12.0 + LABEL_GAP)
-                .sum()
+    fn tab_label_widths(&mut self, window: &Window, cx: &App) -> [f32; BUTTONS.len()] {
+        if self.bar_labels && f32::from(window.viewport_size().width) >= 1200.0 {
+            self.metrics(window, cx)
+                .buttons
+                .map(|width| width + LABEL_GAP)
         } else {
-            0.0
-        };
+            [0.0; BUTTONS.len()]
+        }
+    }
+
+    pub(super) fn tab_bar_tail_w(&mut self, window: &Window, cx: &App) -> f32 {
+        let labels_w: f32 = self.tab_label_widths(window, cx).iter().sum();
         let mut w = BUTTONS.len() as f32 * (ICON_BTN - 2.0)
             + labels_w
             + SEP
@@ -800,11 +804,11 @@ impl Workspace {
     }
 
     pub(super) fn tab_bar_commands(
-        &self,
+        &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let show_labels = self.bar_labels && f32::from(window.viewport_size().width) >= 1200.0;
+        let widths = self.tab_label_widths(window, cx);
         let cmds = crate::palette::commands();
         let term = match self.tabs.get(self.active) {
             Some(Tab::Terminal(t)) => Some(t),
@@ -841,7 +845,6 @@ impl Workspace {
             let multi_on = b.cmd == "a-multi" && broadcast;
             let active = dock_open;
             let label = b.label(cx);
-            let label_width = label.chars().count() as f32 * 12.0;
             let tip = match (b.cmd, blocked) {
                 ("a-files", _) => files.map(|(_, tip)| tip).unwrap_or_default(),
                 (_, Some(why)) => format!("{label}: {}", why.to_lowercase()),
@@ -879,11 +882,9 @@ impl Workspace {
             row = row.child(
                 focusable(div().id(b.id).debug_selector(move || id.to_string()))
                     .h(px(28.0))
-                    .w(px(if show_labels {
-                        ICON_BTN - 2.0 + LABEL_GAP + label_width
-                    } else {
-                        ICON_BTN - 2.0
-                    }))
+                    .w(px(ICON_BTN - 2.0 + widths[i]))
+                    .text_size(px(size::UI_TEXT))
+                    .whitespace_nowrap()
                     .flex_none()
                     .flex()
                     .items_center()
@@ -908,13 +909,17 @@ impl Workspace {
                     })
                     .tooltip(crate::files_panel::tip(tip, &[]))
                     .child(icon(cmd.icon, 16.0, fg))
-                    .when(show_labels, |d| d.child(label)),
+                    .when(widths[i] > 0.0, |d| d.child(label)),
             );
         }
         row
     }
 
-    pub(super) fn tab_bar_tail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn tab_bar_tail(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let unpinned = !self.bar_pinned;
         div()
             .flex_1()

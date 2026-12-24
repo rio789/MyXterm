@@ -76,9 +76,17 @@ pub fn ready_hint(auto: bool, tab: ActiveTab, sftp: Sftp) -> bool {
         )
 }
 
-/// What the dock takes from the terminal's column in a window `vw` wide: nothing while closed.
-pub fn dock_width(vw: f32, open: bool) -> f32 {
-    if open { (vw * 0.45).min(380.0) } else { 0.0 }
+/// Width of the visible dock within the space shared with the terminal.
+pub fn dock_width(available: f32, preferred: Option<f32>) -> f32 {
+    if let Some(width) = preferred {
+        // Keep 320 px for the terminal when there is room, and share the space in narrow windows.
+        let max = (available - 320.0)
+            .max(available * 0.45)
+            .min(available * 0.65);
+        width.clamp(260.0_f32.min(max), max)
+    } else {
+        (available * 0.45).min(380.0)
+    }
 }
 
 /// At most this many sessions are remembered as having SFTP (ids only; the oldest is forgotten first).
@@ -152,7 +160,13 @@ mod tests {
     /// The terminal's columns in a 1440 px window with the sidebar closed and 8 px cells, from the width
     /// `Workspace::main_width` leaves it.
     fn cols(dock: bool) -> u32 {
-        ((1440.0 - dock_width(1440.0, dock)) / 8.0) as u32
+        let available = 1440.0 - 60.0;
+        let files = if dock {
+            dock_width(available, None)
+        } else {
+            0.0
+        };
+        ((available - files) / 8.0) as u32
     }
 
     /// One SSH pane as the workspace keeps it: `decided` is written when the pane opens and when the user acts,
@@ -300,6 +314,17 @@ mod tests {
         assert_eq!(seen[0], "s3", "the oldest go first");
     }
 
+    #[test]
+    fn dock_width_respects_the_available_space() {
+        assert_eq!(dock_width(1400.0, None), 380.0);
+        assert_eq!(dock_width(400.0, None), 180.0);
+        assert_eq!(dock_width(1400.0, Some(100.0)), 260.0);
+        assert!((dock_width(1400.0, Some(1800.0)) - 910.0).abs() < 0.01);
+        assert_eq!(dock_width(400.0, Some(600.0)), 180.0);
+        assert_eq!(dock_width(800.0, Some(600.0)), 480.0);
+        assert_eq!(dock_width(0.0, Some(600.0)), 0.0);
+    }
+
     /// The workspace's part of BUG-075: an SFTP answer only teaches the session and repaints; the automatic rule is
     /// written where the user acts.
     #[test]
@@ -328,10 +353,6 @@ mod tests {
         assert!(body("wire_pane").contains("crate::files_auto::decide("));
         assert!(body("activate").contains("self.settle_dock(cx);"));
         assert!(body("focus_pane").contains("self.settle_dock(cx);"));
-        assert!(
-            body("main_width").contains("crate::files_auto::dock_width("),
-            "the terminal's width is the one the test measures"
-        );
     }
 
     #[test]

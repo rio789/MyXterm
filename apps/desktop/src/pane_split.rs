@@ -333,14 +333,14 @@ impl SplitHost for Workspace {
 }
 
 impl Workspace {
-    fn tab_by_uid(&self, uid: u64) -> Option<usize> {
+    pub(super) fn tab_by_uid(&self, uid: u64) -> Option<usize> {
         self.tabs
             .iter()
             .position(|t| matches!(t, Tab::Terminal(t) if t.uid == uid))
     }
 
     /// Holds (or releases) every terminal of tab `ti` at its grid size.
-    fn hold_tab(&mut self, ti: usize, hold: bool, cx: &mut Context<Self>) {
+    pub(super) fn hold_tab(&mut self, ti: usize, hold: bool, cx: &mut Context<Self>) {
         let Some(Tab::Terminal(t)) = self.tabs.get(ti) else {
             return;
         };
@@ -397,10 +397,17 @@ impl Workspace {
     }
 
     /// Whether some pane of tab `ti` is narrower than 80 columns at its current share.
-    fn any_narrow(&self, ti: usize, cx: &App) -> bool {
+    pub(super) fn any_narrow(&self, ti: usize, cx: &App) -> bool {
         let Some(Tab::Terminal(t)) = self.tabs.get(ti) else {
             return false;
         };
+        if let [pane] = t.panes.as_slice() {
+            let view = pane.view.read(cx);
+            return view
+                .layout_width()
+                .and_then(|w| view.cols_at(w))
+                .is_some_and(|c| c < splits::WARN_COLS);
+        }
         let Some((w, _)) = t.area.get() else {
             return false;
         };
@@ -413,7 +420,7 @@ impl Workspace {
     }
 
     /// UI_SPEC §1: once per tab, say so when a resize takes a pane below 80 columns.
-    fn warn_if_narrowed(&mut self, ti: usize, before: bool, cx: &mut Context<Self>) {
+    pub(super) fn warn_if_narrowed(&mut self, ti: usize, before: bool, cx: &mut Context<Self>) {
         if before || !self.any_narrow(ti, cx) {
             return;
         }

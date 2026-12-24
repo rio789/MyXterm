@@ -9,8 +9,8 @@
 //! while it is walked: every folder is checked to still be the real folder right before it is listed); sockets,
 //! devices and pipes are skipped; names that can't exist on the other side are skipped and counted; the walk stops at
 //! [`MAX_FOLDER_ENTRIES`] entries or [`MAX_FOLDER_DEPTH`] levels and says so. Empty folders are created. A target
-//! folder that already exists is merged into (each file conflict is asked, "apply to all" covers the whole folder);
-//! a target that is a file or a link is refused for that folder.
+//! folder that already exists requires one root confirmation for downloads and uploads that opt in. Other uploads
+//! use the per-file conflict policy. A target that is a file or a link is refused for that folder.
 //!
 //! A move copies each file, verifies it, commits it and only then removes the source file, and only if it is still
 //! the file that was copied. Source folders are removed at the end, deepest first, and only when empty, so anything
@@ -33,6 +33,7 @@ pub(super) async fn run<F: RemoteFs>(
         rerun: VecDeque::new(),
         trees: HashMap::new(),
         walking: None,
+        pending_root: None,
     };
     let mut queue_open = true;
     let mut answers_open = true;
@@ -44,6 +45,14 @@ pub(super) async fn run<F: RemoteFs>(
                 Err(mpsc::error::TryRecvError::Empty) => break,
                 Err(mpsc::error::TryRecvError::Disconnected) => answers_open = false,
             }
+        }
+        // Keep the FIFO walk slot reserved until the root decision. Browsing stays independent.
+        if l.pending_root.is_some() {
+            match answer_rx.recv().await {
+                Some(a) => l.answer(a).await,
+                None => break,
+            }
+            continue;
         }
         let t = if let Some(t) = l.rerun.pop_front() {
             t
@@ -82,7 +91,7 @@ struct DirPair {
 
 #[derive(Debug)]
 enum Item {
-    File(String),
+    File(String, Option<u64>),
     Dir(String),
 }
 
@@ -103,10 +112,28 @@ struct Tree {
     walk_done: bool,
     /// Files handed out so far.
     seen: u64,
+    total_bytes: u64,
+    total_files: Option<u64>,
+    /// Counts files as remote directories are listed. Discarded if part of the tree cannot be walked.
+    download_discovered: Option<FolderTotals>,
+    merge_approved: bool,
     summary: FolderSummary,
 }
 
 impl Tree {
+    fn progress(&self, id: u64) -> Event {
+        let s = &self.summary;
+        Event::FolderProgress {
+            id,
+            name: self.name.clone(),
+            files_done: s.files + s.skipped + s.failed,
+            files_seen: self.seen,
+            files_copied: s.files,
+            files_total: self.total_files.filter(|total| *total >= self.seen),
+            bytes_done: s.bytes,
+        }
+    }
+
     fn error(&mut self, message: String) {
         self.summary.failed += 1;
         self.note(message);
@@ -136,11 +163,39 @@ struct Loop<'c, 'a, F> {
     trees: HashMap<u64, Tree>,
     /// The folder transfer being walked. While it walks, nothing new is taken from the queue (FIFO).
     walking: Option<u64>,
+    pending_root: Option<TransferRequest>,
 }
 
 impl<F: RemoteFs> Loop<'_, '_, F> {
     async fn answer(&mut self, a: Answer) {
         let control = self.ctx.control;
+        let root_id = match &a {
+            Answer::Cancel(id) | Answer::Resolve { id, .. } => *id,
+        };
+        if self
+            .pending_root
+            .as_ref()
+            .is_some_and(|t| t.id() == root_id)
+        {
+            let Some(t) = self.pending_root.take() else {
+                return;
+            };
+            if control.stopped(root_id) || self.ended.get() || matches!(a, Answer::Cancel(_)) {
+                self.finished(t, Err(Stop::Cancelled)).await;
+            } else if matches!(
+                a,
+                Answer::Resolve {
+                    choice: ConflictChoice::Overwrite,
+                    ..
+                }
+            ) {
+                self.start_tree(t, true).await;
+            } else {
+                self.finished(t, Err(Stop::Skipped("folder skipped".into())))
+                    .await;
+            }
+            return;
+        }
         match a {
             Answer::Cancel(id) => {
                 if let Some((t, _)) = self.parked.remove(&id) {
@@ -221,7 +276,7 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                     Stop::Failed("in-place writes are chosen per file, never for a folder".into()),
                 ),
                 Ok(true) => {
-                    self.start_tree(t).await;
+                    self.start_tree(t, false).await;
                     return;
                 }
                 Ok(false) => self.transfer(&t).await,
@@ -244,6 +299,10 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
         let name = t.name();
         let folder = t.folder();
         let notify = self.ctx.notify;
+        // One child runs at a time. Parked conflicts have not written any data.
+        let aggregate = folder
+            .and_then(|id| self.trees.get(&id))
+            .map(|tree| (tree.summary.bytes, tree.total_bytes));
         let remap = move |e: Event| match (e, folder) {
             (
                 Event::TransferProgress {
@@ -253,12 +312,15 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
             ) => notify(Event::TransferProgress {
                 id: parent,
                 name,
-                done,
-                total,
+                done: aggregate.map_or(done, |(base, _)| base.saturating_add(done)),
+                total: aggregate.map_or(total, |(_, size)| size),
             }),
             (e, _) => notify(e),
         };
         let ctx = Ctx {
+            merge_approved: folder
+                .and_then(|id| self.trees.get(&id))
+                .is_some_and(|tree| tree.merge_approved),
             notify: &remap,
             ..self.ctx
         };
@@ -328,7 +390,7 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
         }
     }
 
-    async fn start_tree(&mut self, t: TransferRequest) {
+    async fn start_tree(&mut self, t: TransferRequest, merge_approved: bool) {
         let ctx = self.ctx;
         let id = t.id();
         let name = t.name();
@@ -338,6 +400,18 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                 remote, local_dir, ..
             } => {
                 async {
+                    if merge_approved {
+                        let source = ctx
+                            .fs
+                            .lstat(remote)
+                            .await
+                            .map_err(|e| format!("{remote}: {e}"))?;
+                        if source.is_symlink() || !source.is_dir() {
+                            return Err(format!(
+                                "{remote} is no longer a regular folder; not copied"
+                            ));
+                        }
+                    }
                     let canon = ctx
                         .fs
                         .canonicalize(remote)
@@ -379,7 +453,7 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                 .await
             }
         };
-        let (pair, _created) = match root {
+        let (pair, created) = match root {
             Ok(r) => r,
             Err(message) => {
                 self.finished(t, Err(Stop::Failed(message))).await;
@@ -391,7 +465,43 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
         } else {
             pair.local.display().to_string()
         };
+        let confirm_root = !upload
+            || matches!(
+                t,
+                TransferRequest::Upload {
+                    confirm_folder: true,
+                    ..
+                }
+            );
+        if !created && !merge_approved && confirm_root {
+            (ctx.notify)(Event::Conflict {
+                id,
+                directory: true,
+                name,
+                upload,
+                target: at,
+                local_size: 0,
+                remote_size: 0,
+                local_mtime: None,
+                remote_mtime: None,
+                folder: None,
+            });
+            self.pending_root = Some(t);
+            return;
+        }
+        let totals = if upload {
+            upload_totals(&pair.local, || ctx.control.stopped(id) || self.ended.get()).await
+        } else {
+            None
+        };
         let tree = Tree {
+            merge_approved,
+            total_bytes: totals.and_then(|totals| totals.bytes).unwrap_or(0),
+            total_files: totals.map(|totals| totals.files),
+            download_discovered: (!upload).then_some(FolderTotals {
+                bytes: Some(0),
+                files: 0,
+            }),
             name,
             upload,
             mode: t.mode(),
@@ -407,6 +517,13 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                 ..FolderSummary::default()
             },
         };
+        (ctx.notify)(Event::TransferProgress {
+            id,
+            name: tree.name.clone(),
+            done: 0,
+            total: tree.total_bytes,
+        });
+        (ctx.notify)(tree.progress(id));
         self.trees.insert(id, tree);
         self.walking = Some(id);
     }
@@ -440,7 +557,7 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                 };
                 let pair = pair.clone();
                 match item {
-                    Item::File(name) => {
+                    Item::File(name, _) => {
                         let child = ctx.control.register_child(tid);
                         tree.seen += 1;
                         let (mode, upload) = (tree.mode, tree.upload);
@@ -452,6 +569,7 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                                 answer: None,
                                 mode,
                                 folder: Some(tid),
+                                confirm_folder: false,
                                 direct: false,
                             }
                         } else {
@@ -474,6 +592,7 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                     }
                     Item::Dir(name) => {
                         if pair.depth + 1 > MAX_FOLDER_DEPTH {
+                            tree.download_discovered = None;
                             tree.summary.stopped = Some(format!(
                                 "folders nested deeper than {MAX_FOLDER_DEPTH} levels were not copied"
                             ));
@@ -510,7 +629,10 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                                 tree.summary.folders += 1;
                                 tree.pending.push(child);
                             }
-                            Err(e) => tree.error(e),
+                            Err(e) => {
+                                tree.download_discovered = None;
+                                tree.error(e);
+                            }
                         }
                         continue;
                     }
@@ -534,6 +656,7 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                     tree.summary.names_skipped += listing.bad_names;
                     tree.walked += listing.links + listing.special + listing.bad_names;
                     let mut items = VecDeque::with_capacity(listing.items.len());
+                    let mut has_dirs = false;
                     for item in listing.items {
                         tree.walked += 1;
                         if tree.walked > MAX_FOLDER_ENTRIES {
@@ -542,6 +665,14 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                             ));
                             break;
                         }
+                        match &item {
+                            Item::Dir(_) => has_dirs = true,
+                            Item::File(_, size) => {
+                                if let Some(totals) = tree.download_discovered.as_mut() {
+                                    totals.add_file(*size);
+                                }
+                            }
+                        }
                         items.push_back(item);
                     }
                     let over = tree.walked > MAX_FOLDER_ENTRIES;
@@ -549,9 +680,28 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                     tree.cursor = Some((dir, items));
                     if over {
                         tree.pending.clear();
+                        tree.download_discovered = None;
+                    }
+                    // This is the last directory to list. All its files can now use the final denominator.
+                    if !has_dirs
+                        && tree.pending.is_empty()
+                        && let Some(totals) = tree.download_discovered.take()
+                    {
+                        tree.total_files = Some(totals.files);
+                        tree.total_bytes = totals.bytes.unwrap_or(0);
+                        (ctx.notify)(Event::TransferProgress {
+                            id: tid,
+                            name: tree.name.clone(),
+                            done: tree.summary.bytes,
+                            total: tree.total_bytes,
+                        });
+                        (ctx.notify)(tree.progress(tid));
                     }
                 }
-                Err(e) => tree.error(e),
+                Err(e) => {
+                    tree.download_discovered = None;
+                    tree.error(e);
+                }
             }
         }
     }
@@ -635,14 +785,7 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
                 }
             }
         }
-        let s = &tree.summary;
-        notify(Event::FolderProgress {
-            id: parent,
-            name: tree.name.clone(),
-            files_done: s.files + s.skipped + s.failed,
-            files_seen: tree.seen,
-            bytes_done: s.bytes,
-        });
+        notify(tree.progress(parent));
         self.maybe_finish_tree(parent).await;
     }
 
@@ -690,6 +833,9 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
 
     /// The handle or the connection is gone: nobody can answer the questions still waiting.
     async fn abandon(&mut self) {
+        if let Some(t) = self.pending_root.take() {
+            self.finished(t, Err(Stop::Cancelled)).await;
+        }
         let parked: Vec<TransferRequest> = self.parked.drain().map(|(_, (t, _))| t).collect();
         for t in parked {
             self.finished(
@@ -812,7 +958,7 @@ async fn list_remote_dir<F: RemoteFs>(fs: &F, path: &str) -> Result<Listing, Str
         } else if m.is_dir() {
             out.items.push(Item::Dir(name));
         } else if m.is_regular() {
-            out.items.push(Item::File(name));
+            out.items.push(Item::File(name, m.size));
         } else {
             out.special += 1;
         }
@@ -820,6 +966,63 @@ async fn list_remote_dir<F: RemoteFs>(fs: &F, path: &str) -> Result<Listing, Str
     // Files first, then folders, each by name: a stable, predictable order.
     sort_items(&mut out.items);
     Ok(out)
+}
+
+#[derive(Clone, Copy)]
+struct FolderTotals {
+    bytes: Option<u64>,
+    files: u64,
+}
+
+impl FolderTotals {
+    fn add_file(&mut self, size: Option<u64>) {
+        self.files += 1;
+        self.bytes = self
+            .bytes
+            .zip(size)
+            .and_then(|(n, size)| n.checked_add(size));
+    }
+}
+
+/// Snapshot only. The actual transfer still validates every entry during its lazy walk.
+/// Missing metadata or a limit leaves progress indeterminate without failing the upload.
+async fn upload_totals(root: &Path, stopped: impl Fn() -> bool) -> Option<FolderTotals> {
+    let mut pending = vec![(root.to_owned(), 0usize)];
+    let mut bytes = 0u64;
+    let mut files = 0;
+    let mut remaining = MAX_FOLDER_ENTRIES;
+    while let Some((dir, depth)) = pending.pop() {
+        if stopped()
+            || depth > MAX_FOLDER_DEPTH
+            || !tokio::fs::symlink_metadata(&dir).await.ok()?.is_dir()
+        {
+            return None;
+        }
+        let mut entries = tokio::fs::read_dir(dir).await.ok()?;
+        while let Some(entry) = entries.next_entry().await.ok()? {
+            if stopped() {
+                return None;
+            }
+            remaining = remaining.checked_sub(1)?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if join_remote("/", &name).is_none() {
+                continue;
+            }
+            let meta = entry.metadata().await.ok()?;
+            if meta.is_dir() {
+                pending.push((entry.path(), depth + 1));
+            } else if meta.is_file() {
+                bytes = bytes.checked_add(meta.len())?;
+                files += 1;
+            }
+        }
+    }
+    Some(FolderTotals {
+        bytes: Some(bytes),
+        files,
+    })
 }
 
 /// One local folder's entries (no link is followed: `file_type` of a directory entry is the link's own type).
@@ -859,7 +1062,7 @@ async fn list_local_dir(path: &Path) -> Result<Listing, String> {
         match e.file_type().await {
             Ok(ft) if ft.is_symlink() => out.links += 1,
             Ok(ft) if ft.is_dir() => out.items.push(Item::Dir(name)),
-            Ok(ft) if ft.is_file() => out.items.push(Item::File(name)),
+            Ok(ft) if ft.is_file() => out.items.push(Item::File(name, None)),
             Ok(_) => out.special += 1,
             Err(_) => out.bad_names += 1,
         }
@@ -870,9 +1073,9 @@ async fn list_local_dir(path: &Path) -> Result<Listing, String> {
 
 fn sort_items(items: &mut [Item]) {
     items.sort_by(|a, b| match (a, b) {
-        (Item::File(x), Item::File(y)) | (Item::Dir(x), Item::Dir(y)) => x.cmp(y),
-        (Item::File(_), Item::Dir(_)) => std::cmp::Ordering::Less,
-        (Item::Dir(_), Item::File(_)) => std::cmp::Ordering::Greater,
+        (Item::File(x, _), Item::File(y, _)) | (Item::Dir(x), Item::Dir(y)) => x.cmp(y),
+        (Item::File(..), Item::Dir(_)) => std::cmp::Ordering::Less,
+        (Item::Dir(_), Item::File(..)) => std::cmp::Ordering::Greater,
     });
 }
 

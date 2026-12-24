@@ -10,7 +10,8 @@ use crate::connect::SshTarget;
 use futures::StreamExt;
 use gpui::{Context, EventEmitter, Task};
 use jettyterm_files::{
-    Channels, ConflictChoice, Event, FileEntry, Files, Mode, Remote, SourceAfter, Verified,
+    Channels, ConflictChoice, Event, FileEntry, Files, FolderSummary, Mode, Remote, SourceAfter,
+    Verified,
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -99,17 +100,34 @@ pub(crate) struct Transfer {
     pub mode: Mode,
     /// Upload: the remote folder; download: the local folder (views refresh it when the last transfer into it ends).
     pub dir: String,
+    pub sending_since: Option<std::time::Instant>,
+    pub queued_at: std::time::Instant,
     pub done: u64,
     pub total: u64,
     /// Transfers started together share a batch ("apply to all").
     pub batch: u64,
-    /// A folder transfer: (files done, files seen so far).
-    pub folder: Option<(u64, u64)>,
+    pub folder: Option<FolderCounts>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FolderCounts {
+    done: u64,
+    total: Option<u64>,
+}
+
+impl Transfer {
+    pub(crate) fn folder_count_label(&self, zh: bool) -> Option<String> {
+        let counts = self.folder?;
+        let total = counts.total.map_or_else(|| "—".into(), |n| n.to_string());
+        let unit = if zh { "个文件" } else { "files" };
+        Some(format!("{} / {total} {unit}", counts.done))
+    }
 }
 
 /// A transfer waiting for the user's answer: its target already exists (XFER-102).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConflictCard {
+    pub directory: bool,
     pub id: u64,
     pub name: String,
     pub upload: bool,
@@ -124,18 +142,48 @@ pub(crate) struct ConflictCard {
 pub(crate) enum Outcome {
     /// Where it landed, and what was verified ("SHA-256 verified", "size verified"), plus a move's note.
     Done(String, String),
-    /// A folder transfer: where it landed, the summary line, whether everything arrived.
-    Folder(String, String, bool),
+    /// Where the folder landed and its result, formatted in the active language by each view.
+    Folder(String, Rc<FolderSummary>),
     Failed(String),
     /// The target existed and was kept.
     Skipped(String),
     Cancelled,
 }
 
+pub(crate) fn folder_history_summary(summary: &FolderSummary, zh: bool) -> String {
+    if !zh {
+        return summary.describe();
+    }
+    let mut parts = vec![match summary.moved {
+        Some((removed, 0)) => format!("已移动 {removed} 项"),
+        Some((removed, left)) => format!("已移动 {removed} 项，{left} 项留在原处"),
+        None => format!("{} 个文件，{} 个文件夹", summary.files, summary.folders),
+    }];
+    if summary.cancelled {
+        parts.push("已取消".into());
+    }
+    for (count, label) in [
+        (summary.failed, "项失败"),
+        (summary.skipped, "项已存在，已跳过"),
+        (summary.links_skipped, "个符号链接未跟随"),
+        (summary.special_skipped, "个特殊文件已跳过"),
+        (summary.names_skipped, "个名称无法在目标端表示"),
+    ] {
+        if count > 0 {
+            parts.push(format!("{count} {label}"));
+        }
+    }
+    if let Some(reason) = &summary.stopped {
+        parts.push(format!("已停止：{reason}"));
+    }
+    parts.join(" · ")
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Finished {
     pub name: String,
     pub upload: bool,
+    pub elapsed: std::time::Duration,
     pub outcome: Outcome,
 }
 
@@ -198,6 +246,8 @@ impl TransferModel {
                 upload,
                 mode,
                 dir: dir.clone(),
+                sending_since: None,
+                queued_at: std::time::Instant::now(),
                 done: 0,
                 total,
                 batch: self.next_batch,
@@ -213,6 +263,7 @@ impl TransferModel {
                 id, done, total, ..
             } => {
                 if let Some(t) = self.active.iter_mut().find(|t| t.id == *id) {
+                    t.sending_since.get_or_insert_with(std::time::Instant::now);
                     t.done = *done;
                     t.total = *total;
                 }
@@ -220,12 +271,17 @@ impl TransferModel {
             }
             Event::FolderProgress {
                 id,
-                files_done,
-                files_seen,
+                files_copied,
+                files_total,
+                bytes_done,
                 ..
             } => {
                 if let Some(t) = self.active.iter_mut().find(|t| t.id == *id) {
-                    t.folder = Some((*files_done, *files_seen));
+                    t.done = *bytes_done;
+                    t.folder = Some(FolderCounts {
+                        done: *files_copied,
+                        total: *files_total,
+                    });
                 }
                 None
             }
@@ -250,10 +306,7 @@ impl TransferModel {
             }
             Event::FolderDone {
                 id, at, summary, ..
-            } => self.end(
-                *id,
-                Outcome::Folder(at.clone(), summary.describe(), summary.complete()),
-            ),
+            } => self.end(*id, Outcome::Folder(at.clone(), Rc::new(summary.clone()))),
             Event::TransferFailed { id, message, .. } => {
                 self.end(*id, Outcome::Failed(message.clone()))
             }
@@ -269,6 +322,7 @@ impl TransferModel {
                 )),
             ),
             Event::Conflict {
+                directory,
                 id,
                 name,
                 upload,
@@ -290,6 +344,7 @@ impl TransferModel {
                         self.apply_all = false;
                     }
                     self.conflicts.push(ConflictCard {
+                        directory: *directory,
                         id: *id,
                         name: name.clone(),
                         upload: *upload,
@@ -313,6 +368,7 @@ impl TransferModel {
             .retain(|c| c.id != id && c.folder != Some(id));
         let ok = matches!(outcome, Outcome::Done(..) | Outcome::Folder(..));
         self.history.push_front(Finished {
+            elapsed: t.queued_at.elapsed(),
             name: t.name.clone(),
             upload: t.upload,
             outcome,
@@ -340,6 +396,9 @@ impl TransferModel {
     /// Other transfers of `id`'s batch still waiting or running (what "apply to all" would cover). For a file of a
     /// folder transfer, the rest of its folder counts as one more.
     pub(crate) fn batch_rest(&self, card: &ConflictCard) -> usize {
+        if card.directory {
+            return 0;
+        }
         let key = card.folder.unwrap_or(card.id);
         let Some(batch) = self.active.iter().find(|t| t.id == key).map(|t| t.batch) else {
             return 0;
@@ -356,6 +415,7 @@ impl TransferModel {
     pub(crate) fn connection_lost(&mut self, why: &str) {
         for t in std::mem::take(&mut self.active) {
             self.history.push_front(Finished {
+                elapsed: t.queued_at.elapsed(),
                 name: t.name,
                 upload: t.upload,
                 outcome: Outcome::Failed(why.to_string()),
@@ -736,10 +796,11 @@ impl FileConn {
         local_dir: PathBuf,
         mode: Mode,
         cx: &mut Context<Self>,
-    ) {
-        let Some(f) = self.files() else { return };
+    ) -> Option<u64> {
+        let f = self.files()?;
         let remotes: Vec<String> = items.iter().map(|(r, _, _)| r.clone()).collect();
         let ids = f.download_batch_as(remotes, local_dir.clone(), mode);
+        let first = ids.first().copied();
         let started = ids
             .into_iter()
             .zip(items)
@@ -748,6 +809,7 @@ impl FileConn {
         self.transfers
             .started(started, false, mode, local_dir.display().to_string());
         cx.notify();
+        first
     }
 
     /// Uploads local files or folders into `remote_dir` as one batch.
@@ -757,10 +819,10 @@ impl FileConn {
         remote_dir: String,
         mode: Mode,
         cx: &mut Context<Self>,
-    ) {
-        let Some(f) = self.files() else { return };
+    ) -> Option<u64> {
+        let f = self.files()?;
         if paths.is_empty() || remote_dir.is_empty() {
-            return;
+            return None;
         }
         let names: Vec<String> = paths
             .iter()
@@ -770,10 +832,15 @@ impl FileConn {
                     .unwrap_or_default()
             })
             .collect();
-        let ids = f.upload_batch_as(paths.clone(), remote_dir.clone(), mode);
+        let ids = if mode == Mode::Copy {
+            f.upload_confirm_folders(paths.clone(), remote_dir.clone())
+        } else {
+            f.upload_batch_as(paths.clone(), remote_dir.clone(), mode)
+        };
         for (id, path) in ids.iter().zip(paths) {
             self.upload_sources.insert(*id, (path, remote_dir.clone()));
         }
+        let first = ids.first().copied();
         let started = ids
             .into_iter()
             .zip(names)
@@ -781,6 +848,7 @@ impl FileConn {
             .collect();
         self.transfers.started(started, true, mode, remote_dir);
         cx.notify();
+        first
     }
 
     /// The user chose to replace the file of the shown in-place question `id` (SCP): the upload runs again, written
@@ -848,10 +916,33 @@ impl FileConn {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jettyterm_files::FolderSummary;
+
+    #[test]
+    fn folder_history_localizes_move_and_partial_results() {
+        let summary = FolderSummary {
+            moved: Some((1, 2)),
+            cancelled: true,
+            failed: 1,
+            skipped: 2,
+            links_skipped: 3,
+            special_skipped: 4,
+            names_skipped: 5,
+            stopped: Some("test diagnostic".into()),
+            ..FolderSummary::default()
+        };
+        assert_eq!(
+            folder_history_summary(&summary, true),
+            "已移动 1 项，2 项留在原处 · 已取消 · 1 项失败 · 2 项已存在，已跳过 · 3 个符号链接未跟随 · 4 个特殊文件已跳过 · 5 个名称无法在目标端表示 · 已停止：test diagnostic"
+        );
+        assert_eq!(
+            folder_history_summary(&summary, false),
+            "moved 1 of 3, 2 left in place · cancelled · 1 failed · 2 skipped (already there) · 3 links not followed · 4 special files skipped · 5 names not representable · stopped: test diagnostic"
+        );
+    }
 
     fn conflict(id: u64, folder: Option<u64>) -> Event {
         Event::Conflict {
+            directory: false,
             id,
             name: format!("f{id}"),
             upload: true,
@@ -879,7 +970,26 @@ mod tests {
             done: 5,
             total: 10,
         });
-        assert_eq!(m.active[0].done, 5);
+        m.on_event(&Event::FolderProgress {
+            id: 1,
+            name: "a".into(),
+            files_done: 2,
+            files_seen: 2,
+            files_copied: 1,
+            files_total: Some(10),
+            bytes_done: 7,
+        });
+        assert_eq!((m.active[0].done, m.active[0].total), (7, 10));
+        assert_eq!(
+            m.active[0].folder_count_label(true).as_deref(),
+            Some("1 / 10 个文件")
+        );
+        assert_eq!(
+            m.active[0].folder_count_label(false).as_deref(),
+            Some("1 / 10 files")
+        );
+        m.active[0].queued_at -= std::time::Duration::from_secs(2);
+
         let ended = m
             .on_event(&Event::TransferFailed {
                 id: 1,
@@ -887,6 +997,7 @@ mod tests {
                 message: "nope".into(),
             })
             .expect("ended");
+        assert!(m.history[0].elapsed.as_secs() >= 2);
         assert!(!ended.ok && !ended.last_into_dir, "b still goes into /srv");
         let ended = m
             .on_event(&Event::TransferSkipped {
@@ -905,6 +1016,43 @@ mod tests {
             })
             .is_none()
         );
+    }
+
+    #[test]
+    fn download_progress_counts_only_copied_files_and_retains_elapsed_time() {
+        let mut m = TransferModel::default();
+        m.started(vec![(7, "dir".into(), 0)], false, Mode::Copy, "/tmp".into());
+        m.on_event(&Event::TransferProgress {
+            id: 7,
+            name: "dir".into(),
+            done: 10,
+            total: 30,
+        });
+        for (total, label) in [(Some(3), "1 / 3 个文件"), (None, "1 / — 个文件")] {
+            m.on_event(&Event::FolderProgress {
+                id: 7,
+                name: "dir".into(),
+                files_done: 2,
+                files_seen: 2,
+                files_copied: 1,
+                files_total: total,
+                bytes_done: 12,
+            });
+            let row = &m.active[0];
+            assert_eq!(row.folder_count_label(true).as_deref(), Some(label));
+            assert_eq!((row.done, row.total), (12, 30));
+            assert!(row.sending_since.is_some());
+        }
+        m.active[0].queued_at -= std::time::Duration::from_secs(3);
+        m.on_event(&Event::FolderDone {
+            id: 7,
+            name: "dir".into(),
+            upload: false,
+            at: "/tmp/dir".into(),
+            summary: FolderSummary::default(),
+        });
+        assert!(!m.history[0].upload);
+        assert!(m.history[0].elapsed.as_secs() >= 3);
     }
 
     #[test]
@@ -940,10 +1088,14 @@ mod tests {
         });
         assert!(m.conflicts.is_empty());
         match &m.history[0].outcome {
-            Outcome::Folder(at, line, complete) => {
+            Outcome::Folder(at, summary) => {
                 assert_eq!(at, "/srv/dir");
-                assert_eq!(line, "2 files, 1 folder");
-                assert!(complete);
+                assert_eq!(folder_history_summary(summary, false), "2 files, 1 folder");
+                assert_eq!(
+                    folder_history_summary(summary, true),
+                    "2 个文件，1 个文件夹"
+                );
+                assert!(summary.complete());
             }
             other => panic!("{other:?}"),
         }

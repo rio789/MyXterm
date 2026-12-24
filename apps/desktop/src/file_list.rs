@@ -156,6 +156,24 @@ impl Render for DragFilesChip {
 pub(crate) trait ListHost: Sized + 'static {
     fn file_list(&self, side: Side) -> &FileList;
     fn file_list_mut(&mut self, side: Side) -> &mut FileList;
+    fn row_name_editor(
+        &self,
+        _side: Side,
+        _name: &str,
+        _columns: usize,
+        _window: &Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        None
+    }
+    fn row_context(
+        &mut self,
+        _row: usize,
+        _ev: &MouseDownEvent,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+    }
     /// A row was pressed (`click_count` 2 = double-click).
     fn row_pressed(
         &mut self,
@@ -470,7 +488,7 @@ impl FileList {
     ) -> impl IntoElement + use<V> {
         let sort = self.sort;
         let header = |id: (&'static str, usize),
-                      label: &'static str,
+                      label: String,
                       key: Option<SortKey>,
                       w: Option<f32>,
                       right: bool,
@@ -534,7 +552,7 @@ impl FileList {
             .child(div().w(px(ICON_W)).flex_none())
             .child(header(
                 ("col-name", n),
-                "NAME",
+                crate::i18n::text(cx, "file-list-name", "NAME"),
                 Some(SortKey::Name),
                 None,
                 false,
@@ -543,7 +561,7 @@ impl FileList {
             .when(cols.size, |d| {
                 d.child(header(
                     ("col-size", n),
-                    "SIZE",
+                    crate::i18n::text(cx, "file-list-size", "SIZE"),
                     Some(SortKey::Size),
                     Some(SIZE_W),
                     true,
@@ -553,7 +571,7 @@ impl FileList {
             .when(cols.modified, |d| {
                 d.child(header(
                     ("col-modified", n),
-                    "MODIFIED",
+                    crate::i18n::text(cx, "file-list-modified", "MODIFIED"),
                     Some(SortKey::Modified),
                     Some(MODIFIED_W),
                     false,
@@ -563,7 +581,7 @@ impl FileList {
             .when(cols.perms, |d| {
                 d.child(header(
                     ("col-perms", n),
-                    "PERMS",
+                    crate::i18n::text(cx, "file-list-perms", "PERMS"),
                     None,
                     Some(PERMS_W),
                     false,
@@ -585,10 +603,17 @@ impl FileList {
             id,
             self.row_count(),
             cx.processor(
-                move |host: &mut V, range: std::ops::Range<usize>, _window, cx| {
+                move |host: &mut V, range: std::ops::Range<usize>, window, cx| {
                     let flags = (host.accepts_external(side), host.draggable(side));
-                    host.file_list(side)
-                        .rows(side, range, focused, width, flags, cx)
+                    host.file_list(side).rows(
+                        side,
+                        range,
+                        focused,
+                        width,
+                        flags,
+                        cx,
+                        |name, cols, cx| host.row_name_editor(side, name, cols, window, cx),
+                    )
                 },
             ),
         )
@@ -637,6 +662,13 @@ impl FileList {
     ) -> gpui::Stateful<gpui::Div> {
         div()
             .id(("file", row * 2 + side as usize))
+            .debug_selector(move || format!("file-row-{row}"))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |host: &mut V, ev: &MouseDownEvent, window, cx| {
+                    host.row_context(row, ev, window, cx)
+                }),
+            )
             .relative()
             .w_full()
             .h(px(ROW_H))
@@ -693,8 +725,10 @@ impl FileList {
         width: f32,
         (accepts_external, draggable): (bool, bool),
         cx: &mut Context<V>,
+        mut name_editor: impl FnMut(&str, usize, &mut Context<V>) -> Option<AnyElement>,
     ) -> Vec<AnyElement> {
         let now = now_secs();
+        let language = crate::i18n::language(cx);
         let cols = Columns::for_width(width);
         let name_cols = ((width - cols.fixed()) / UI_CHAR_PX).max(6.0) as usize;
         range
@@ -723,7 +757,8 @@ impl FileList {
                 let hidden = e.name.starts_with('.');
                 let shown = display_name(&e.name);
                 let short = middle_ellipsis(&shown, name_cols);
-                let shortened = short.is_some();
+                let editor = name_editor(&e.name, name_cols, cx);
+                let shortened = short.is_some() && editor.is_none();
                 let (kind, kind_col) = if e.is_dir {
                     ("folder", color::TEXT_SECONDARY)
                 } else if e.is_symlink {
@@ -742,7 +777,7 @@ impl FileList {
                     } else {
                         icon(kind, ICON_W, kind_col)
                     })
-                    .child(
+                    .child(editor.unwrap_or_else(|| {
                         div()
                             .flex_1()
                             .min_w_0()
@@ -758,8 +793,9 @@ impl FileList {
                                 color::TEXT
                             }))
                             .when(selected || marked, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(label),
-                    )
+                            .child(label)
+                            .into_any_element()
+                    }))
                     .when(cols.size, |d| {
                         d.child(
                             Self::fact_cell(SIZE_W)
@@ -773,7 +809,7 @@ impl FileList {
                         d.child(
                             Self::fact_cell(MODIFIED_W)
                                 .text_color(c(color::TEXT_TERTIARY))
-                                .child(modified_label(e.mtime, now)),
+                                .child(modified_for_language(e.mtime, now, language)),
                         )
                     })
                     .when(cols.perms, |d| {
@@ -841,7 +877,7 @@ impl FileList {
                     row = row.on_drag(payload, |d: &DraggedFiles, _, _, cx| {
                         let label = match d.names.as_slice() {
                             [one] => display_name(one).into_owned(),
-                            many => format!("{} items", many.len()),
+                            many => item_count(cx, many.len()),
                         };
                         cx.new(|_| DragFilesChip(label))
                     });
@@ -957,16 +993,36 @@ pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
 /// Relative when under 7 days (`now`, `12 min`, `3 h`, `5 d`), else the date (`Sep 17` this year, `Apr 2024`).
 /// Computed when the row is drawn, never ticking.
 pub(crate) fn modified_label(mtime: Option<u32>, now: u64) -> String {
+    modified_for_language(mtime, now, crate::i18n::Language::English)
+}
+
+pub(crate) fn item_count(cx: &gpui::App, count: usize) -> String {
+    let label = if count == 1 {
+        crate::i18n::text(cx, "file-list-one", "$count item")
+    } else {
+        crate::i18n::text(cx, "file-list-many", "$count items")
+    };
+    label.replace("$count", &count.to_string())
+}
+
+pub(crate) fn modified_for_language(
+    mtime: Option<u32>,
+    now: u64,
+    language: crate::i18n::Language,
+) -> String {
+    let zh = language == crate::i18n::Language::SimplifiedChinese;
     let Some(t) = mtime.map(u64::from) else {
         return String::new();
     };
     if t <= now + 60 {
         let age = now.saturating_sub(t);
         match age {
-            0..60 => return "now".into(),
-            60..3_600 => return format!("{} min", age / 60),
-            3_600..86_400 => return format!("{} h", age / 3_600),
-            86_400..604_800 => return format!("{} d", age / 86_400),
+            0..60 => return if zh { "刚刚" } else { "now" }.into(),
+            60..3_600 => return format!("{}{}", age / 60, if zh { "分钟前" } else { " min" }),
+            3_600..86_400 => return format!("{}{}", age / 3_600, if zh { "小时前" } else { " h" }),
+            86_400..604_800 => {
+                return format!("{}{}", age / 86_400, if zh { "天前" } else { " d" });
+            }
             _ => {}
         }
     }
@@ -975,6 +1031,13 @@ pub(crate) fn modified_label(mtime: Option<u32>, now: u64) -> String {
     ];
     let (y, m, d) = civil_from_days((t / 86_400) as i64);
     let (this_year, _, _) = civil_from_days((now / 86_400) as i64);
+    if zh {
+        return if y == this_year {
+            format!("{m}月{d}日")
+        } else {
+            format!("{y}年{m}月")
+        };
+    }
     let month = MONTHS[(m.clamp(1, 12) - 1) as usize];
     if y == this_year {
         format!("{month} {d}")
@@ -1146,6 +1209,19 @@ mod tests {
             None,
         );
         l
+    }
+
+    #[test]
+    fn chinese_modified_dates_and_relative_times() {
+        let now = 1_764_000_000;
+        let date =
+            |t| modified_for_language(Some(t), now, crate::i18n::Language::SimplifiedChinese);
+        assert_eq!(date(now as u32), "刚刚");
+        assert_eq!(date(now as u32 - 125), "2分钟前");
+        assert_eq!(date(now as u32 - 7200), "2小时前");
+        assert_eq!(date(now as u32 - 86400), "1天前");
+        assert_eq!(date(1_750_000_000), "6月15日");
+        assert_eq!(date(1_700_000_000), "2023年11月");
     }
 
     #[test]

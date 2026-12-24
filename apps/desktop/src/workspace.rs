@@ -32,6 +32,8 @@ const SIDEBAR_W: f32 = 260.0;
 const SIDEBAR_MIN_W: f32 = 200.0;
 const SIDEBAR_MAX_W: f32 = 420.0;
 const NAV_RAIL_W: f32 = 60.0;
+const SIDEBAR_RESIZE_W: f32 = 5.0;
+const FILES_RESIZE_W: f32 = 12.0;
 
 /// Sidebar width: 260 px, narrower in small windows (never below 200) so the content keeps room.
 fn sidebar_w(window: &Window) -> f32 {
@@ -45,6 +47,9 @@ fn clamp_session_sidebar_width(width: f32, viewport: f32) -> f32 {
 
 #[derive(Clone, Copy)]
 struct SidebarResize;
+
+struct FilesResize;
+
 const ROW_H: f32 = 28.0;
 /// APP_REVIEW_R1 #9: room under the Hosts page's last card row or list row, so the fixed 24 px status bar never
 /// cuts it (16-24 px asked; one spacer element, so it counts in the scroll extent whatever the padding rules).
@@ -311,7 +316,7 @@ impl Tab {
             Tab::NetTools(_) => text(cx, "menus-command-a-nettools", "Network tools"),
             Tab::Keys(_) => "SSH keys".into(),
             Tab::RunOn(_) => "Run on hosts".into(),
-            Tab::Settings => "Settings".into(),
+            Tab::Settings => text(cx, "settings-title", "Settings"),
             Tab::Updates => "Updates".into(),
             Tab::Workspaces => "Workspaces".into(),
             Tab::Cold(_) => "Not connected".into(),
@@ -585,11 +590,15 @@ pub struct Workspace {
     sidebar_width: Option<f32>,
     sidebar_width_dirty: bool,
     files_open: bool,
+    files_width: Option<f32>,
+    /// Terminal tab UID and whether a pane was already narrower than 80 columns before the drag.
+    files_resize_terminal: Option<(u64, bool)>,
     /// "Open Files automatically" (files_auto).
     files_auto: bool,
     /// Ids of the saved sessions whose server had SFTP the last time it answered: their tabs open with the Files
     /// column already in place (files_auto, BUG-075).
     files_seen: Vec<String>,
+    files_start_dirs: std::collections::BTreeMap<String, String>,
     /// Keyword highlighting of terminal output (TERM-015), app-wide.
     highlight: bool,
     /// The Rich highlighting profile (ENV_COLOUR_R1 §4.2), app-wide.
@@ -937,8 +946,11 @@ impl Workspace {
             sidebar_width: settings.sidebar_width.map(f32::from),
             sidebar_width_dirty: false,
             files_open: false,
+            files_width: None,
+            files_resize_terminal: None,
             files_auto: settings.files_auto_open,
             files_seen: settings.files_seen.clone(),
+            files_start_dirs: settings.files_start_dirs.clone(),
             highlight: {
                 crate::terminal_view::set_highlight(settings.highlight_output);
                 settings.highlight_output
@@ -2954,8 +2966,13 @@ impl Workspace {
                 fc
             }
         };
+        let start = pane
+            .session
+            .as_ref()
+            .and_then(|id| self.files_start_dirs.get(id))
+            .cloned();
         let panel = cx.new(|cx| {
-            let mut panel = FilesPanel::new(fc, &target, cx);
+            let mut panel = FilesPanel::new(fc, &target, start, cx);
             if let Some(wd) = cwd {
                 panel.set_terminal_cwd(wd, cx);
             }
@@ -2992,6 +3009,21 @@ impl Workspace {
             panel,
             window,
             move |ws, _, ev: &FilesEvent, window, cx| match ev {
+                FilesEvent::StartDirectory(path) => {
+                    if let Some(view) = source.upgrade()
+                        && let Some(id) = ws.tabs.iter().find_map(|tab| match tab {
+                            Tab::Terminal(t) => t
+                                .panes
+                                .iter()
+                                .find(|p| p.view == view)
+                                .and_then(|p| p.session.clone()),
+                            _ => None,
+                        })
+                    {
+                        ws.files_start_dirs.insert(id, path.clone());
+                        ws.save_settings();
+                    }
+                }
                 FilesEvent::OpenTerminalHere(dir) => {
                     if let Some(view) = source.upgrade() {
                         ws.open_terminal_here(&view, dir, window, cx);
@@ -4046,14 +4078,21 @@ impl Workspace {
         cx.notify();
     }
 
-    fn finish_sidebar_resize(
+    fn finish_column_resize(
         &mut self,
         ev: &gpui::MouseUpEvent,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if ev.button == MouseButton::Left && std::mem::take(&mut self.sidebar_width_dirty) {
+        if ev.button != MouseButton::Left {
+            return;
+        }
+        if std::mem::take(&mut self.sidebar_width_dirty) {
             self.save_settings();
+            cx.notify();
+        }
+        if self.files_resize_terminal.is_some() {
+            self.settle_files_resize(cx);
             cx.notify();
         }
     }
@@ -4257,7 +4296,7 @@ impl Workspace {
             .child(list)
     }
 
-    fn tab_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tab_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         // DES-007 §5.3: inset pills, 4 px apart, no accent line. R3 T5: a 1 × 14 divider in the gap between two
         // inactive, unhovered tabs, so fixed-width inactive tabs still read as separate targets.
         let dark = theme::theme() == theme::Theme::Dark;
@@ -4887,15 +4926,106 @@ impl Workspace {
             })
     }
 
-    /// Width of the main column (window minus the sidebar and the Files dock).
-    fn main_width(&self, window: &Window, cx: &App) -> f32 {
-        let vw = f32::from(window.viewport_size().width);
+    /// Width shared by the terminal and the Files dock.
+    fn content_width(&self, window: &Window) -> f32 {
         let side = if self.sidebar_open {
-            self.session_sidebar_width(window)
+            self.session_sidebar_width(window) + SIDEBAR_RESIZE_W
         } else {
             0.0
         };
-        vw - NAV_RAIL_W - side - crate::files_auto::dock_width(vw, self.dock_visible(cx))
+        (f32::from(window.viewport_size().width) - NAV_RAIL_W - side).max(0.0)
+    }
+
+    fn files_width(&self, window: &Window, cx: &App) -> f32 {
+        if self.dock_visible(cx) {
+            crate::files_auto::dock_width(self.content_width(window), self.files_width)
+        } else {
+            0.0
+        }
+    }
+
+    /// Width of the main column (window minus the sidebar and the Files dock).
+    fn main_width(&self, window: &Window, cx: &App) -> f32 {
+        self.content_width(window) - self.files_width(window, cx)
+    }
+
+    fn resize_files_dock(
+        &mut self,
+        ev: &DragMoveEvent<FilesResize>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.dock_visible(cx) {
+            return;
+        }
+        let available = self.content_width(window);
+        let right = ev.bounds.origin.x + ev.bounds.size.width;
+        let width =
+            crate::files_auto::dock_width(available, Some(f32::from(right - ev.event.position.x)));
+        if width == self.files_width(window, cx) {
+            return;
+        }
+        if self.files_resize_terminal.is_none()
+            && let Some(Tab::Terminal(tab)) = self.tabs.get(self.active)
+        {
+            self.files_resize_terminal = Some((tab.uid, self.any_narrow(self.active, cx)));
+            self.hold_tab(self.active, true, cx);
+        }
+        self.files_width = Some(width);
+        cx.notify();
+    }
+
+    fn settle_files_resize(&mut self, cx: &mut Context<Self>) {
+        if let Some((tab, narrow_before)) = self.files_resize_terminal.take()
+            && let Some(index) = self.tab_by_uid(tab)
+        {
+            self.hold_tab(index, false, cx);
+            self.warn_if_narrowed(index, narrow_before, cx);
+        }
+    }
+
+    fn files_column(&self, window: &Window, cx: &App) -> impl IntoElement {
+        div()
+            .id("files-dock")
+            .debug_selector(|| "files-dock".into())
+            .relative()
+            .w(px(self.files_width(window, cx)))
+            .flex_none()
+            .child(self.files_dock(cx))
+            .child(
+                div()
+                    .id("files-dock-resize")
+                    .debug_selector(|| "files-dock-resize".into())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-FILES_RESIZE_W / 2.0))
+                    .w(px(FILES_RESIZE_W))
+                    .occlude()
+                    .cursor(gpui::CursorStyle::ResizeLeftRight)
+                    .group("files-dock-resize")
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(FILES_RESIZE_W / 2.0))
+                            .w(px(1.0))
+                            .bg(c(color::SEPARATOR)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(px(((FILES_RESIZE_W - SIDEBAR_RESIZE_W) / 2.0).ceil()))
+                            .w(px(SIDEBAR_RESIZE_W))
+                            .group_hover("files-dock-resize", |style| {
+                                style.bg(c(color::SEPARATOR_STRONG))
+                            }),
+                    )
+                    .on_drag(FilesResize, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+            )
     }
 }
 
@@ -4928,6 +5058,9 @@ impl Render for Workspace {
         // A divider drag that ended where no handler saw the mouse up (or whose tab went away) still settles.
         if self.split_drag.is_some() && !cx.has_active_drag() {
             self.settle_split_drag(cx);
+        }
+        if self.files_resize_terminal.is_some() && !cx.has_active_drag() {
+            self.settle_files_resize(cx);
         }
         if let Some(text) = self.info.take() {
             self.push_toast(text, cx);
@@ -4996,8 +5129,13 @@ impl Render for Workspace {
             .on_drag_move(cx.listener(|ws, ev: &DragMoveEvent<SidebarResize>, _, cx| {
                 ws.resize_session_sidebar(ev, cx)
             }))
-            .capture_any_mouse_up(cx.listener(Self::finish_sidebar_resize))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_sidebar_resize))
+            .on_drag_move(
+                cx.listener(|ws, ev: &DragMoveEvent<FilesResize>, window, cx| {
+                    ws.resize_files_dock(ev, window, cx)
+                }),
+            )
+            .capture_any_mouse_up(cx.listener(Self::finish_column_resize))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_column_resize))
             // Escape cancels a tree drag wherever focus is; nothing changes (R1 §2.2).
             .capture_key_down(cx.listener(|ws, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" && ws.cancel_tree_drag(window, cx) {
@@ -5254,7 +5392,7 @@ impl Render for Workspace {
                             div()
                                 .id("session-sidebar-resize")
                                 .debug_selector(|| "session-sidebar-resize".into())
-                                .w(px(5.0))
+                                .w(px(SIDEBAR_RESIZE_W))
                                 .h_full()
                                 .flex_none()
                                 .occlude()
@@ -5288,15 +5426,7 @@ impl Render for Workspace {
                                     .flex()
                                     .child(div().flex_1().min_w_0().children(content))
                                     .when(self.dock_visible(cx), |d| {
-                                        d.child(
-                                            div()
-                                                .w(px(380.0))
-                                                .max_w(gpui::relative(0.45))
-                                                .flex_none()
-                                                .border_l_1()
-                                                .border_color(c(color::SEPARATOR))
-                                                .child(self.files_dock(cx)),
-                                        )
+                                        d.child(self.files_column(window, cx))
                                     }),
                             )
                             .when(!full_width_status, |d| d.child(self.status_bar(window, cx))),
@@ -7555,6 +7685,7 @@ impl Workspace {
             session_sidebar_open: self.sidebar_open,
             files_auto_open: self.files_auto,
             files_seen: self.files_seen.clone(),
+            files_start_dirs: self.files_start_dirs.clone(),
             highlight_output: self.highlight,
             highlight_rich: self.highlight_rich,
             copy_on_select: self.copy_on_select,
@@ -11697,6 +11828,346 @@ mod close_guard_ui_tests {
         let key = tab.uid;
         ws.tabs.push(Tab::Terminal(tab));
         key
+    }
+
+    #[test]
+    fn tab_commands_fit_localized_labels() {
+        in_profile("workspace::close_guard_ui_tests::tab_command_widths");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by tab_commands_fit_localized_labels"]
+    fn tab_command_widths(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory};
+        let (ws, cx) = open(cx, 0);
+        ws.update(cx, |ws, cx| {
+            ws.bar_labels = true;
+            cx.notify();
+        });
+        cx.simulate_resize(gpui::size(px(1440.0), px(700.0)));
+        let split_width = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            f32::from(cx.debug_bounds("cb-split").unwrap().size.width)
+        };
+        cx.update(|_, app| change_language_in_memory(Language::English, app));
+        let en = split_width(cx);
+        assert_eq!(
+            cx.update(|_, app| Tab::Settings.tool_title(app)),
+            "Settings"
+        );
+        assert!(en > 60.0 && en < 125.0, "English {en}");
+        cx.update(|_, app| change_language_in_memory(Language::SimplifiedChinese, app));
+        let zh = split_width(cx);
+        assert_eq!(cx.update(|_, app| Tab::Settings.tool_title(app)), "设置");
+        assert!(zh > 40.0 && zh < 110.0, "Chinese {zh}");
+        cx.simulate_resize(gpui::size(px(900.0), px(700.0)));
+        assert!(split_width(cx) < 40.0);
+    }
+
+    #[test]
+    fn files_dock_width_can_be_dragged() {
+        in_profile("workspace::close_guard_ui_tests::files_dock_drag");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by files_dock_width_can_be_dragged"]
+    fn files_dock_drag(cx: &mut TestAppContext) {
+        use gpui::Modifiers;
+
+        let (ws, cx) = open(cx, 0);
+        ws.update_in(cx, |ws, window, cx| {
+            live_tab(ws, "resize", None, cx);
+            ws.active = ws.tabs.len() - 1;
+            ws.sidebar_open = true;
+            ws.files_auto = false;
+            ws.files_open = true;
+            ws.ensure_files(window, cx);
+            cx.notify();
+        });
+        cx.simulate_resize(gpui::size(px(1440.0), px(700.0)));
+        cx.run_until_parked();
+
+        let widths = |cx: &mut VisualTestContext| {
+            let dock = cx.debug_bounds("files-dock").unwrap();
+            let bar = cx.debug_bounds("files-toolbar").unwrap();
+            assert_eq!(bar.origin.y, dock.origin.y);
+            if dock.size.width >= px(260.0) {
+                assert_eq!(bar.size.height, px(36.0), "dock {dock:?}");
+            }
+            for id in [
+                "files-up",
+                "files-refresh",
+                "files-mkdir",
+                "files-upload",
+                "files-download",
+                "files-term-here",
+                "files-follow",
+                "files-goto-term",
+                "files-checksum",
+                "files-hidden",
+                "files-commander",
+            ] {
+                let button = cx.debug_bounds(id).expect(id);
+                assert!(
+                    button.left() >= dock.left() && button.right() <= dock.right(),
+                    "{id}"
+                );
+                assert!(
+                    button.top() >= bar.top() && button.bottom() <= bar.bottom(),
+                    "{id}"
+                );
+            }
+            let files = cx
+                .debug_bounds("files-dock")
+                .expect("Files dock")
+                .size
+                .width;
+            let terminal = cx.update(|window, app| {
+                let workspace = ws.read(app);
+                let Some(Tab::Terminal(tab)) = workspace.tabs.get(workspace.active) else {
+                    panic!("SSH terminal");
+                };
+                let width = tab.panes[0]
+                    .view
+                    .read(app)
+                    .layout_width()
+                    .expect("terminal layout");
+                assert!((width - workspace.main_width(window, app)).abs() <= 1.0);
+                width
+            });
+            (f32::from(files), terminal)
+        };
+        let panel = ws.read_with(cx, |ws, _| {
+            let Tab::Terminal(tab) = &ws.tabs[ws.active] else {
+                unreachable!()
+            };
+            tab.pane().files.clone().unwrap()
+        });
+        panel.update_in(cx, |panel, window, cx| panel.edit_test_path(window, cx));
+        cx.run_until_parked();
+        let field = cx.debug_bounds("files-path-field").unwrap();
+        cx.simulate_click(field.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("files-path-field").is_some());
+        let list = cx.debug_bounds("files-list-area").unwrap();
+        cx.simulate_click(list.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("files-path-field").is_none());
+        assert_eq!(cx.debug_bounds("files-list-area").unwrap(), list);
+
+        let right_click = |cx: &mut VisualTestContext, id: &'static str| {
+            let pos = cx.debug_bounds(id).expect(id).center();
+            cx.simulate_mouse_down(pos, MouseButton::Right, Modifiers::none());
+            cx.simulate_mouse_up(pos, MouseButton::Right, Modifiers::none());
+            cx.run_until_parked();
+        };
+        let click = |cx: &mut VisualTestContext, id: &'static str| {
+            let pos = cx.debug_bounds(id).expect(id).center();
+            cx.simulate_click(pos, Modifiers::none());
+            cx.run_until_parked();
+        };
+        right_click(cx, "file-row-0");
+        assert!(cx.debug_bounds("sftp-menu-download").is_none());
+        right_click(cx, "file-row-1");
+        click(cx, "sftp-menu-edit");
+        assert!(cx.debug_bounds("sftp-menu-download").is_some());
+        click(cx, "sftp-menu-download");
+        assert!(cx.debug_bounds("sftp-menu-download").is_none());
+        right_click(cx, "file-row-2");
+        for key in [
+            "sftp-menu-refresh",
+            "sftp-menu-copy",
+            "sftp-menu-edit",
+            "sftp-menu-download",
+            "sftp-menu-upload",
+            "sftp-menu-folder",
+            "sftp-menu-file",
+            "sftp-menu-rename",
+            "sftp-menu-permissions",
+            "sftp-menu-delete",
+        ] {
+            assert!(cx.debug_bounds(key).is_some(), "{key}");
+        }
+        assert!(cx.debug_bounds("sftp-menu-home").is_none());
+        click(cx, "sftp-menu-copy");
+        assert_eq!(
+            cx.update(|_, app| app.read_from_clipboard().and_then(|i| i.text()))
+                .as_deref(),
+            Some("/root/sample.txt")
+        );
+        right_click(cx, "files-list-area");
+        for key in [
+            "sftp-menu-refresh",
+            "sftp-menu-copy",
+            "sftp-menu-home",
+            "sftp-menu-upload",
+            "sftp-menu-folder",
+            "sftp-menu-file",
+        ] {
+            assert!(cx.debug_bounds(key).is_some(), "{key}");
+        }
+        assert!(cx.debug_bounds("sftp-menu-delete").is_none());
+        click(cx, "sftp-menu-copy");
+        assert_eq!(
+            cx.update(|_, app| app.read_from_clipboard().and_then(|i| i.text()))
+                .as_deref(),
+            Some("/root")
+        );
+        right_click(cx, "files-list-area");
+        click(cx, "sftp-menu-file");
+        assert!(cx.debug_bounds("files-new-folder").is_some());
+        let dialog = cx.debug_bounds("new-file-dialog").expect("modal");
+        assert_eq!(dialog.center(), gpui::point(px(720.), px(350.)));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("new-file-dialog").is_some());
+        for invalid in ["sample.txt", "../escape"] {
+            cx.update(|_, app| {
+                app.write_to_clipboard(gpui::ClipboardItem::new_string(invalid.into()))
+            });
+            cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+                "cmd-a cmd-v enter"
+            } else {
+                "ctrl-a ctrl-v enter"
+            });
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("new-file-dialog").is_some());
+        }
+        click(cx, "new-file-cancel");
+        assert!(cx.debug_bounds("new-file-dialog").is_none());
+        right_click(cx, "file-row-2");
+        click(cx, "sftp-menu-file");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("new-file-dialog").is_none());
+        right_click(cx, "files-list-area");
+        click(cx, "sftp-menu-folder");
+        assert_eq!(cx.debug_bounds("new-folder-dialog"), Some(dialog));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("new-folder-dialog").is_some());
+        click(cx, "new-file-cancel");
+        click(cx, "files-mkdir");
+        assert_eq!(cx.debug_bounds("new-folder-dialog"), Some(dialog));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("new-folder-dialog").is_none());
+        click(cx, "files-list-area");
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-shift-n"
+        } else {
+            "ctrl-shift-n"
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("new-folder-dialog"), Some(dialog));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        for (action, expected) in [
+            ("sftp-menu-rename", "files-rename"),
+            ("sftp-menu-permissions", "files-chmod"),
+            ("sftp-menu-delete", "files-delete-card"),
+        ] {
+            right_click(cx, "file-row-2");
+            let row = cx.debug_bounds("file-row-2").unwrap();
+            click(cx, action);
+            assert!(cx.debug_bounds(expected).is_some(), "{expected}");
+            if expected == "files-rename" {
+                let editor = cx.debug_bounds(expected).unwrap();
+                assert_eq!(cx.debug_bounds("file-row-2"), Some(row));
+                assert_eq!(editor.center().y, row.center().y);
+                click(cx, expected);
+                assert!(cx.debug_bounds(expected).is_some());
+            }
+            if expected == "files-delete-card" {
+                assert_eq!(cx.debug_bounds(expected).unwrap().center(), dialog.center());
+                let cancel = cx.debug_bounds("delete-cancel").unwrap();
+                let confirm = cx.debug_bounds("delete-confirm").unwrap();
+                assert_eq!(cancel.size.width, confirm.size.width);
+                click(cx, "delete-cancel");
+                assert!(cx.debug_bounds(expected).is_none());
+                right_click(cx, "file-row-2");
+                click(cx, action);
+            }
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds(expected).is_none(), "{expected}");
+        }
+        cx.simulate_keystrokes("f2");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("files-rename").is_some());
+        click(cx, "files-list-area");
+        assert!(cx.debug_bounds("files-rename").is_none());
+        panel.update_in(cx, |panel, _, cx| panel.test_upload_conflict(false, cx));
+        cx.run_until_parked();
+        let center = cx.debug_bounds("conflict-card").unwrap().center();
+        assert_eq!(center.x, dialog.center().x);
+        assert!(f32::from(center.y - dialog.center().y).abs() <= 0.5);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("conflict-card").is_none());
+        panel.update_in(cx, |panel, _, cx| panel.test_upload_conflict(true, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("merge-skip").is_some());
+        assert!(cx.debug_bounds("merge-overwrite").is_some());
+        click(cx, "merge-skip");
+        assert!(cx.debug_bounds("conflict-card").is_none());
+        right_click(cx, "file-row-2");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("sftp-menu-delete").is_none());
+        right_click(cx, "files-list-area");
+        click(cx, "sftp-menu-home");
+        assert!(ws.read_with(cx, |ws, _| {
+            ws.files_start_dirs.values().any(|path| path == "/root")
+        }));
+        let (saved, warning) = crate::app_settings::load();
+        assert!(warning.is_none(), "{warning:?}");
+        assert!(saved.files_start_dirs.values().any(|path| path == "/root"));
+        let (default_files, default_terminal) = widths(cx);
+        assert_eq!(default_files, 380.0);
+        for (delta, expected) in [(-100.0, 480.0), (140.0, 340.0)] {
+            let from = cx
+                .debug_bounds("files-dock-resize")
+                .expect("Files resize handle")
+                .center();
+            let to = gpui::point(from.x + px(delta), from.y);
+            cx.simulate_mouse_move(from, None, Modifiers::none());
+            cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            for x in [from.x + px(delta / 3.0), to.x] {
+                cx.simulate_mouse_move(
+                    gpui::point(x, from.y),
+                    MouseButton::Left,
+                    Modifiers::none(),
+                );
+                cx.run_until_parked();
+            }
+            assert!(ws.read_with(cx, |ws, _| ws.files_resize_terminal.is_some()));
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+            assert!(ws.read_with(cx, |ws, _| ws.files_resize_terminal.is_none()));
+
+            let (files, terminal) = widths(cx);
+            assert!((files - expected).abs() <= 3.0, "Files width was {files}");
+            assert!((files + terminal - default_files - default_terminal).abs() <= 1.0);
+        }
+
+        let restored = widths(cx);
+        cx.simulate_resize(gpui::size(px(680.0), px(700.0)));
+        cx.run_until_parked();
+        let (files, terminal) = widths(cx);
+        assert!(files > 0.0 && files < terminal && files < restored.0);
+
+        cx.simulate_resize(gpui::size(px(1440.0), px(700.0)));
+        cx.run_until_parked();
+        assert_eq!(widths(cx), restored);
+        ws.update(cx, |ws, cx| {
+            ws.files_open = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("files-dock-resize").is_none());
+        let terminal = cx.update(|window, app| ws.read(app).main_width(window, app));
+        assert!((terminal - restored.0 - restored.1).abs() <= 1.0);
     }
 
     fn index(ws: &Entity<Workspace>, cx: &mut VisualTestContext, key: u64) -> Option<usize> {

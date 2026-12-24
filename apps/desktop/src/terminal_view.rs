@@ -1636,6 +1636,10 @@ impl TerminalView {
         }
     }
 
+    pub(crate) fn layout_width(&self) -> Option<f32> {
+        Some(f32::from(self.bounds?.size.width))
+    }
+
     /// How many columns this pane would have at `width` logical px (`None` before its first layout). The same
     /// arithmetic as the real fit ([`grid_dims`], with the padding snapped at the last layout), for the "narrower
     /// than 80 columns" note.
@@ -5707,7 +5711,7 @@ mod strip_ui_tests {
         let target = crate::connect::parse(who).expect("target");
         // The workspace's columns at this width: sidebar 30 % up to 260 px, Files dock 45 % up to 380 px.
         let left = (width * 0.3).clamp(200.0, 260.0);
-        let right = crate::files_auto::dock_width(width, true);
+        let right = crate::files_auto::dock_width(width - left - 65.0, None);
         let (host, cx) = cx.add_window_view(|_, cx| {
             let term = TerminalView::open_stream(spec, Identity::Ssh(target), cx).expect("view");
             term.update(cx, |t, cx| t.rebind_safety(true, Some("PROD".into()), cx));

@@ -1,6 +1,5 @@
-//! Files panel (SFTP) for one SSH tab, bound to that tab's host and identity (UI_SPEC §3.5, §5): the binding header
-//! always names the host it is bound to, it never follows a nested `ssh` silently, and it shares the terminal's sign-in
-//! (no second prompt). Visual language: DES-004 §3.3 (binding header, breadcrumbs, toolbar, columns, 24 px rows).
+//! Files panel (SFTP) shares the SSH tab's sign-in and stays bound to its host.
+//! The toolbar sits above the breadcrumbs and never follows a nested SSH session silently.
 //!
 //! The connection, its transfer queue and its conflict questions live in [`FileConn`] (shared with a Commander tab
 //! on the same SSH tab, FTP_COMMANDER_R1 M2); the list is the shared [`FileList`] (M3).
@@ -9,21 +8,24 @@
 //! hidden-files toggle changes; nothing animates or polls, so an idle panel costs nothing. All SFTP work runs on the
 //! engine's own thread (`jettyterm-files`); the UI thread only receives events. Focus moves only on a user action.
 
+mod context_menu;
 use crate::assets::icon;
 use crate::connect::SshTarget;
-use crate::file_conn::{ConflictCard, Conn, ConnEvent, FileConn, Outcome, TransferModel};
+use crate::file_conn::{ConflictCard, Conn, ConnEvent, FileConn, Outcome, folder_history_summary};
 use crate::file_list::{
     Columns, FileList, ListHost, MONO_CHAR_PX, Side, UI_CHAR_PX, crumbs, display_name, fit_crumbs,
     human_size, middle_ellipsis, modified_label, now_secs, path_ellipsis, perms_label, tail_cols,
 };
+use crate::i18n::{Language, language, text as tr};
 use crate::theme::{self, c, color, size};
 use crate::workspace::{keycap, plate};
 use gpui::{
-    AnyView, App, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, FontWeight,
-    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, PathPromptOptions, SharedString,
-    Subscription, Task, Window, canvas, div, prelude::*, px, relative,
+    AnyView, App, Bounds, ClipboardItem, ContentMask, Context, Entity, ExternalPaths, FocusHandle,
+    FontWeight, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, PathPromptOptions,
+    SharedString, Subscription, Task, TextAlign, TextRun, Window, canvas, div, fill, point,
+    prelude::*, px, relative,
 };
-use jettyterm_files::{ConflictChoice, Mode, Op, join_remote, parent_remote};
+use jettyterm_files::{ConflictChoice, FileEntry, Mode, Op, join_remote, parent_remote};
 use jettyterm_terminal::{WorkingDir, same_host};
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -329,18 +331,14 @@ impl LineEdit {
         FieldKey::Edited
     }
 
-    /// The text with a caret glyph, windowed so the caret stays visible within `cols` columns. With everything
-    /// selected there is no caret: the caller draws the text highlighted ([`LineEdit::all_selected`]).
-    pub(crate) fn display(&self, focused: bool, cols: usize) -> String {
-        if focused && self.all_selected() {
-            let cols = cols.max(4);
-            return if self.text.width() < cols {
-                self.text.clone()
-            } else {
-                format!("…{}", tail_cols(&self.text, cols - 2))
-            };
+    /// The visible text when the whole field is selected.
+    fn selection_display(&self, cols: usize) -> String {
+        let cols = cols.max(4);
+        if self.text.width() < cols {
+            self.text.clone()
+        } else {
+            format!("…{}", tail_cols(&self.text, cols - 2))
         }
-        caret_display(&self.text, self.caret, focused, cols)
     }
 }
 
@@ -379,27 +377,64 @@ impl Field {
 
     /// The field's text element: highlighted while everything is selected.
     pub(crate) fn text_element(&self, focused: bool, cols: usize) -> gpui::AnyElement {
-        let text = self.display(focused, cols);
-        if focused && self.all_selected() {
-            div().bg(c(color::SELECTED)).child(text).into_any_element()
-        } else {
-            text.into_any_element()
+        if !focused {
+            return self.text.clone().into_any_element();
         }
+        if self.all_selected() {
+            return div()
+                .bg(c(color::SELECTED))
+                .child(self.selection_display(cols))
+                .into_any_element();
+        }
+        // Remote names can contain line breaks. Keep the display on one line and preserve byte offsets.
+        let text = SharedString::from(self.text.replace(['\r', '\n'], " "));
+        let caret = self.caret;
+        // Shape the original text as one line, then paint the caret over it without advancing the text.
+        canvas(
+            move |_, window, _| {
+                let style = window.text_style();
+                let font_size = style.font_size.to_pixels(window.rem_size());
+                let run = TextRun {
+                    len: text.len(),
+                    font: style.font(),
+                    color: style.color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let line = window
+                    .text_system()
+                    .shape_line(text, font_size, &[run], None);
+                (line, window.line_height(), font_size, style.color)
+            },
+            move |bounds, (line, line_height, font_size, color), window, cx| {
+                let caret_width = px(1.);
+                let caret_x = line.x_for_index(caret);
+                let visible_x = caret_x.min((bounds.size.width - caret_width).max(px(0.)));
+                let origin = point(
+                    bounds.left() + visible_x - caret_x,
+                    bounds.top() + (bounds.size.height - line_height) / 2.,
+                );
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    let _ = line.paint(origin, line_height, TextAlign::Left, None, window, cx);
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(
+                                bounds.left() + visible_x,
+                                bounds.top() + (bounds.size.height - font_size) / 2.,
+                            ),
+                            gpui::size(caret_width, font_size),
+                        ),
+                        color,
+                    ));
+                });
+            },
+        )
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .into_any_element()
     }
-}
-
-/// `text` with a caret glyph at byte `caret`; when the text before the caret doesn't fit in `cols`, its tail is shown
-/// after an ellipsis so the caret stays visible.
-fn caret_display(text: &str, caret: usize, focused: bool, cols: usize) -> String {
-    if !focused {
-        return text.to_string();
-    }
-    let (before, after) = text.split_at(caret.min(text.len()));
-    let cols = cols.max(4);
-    if before.width() + 1 < cols {
-        return format!("{before}▏{after}");
-    }
-    format!("…{}▏", tail_cols(before, cols - 2))
 }
 
 pub struct FilesPanel {
@@ -423,6 +458,10 @@ pub struct FilesPanel {
     reselect: Option<String>,
     list_focus: FocusHandle,
     path_field: Option<Field>,
+    popup: Option<context_menu::Popup>,
+    edit: Option<context_menu::EditCopy>,
+    creating_file: bool,
+    start_dir: Option<String>,
     new_folder: Option<Field>,
     /// SCP mode (SFTP-002): the typed path on the device (a file to download, or the folder to upload into).
     scp_field: Option<Field>,
@@ -441,6 +480,7 @@ pub struct FilesPanel {
     /// "Go to terminal folder" was pressed before the server answered: go there when it does.
     goto_pending: bool,
     /// The debounced probe after Enter (dropping it cancels it).
+    transfer_tick: Option<Task<()>>,
     probe_task: Option<Task<()>>,
     /// Inline rename (F2): the entry being renamed and the field.
     rename: Option<(String, Field)>,
@@ -513,6 +553,7 @@ impl CardAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CardId {
     Conflict(u64),
+    FolderMerge(u64),
     Delete(u64),
     Chmod,
 }
@@ -521,6 +562,7 @@ enum CardId {
 fn card_actions(id: CardId) -> &'static [CardAction] {
     match id {
         CardId::Conflict(_) => CONFLICT_ACTIONS,
+        CardId::FolderMerge(_) => MERGE_ACTIONS,
         CardId::Delete(_) => &[CardAction::Cancel, CardAction::Delete],
         CardId::Chmod => &[CardAction::Cancel, CardAction::ChmodApply],
     }
@@ -532,6 +574,7 @@ fn list_escape(top: Option<CardId>) -> Option<CardAction> {
 }
 
 /// A conflict card's buttons in Tab order (the dock and the Commander show the same card).
+pub(crate) const MERGE_ACTIONS: &[CardAction] = &[CardAction::Skip, CardAction::Overwrite];
 pub(crate) const CONFLICT_ACTIONS: &[CardAction] = &[
     CardAction::Skip,
     CardAction::Rename,
@@ -650,6 +693,7 @@ struct Chmod {
 
 /// What the Files panel asks the workspace to do.
 pub enum FilesEvent {
+    StartDirectory(String),
     /// Open a new pane on the bound host in this folder (SFTP-105). The path is data: it is quoted, never interpreted.
     OpenTerminalHere(String),
     /// [`FilesPanel::sftp`] changed (the dock follows it: files_auto).
@@ -706,12 +750,71 @@ fn parse_octal(s: &str) -> Option<u32> {
 }
 
 impl ListHost for FilesPanel {
+    fn row_context(
+        &mut self,
+        row: usize,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if self.list.entry_at(row).is_some() {
+            self.show_popup(Some(row), ev, window, cx);
+        }
+    }
+
     fn file_list(&self, _: Side) -> &FileList {
         &self.list
     }
 
     fn file_list_mut(&mut self, _: Side) -> &mut FileList {
         &mut self.list
+    }
+
+    fn row_name_editor(
+        &self,
+        _: Side,
+        name: &str,
+        columns: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let (from, field) = self.rename.as_ref()?;
+        if from != name {
+            return None;
+        }
+        let focused = field.focus.is_focused(window);
+        let editor = Self::field_row("files-rename", field, focused, columns.saturating_sub(2))
+            .cursor_text()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|p, _, window, cx| {
+                    if let Some((_, field)) = &p.rename {
+                        window.focus(&field.focus, cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_down_out(cx.listener(|p, _, window, cx| {
+                if let Some((_, field)) = p.rename.take() {
+                    if field.focus.is_focused(window) {
+                        window.focus(&p.list_focus, cx);
+                    }
+                    cx.notify();
+                }
+            }))
+            .on_key_down(cx.listener(Self::rename_key))
+            .on_action(cx.listener(|p, _: &crate::Paste, _, cx| {
+                if let (Some((_, field)), Some(text)) = (
+                    p.rename.as_mut(),
+                    cx.read_from_clipboard().and_then(|i| i.text()),
+                ) {
+                    field.insert(text.lines().next().unwrap_or_default());
+                    cx.notify();
+                }
+            }));
+        Some(editor.into_any_element())
     }
 
     fn row_pressed(
@@ -753,7 +856,12 @@ impl ListHost for FilesPanel {
 impl FilesPanel {
     /// A panel showing `fc`, the connection of the SSH pane `target` (created by the workspace and shared with any
     /// Commander on the same tab).
-    pub fn new(fc: Entity<FileConn>, target: &SshTarget, cx: &mut Context<Self>) -> FilesPanel {
+    pub fn new(
+        fc: Entity<FileConn>,
+        target: &SshTarget,
+        start_dir: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> FilesPanel {
         let subs = vec![
             cx.subscribe(&fc, |p: &mut FilesPanel, _, ev: &ConnEvent, cx| {
                 p.on_conn(ev, cx)
@@ -781,6 +889,10 @@ impl FilesPanel {
             reselect: None,
             list_focus: cx.focus_handle(),
             path_field: None,
+            popup: None,
+            edit: None,
+            creating_file: false,
+            start_dir,
             new_folder: None,
             scp_field: None,
             bound_hosts: vec![target.host.clone()],
@@ -790,6 +902,7 @@ impl FilesPanel {
             osc7_seen: false,
             probe_unknown: false,
             goto_pending: false,
+            transfer_tick: None,
             probe_task: None,
             rename: None,
             confirm_delete: None,
@@ -828,7 +941,11 @@ impl FilesPanel {
         };
         let was_ready = self.conn == Conn::Ready;
         self.conn = conn;
-        self.home = home.clone();
+        self.popup = None;
+        self.home = home;
+        if self.conn != Conn::Ready {
+            self.interrupt_edit();
+        }
         self.ever_ready = ever_ready;
         self.environment = environment;
         match &self.conn {
@@ -836,7 +953,9 @@ impl FilesPanel {
                 self.loading = false;
                 let start = match term_folder(self.term_cwd.as_ref(), &self.bound_hosts) {
                     TermFolder::Here(p) if self.follow => p.to_string(),
-                    _ if self.list.path.is_empty() => home,
+                    _ if self.list.path.is_empty() => {
+                        self.start_dir.clone().unwrap_or_else(|| self.home.clone())
+                    }
                     _ => self.list.path.clone(), // reconnected: stay where the user was
                 };
                 self.navigate(start, Pending::Browse, cx);
@@ -906,8 +1025,10 @@ impl FilesPanel {
                 path,
                 entries,
             } if generation == self.generation => {
+                self.popup = None;
                 let changed_dir = path != self.list.path;
                 if changed_dir {
+                    self.new_folder = None;
                     self.rename = None;
                     self.confirm_delete = None;
                     self.chmod = None;
@@ -916,6 +1037,13 @@ impl FilesPanel {
                 self.error = None;
                 let select = self.reselect.take();
                 self.list.set_listing(path, entries, select);
+                if self
+                    .rename
+                    .as_ref()
+                    .is_some_and(|(name, _)| self.list.position_of(name).is_none())
+                {
+                    self.rename = None;
+                }
             }
             ConnEvent::Error {
                 generation,
@@ -923,7 +1051,16 @@ impl FilesPanel {
             } if generation == self.generation => {
                 self.loading = false;
                 self.reselect = None;
-                self.error = Some((self.requested.clone(), message));
+                self.rename = None;
+                if self.list.path.is_empty()
+                    && self.start_dir.as_ref() == Some(&self.requested)
+                    && self.requested != self.home
+                {
+                    self.notice = Some(message);
+                    self.navigate(self.home.clone(), Pending::Browse, cx);
+                } else {
+                    self.error = Some((self.requested.clone(), message));
+                }
             }
             ConnEvent::NotADirectory {
                 generation,
@@ -948,6 +1085,7 @@ impl FilesPanel {
             | ConnEvent::NotADirectory { .. }
             | ConnEvent::OperationFailed { .. } => {}
             ConnEvent::TransferEnded(ended) => {
+                self.edit_transfer_ended(&ended, cx);
                 let refresh =
                     ended.upload && ended.ok && ended.last_into_dir && ended.dir == self.list.path;
                 if refresh && self.conn == Conn::Ready && !self.loading {
@@ -1013,18 +1151,26 @@ impl FilesPanel {
         }
     }
 
+    fn download_entry(&self) -> Option<&FileEntry> {
+        if self.conn != Conn::Ready
+            || self.loading
+            || self.error.is_some()
+            || self.list.path.is_empty()
+        {
+            return None;
+        }
+        self.list.selected_entry()
+    }
+
     fn download_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(e) = self.list.selected_entry().cloned() else {
+        let Some(e) = self.download_entry().cloned() else {
             return;
         };
-        if e.is_dir {
-            return;
-        }
         if let Some(full) = join_remote(&self.list.path, &e.name) {
             if e.is_symlink {
                 self.navigate(full, Pending::OpenLink, cx);
             } else {
-                self.start_download(full, e.name, e.size, cx);
+                self.start_download(full, e.name, if e.is_dir { 0 } else { e.size }, cx);
             }
         }
     }
@@ -1058,6 +1204,24 @@ impl FilesPanel {
             .is_some_and(jettyterm_sessions::is_prod_env)
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_upload_conflict(&mut self, directory: bool, cx: &mut Context<Self>) {
+        self.fc.update(cx, |conn, cx| {
+            conn.transfers.conflicts.push(ConflictCard {
+                directory,
+                id: 42,
+                name: "example.txt".into(),
+                target: "/root/example.txt".into(),
+                upload: true,
+                local: (10, None),
+                remote: (20, None),
+                folder: None,
+            });
+            cx.notify();
+        });
+        cx.notify();
+    }
+
     /// The card that owns the keyboard: a pending delete or chmod first, then the oldest conflict.
     fn top_card(&self, cx: &App) -> Option<CardId> {
         if let Some(d) = &self.confirm_delete {
@@ -1066,12 +1230,16 @@ impl FilesPanel {
         if self.confirm_chmod.is_some() {
             return Some(CardId::Chmod);
         }
-        self.fc
-            .read(cx)
-            .transfers
-            .conflicts
-            .first()
-            .map(|c| CardId::Conflict(c.id))
+        if self.new_folder.is_some() {
+            return None;
+        }
+        self.fc.read(cx).transfers.conflicts.first().map(|c| {
+            if c.directory {
+                CardId::FolderMerge(c.id)
+            } else {
+                CardId::Conflict(c.id)
+            }
+        })
     }
 
     /// Called at render: a new card gets the safe default (none on PROD) and, if the panel has focus, the focus.
@@ -1089,14 +1257,15 @@ impl FilesPanel {
         }
         if self.nav.want_focus {
             self.nav.want_focus = false;
-            // Never steal focus from the terminal: only move it when the panel already has it.
+            // Modal conflicts must capture keys even when a transfer finishes in the background.
             let panel_has_focus = self.list_focus.is_focused(window)
                 || self
                     .chmod
                     .as_ref()
                     .is_some_and(|c| c.field.focus.is_focused(window))
                 || self.nav.focus.is_focused(window);
-            if panel_has_focus {
+            if panel_has_focus || matches!(top, Some(CardId::Conflict(_) | CardId::FolderMerge(_)))
+            {
                 window.focus(&self.nav.focus, cx);
             }
         }
@@ -1149,7 +1318,9 @@ impl FilesPanel {
         }
         let refocus = self.nav.focus.is_focused(window);
         match (id, action) {
-            (CardId::Conflict(cid), a) => self.resolve_conflict(cid, conflict_choice(a), cx),
+            (CardId::Conflict(cid) | CardId::FolderMerge(cid), a) => {
+                self.resolve_conflict(cid, conflict_choice(a), cx)
+            }
             (CardId::Delete(_), CardAction::Delete) => self.delete_confirmed(cx),
             (CardId::Delete(_), _) => self.confirm_delete = None,
             (CardId::Chmod, CardAction::ChmodApply) => {
@@ -1298,9 +1469,13 @@ impl FilesPanel {
         if self.conn != Conn::Ready || self.loading {
             return;
         }
-        let Some(name) = self.list.selected_entry().map(|e| e.name.clone()) else {
+        let Some(row) = self.list.selected else {
             return;
         };
+        let Some(name) = self.list.entry_at(row).map(|e| e.name.clone()) else {
+            return;
+        };
+        self.list.select(row);
         let mut field = Field::new(name.clone(), cx.focus_handle());
         // Select the stem like every file manager: the caret goes before the extension.
         if let Some((stem, _)) = name.rsplit_once('.')
@@ -1513,6 +1688,34 @@ impl FilesPanel {
         self.fc.update(cx, |c, _| c.cancel(id));
     }
 
+    #[cfg(test)]
+    pub(crate) fn edit_test_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.conn = Conn::Ready;
+        self.list.set_listing(
+            "/root".into(),
+            vec![
+                FileEntry {
+                    name: "sample.txt".into(),
+                    is_dir: false,
+                    is_symlink: false,
+                    size: 1,
+                    mtime: None,
+                    permissions: Some(0o644),
+                },
+                FileEntry {
+                    name: "sample-folder".into(),
+                    is_dir: true,
+                    is_symlink: false,
+                    size: 0,
+                    mtime: None,
+                    permissions: Some(0o755),
+                },
+            ],
+            None,
+        );
+        self.begin_path_edit(window, cx);
+    }
+
     fn begin_path_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.conn != Conn::Ready {
             return;
@@ -1529,6 +1732,7 @@ impl FilesPanel {
         }
         let field = Field::new(String::new(), cx.focus_handle());
         window.focus(&field.focus, cx);
+        self.creating_file = false;
         self.new_folder = Some(field);
         cx.notify();
     }
@@ -1569,37 +1773,70 @@ impl FilesPanel {
                 window.focus(&self.list_focus, cx);
             }
             FieldKey::Submit => {
-                let name = field.text.trim().to_string();
-                if name.is_empty() {
-                    self.new_folder = None;
-                    window.focus(&self.list_focus, cx);
-                } else if join_remote(&self.list.path, &name).is_none() {
-                    self.notice = Some(format!(
-                        "“{name}” isn't a valid folder name (no “/”, “.” or “..”)"
-                    ));
-                } else if self.conn == Conn::Ready {
-                    let dir = self.list.path.clone();
-                    let new = name.clone();
-                    self.generation = self.fc.update(cx, |c, _| {
-                        let g = c.generation();
-                        c.mkdir(dir, new, g);
-                        g
-                    });
-                    self.loading = true;
-                    self.notice = None;
-                    self.pending = Pending::Refresh;
-                    self.requested = self.list.path.clone();
-                    self.reselect = Some(name);
-                    self.new_folder = None;
-                    window.focus(&self.list_focus, cx);
-                }
+                self.submit_name(window, cx);
             }
         }
         cx.stop_propagation();
         cx.notify();
     }
 
+    fn file_name_error(&self, cx: &App) -> Option<String> {
+        let name = self.new_folder.as_ref()?.text.trim();
+        if name.is_empty() {
+            return None;
+        }
+        if join_remote(&self.list.path, name).is_none() {
+            return Some(tr(cx, "sftp-menu-invalid", "Invalid name"));
+        }
+        if self.list.entries.iter().any(|item| item.name == name) {
+            return Some(tr(cx, "sftp-new-exists", "That name is already in use."));
+        }
+        None
+    }
+
+    fn submit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = &self.new_folder else {
+            return;
+        };
+        let name = field.text.trim().to_string();
+        if name.is_empty()
+            || self.file_name_error(cx).is_some()
+            || self.loading
+            || self.conn != Conn::Ready
+        {
+            window.focus(&field.focus, cx);
+            return;
+        }
+        if self.creating_file {
+            self.reselect = Some(name.clone());
+            self.operate(Op::CreateFile { name }, cx);
+        } else {
+            let dir = self.list.path.clone();
+            let new = name.clone();
+            self.generation = self.fc.update(cx, |c, _| {
+                let g = c.generation();
+                c.mkdir(dir, new, g);
+                g
+            });
+            self.loading = true;
+            self.notice = None;
+            self.pending = Pending::Refresh;
+            self.requested = self.list.path.clone();
+            self.reselect = Some(name);
+        }
+        self.new_folder = None;
+        window.focus(&self.list_focus, cx);
+        cx.notify();
+    }
+
     fn list_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup.take().is_some() {
+            cx.notify();
+            if ev.keystroke.key == "escape" {
+                cx.stop_propagation();
+                return;
+            }
+        }
         let page = 10;
         let cur = self.list.selected;
         match combo(&ev.keystroke).as_str() {
@@ -1669,6 +1906,37 @@ pub(crate) struct ConflictLines {
     pub(crate) incoming: String,
 }
 
+pub(crate) fn folder_conflict_lines(card: &ConflictCard, host: &str, zh: bool) -> ConflictLines {
+    let name = display_name(&card.name);
+    let (headline, existing, incoming) = match (zh, card.upload) {
+        (true, true) => (
+            format!("{host} 上已存在文件夹“{name}”"),
+            "是否覆盖此目录及其子目录中的同名文件？",
+            "仅远端存在的文件会保留。选择跳过将不上传整个目录。",
+        ),
+        (true, false) => (
+            format!("本机已存在来自 {host} 的文件夹“{name}”"),
+            "是否覆盖此目录及其子目录中的同名文件？",
+            "仅本机存在的文件会保留。选择跳过将不下载整个目录。",
+        ),
+        (false, true) => (
+            format!("Folder “{name}” already exists on {host}"),
+            "Overwrite matching files in this folder and all subfolders?",
+            "Remote-only files are kept. Skip leaves the entire folder unchanged.",
+        ),
+        (false, false) => (
+            format!("Folder “{name}” from {host} already exists on your computer"),
+            "Overwrite matching files in this folder and all subfolders?",
+            "Local-only files are kept. Skip leaves the entire folder unchanged.",
+        ),
+    };
+    ConflictLines {
+        headline,
+        existing: existing.into(),
+        incoming: incoming.into(),
+    }
+}
+
 pub(crate) fn conflict_lines(card: &ConflictCard, host: &str, now: u64) -> ConflictLines {
     let side = |label: &str, (size, mtime): (u64, Option<u32>)| {
         let when = if mtime.is_some() {
@@ -1703,6 +1971,46 @@ pub(crate) fn conflict_target_line(card: &ConflictCard, cols: usize) -> String {
     path_ellipsis(&display_name(&card.target), cols)
 }
 
+fn transfer_clock(seconds: u64) -> String {
+    if seconds >= 3600 {
+        format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    } else {
+        format!("{:02}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
+fn transfer_eta(done: u64, total: u64, seconds: f64) -> Option<String> {
+    if done == 0 || done >= total || seconds < 1.0 {
+        return None;
+    }
+    Some(transfer_clock(
+        ((total - done) as f64 / done as f64 * seconds).ceil() as u64,
+    ))
+}
+
+fn transfer_speed(done: u64, seconds: f64, zh: bool) -> Option<String> {
+    if done == 0 || seconds < 1.0 {
+        return None;
+    }
+    let rate = human_size((done as f64 / seconds).round() as u64);
+    let label = if zh { "平均速度" } else { "Avg speed" };
+    Some(format!("{label} {rate}/s"))
+}
+
+fn transfer_bytes_label(done: u64, total: u64, fraction: f32) -> String {
+    if total > 0 {
+        let percent = (fraction * 100.).floor() as u32;
+        format!("{} / {} · {percent}%", human_size(done), human_size(total))
+    } else {
+        human_size(done)
+    }
+}
+
 /// Columns of 11 px mono text on the dock's conflict card at dock width `w` (card margins and padding: 28 px).
 fn card_path_cols(w: f32) -> usize {
     ((w - 28.0) / (MONO_CHAR_PX * 11.0 / 12.0)).max(16.0) as usize
@@ -1726,7 +2034,7 @@ fn env_label(env: &str) -> String {
     crate::workspace::env_label(env)
 }
 
-/// The 3 px vertical environment band on the binding header's left edge (DES-004 §4.2).
+/// The 3 px vertical environment band on the toolbar's left edge (DES-004 §4.2).
 fn band(env: &str) -> gpui::Div {
     let (col, on, off) = env_style(env);
     let base = div()
@@ -1794,6 +2102,7 @@ fn tool_button(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .size(px(24.0))
         .flex_none()
         .flex()
@@ -1816,7 +2125,11 @@ fn tool_button(
         ))
 }
 
-fn text_button(id: &'static str, label: &'static str, primary: bool) -> gpui::Stateful<gpui::Div> {
+fn text_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    primary: bool,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .h(px(24.0))
@@ -1838,87 +2151,56 @@ fn text_button(id: &'static str, label: &'static str, primary: bool) -> gpui::St
                 .text_color(c(color::TEXT))
                 .hover(|s| s.bg(c(color::HOVER)))
         })
-        .child(label)
+        .child(label.into())
 }
 
 // ---------- Rendering ----------
 
-impl FilesPanel {
-    fn binding_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let ready = self.conn == Conn::Ready;
-        div()
-            .id("files-binding")
-            .h(px(HEADER_H))
-            .flex_none()
-            .flex()
-            .items_center()
-            .bg(c(color::SURFACE))
-            .border_b_1()
-            .border_color(c(color::SEPARATOR))
-            .tooltip(tip(
-                "Bound to this tab's SSH connection. It follows only folder reports that name this host exactly; a nested host with the same name can't be told apart",
-                &[],
-            ))
-            .when_some(self.environment.as_deref(), |d, env| d.child(band(env)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(icon("server", 16.0, color::TEXT_SECONDARY))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .font_family(theme::MONO_FONT)
-                            .text_size(px(size::UI_TEXT))
-                            .text_color(c(color::TEXT))
-                            .child(self.label.clone()),
-                    )
-                    .when_some(self.environment.as_deref(), |d, env| {
-                        d.child(plate(env_label(env), env_style(env).0, true))
-                    })
-                    .child(div().flex_1())
-                    .child(plate("SFTP".into(), color::TEXT_TERTIARY, false))
-                    .child(
-                        // FTP_COMMANDER_R1 Q4: the Commander opens from the dock of the tab it is bound to.
-                        tool_button("files-commander", "columns", ready, false)
-                            .tooltip(tip(
-                                "Open in Commander: this computer and this host side by side, on this connection",
-                                &[],
-                            ))
-                            .when(ready, |d| {
-                                d.on_click(cx.listener(|_, _, _, cx| {
-                                    cx.emit(FilesEvent::OpenCommander)
-                                }))
-                            }),
-                    ),
-            )
-    }
+fn hidden_count(cx: &App, n: usize) -> String {
+    crate::i18n::text(cx, "file-list-hidden", "$count hidden").replace("$count", &n.to_string())
+}
 
+impl FilesPanel {
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let separator = || {
+            div()
+                .w(px(1.0))
+                .h(px(14.0))
+                .mx(px(4.0))
+                .bg(c(color::SEPARATOR))
+        };
+        let compact = self.width.get() < 360.0;
+        let button = |id, icon, enabled, on| {
+            tool_button(id, icon, enabled, on).when(compact, |d| d.w(px(22.0)))
+        };
         let ready = self.conn == Conn::Ready;
         let checksum = self.fc.read(cx).checksum;
         let can_up = ready && !self.list.path.is_empty() && self.list.path != "/";
-        let can_download = ready && self.list.selected_entry().is_some_and(|e| !e.is_dir);
+        let download_entry = self.download_entry();
+        let can_download = download_entry.is_some();
+        let download_keys: &[&str] = if download_entry.is_some_and(|e| !e.is_dir) {
+            &["↵"]
+        } else {
+            &[]
+        };
         div()
-            .h(px(BAR_H))
+            .id("files-toolbar")
+            .debug_selector(|| "files-toolbar".into())
+            .min_h(px(HEADER_H))
+            .flex_wrap()
             .flex_none()
             .px(px(6.0))
             .flex()
             .items_center()
-            .gap(px(2.0))
+            .gap(px(if compact { 0.0 } else { 2.0 }))
+            .when_some(self.environment.as_deref(), |d, env| {
+                d.child(band(env).absolute().left_0().top_0())
+            })
             .border_b_1()
             .border_color(c(color::SEPARATOR))
             .child(
-                tool_button("files-up", "arrow-up", can_up, false)
-                    .tooltip(tip("Up one folder", keys::PARENT_CAPS))
+                button("files-up", "arrow-up", can_up, false)
+                    .tooltip(tip(crate::i18n::text(cx, "sftp-toolbar-up", "Up one folder"), keys::PARENT_CAPS))
                     .when(can_up, |d| {
                         d.on_click(cx.listener(|p, _, _, cx| {
                             p.go_up(cx);
@@ -1927,8 +2209,8 @@ impl FilesPanel {
                     }),
             )
             .child(
-                tool_button("files-refresh", "refresh", ready, false)
-                    .tooltip(tip("Refresh", keys::REFRESH_CAPS))
+                button("files-refresh", "refresh", ready, false)
+                    .tooltip(tip(crate::i18n::text(cx, "sftp-toolbar-refresh", "Refresh"), keys::REFRESH_CAPS))
                     .when(ready, |d| {
                         d.on_click(cx.listener(|p, _, _, cx| {
                             p.refresh(cx);
@@ -1936,23 +2218,17 @@ impl FilesPanel {
                         }))
                     }),
             )
+            .when(!compact, |d| d.child(separator()))
             .child(
-                div()
-                    .w(px(1.0))
-                    .h(px(14.0))
-                    .mx(px(4.0))
-                    .bg(c(color::SEPARATOR)),
-            )
-            .child(
-                tool_button("files-mkdir", "folder-plus", ready, false)
-                    .tooltip(tip("New folder", keys::NEW_FOLDER_CAPS))
+                button("files-mkdir", "folder-plus", ready, false)
+                    .tooltip(tip(crate::i18n::text(cx, "sftp-toolbar-mkdir", "New folder"), keys::NEW_FOLDER_CAPS))
                     .when(ready, |d| {
                         d.on_click(cx.listener(|p, _, window, cx| p.begin_new_folder(window, cx)))
                     }),
             )
             .child(
-                tool_button("files-upload", "upload", ready, false)
-                    .tooltip(tip("Upload files… (or drop them on the list)", &[]))
+                button("files-upload", "upload", ready, false)
+                    .tooltip(tip(crate::i18n::text(cx, "sftp-toolbar-upload", "Upload files… (or drop them on the list)"), &[]))
                     .when(ready, |d| {
                         d.on_click(cx.listener(|p, _, window, cx| {
                             // A transfer started here may ask a question: the keyboard comes to this panel, like a
@@ -1963,8 +2239,8 @@ impl FilesPanel {
                     }),
             )
             .child(
-                tool_button("files-download", "download", can_download, false)
-                    .tooltip(tip("Download to your Downloads folder", &["↵"]))
+                button("files-download", "download", can_download, false)
+                    .tooltip(tip(crate::i18n::text(cx, "sftp-toolbar-download", "Download to your Downloads folder"), download_keys))
                     .when(can_download, |d| {
                         d.on_click(cx.listener(|p, _, window, cx| {
                             window.focus(&p.list_focus, cx);
@@ -1973,17 +2249,11 @@ impl FilesPanel {
                         }))
                     }),
             )
+            .when(!compact, |d| d.child(separator()))
             .child(
-                div()
-                    .w(px(1.0))
-                    .h(px(14.0))
-                    .mx(px(4.0))
-                    .bg(c(color::SEPARATOR)),
-            )
-            .child(
-                tool_button("files-term-here", "split-right", ready, false)
+                button("files-term-here", "split-right", ready, false)
                     .tooltip(tip(
-                        "Open a terminal here (new pane on this host, in the selected or current folder)",
+                        crate::i18n::text(cx, "sftp-toolbar-terminal", "Open a terminal here (new pane on this host, in the selected or current folder)"),
                         &[],
                     ))
                     .when(ready, |d| {
@@ -1991,14 +2261,14 @@ impl FilesPanel {
                     }),
             )
             .child(
-                tool_button("files-follow", "link", true, self.follow)
+                button("files-follow", "link", true, self.follow)
                     .tooltip(tip(
                         if self.follow && self.probe_unknown {
-                            "Following the terminal folder, but this server doesn't show where the terminal is (Linux /proc or OSC 7 needed: see docs/user/OSC7.md). Click to stop"
+                            crate::i18n::text(cx, "sftp-toolbar-unknown", "Following the terminal folder, but this server doesn't show where the terminal is (Linux /proc or OSC 7 needed: see docs/user/OSC7.md). Click to stop")
                         } else if self.follow {
-                            "Following the terminal folder (click to stop)"
+                            crate::i18n::text(cx, "sftp-toolbar-stop", "Following the terminal folder (click to stop)")
                         } else {
-                            "Follow terminal folder (only on this host)"
+                            crate::i18n::text(cx, "sftp-toolbar-follow", "Follow terminal folder (only on this host)")
                         },
                         &[],
                     ))
@@ -2015,18 +2285,17 @@ impl FilesPanel {
                         TermFolder::Unknown => !self.osc7_seen,
                         TermFolder::Elsewhere(_) => false,
                     };
-                tool_button("files-goto-term", "terminal", here, false)
+                button("files-goto-term", "terminal", here, false)
                     .tooltip(tip(
                         match term_folder(self.term_cwd.as_ref(), &self.bound_hosts) {
-                            TermFolder::Here(p) => format!("Go to terminal folder: {p}"),
+                            TermFolder::Here(p) => crate::i18n::text(cx, "sftp-toolbar-here", "Go to terminal folder: $path").replace("$path", &p),
                             TermFolder::Elsewhere(_) => {
-                                "The terminal is on a different host".to_string()
+                                crate::i18n::text(cx, "sftp-toolbar-other", "The terminal is on a different host")
                             }
                             TermFolder::Unknown if self.probe_unknown => {
-                                "Go to terminal folder (this server doesn't show where the terminal is: see docs/user/OSC7.md)"
-                                    .to_string()
+                                crate::i18n::text(cx, "sftp-toolbar-missing", "Go to terminal folder (this server doesn't show where the terminal is: see docs/user/OSC7.md)")
                             }
-                            TermFolder::Unknown => "Go to terminal folder".to_string(),
+                            TermFolder::Unknown => crate::i18n::text(cx, "sftp-toolbar-goto", "Go to terminal folder"),
                         },
                         &[],
                     ))
@@ -2038,13 +2307,16 @@ impl FilesPanel {
                     })
             })
             .child(div().flex_1())
+            .when_some(self.environment.as_deref(), |d, env| {
+                d.child(plate(env_label(env), env_style(env).0, true))
+            })
             .child(
-                tool_button("files-checksum", "check", true, checksum)
+                button("files-checksum", "check", true, checksum)
                     .tooltip(tip(
                         if checksum {
-                            "Transfers are verified with SHA-256 (click for size + date only)"
+                            crate::i18n::text(cx, "sftp-toolbar-verified", "Transfers are verified with SHA-256 (click for size + date only)")
                         } else {
-                            "Also verify transfers with SHA-256 (needs a shell on the server)"
+                            crate::i18n::text(cx, "sftp-toolbar-verify", "Also verify transfers with SHA-256 (needs a shell on the server)")
                         },
                         &[],
                     ))
@@ -2054,7 +2326,7 @@ impl FilesPanel {
                     })),
             )
             .child(
-                tool_button(
+                button(
                     "files-hidden",
                     if self.list.show_hidden { "eye" } else { "eye-off" },
                     true,
@@ -2062,9 +2334,9 @@ impl FilesPanel {
                 )
                 .tooltip(tip(
                     if self.list.show_hidden {
-                        "Hide hidden files"
+                        crate::i18n::text(cx, "sftp-toolbar-hide", "Hide hidden files")
                     } else {
-                        "Show hidden files"
+                        crate::i18n::text(cx, "sftp-toolbar-show", "Show hidden files")
                     },
                     keys::TOGGLE_HIDDEN_CAPS,
                 ))
@@ -2072,6 +2344,17 @@ impl FilesPanel {
                     p.list.toggle_hidden();
                     cx.notify();
                 })),
+            )
+            .when(!compact, |d| d.child(plate("SFTP".into(), color::TEXT_TERTIARY, false)))
+            .child(
+                button("files-commander", "columns", ready, false)
+                    .tooltip(tip(
+                        crate::i18n::text(cx, "sftp-toolbar-commander", "Open in Commander: this computer and this host side by side, on this connection"),
+                        &[],
+                    ))
+                    .when(ready, |d| {
+                        d.on_click(cx.listener(|_, _, _, cx| cx.emit(FilesEvent::OpenCommander)))
+                    }),
             )
     }
 
@@ -2095,6 +2378,15 @@ impl FilesPanel {
             row.child(
                 div()
                     .id("files-path-field")
+                    .debug_selector(|| "files-path-field".into())
+                    .on_mouse_down_out(cx.listener(|p, _, window, cx| {
+                        if let Some(field) = p.path_field.take() {
+                            if field.focus.is_focused(window) {
+                                window.focus(&p.list_focus, cx);
+                            }
+                            cx.notify();
+                        }
+                    }))
                     .track_focus(&field.focus)
                     // Its editing keys (Select All, clipboard, arrows) belong to the field, not the panel (BUG-057).
                     .key_context("TextInput")
@@ -2296,6 +2588,7 @@ impl FilesPanel {
     ) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
+            .debug_selector(move || id.into())
             .track_focus(&field.focus)
             // Its editing keys (Select All, clipboard, arrows) belong to the field, not the panel (BUG-057).
             .key_context("TextInput")
@@ -2320,46 +2613,6 @@ impl FilesPanel {
             .child(field.text_element(focused, cols))
     }
 
-    fn rename_row(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let (_, field) = self.rename.as_ref()?;
-        let focused = field.focus.is_focused(window);
-        let cols = ((self.width.get() - 120.0) / UI_CHAR_PX).max(8.0) as usize;
-        Some(
-            div()
-                .h(px(BAR_H))
-                .flex_none()
-                .mx_1()
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .border_b_1()
-                .border_color(c(color::SEPARATOR))
-                .child(icon("file", 16.0, color::TEXT_SECONDARY))
-                .child(
-                    Self::field_row("files-rename", field, focused, cols)
-                        .on_key_down(cx.listener(Self::rename_key))
-                        .on_action(cx.listener(|p, _: &crate::Paste, _, cx| {
-                            if let (Some((_, f)), Some(text)) = (
-                                p.rename.as_mut(),
-                                cx.read_from_clipboard().and_then(|i| i.text()),
-                            ) {
-                                f.insert(text.lines().next().unwrap_or_default());
-                                cx.notify();
-                            }
-                        })),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .gap(px(2.0))
-                        .child(keycap("↵"))
-                        .child(keycap("esc")),
-                ),
-        )
-    }
-
     /// One card button: the selected one has a focus ring; a destructive one armed on PROD says what the second press
     /// will do (B3, M7: everything here works from the keyboard too).
     fn card_button(
@@ -2373,8 +2626,12 @@ impl FilesPanel {
         let selected = self.nav.selected == Some(index);
         let armed = self.nav.armed == Some(action);
         let danger = action.destructive();
-        let label = if armed {
-            format!("Press again: {label} on PROD")
+        let label = if armed && action != CardAction::Delete {
+            if language(cx) == Language::SimplifiedChinese {
+                format!("再次点击以在 PROD 上执行“{label}”")
+            } else {
+                format!("Press again: {label} on PROD")
+            }
         } else {
             label
         };
@@ -2403,7 +2660,13 @@ impl FilesPanel {
             .when(!enabled, |d| d.opacity(0.4))
             .when(enabled, |d| {
                 d.cursor_pointer()
-                    .hover(|s| s.bg(c(color::HOVER)))
+                    .hover(move |s| {
+                        if action == CardAction::Delete {
+                            s.opacity(0.85)
+                        } else {
+                            s.bg(c(color::HOVER))
+                        }
+                    })
                     .on_click(cx.listener(move |p, _, window, cx| {
                         p.nav.selected = Some(index);
                         p.press(action, window, cx);
@@ -2423,6 +2686,7 @@ impl FilesPanel {
     ) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
+            .debug_selector(move || id.into())
             .when(owns, |d| {
                 d.track_focus(&self.nav.focus)
                     .on_key_down(cx.listener(Self::card_key))
@@ -2454,89 +2718,190 @@ impl FilesPanel {
             .child(div().flex_1().min_w_0().child(text))
     }
 
-    fn card_hint(&self) -> gpui::Div {
+    fn card_hint(&self, cx: &App) -> gpui::Div {
+        let hint = if language(cx) == Language::SimplifiedChinese {
+            match (self.nav.keys_here, self.is_prod()) {
+                (false, _) => "点击确认框或文件列表后可用键盘操作，Esc 取消。",
+                (true, true) => {
+                    "Tab 选择，回车或空格确认。生产环境的危险操作需再次确认，Esc 取消。"
+                }
+                _ => "Tab 或方向键选择，回车或空格确认，Esc 取消。",
+            }
+        } else {
+            card_hint_text(self.is_prod(), self.nav.keys_here)
+        };
         div()
             .text_size(px(11.0))
             .text_color(c(color::TEXT_TERTIARY))
-            .child(card_hint_text(self.is_prod(), self.nav.keys_here))
+            .child(hint)
     }
 
-    fn delete_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let d = self.confirm_delete.as_ref()?;
-        let full = join_remote(&self.list.path, &d.name).unwrap_or_else(|| d.name.clone());
-        let (question, button, ready): (String, String, bool) = match (d.is_dir, d.count) {
-            (false, _) => (
-                format!(
-                    "Delete the file {full} on {}? This can't be undone.",
-                    self.label
-                ),
-                "Delete".into(),
-                true,
-            ),
-            (true, None) => (
-                format!("Counting what's in {full}…"),
-                "Delete".into(),
-                false,
-            ),
-            (true, Some((_, true))) => (
-                format!(
-                    "{full} holds more than {} items; delete it from the terminal instead.",
-                    jettyterm_files::MAX_DELETE_ENTRIES
-                ),
-                "Too many".into(),
-                false,
-            ),
-            (true, Some((n, false))) => (
-                format!(
-                    "Delete the folder {full} on {} and everything inside it ({n} item{} in all, recursively)? \
-                     This can't be undone.",
-                    self.label,
-                    if n == 1 { "" } else { "s" }
-                ),
-                format!(
-                    "Delete, including {n} item{}",
-                    if n == 1 { "" } else { "s" }
-                ),
-                true,
-            ),
-        };
-        Some(
-            self.card_frame(
-                "files-delete-card",
-                color::ERROR,
-                matches!(self.nav.id, Some(CardId::Delete(_))),
+    fn delete_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let target = self.confirm_delete.as_ref()?;
+        let name = display_name(&target.name);
+        let path = join_remote(&self.list.path, &target.name)?;
+        let question = if target.is_dir {
+            tr(
                 cx,
+                "sftp-delete-folder",
+                "Delete “$name” and all its contents?",
             )
-            .child(self.card_header("status-error", color::ERROR, question))
+        } else {
+            tr(cx, "sftp-delete-file", "Delete “$name”?")
+        }
+        .replace("$name", &name);
+        let ready = matches!(target.count, Some((_, false)));
+        let detail = match target.count {
+            None => tr(cx, "sftp-delete-counting", "Counting items…"),
+            Some((_, true)) => tr(cx, "sftp-delete-limit", "Too many items to delete here."),
+            Some((n, false)) if target.is_dir => tr(
+                cx,
+                "sftp-delete-total",
+                "$count items. This cannot be undone.",
+            )
+            .replace("$count", &n.to_string()),
+            _ => tr(cx, "sftp-delete-warning", "This cannot be undone."),
+        };
+        let armed = self.nav.armed == Some(CardAction::Delete);
+        let confirm = if armed {
+            tr(cx, "sftp-delete-again", "Confirm again")
+        } else {
+            tr(cx, "sftp-delete-confirm", "Confirm")
+        };
+        let width = (f32::from(window.viewport_size().width) - 32.).clamp(180., 296.);
+        let dialog = div()
+            .id("files-delete-card")
+            .debug_selector(|| "files-delete-card".into())
+            .track_focus(&self.nav.focus)
+            .on_key_down(cx.listener(Self::card_key))
+            .w(px(width))
+            .p(px(18.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(12.))
+            .rounded(px(12.))
+            .bg(c(color::RAISED))
+            .border_1()
+            .border_color(c(color::BORDER))
+            .shadow(theme::elevation(2))
+            .text_color(c(color::TEXT))
+            .text_size(px(13.))
+            .text_center()
+            .child(icon("trash", 20., color::ACCENT))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .gap(px(6.0))
-                    .child(self.card_button(0, CardAction::Cancel, "Cancel".into(), true, cx))
-                    .child(self.card_button(1, CardAction::Delete, button, ready, cx)),
+                    .items_center()
+                    .gap_2()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr(cx, "sftp-delete-title", "Confirm deletion"))
+                    .when(self.is_prod(), |d| {
+                        d.child(plate("PROD".into(), color::PROD, true))
+                    }),
             )
-            .child(self.card_hint()),
-        )
+            .child(
+                div()
+                    .id("delete-question")
+                    .w_full()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .tooltip(tip(
+                        format!("{} · {}", self.label, display_name(&path)),
+                        &[],
+                    ))
+                    .child(question),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(c(color::TEXT_SECONDARY))
+                    .child(detail),
+            )
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .gap(px(8.))
+                    .child(
+                        self.card_button(
+                            0,
+                            CardAction::Cancel,
+                            tr(cx, "sftp-menu-cancel", "Cancel"),
+                            true,
+                            cx,
+                        )
+                        .debug_selector(|| "delete-cancel".into())
+                        .flex_1()
+                        .border_2()
+                        .min_w_0()
+                        .justify_center()
+                        .h(px(28.))
+                        .rounded(px(6.))
+                        .bg(c(color::BORDER)),
+                    )
+                    .child(
+                        self.card_button(1, CardAction::Delete, confirm, ready, cx)
+                            .debug_selector(|| "delete-confirm".into())
+                            .flex_1()
+                            .border_2()
+                            .min_w_0()
+                            .justify_center()
+                            .h(px(28.))
+                            .rounded(px(6.))
+                            .bg(c(if armed {
+                                color::ERROR
+                            } else {
+                                color::ACCENT_FILL
+                            }))
+                            .text_color(c(if armed {
+                                color::ON_FILL
+                            } else {
+                                color::ON_ACCENT
+                            }))
+                            .border_color(c(if self.nav.selected == Some(1) {
+                                color::TEXT
+                            } else {
+                                color::ACCENT_FILL
+                            })),
+                    ),
+            );
+        Some(Self::modal_overlay(window, dialog))
     }
 
     fn chmod_confirm_row(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let ch = self.confirm_chmod.as_ref()?;
         let full = join_remote(&self.list.path, &ch.name).unwrap_or_else(|| ch.name.clone());
         let special = ch.new & 0o7000 != 0 && ch.new & 0o7000 != ch.old & 0o7000;
-        let question = format!(
-            "Change permissions of {full} on {} from {:o} ({}) to {:o} ({})?{}",
-            self.label,
-            ch.old,
-            perms_label(Some(ch.old)),
-            ch.new,
-            perms_label(Some(ch.new)),
-            if special {
-                " This sets setuid/setgid/sticky bits."
-            } else {
-                ""
-            }
-        );
+        let full = display_name(&full);
+        let question = if language(cx) == Language::SimplifiedChinese {
+            format!(
+                "将 {} 上的 {full} 的权限从 {:o}（{}）改为 {:o}（{}）？{}",
+                self.label,
+                ch.old,
+                perms_label(Some(ch.old)),
+                ch.new,
+                perms_label(Some(ch.new)),
+                if special {
+                    "此操作将设置 setuid、setgid 或 sticky 特殊权限位。"
+                } else {
+                    ""
+                }
+            )
+        } else {
+            format!(
+                "Change permissions of {full} on {} from {:o} ({}) to {:o} ({})?{}",
+                self.label,
+                ch.old,
+                perms_label(Some(ch.old)),
+                ch.new,
+                perms_label(Some(ch.new)),
+                if special {
+                    " This sets setuid/setgid/sticky bits."
+                } else {
+                    ""
+                }
+            )
+        };
         Some(
             self.card_frame(
                 "files-chmod-card",
@@ -2550,16 +2915,26 @@ impl FilesPanel {
                     .flex()
                     .flex_wrap()
                     .gap(px(6.0))
-                    .child(self.card_button(0, CardAction::Cancel, "Cancel".into(), true, cx))
+                    .child(self.card_button(
+                        0,
+                        CardAction::Cancel,
+                        tr(cx, "sftp-menu-cancel", "Cancel"),
+                        true,
+                        cx,
+                    ))
                     .child(self.card_button(
                         1,
                         CardAction::ChmodApply,
-                        format!("Change to {:o}", ch.new),
+                        if language(cx) == Language::SimplifiedChinese {
+                            format!("改为 {:o}", ch.new)
+                        } else {
+                            format!("Change to {:o}", ch.new)
+                        },
                         true,
                         cx,
                     )),
             )
-            .child(self.card_hint()),
+            .child(self.card_hint(cx)),
         )
     }
 
@@ -2567,13 +2942,24 @@ impl FilesPanel {
         let ch = self.chmod.as_ref()?;
         let focused = ch.field.focus.is_focused(window);
         let mut grid = div().flex().flex_col().gap(px(2.0));
-        for (row, who) in ["Owner", "Group", "Others"].iter().enumerate() {
+        let zh = language(cx) == Language::SimplifiedChinese;
+        let users = if zh {
+            ["所有者", "用户组", "其他"]
+        } else {
+            ["Owner", "Group", "Others"]
+        };
+        let bits = if zh {
+            ["读", "写", "执行"]
+        } else {
+            ["read", "write", "run"]
+        };
+        for (row, who) in users.iter().enumerate() {
             let mut line = div()
                 .flex()
                 .items_center()
                 .gap(px(8.0))
                 .child(div().w(px(48.0)).child(*who));
-            for (col, what) in ["read", "write", "run"].iter().enumerate() {
+            for (col, what) in bits.iter().enumerate() {
                 let bit = 1u32 << (8 - (row * 3 + col));
                 let on = ch.mode & bit != 0;
                 line = line.child(
@@ -2627,8 +3013,9 @@ impl FilesPanel {
                 .text_size(px(11.0))
                 .text_color(c(color::TEXT_SECONDARY))
                 .child(format!(
-                    "Permissions of {} ({})",
-                    ch.name,
+                    "{} {} ({})",
+                    if zh { "文件权限" } else { "Permissions of" },
+                    display_name(&ch.name),
                     perms_label(Some(ch.mode))
                 ))
                 .child(grid)
@@ -2637,99 +3024,215 @@ impl FilesPanel {
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child("Octal")
+                        .child(if zh { "八进制" } else { "Octal" })
                         .child(
                             Self::field_row("files-chmod", &ch.field, focused, 6)
                                 .max_w(px(80.0))
                                 .font_family(theme::MONO_FONT)
                                 .on_key_down(cx.listener(Self::chmod_key)),
                         )
-                        .child(text_button("files-chmod-apply", "Apply", true).on_click(
-                            cx.listener(|p, _, window, cx| {
-                                p.apply_chmod(window, cx);
-                                cx.notify();
-                            }),
-                        ))
-                        .child(text_button("files-chmod-cancel", "Cancel", false).on_click(
-                            cx.listener(|p, _, window, cx| {
-                                p.chmod = None;
-                                window.focus(&p.list_focus, cx);
-                                cx.notify();
-                            }),
-                        )),
+                        .child(
+                            text_button(
+                                "files-chmod-apply",
+                                tr(cx, "sftp-menu-apply", "Apply"),
+                                true,
+                            )
+                            .on_click(cx.listener(
+                                |p, _, window, cx| {
+                                    p.apply_chmod(window, cx);
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .child(
+                            text_button(
+                                "files-chmod-cancel",
+                                tr(cx, "sftp-menu-cancel", "Cancel"),
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                |p, _, window, cx| {
+                                    p.chmod = None;
+                                    window.focus(&p.list_focus, cx);
+                                    cx.notify();
+                                },
+                            )),
+                        ),
                 ),
         )
     }
 
-    fn new_folder_row(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn create_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let field = self.new_folder.as_ref()?;
         let focused = field.focus.is_focused(window);
-        let cols = ((self.width.get() - 120.0) / UI_CHAR_PX).max(8.0) as usize;
-        Some(
-            div()
-                .h(px(BAR_H))
-                .flex_none()
-                .mx_1()
-                .px(px(8.0))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .border_b_1()
-                .border_color(c(color::SEPARATOR))
-                .child(icon("folder-plus", 16.0, color::TEXT_SECONDARY))
-                .child(
+        let viewport = window.viewport_size();
+        let width = (f32::from(viewport.width) - 32.).clamp(180., 400.);
+        let cols = ((width - 64.) / UI_CHAR_PX) as usize;
+        let input = div()
+            .id("files-new-folder")
+            .debug_selector(|| "files-new-folder".into())
+            .track_focus(&field.focus)
+            // Its editing keys (Select All, clipboard, arrows) belong to the field, not the panel (BUG-057).
+            .key_context("TextInput")
+            .on_key_down(cx.listener(Self::folder_key))
+            .on_action(cx.listener(|p, _: &crate::Paste, _, cx| {
+                if let (Some(f), Some(text)) = (
+                    p.new_folder.as_mut(),
+                    cx.read_from_clipboard().and_then(|i| i.text()),
+                ) {
+                    f.insert(text.lines().next().unwrap_or_default());
+                    cx.notify();
+                }
+            }))
+            .w_full()
+            .h(px(34.))
+            .px(px(6.0))
+            .flex()
+            .items_center()
+            .rounded(px(size::R_SM))
+            .bg(c(color::APP))
+            .border_1()
+            .border_color(c(if focused {
+                color::ACCENT
+            } else {
+                color::SEPARATOR_STRONG
+            }))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_size(px(size::UI_SECONDARY))
+            .text_color(c(if field.text.is_empty() {
+                color::TEXT_TERTIARY
+            } else {
+                color::TEXT
+            }))
+            .child(if field.text.is_empty() {
+                div()
+                    .flex()
+                    .items_center()
+                    .when(focused, |d| {
+                        d.child(div().w(px(1.)).h(px(16.)).bg(c(color::TEXT)))
+                    })
+                    .child(self.name_hint(cx))
+                    .into_any_element()
+            } else {
+                field.text_element(focused, cols)
+            });
+        let error = self.file_name_error(cx);
+        let enabled = !field.text.trim().is_empty()
+            && error.is_none()
+            && !self.loading
+            && self.conn == Conn::Ready;
+        let (id, title, location) = if self.creating_file {
+            (
+                "new-file-dialog",
+                tr(cx, "sftp-menu-file", "New file"),
+                tr(cx, "sftp-new-location", "Create a file in $path"),
+            )
+        } else {
+            (
+                "new-folder-dialog",
+                tr(cx, "sftp-menu-folder", "New folder"),
+                tr(cx, "sftp-new-folder-location", "Create a folder in $path"),
+            )
+        };
+        let subtitle = location.replace("$path", &display_name(&self.list.path));
+        let dialog = div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .w(px(width))
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .rounded(px(12.))
+            .bg(c(color::RAISED))
+            .shadow(theme::elevation(2))
+            .text_color(c(color::TEXT))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(24.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .id("new-file-location")
+                            .text_size(px(13.))
+                            .text_color(c(color::TEXT_SECONDARY))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .tooltip(tip(subtitle.clone(), &[]))
+                            .child(subtitle),
+                    ),
+            )
+            .child(input)
+            .when_some(error, |d, msg| {
+                d.child(
                     div()
-                        .id("files-new-folder")
-                        .track_focus(&field.focus)
-                        // Its editing keys (Select All, clipboard, arrows) belong to the field, not the panel (BUG-057).
-                        .key_context("TextInput")
-                        .on_key_down(cx.listener(Self::folder_key))
-                        .on_action(cx.listener(|p, _: &crate::Paste, _, cx| {
-                            if let (Some(f), Some(text)) = (
-                                p.new_folder.as_mut(),
-                                cx.read_from_clipboard().and_then(|i| i.text()),
-                            ) {
-                                f.insert(text.lines().next().unwrap_or_default());
-                                cx.notify();
-                            }
-                        }))
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(22.0))
-                        .px(px(6.0))
-                        .flex()
-                        .items_center()
-                        .rounded(px(size::R_SM))
-                        .bg(c(color::APP))
-                        .border_1()
-                        .border_color(c(if focused {
-                            color::ACCENT
-                        } else {
-                            color::SEPARATOR_STRONG
-                        }))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_size(px(size::UI_SECONDARY))
-                        .text_color(c(if field.text.is_empty() && !focused {
-                            color::TEXT_TERTIARY
-                        } else {
-                            color::TEXT
-                        }))
-                        .child(if field.text.is_empty() && !focused {
-                            "Folder name".into_any_element()
-                        } else {
-                            field.text_element(focused, cols)
-                        }),
+                        .text_color(c(color::ERROR))
+                        .text_size(px(12.))
+                        .child(msg),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .gap(px(2.0))
-                        .child(keycap("↵"))
-                        .child(keycap("esc")),
-                ),
+            })
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(12.))
+                    .child(
+                        text_button(
+                            "new-file-cancel",
+                            tr(cx, "sftp-menu-cancel", "Cancel"),
+                            false,
+                        )
+                        .debug_selector(|| "new-file-cancel".into())
+                        .h(px(28.))
+                        .on_click(cx.listener(|p, _, window, cx| {
+                            p.new_folder = None;
+                            window.focus(&p.list_focus, cx);
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        text_button("new-file-submit", tr(cx, "sftp-new-create", "Create"), true)
+                            .debug_selector(|| "new-file-submit".into())
+                            .h(px(28.))
+                            .when(!enabled, |d| d.opacity(0.55))
+                            .when(enabled, |d| {
+                                d.on_click(
+                                    cx.listener(|p, _, window, cx| p.submit_name(window, cx)),
+                                )
+                            }),
+                    ),
+            );
+        Some(Self::modal_overlay(window, dialog))
+    }
+
+    fn modal_overlay(window: &Window, dialog: impl IntoElement) -> gpui::AnyElement {
+        let viewport = window.viewport_size();
+        let overlay = div()
+            .id("files-modal-overlay")
+            .occlude()
+            .w(viewport.width)
+            .h(viewport.height)
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgba(0x00000066))
+            .child(dialog);
+        gpui::deferred(
+            gpui::anchored()
+                .position(gpui::point(px(0.), px(0.)))
+                .child(overlay),
         )
+        .priority(10)
+        .into_any_element()
     }
 
     /// A centred message for the empty / error / disconnected / waiting states.
@@ -3018,18 +3521,18 @@ impl FilesPanel {
                 Self::state_message(
                     "disconnected",
                     color::TEXT_TERTIARY,
-                    "Files disconnected".into(),
+                    crate::i18n::text(cx, "file-list-disconnected", "Files disconnected"),
                     vec![
                         (reason.clone(), false),
-                        ("The terminal is not affected.".into(), false),
+                        (crate::i18n::text(cx, "file-list-unaffected", "The terminal is not affected."), false),
                     ],
                 )
                 .when(can_retry, |d| {
                     d.child(
                         div().pt(px(8.0)).child(
-                            text_button("files-reconnect", "Reconnect", true)
+                            text_button("files-reconnect", crate::i18n::text(cx, "file-list-reconnect", "Reconnect"), true)
                                 .tooltip(tip(
-                                    "Reuses the terminal's sign-in; it never asks again",
+                                    crate::i18n::text(cx, "file-list-reuse", "Reuses the terminal's sign-in; it never asks again"),
                                     &[],
                                 ))
                                 .on_click(cx.listener(|p, _, _, cx| {
@@ -3044,19 +3547,19 @@ impl FilesPanel {
             Conn::NoSftp(_) => Self::state_message(
                 "info",
                 color::TEXT_TERTIARY,
-                "This device has no SFTP".into(),
+                crate::i18n::text(cx, "file-list-unsupported", "This device has no SFTP"),
                 vec![
                     (
-                        "It doesn't offer file transfer, as usual for switches, routers and firewalls.".into(),
+                        crate::i18n::text(cx, "file-list-device", "It doesn't offer file transfer, as usual for switches, routers and firewalls."),
                         false,
                     ),
-                    ("The terminal works as usual.".into(), false),
+                    (crate::i18n::text(cx, "file-list-works", "The terminal works as usual."), false),
                 ],
             )
             .child(
                 div().pt(px(8.0)).child(
-                    text_button("files-retry", "Try again", false)
-                        .tooltip(tip("Asks the server for SFTP again on the same connection", &[]))
+                    text_button("files-retry", crate::i18n::text(cx, "file-list-again", "Try again"), false)
+                        .tooltip(tip(crate::i18n::text(cx, "file-list-request", "Asks the server for SFTP again on the same connection"), &[]))
                         .on_click(cx.listener(|p, _, _, cx| {
                             p.reconnect(cx);
                             cx.notify();
@@ -3067,7 +3570,7 @@ impl FilesPanel {
             Conn::Unsupported(reason) => Self::state_message(
                 "info",
                 color::TEXT_TERTIARY,
-                "Files aren't available for this tab yet".into(),
+                crate::i18n::text(cx, "file-list-unavailable", "Files aren't available for this tab yet"),
                 vec![(reason.clone(), false)],
             )
             .into_any_element(),
@@ -3081,9 +3584,9 @@ impl FilesPanel {
                         if denied { "lock" } else { "status-error" },
                         if denied { color::WARN } else { color::ERROR },
                         if denied {
-                            "Permission denied".into()
+                            crate::i18n::text(cx, "file-list-denied", "Permission denied")
                         } else {
-                            "Couldn't open this folder".into()
+                            crate::i18n::text(cx, "file-list-failed", "Couldn't open this folder")
                         },
                         vec![(path.clone(), true), (message.clone(), false)],
                     )
@@ -3093,7 +3596,7 @@ impl FilesPanel {
                             .flex()
                             .gap(px(8.0))
                             .child(
-                                text_button("files-retry", "Retry", true).on_click(cx.listener(
+                                text_button("files-retry", crate::i18n::text(cx, "file-list-retry", "Retry"), true).on_click(cx.listener(
                                     move |p, _, _, cx| {
                                         p.navigate(retry.clone(), Pending::Browse, cx);
                                         cx.notify();
@@ -3101,14 +3604,14 @@ impl FilesPanel {
                                 )),
                             )
                             .child(if has_listing {
-                                text_button("files-back", "Back", false).on_click(cx.listener(
+                                text_button("files-back", crate::i18n::text(cx, "file-list-back", "Back"), false).on_click(cx.listener(
                                     |p, _, _, cx| {
                                         p.error = None;
                                         cx.notify();
                                     },
                                 ))
                             } else {
-                                text_button("files-parent", "Open parent", false).on_click(
+                                text_button("files-parent", crate::i18n::text(cx, "file-list-parent", "Open parent"), false).on_click(
                                     cx.listener(move |p, _, _, cx| {
                                         p.navigate(parent.clone(), Pending::Browse, cx);
                                         cx.notify();
@@ -3118,16 +3621,12 @@ impl FilesPanel {
                     )
                     .into_any_element()
                 } else if self.list.view.is_empty() && !self.list.path.is_empty() && !self.loading {
-                    let mut lines = vec![("Drop files here to upload them.".to_string(), false)];
+                    let mut lines = vec![(crate::i18n::text(cx, "file-list-drop", "Drop files here to upload them."), false)];
                     if self.list.hidden_count > 0 && !self.list.show_hidden {
                         lines.insert(
                             0,
                             (
-                                format!(
-                                    "{} hidden item{}",
-                                    self.list.hidden_count,
-                                    if self.list.hidden_count == 1 { "" } else { "s" }
-                                ),
+                                hidden_count(cx, self.list.hidden_count),
                                 false,
                             ),
                         );
@@ -3136,12 +3635,12 @@ impl FilesPanel {
                     let message = Self::state_message(
                         "folder",
                         color::TEXT_TERTIARY,
-                        "This folder is empty".into(),
+                        crate::i18n::text(cx, "file-list-empty", "This folder is empty"),
                         lines,
                     )
                     .when(show, |d| {
                         d.child(div().pt(px(8.0)).child(
-                            text_button("files-show-hidden", "Show hidden files", false).on_click(
+                            text_button("files-show-hidden", crate::i18n::text(cx, "file-list-show", "Show hidden files"), false).on_click(
                                 cx.listener(|p, _, _, cx| {
                                     p.list.toggle_hidden();
                                     cx.notify();
@@ -3171,22 +3670,21 @@ impl FilesPanel {
         }
     }
 
-    fn footer(&self) -> impl IntoElement {
+    fn footer(&self, cx: &App) -> impl IntoElement {
         let ready = self.conn == Conn::Ready && !self.list.path.is_empty();
         let n = self.list.view.len();
         let left = if !ready {
             String::new()
-        } else if self.list.hidden_count > 0 && !self.list.show_hidden {
-            format!(
-                "{n} item{} · {} hidden",
-                if n == 1 { "" } else { "s" },
-                self.list.hidden_count
-            )
         } else {
-            format!("{n} item{}", if n == 1 { "" } else { "s" })
+            let count = crate::file_list::item_count(cx, n);
+            if self.list.hidden_count > 0 && !self.list.show_hidden {
+                format!("{count} · {}", hidden_count(cx, self.list.hidden_count))
+            } else {
+                count
+            }
         };
         let right = if self.loading {
-            "Loading…".to_string()
+            crate::i18n::text(cx, "file-list-loading", "Loading…")
         } else {
             self.list
                 .selected_entry()
@@ -3209,36 +3707,75 @@ impl FilesPanel {
             .child(div().font_family(theme::MONO_FONT).child(right))
     }
 
-    /// The inline question for the oldest conflict: what exists where (size and date on both sides), the four answers
+    /// The modal question for the oldest conflict: what exists where (size and date on both sides), the four answers
     /// and "apply to all" for the rest of the batch. Nothing is replaced until a button is pressed.
-    fn conflict_card(
-        &self,
-        tm: &TransferModel,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
-        let card: &ConflictCard = tm.conflicts.first()?;
-        let id = card.id;
+    fn conflict_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let Some(CardId::Conflict(id) | CardId::FolderMerge(id)) = self.nav.id else {
+            return None;
+        };
+        let tm = &self.fc.read(cx).transfers;
+        let width = (f32::from(window.viewport_size().width) - 32.).clamp(180., 460.);
+        let zh = language(cx) == Language::SimplifiedChinese;
+        let card = &tm.conflicts.first()?.clone();
+        let on = tm.apply_all;
+        let waiting = tm.conflicts.len() - 1;
+        if card.id != id {
+            return None;
+        }
         let rest = tm.batch_rest(card);
-        let lines = conflict_lines(card, &self.label, now_secs());
+        let lines = if card.directory {
+            folder_conflict_lines(card, &self.label, zh)
+        } else if zh {
+            let name = display_name(&card.name);
+            let host = &self.label;
+            let side = |label: &str, (bytes, time): (u64, Option<u32>)| {
+                let date = if time.is_some() {
+                    crate::file_list::modified_for_language(
+                        time,
+                        now_secs(),
+                        Language::SimplifiedChinese,
+                    )
+                } else {
+                    "日期未知".into()
+                };
+                format!("{label}：{} · {date}", human_size(bytes))
+            };
+            if card.upload {
+                ConflictLines {
+                    headline: format!("{host} 上已存在“{name}”"),
+                    existing: side(host, card.remote),
+                    incoming: side("从本机上传", card.local),
+                }
+            } else {
+                ConflictLines {
+                    headline: format!("本机已存在来自 {host} 的“{name}”"),
+                    existing: side("本机", card.local),
+                    incoming: side(&format!("从 {host} 下载"), card.remote),
+                }
+            }
+        } else {
+            conflict_lines(card, &self.label, now_secs())
+        };
         let renamed = jettyterm_files::numbered(&card.name, 1);
-        let owns = self.nav.id == Some(CardId::Conflict(id));
+
         let mut d = div()
             .id("conflict-card")
-            .when(owns, |d| {
-                d.track_focus(&self.nav.focus)
-                    .on_key_down(cx.listener(Self::card_key))
-            })
-            .mx(px(6.0))
-            .my(px(4.0))
-            .px(px(8.0))
-            .py(px(6.0))
+            .debug_selector(|| "conflict-card".into())
+            .track_focus(&self.nav.focus)
+            .on_key_down(cx.listener(Self::card_key))
+            .w(px(width))
+            .max_h((window.viewport_size().height - px(24.)).max(px(100.)))
+            .overflow_y_scroll()
+            .p(px(18.))
             .flex()
             .flex_col()
-            .gap(px(4.0))
-            .rounded(px(size::R_SM))
+            .gap(px(10.))
+            .rounded(px(12.))
             .bg(c(color::RAISED))
             .border_1()
-            .border_color(c(color::WARN).opacity(0.6))
+            .border_color(c(color::BORDER))
+            .shadow(theme::elevation(2))
+            .text_color(c(color::TEXT))
             .text_size(px(size::UI_SECONDARY))
             .child(
                 div()
@@ -3260,17 +3797,14 @@ impl FilesPanel {
             )
             .child(
                 // Where it goes, whole or shortened in the folder part only (the name always shows; a name wider
-                // than the dock wraps rather than hides). The full path is in the tooltip.
+                // than the dialog wraps rather than hides). The full path is in the tooltip.
                 div()
                     .id("conflict-target")
                     .font_family(theme::MONO_FONT)
                     .text_size(px(11.0))
                     .text_color(c(color::TEXT_TERTIARY))
                     .tooltip(tip(display_name(&card.target).into_owned(), &[]))
-                    .child(conflict_target_line(
-                        card,
-                        card_path_cols(self.width.get()),
-                    )),
+                    .child(conflict_target_line(card, card_path_cols(width - 10.))),
             )
             .child(
                 div()
@@ -3283,7 +3817,38 @@ impl FilesPanel {
                     .text_size(px(11.0))
                     .text_color(c(color::TEXT_SECONDARY))
                     .child(lines.incoming),
-            )
+            );
+        if card.directory {
+            let buttons = div()
+                .flex()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    self.card_button(
+                        0,
+                        CardAction::Skip,
+                        tr(cx, "sftp-menu-skip", "Skip"),
+                        true,
+                        cx,
+                    )
+                    .debug_selector(|| "merge-skip".into()),
+                )
+                .child(
+                    self.card_button(
+                        1,
+                        CardAction::Overwrite,
+                        tr(cx, "sftp-menu-overwrite", "Overwrite"),
+                        true,
+                        cx,
+                    )
+                    .debug_selector(|| "merge-overwrite".into()),
+                );
+            return Some(Self::modal_overlay(
+                window,
+                d.child(buttons).child(self.card_hint(cx)),
+            ));
+        }
+        d = d
             .child(
                 div()
                     .pt(px(2.0))
@@ -3291,28 +3856,62 @@ impl FilesPanel {
                     .flex_wrap()
                     .gap(px(6.0))
                     .child(
-                        self.card_button(0, CardAction::Skip, "Skip".into(), owns, cx)
-                            .tooltip(tip("Keep the existing file; nothing is written (Esc)", &[])),
+                        self.card_button(
+                            0,
+                            CardAction::Skip,
+                            tr(cx, "sftp-menu-skip", "Skip"),
+                            true,
+                            cx,
+                        )
+                        .tooltip(tip(if zh { "保留已有文件，跳过本次传输（Esc）" } else { "Keep the existing file; nothing is written (Esc)" }, &[])),
                     )
                     .child(
-                        self.card_button(1, CardAction::Rename, "Rename".into(), owns, cx)
-                            .tooltip(tip(
-                                format!("Keep both: save the new one as “{renamed}” (or the next free name)"),
-                                &[],
-                            )),
+                        self.card_button(
+                            1,
+                            CardAction::Rename,
+                            tr(cx, "sftp-menu-rename", "Rename"),
+                            true,
+                            cx,
+                        )
+                        .tooltip(tip(
+                            if zh { format!("保留两份，新文件另存为“{renamed}”或下一个可用名称") } else { format!(
+                                "Keep both: save the new one as “{renamed}” (or the next free name)"
+                            ) },
+                            &[],
+                        )),
                     )
                     .child(
-                        self.card_button(2, CardAction::NewerOnly, "Newer only".into(), owns, cx)
-                            .tooltip(tip("Replace only if the new file is newer; otherwise skip", &[])),
+                        self.card_button(
+                            2,
+                            CardAction::NewerOnly,
+                            tr(cx, "sftp-menu-newer", "Newer only"),
+                            true,
+                            cx,
+                        )
+                        .tooltip(tip(
+                            if zh { "仅在新文件较新时覆盖，否则跳过" } else { "Replace only if the new file is newer; otherwise skip" },
+                            &[],
+                        )),
                     )
                     .child(
-                        self.card_button(3, CardAction::Overwrite, "Overwrite".into(), owns, cx)
-                            .tooltip(tip(format!("Replace {} (only the version shown here)", display_name(&card.target)), &[])),
+                        self.card_button(
+                            3,
+                            CardAction::Overwrite,
+                            tr(cx, "sftp-menu-overwrite", "Overwrite"),
+                            true,
+                            cx,
+                        )
+                        .tooltip(tip(
+                            format!(
+                                "{}{}", if zh { "仅覆盖此处显示的版本：" } else { "Replace only the displayed version of " },
+                                display_name(&card.target)
+                            ),
+                            &[],
+                        )),
                     ),
             )
-            .when(owns, |d| d.child(self.card_hint()));
+            .child(self.card_hint(cx));
         if rest > 0 {
-            let on = tm.apply_all;
             d = d.child(
                 div()
                     .id("conflict-apply-all")
@@ -3341,7 +3940,11 @@ impl FilesPanel {
                             .when(on, |d| d.bg(c(color::ACCENT)))
                             .when(on, |d| d.child(icon("check", 10.0, color::ON_FILL))),
                     )
-                    .child(if self.is_prod() {
+                    .child(if zh && self.is_prod() {
+                        format!("应用到本批其余 {rest} 项（A），生产环境仍需逐项确认覆盖")
+                    } else if zh {
+                        format!("应用到本批其余 {rest} 项（A），新批次会再次询问")
+                    } else if self.is_prod() {
                         format!(
                             "Apply to the other {rest} in this batch (A); on PROD each overwrite is still asked"
                         )
@@ -3350,27 +3953,42 @@ impl FilesPanel {
                     }),
             );
         }
-        if tm.conflicts.len() > 1 {
+        if waiting > 0 {
             d = d.child(
                 div()
                     .text_size(px(11.0))
                     .text_color(c(color::TEXT_TERTIARY))
-                    .child(format!("{} more waiting", tm.conflicts.len() - 1)),
+                    .child(if zh {
+                        format!("另有 {waiting} 项等待处理")
+                    } else {
+                        format!("{waiting} more waiting")
+                    }),
             );
         }
-        Some(d)
+        Some(Self::modal_overlay(window, d))
     }
 
-    fn transfers(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn transfers(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         // A snapshot of the shared queue (bounded: queue cap, 50 history rows), so listeners can borrow `cx`.
         let tm = self.fc.read(cx).transfers.clone();
+        let zh = language(cx) == Language::SimplifiedChinese;
+        if tm.active.is_empty() {
+            self.transfer_tick = None;
+        } else if self.transfer_tick.is_none() {
+            self.transfer_tick = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let _ = this.update(cx, |p, cx| {
+                    p.transfer_tick = None;
+                    cx.notify();
+                });
+            }));
+        }
         if tm.active.is_empty() && tm.history.is_empty() {
             return None;
         }
         let mut list = div().flex().flex_col();
-        if let Some(card) = self.conflict_card(&tm, cx) {
-            list = list.child(card);
-        }
         for t in &tm.active {
             let id = t.id;
             let frac = if t.total > 0 {
@@ -3378,11 +3996,13 @@ impl FilesPanel {
             } else {
                 0.0
             };
-            let bytes = match t.folder {
-                Some((done, seen)) => format!("{done} / {seen}+ files"),
-                None if t.done == 0 && t.total == 0 => "queued".to_string(),
-                None => format!("{} / {}", human_size(t.done), human_size(t.total)),
-            };
+            let count = t.folder_count_label(zh);
+            let bytes =
+                if count.is_none() && t.sending_since.is_none() && t.total == 0 && t.done == 0 {
+                    if zh { "等待中" } else { "Pending" }.to_string()
+                } else {
+                    transfer_bytes_label(t.done, t.total, frac)
+                };
             list = list.child(
                 div()
                     .px(px(10.0))
@@ -3403,7 +4023,7 @@ impl FilesPanel {
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w_0()
+                                    .min_w(px(44.))
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
@@ -3413,11 +4033,22 @@ impl FilesPanel {
                             )
                             .child(
                                 div()
-                                    .flex_none()
-                                    .font_family(theme::MONO_FONT)
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_wrap()
+                                    .justify_end()
+                                    .gap_x(px(8.))
                                     .text_size(px(11.0))
                                     .text_color(c(color::TEXT_SECONDARY))
-                                    .child(bytes),
+                                    .child(div().whitespace_nowrap().child(bytes))
+                                    .when_some(count, |d, count| {
+                                        d.child(
+                                            div()
+                                                .font_family(theme::MONO_FONT)
+                                                .whitespace_nowrap()
+                                                .child(count),
+                                        )
+                                    }),
                             )
                             .child(
                                 div()
@@ -3430,7 +4061,14 @@ impl FilesPanel {
                                     .rounded(px(size::R_SM))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(c(color::HOVER)))
-                                    .tooltip(tip("Cancel transfer", &[]))
+                                    .tooltip(tip(
+                                        if zh {
+                                            "取消传输"
+                                        } else {
+                                            "Cancel transfer"
+                                        },
+                                        &[],
+                                    ))
                                     .on_click(cx.listener(move |p, _, _, cx| {
                                         p.cancel_transfer(id, cx);
                                         cx.notify();
@@ -3440,7 +4078,7 @@ impl FilesPanel {
                     )
                     .child(
                         div()
-                            .h(px(2.0))
+                            .h(px(4.))
                             .w_full()
                             .rounded(px(1.0))
                             .bg(c(color::SEPARATOR))
@@ -3451,21 +4089,51 @@ impl FilesPanel {
                                     .rounded(px(1.0))
                                     .bg(c(color::ACCENT)),
                             ),
-                    ),
+                    )
+                    .child({
+                        let elapsed = transfer_clock(t.queued_at.elapsed().as_secs());
+                        let sending_seconds =
+                            t.sending_since.map(|start| start.elapsed().as_secs_f64());
+                        let mut details = sending_seconds
+                            .and_then(|seconds| transfer_speed(t.done, seconds, zh))
+                            .map_or_else(String::new, |speed| format!("{speed} · "));
+                        details.push_str(&if zh {
+                            format!("已用 {elapsed}")
+                        } else {
+                            format!("Elapsed {elapsed}")
+                        });
+                        if let Some(eta) = sending_seconds
+                            .and_then(|seconds| transfer_eta(t.done, t.total, seconds))
+                        {
+                            details.push_str(&if zh {
+                                format!(" · 预计剩余 {eta}")
+                            } else {
+                                format!(" · ETA {eta}")
+                            });
+                        }
+                        div()
+                            .min_w_0()
+                            .text_size(px(11.))
+                            .text_color(c(color::TEXT_SECONDARY))
+                            .child(details)
+                    }),
             );
         }
         for (i, f) in tm.history.iter().enumerate() {
             let (icon_name, icon_col, detail) = match &f.outcome {
                 Outcome::Done(at, check) => ("status-ok", color::OK, format!("{check} · {at}")),
-                Outcome::Folder(at, line, complete) => (
-                    if *complete {
-                        "status-ok"
+                Outcome::Folder(at, summary) => {
+                    let (icon, color) = if summary.complete() {
+                        ("status-ok", color::OK)
                     } else {
-                        "status-error"
-                    },
-                    if *complete { color::OK } else { color::WARN },
-                    format!("{line} · {at}"),
-                ),
+                        ("status-error", color::WARN)
+                    };
+                    (
+                        icon,
+                        color,
+                        format!("{} · {at}", folder_history_summary(summary, zh)),
+                    )
+                }
                 Outcome::Failed(m) => ("status-error", color::ERROR, m.clone()),
                 Outcome::Skipped(why) => ("info", color::TEXT_TERTIARY, format!("skipped: {why}")),
                 Outcome::Cancelled => ("close", color::TEXT_TERTIARY, "cancelled".to_string()),
@@ -3476,7 +4144,11 @@ impl FilesPanel {
                 }
                 _ => None,
             };
-            let full = format!("{}: {detail}", f.name);
+            let full = if zh {
+                format!("{}：{detail}", f.name)
+            } else {
+                format!("{}: {detail}", f.name)
+            };
             list = list.child(
                 div()
                     .id(("transfer-done", i))
@@ -3488,7 +4160,9 @@ impl FilesPanel {
                     .text_size(px(11.0))
                     .tooltip(tip(
                         if reveal.is_some() {
-                            format!("{full} — click to open in file manager")
+                            let hint =
+                                tr(cx, "sftp-transfer-reveal", "Click to open in file manager");
+                            format!("{full} — {hint}")
                         } else {
                             full
                         },
@@ -3500,6 +4174,21 @@ impl FilesPanel {
                             .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path)))
                     })
                     .child(icon(icon_name, 14.0, icon_col))
+                    .child({
+                        let duration = if f.elapsed.as_secs() == 0 {
+                            if zh { "<1 秒" } else { "<1s" }.to_string()
+                        } else {
+                            transfer_clock(f.elapsed.as_secs())
+                        };
+                        div()
+                            .flex_none()
+                            .text_color(c(color::TEXT_SECONDARY))
+                            .child(if zh {
+                                format!("耗时 {duration}")
+                            } else {
+                                format!("Total {duration}")
+                            })
+                    })
                     .child(
                         div()
                             .flex_none()
@@ -3541,8 +4230,14 @@ impl FilesPanel {
                         .text_size(px(10.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c(color::TEXT_TERTIARY))
-                        .child("TRANSFERS")
-                        .when(active > 0, |d| d.child(format!("{active} ACTIVE")))
+                        .child(if zh { "传输" } else { "TRANSFERS" })
+                        .when(active > 0, |d| {
+                            d.child(if zh {
+                                format!("{active} 项进行中")
+                            } else {
+                                format!("{active} ACTIVE")
+                            })
+                        })
                         .child(div().flex_1())
                         .when(!tm.history.is_empty(), |d| {
                             d.child(
@@ -3557,7 +4252,7 @@ impl FilesPanel {
                                     .on_click(cx.listener(|p, _, _, cx| {
                                         p.fc.update(cx, |c, cx| c.clear_history(cx));
                                     }))
-                                    .child("Clear"),
+                                    .child(if zh { "清空记录" } else { "Clear" }),
                             )
                         }),
                 )
@@ -3610,13 +4305,13 @@ impl Render for FilesPanel {
                     .size_full(),
                 ),
             )
-            .child(self.binding_header(cx))
             .child(self.toolbar(cx))
             .child(self.path_row(window, cx))
             .children(self.notice_row(cx))
-            .children(self.new_folder_row(window, cx))
-            .children(self.rename_row(window, cx))
-            .children(self.delete_row(cx))
+            .children(self.edit_row(cx))
+            .children(self.create_dialog(window, cx))
+            .children(self.delete_dialog(window, cx))
+            .children(self.conflict_dialog(window, cx))
             .children(self.chmod_confirm_row(cx))
             .children(self.chmod_row(window, cx))
             .children(self.hop_row())
@@ -3630,6 +4325,13 @@ impl Render for FilesPanel {
             .child(
                 div()
                     .id("files-list-area")
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|p, ev: &MouseDownEvent, window, cx| {
+                            p.show_popup(None, ev, window, cx)
+                        }),
+                    )
+                    .debug_selector(|| "files-list-area".into())
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -3662,15 +4364,13 @@ impl Render for FilesPanel {
                             },
                         ))
                     })
-                    .when(list_focused, |d| {
-                        d.border_t_1().border_color(c(color::ACCENT).opacity(0.5))
-                    })
                     // A stale listing stays readable while the next one loads.
                     .when(self.loading, |d| d.opacity(0.6))
                     .child(self.body(list_focused, scp_focused, cx)),
             )
-            .child(self.footer())
+            .child(self.footer(cx))
             .children(self.transfers(cx))
+            .children(self.popup_view(cx))
     }
 }
 
@@ -3710,7 +4410,7 @@ mod tests {
         assert_eq!(f.key(&stroke(keys::SELECT_ALL)), FieldKey::Edited);
         assert!(f.all_selected());
         assert_eq!(
-            f.display(true, 40),
+            f.selection_display(40),
             "report.txt",
             "no caret while all is selected"
         );
@@ -3976,17 +4676,9 @@ mod tests {
     }
 
     #[test]
-    fn caret_window_keeps_the_caret_visible() {
-        let text = "/very/long/path/that/does/not/fit";
-        assert_eq!(
-            caret_display(text, 5, true, 80),
-            "/very▏/long/path/that/does/not/fit"
-        );
-        assert_eq!(caret_display(text, 5, false, 80), text);
-        let shown = caret_display(text, text.len(), true, 12);
-        assert_eq!(shown, "…es/not/fit▏");
-        assert_eq!(shown.width(), 12);
-        assert_eq!(tail_cols("abcdef", 3), "def");
+    fn selection_display_shows_the_end_of_a_long_name() {
+        let f = LineEdit::new("项目/very-long-file.yaml".into());
+        assert_eq!(f.selection_display(12), "…-file.yaml");
     }
 
     #[test]
@@ -4115,9 +4807,71 @@ mod tests {
     }
 
     #[test]
+    fn transfer_time_uses_bytes_and_handles_missing_totals() {
+        assert_eq!(transfer_eta(25, 100, 20.).as_deref(), Some("01:00"));
+        assert_eq!(transfer_eta(0, 100, 10.), None);
+        assert_eq!(transfer_eta(20, 0, 10.), None);
+        assert_eq!(transfer_eta(100, 100, 10.), None);
+        assert_eq!(transfer_clock(3661), "1:01:01");
+    }
+
+    #[test]
+    fn transfer_bytes_label_shows_percentage_only_when_total_is_known() {
+        assert_eq!(
+            transfer_bytes_label(1 << 20, 4 << 20, 0.25),
+            "1.0 MB / 4.0 MB · 25%"
+        );
+        assert_eq!(transfer_bytes_label(229 << 10, 0, 0.), "229 KB");
+    }
+
+    #[test]
+    fn transfer_speed_uses_cumulative_bytes_without_requiring_a_total() {
+        assert_eq!(transfer_speed(0, 3., true), None);
+        assert_eq!(transfer_speed(1024, 0.5, true), None);
+        assert_eq!(
+            transfer_speed(4096, 2., true).as_deref(),
+            Some("平均速度 2.0 KB/s")
+        );
+        assert_eq!(
+            transfer_speed(4 << 20, 2., false).as_deref(),
+            Some("Avg speed 2.0 MB/s")
+        );
+        assert_eq!(
+            transfer_speed(4096, 4., true).as_deref(),
+            Some("平均速度 1.0 KB/s")
+        );
+    }
+
+    #[test]
+    fn folder_download_conflict_names_the_local_destination_in_both_languages() {
+        let card = ConflictCard {
+            directory: true,
+            id: 1,
+            name: "docs".into(),
+            upload: false,
+            target: "/Downloads/docs".into(),
+            local: (0, None),
+            remote: (0, None),
+            folder: None,
+        };
+        let en = folder_conflict_lines(&card, "example.test", false);
+        assert_eq!(
+            en.headline,
+            "Folder “docs” from example.test already exists on your computer"
+        );
+        assert!(en.existing.contains("all subfolders"));
+        assert!(en.incoming.starts_with("Local-only files are kept."));
+        let zh = folder_conflict_lines(&card, "example.test", true);
+        assert_eq!(zh.headline, "本机已存在来自 example.test 的文件夹“docs”");
+        assert!(zh.existing.contains("子目录"));
+        assert!(zh.incoming.contains("选择跳过将不下载整个目录"));
+    }
+
+    #[test]
     fn conflict_cards_name_both_sides_and_the_host() {
         let now = 1_800_000_000u64;
         let card = ConflictCard {
+            directory: false,
             id: 1,
             name: "app.conf".into(),
             upload: true,
@@ -4167,6 +4921,7 @@ mod tests {
     #[test]
     fn conflict_cards_show_control_and_bidi_characters_in_names() {
         let card = ConflictCard {
+            directory: false,
             id: 1,
             name: "invoice\u{202E}fdp.exe".into(),
             upload: false,
@@ -4184,6 +4939,7 @@ mod tests {
     #[test]
     fn the_conflict_destination_keeps_the_file_name_whole() {
         let card = ConflictCard {
+            directory: false,
             id: 1,
             name: "small.txt".into(),
             upload: false,

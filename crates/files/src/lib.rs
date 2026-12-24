@@ -195,6 +195,8 @@ pub enum Event {
     Conflict {
         id: u64,
         name: String,
+        /// Existing upload root. Only Skip and Overwrite apply, scoped to this folder.
+        directory: bool,
         /// Upload (the existing file is on the server) or download (it is local).
         upload: bool,
         /// The full path that would be replaced (remote POSIX path or local path).
@@ -206,12 +208,15 @@ pub enum Event {
         /// The folder transfer (its id) this file belongs to, when it is part of one.
         folder: Option<u64>,
     },
-    /// A folder transfer made progress: one more file of it finished (verified, skipped or failed).
+    /// A folder transfer started, finished listing the source, or finished another file.
     FolderProgress {
         id: u64,
         name: String,
         files_done: u64,
         files_seen: u64,
+        files_copied: u64,
+        /// Eligible source files, once all directories have been listed.
+        files_total: Option<u64>,
         bytes_done: u64,
     },
     /// A folder transfer ended (all files verified, or with the failures it lists). Files that finished are complete
@@ -244,6 +249,8 @@ pub enum Event {
 /// A file operation in one folder (SFTP-004). Names are single names in that folder, never paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
+    /// Create an empty file exclusively, never truncating an existing entry.
+    CreateFile { name: String },
     /// Refused when `to` already exists: a rename never replaces anything.
     Rename { from: String, to: String },
     /// Files and symlinks are removed (a link, never its target). Folders only with `recursive`, which removes
@@ -582,6 +589,7 @@ enum TransferRequest {
         answer: Option<Given>,
         mode: Mode,
         folder: Option<u64>,
+        confirm_folder: bool,
         /// Write straight onto the final name (R1 B6), only when the user chose it after [`Event::NeedsDirectWrite`].
         direct: bool,
     },
@@ -1096,7 +1104,21 @@ impl Files {
         remote_dir: impl Into<String>,
         mode: Mode,
     ) -> Vec<u64> {
-        let remote_dir = remote_dir.into();
+        self.queue_uploads(locals, remote_dir.into(), mode, false)
+    }
+
+    /// Ask before merging each existing root. Accepting replaces matching files in this tree only.
+    pub fn upload_confirm_folders(&self, locals: Vec<PathBuf>, remote_dir: String) -> Vec<u64> {
+        self.queue_uploads(locals, remote_dir, Mode::Copy, true)
+    }
+
+    fn queue_uploads(
+        &self,
+        locals: Vec<PathBuf>,
+        remote_dir: String,
+        mode: Mode,
+        confirm_folder: bool,
+    ) -> Vec<u64> {
         let batch = self.next_batch();
         locals
             .into_iter()
@@ -1109,6 +1131,7 @@ impl Files {
                     answer: None,
                     mode,
                     folder: None,
+                    confirm_folder,
                     direct: false,
                 }));
                 id
@@ -1130,6 +1153,7 @@ impl Files {
             answer: None,
             mode: Mode::Copy,
             folder: None,
+            confirm_folder: false,
             direct: true,
         }));
         id
@@ -1831,6 +1855,7 @@ async fn serve<F: RemoteFs>(
         drop(probe_tx);
     };
     let ctx = Ctx {
+        merge_approved: false,
         fs,
         options,
         notify,
@@ -2210,6 +2235,20 @@ async fn run_op<F: RemoteFs>(fs: &F, dir: &str, op: &Op, options: Options) -> Re
             .ok_or_else(|| format!("“{name}” isn't a valid name (no “/”, “.” or “..”)"))
     };
     match op {
+        Op::CreateFile { name } => {
+            let dst = path(name)?;
+            if !fs.caps().exclusive_create {
+                return Err("Exclusive file creation is unavailable".into());
+            }
+            let mut file = fs
+                .create_temp(&dst)
+                .await
+                .map_err(|e| format!("{dst}: {e}"))?;
+            fs.seal(&mut file, &dst, Seal::default())
+                .await
+                .map(|_| ())
+                .map_err(|e| format!("{dst}: {e}"))
+        }
         Op::Rename { from, to } => {
             let (src, dst) = (path(from)?, path(to.trim())?);
             if src == dst {
@@ -2396,6 +2435,7 @@ pub fn sort_entries(entries: &mut [FileEntry]) {
 /// Everything a transfer needs, shared by the transfer loop. `fs` is the remote back end (mechanism only); all the
 /// policy below (temp names, conflicts, which commit, verification, cleanup) is written once against it.
 struct Ctx<'a, F> {
+    merge_approved: bool,
     fs: &'a F,
     options: Options,
     notify: &'a (dyn Fn(Event) + Send + Sync),
@@ -2529,6 +2569,14 @@ where
     let mut buf = vec![0u8; CHUNK];
     let mut done = 0u64;
     let mut last = std::time::Instant::now();
+    if total > 0 {
+        (ctx.notify)(Event::TransferProgress {
+            id,
+            name: name.to_owned(),
+            done: 0,
+            total,
+        });
+    }
     loop {
         if ctx.control.stopped(id) {
             return Err(Stop::Cancelled);
@@ -2549,7 +2597,7 @@ where
             h.update(&buf[..n]);
         }
         done += n as u64;
-        if last.elapsed() > Duration::from_millis(200) {
+        if done == total || last.elapsed() > Duration::from_millis(200) {
             (ctx.notify)(Event::TransferProgress {
                 id,
                 name: name.to_string(),
@@ -2935,6 +2983,7 @@ fn decide<F>(
     let policy = match answer {
         // M1: the answer covers the file the question showed; if it has changed since, ask again.
         Some((choice, shown)) if shown == sides.existing => choice.into(),
+        None if ctx.merge_approved => ConflictPolicy::Overwrite,
         _ => ctx.control.policy_for(id),
     };
     if policy == ConflictPolicy::Ask {
@@ -2944,6 +2993,7 @@ fn decide<F>(
             (sides.existing, sides.source)
         };
         (ctx.notify)(Event::Conflict {
+            directory: false,
             id,
             name: name.to_string(),
             upload,
@@ -3229,14 +3279,6 @@ async fn remote_state<F: RemoteFs>(fs: &F, target: &str) -> Option<(u64, Option<
         .map(|m| (m.size.unwrap_or(0), m.mtime))
 }
 
-/// A local target as it is now (not following links).
-async fn local_state(path: &Path) -> Option<(u64, Option<u32>)> {
-    tokio::fs::symlink_metadata(path)
-        .await
-        .ok()
-        .map(|m| (m.len(), mtime_secs(&m)))
-}
-
 /// The mode for a downloaded file: the server's permission bits as if under umask 022 (`0600` stays `0600`, `0666`
 /// becomes `0644`). The real umask isn't read (no libc); 022 is the common default.
 #[cfg(unix)]
@@ -3299,6 +3341,18 @@ async fn download<F: RemoteFs>(
                 local_dir.display()
             )
             .into());
+        }
+        if strict && !existing.is_file() {
+            return Err(format!(
+                "{} is not a regular file; not replaced inside a folder copy",
+                final_path.display()
+            )
+            .into());
+        }
+        if strict && !ctx.merge_approved {
+            return Err(Stop::Skipped(
+                "a file already exists in the new download folder".into(),
+            ));
         }
         let sides = Sides {
             source: (total, meta.mtime),
@@ -3420,11 +3474,22 @@ async fn download<F: RemoteFs>(
             return Err(e);
         }
     };
-    // M1: replace only the file the user approved; a target that appeared or changed meanwhile is asked about again.
+    // A changed target needs a new decision for a single file. Folder copies leave it alone and keep walking.
     for attempt in 0.. {
-        let now = local_state(&final_path).await;
+        let current = tokio::fs::symlink_metadata(&final_path).await.ok();
+        if strict && current.as_ref().is_some_and(|m| !m.is_file()) {
+            cleanup().await;
+            return Err("the target is no longer a regular file; not replaced".into());
+        }
+        let now = current.map(|m| (m.len(), mtime_secs(&m)));
         if !same_state(now, approved) {
             match now {
+                Some(_) if strict => {
+                    cleanup().await;
+                    return Err(Stop::Skipped(
+                        "the target appeared or changed during the download".into(),
+                    ));
+                }
                 Some(existing) => {
                     let sides = Sides {
                         source: (total, meta.mtime),
@@ -4622,6 +4687,45 @@ mod tests {
     // ---- SFTP-004: rename, delete, chmod ----
 
     #[test]
+    fn edit_private_copy_only_replaces_after_confirmation() {
+        let Some(h) = Harness::start("edit-copy") else {
+            return;
+        };
+        std::fs::write(h.dir.join("remote/note.txt"), b"old").unwrap();
+        let remote = format!("{}/note.txt", h.remote());
+        let down = h.files.download(remote.clone(), h.local());
+        assert!(matches!(h.next(),Event::TransferDone{id,..} if id==down));
+        let local = h.local().join("note.txt");
+        assert_eq!(std::fs::read(&local).unwrap(), b"old");
+        std::fs::write(&local, b"changed").unwrap();
+        let up = h.files.upload(local, h.remote());
+        let (id, target, _, _) = h.conflict();
+        assert_eq!((id, target), (up, remote));
+        assert_eq!(h.remote_file("note.txt"), b"old");
+        h.files.resolve(up, ConflictChoice::Overwrite, false);
+        h.done();
+        assert_eq!(h.remote_file("note.txt"), b"changed");
+    }
+
+    #[test]
+    fn create_file_is_empty_exclusive_and_rejects_paths() {
+        let Some(h) = Harness::start("op-create") else {
+            return;
+        };
+        let create = |name: &str| Op::CreateFile { name: name.into() };
+        h.files.operate(h.remote(), create("新 file"), 1);
+        assert!(matches!(h.next(), Event::Listing { generation: 1, .. }));
+        assert!(h.remote_file("新 file").is_empty());
+        std::fs::write(h.dir.join("remote/新 file"), b"keep").unwrap();
+        for name in ["新 file", "../escape"] {
+            h.files.operate(h.remote(), create(name), 2);
+            assert!(matches!(h.next(), Event::OperationFailed { .. }));
+            assert!(matches!(h.next(), Event::Listing { .. }));
+        }
+        assert_eq!(h.remote_file("新 file"), b"keep");
+    }
+
+    #[test]
     fn rename_never_replaces_and_rejects_paths() {
         let Some(h) = Harness::start("op-rename") else {
             return;
@@ -5261,7 +5365,42 @@ mod tests {
         let src = h.dir.join("src");
         let big = make_tree(&src);
         let up = h.files.upload_batch(vec![src.clone()], h.remote())[0];
-        let (id, at, s) = h.folder_done();
+        let expected = 5 + big.len() as u64;
+        let mut progress = Vec::new();
+        let mut file_progress = Vec::new();
+        let (id, at, s) = loop {
+            match h
+                .rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("folder event")
+            {
+                Event::TransferProgress {
+                    id, done, total, ..
+                } => {
+                    assert_eq!((id, total), (up, expected));
+                    progress.push(done);
+                }
+                Event::FolderDone {
+                    id, at, summary, ..
+                } => break (id, at, summary),
+                Event::FolderProgress {
+                    id,
+                    files_copied,
+                    files_total,
+                    ..
+                } => {
+                    assert_eq!((id, files_total), (up, Some(3)));
+                    file_progress.push(files_copied);
+                }
+                Event::RemoteHost { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(progress.first(), Some(&0));
+        assert!(progress.contains(&5));
+        assert_eq!(progress.last(), Some(&expected));
+        assert!(progress.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(file_progress, [0, 1, 2, 3]);
         assert_eq!(id, up);
         assert_eq!(at, format!("{}/src", h.remote()));
         assert_eq!((s.files, s.folders), (3, 4), "{s:?}");
@@ -5287,9 +5426,60 @@ mod tests {
 
         // A link loop on the server is not followed either; the tree comes back byte for byte.
         std::os::unix::fs::symlink(".", r.join("sub/loop")).expect("symlink");
-        h.files
-            .download_batch(vec![format!("{}/src", h.remote())], h.local());
-        let (_, at, s) = h.folder_done();
+        let down = h
+            .files
+            .download_batch(vec![format!("{}/src", h.remote())], h.local())[0];
+        let mut progress = Vec::new();
+        let mut counts = Vec::new();
+        let (at, s) = loop {
+            match h
+                .rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("download event")
+            {
+                Event::TransferProgress {
+                    id, done, total, ..
+                } => {
+                    assert_eq!(id, down);
+                    assert!(total == 0 || total == expected);
+                    progress.push((done, total));
+                }
+                Event::FolderProgress {
+                    id,
+                    files_copied,
+                    files_total,
+                    bytes_done,
+                    ..
+                } => {
+                    assert_eq!(id, down);
+                    counts.push((files_copied, files_total, bytes_done));
+                }
+                Event::FolderDone {
+                    id, at, summary, ..
+                } => {
+                    assert_eq!(id, down);
+                    break (at, summary);
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(progress.first(), Some(&(0, 0)));
+        assert!(
+            progress.contains(&(5, 0)),
+            "bytes arrive before the total is known"
+        );
+        assert_eq!(progress.last(), Some(&(expected, expected)));
+        assert!(progress.windows(2).all(|w| w[0].0 <= w[1].0));
+        assert_eq!(
+            counts,
+            [
+                (0, None, 0),
+                (1, None, 5),
+                (2, None, expected),
+                (3, None, expected),
+                (3, Some(3), expected),
+            ]
+        );
         assert_eq!(PathBuf::from(&at), h.local().join("src"));
         assert_eq!((s.files, s.folders, s.links_skipped), (3, 4, 1), "{s:?}");
         let l = h.local().join("src");
@@ -5321,6 +5511,118 @@ mod tests {
             std::fs::read(h.dir.join("remote/blocked")).expect("read"),
             b"x"
         );
+    }
+
+    #[test]
+    fn upload_merge_is_scoped_to_one_root_and_skip_writes_nothing() {
+        let Some(h) = Harness::start("merge-root") else {
+            return;
+        };
+        let src = h.dir.join("docs");
+        let dest = h.dir.join("remote/docs");
+        for dir in [&src, &dest] {
+            std::fs::create_dir_all(dir.join("sub")).unwrap();
+            for path in ["a", "sub/b"] {
+                std::fs::write(dir.join(path), if dir == &src { "new" } else { "old" }).unwrap();
+            }
+        }
+        std::fs::write(src.join("added"), "added").unwrap();
+        std::fs::write(dest.join("keep"), "keep").unwrap();
+        let other = h.dir.join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::create_dir(h.dir.join("remote/other")).unwrap();
+        let ids = h
+            .files
+            .upload_confirm_folders(vec![src.clone(), other], h.remote());
+        let ask = |id| {
+            assert!(matches!(h.next(), Event::Conflict { directory: true, id: q, .. } if q == id))
+        };
+        ask(ids[0]);
+        assert!(!dest.join("added").exists());
+        h.files.resolve(ids[0], ConflictChoice::Overwrite, true);
+        assert_eq!(h.folder_done().1, format!("{}/docs", h.remote()));
+        for path in ["a", "sub/b"] {
+            assert_eq!(std::fs::read(dest.join(path)).unwrap(), b"new");
+        }
+        assert_eq!(std::fs::read(dest.join("keep")).unwrap(), b"keep");
+        assert!(dest.join("added").exists());
+        ask(ids[1]);
+        h.files.resolve(ids[1], ConflictChoice::Skip, false);
+        assert_eq!(h.skipped(), ids[1]);
+        std::fs::write(src.join("later"), "later").unwrap();
+        let id = h.files.upload_confirm_folders(vec![src], h.remote())[0];
+        ask(id);
+        h.files.resolve(id, ConflictChoice::Skip, false);
+        assert_eq!(h.skipped(), id);
+        assert!(!dest.join("later").exists());
+    }
+
+    #[test]
+    fn download_merge_prompts_once_per_root_and_skip_leaves_it_unchanged() {
+        let Some(h) = Harness::start("download-merge") else {
+            return;
+        };
+        for root in ["docs", "other"] {
+            let source = h.dir.join("remote").join(root);
+            let dest = h.local().join(root);
+            for dir in [&source, &dest] {
+                std::fs::create_dir_all(dir.join("sub")).unwrap();
+            }
+            for path in ["top.txt", "sub/nested.txt"] {
+                std::fs::write(source.join(path), b"new contents").unwrap();
+                std::fs::write(dest.join(path), b"old").unwrap();
+            }
+            std::fs::write(source.join("added.txt"), b"added").unwrap();
+            std::fs::write(dest.join("keep.txt"), b"local only").unwrap();
+        }
+        let ids = h.files.download_batch(
+            ["docs", "other"]
+                .map(|root| format!("{}/{root}", h.remote()))
+                .into(),
+            h.local(),
+        );
+        let ask = |index, root: &str| match h.next() {
+            Event::Conflict {
+                id,
+                directory: true,
+                upload: false,
+                name,
+                target,
+                folder: None,
+                ..
+            } => {
+                assert_eq!(id, ids[index]);
+                assert_eq!(name, root);
+                assert_eq!(Path::new(&target), h.local().join(root));
+            }
+            event => panic!("expected one local root question for {root}, got {event:?}"),
+        };
+        let dest = h.local().join("docs");
+        ask(0, "docs");
+        assert!(!dest.join("added.txt").exists());
+        assert_eq!(std::fs::read(dest.join("top.txt")).unwrap(), b"old");
+        h.files.resolve(ids[0], ConflictChoice::Overwrite, true);
+        let (id, _, summary) = h.folder_done();
+        assert_eq!(id, ids[0]);
+        assert!(summary.complete(), "{summary:?}");
+        assert_eq!(summary.files, 3);
+        for path in ["top.txt", "sub/nested.txt"] {
+            assert_eq!(std::fs::read(dest.join(path)).unwrap(), b"new contents");
+        }
+        assert_eq!(std::fs::read(dest.join("keep.txt")).unwrap(), b"local only");
+        assert_eq!(std::fs::read(dest.join("added.txt")).unwrap(), b"added");
+
+        ask(1, "other");
+        h.files.resolve(ids[1], ConflictChoice::Skip, false);
+        assert_eq!(h.skipped(), ids[1]);
+        let other = h.local().join("other");
+        assert!(!other.join("added.txt").exists());
+        assert_eq!(std::fs::read(other.join("sub/nested.txt")).unwrap(), b"old");
+
+        let retry = h.files.download(format!("{}/docs", h.remote()), h.local());
+        assert!(matches!(h.next(), Event::Conflict { directory: true, id, .. } if id == retry));
+        h.files.cancel(retry);
+        assert!(matches!(h.next(), Event::TransferCancelled { id, .. } if id == retry));
     }
 
     #[test]
@@ -5706,6 +6008,28 @@ mod tests {
             ch.execs.load(Ordering::Relaxed) >= 2,
             "checksums ran as exec channels"
         );
+    }
+
+    #[test]
+    fn channels_transport_downloads_a_folder_with_checksums() {
+        let Some(server) = sftp_server() else {
+            return;
+        };
+        let ch = FakeChannels::new(server, true, true);
+        let h = channels_harness("ch-folder-down", ch.clone());
+        assert!(matches!(h.next(), Event::Ready { .. }));
+        let source = h.dir.join("remote/docs");
+        std::fs::create_dir_all(source.join("sub")).unwrap();
+        std::fs::write(source.join("top.txt"), b"one").unwrap();
+        std::fs::write(source.join("sub/nested.txt"), b"two").unwrap();
+        h.files.download(format!("{}/docs", h.remote()), h.local());
+        let (_, at, summary) = h.folder_done();
+        assert!(summary.complete(), "{summary:?}");
+        assert_eq!((summary.files, summary.bytes), (2, 6));
+        let dest = Path::new(&at);
+        assert_eq!(std::fs::read(dest.join("top.txt")).unwrap(), b"one");
+        assert_eq!(std::fs::read(dest.join("sub/nested.txt")).unwrap(), b"two");
+        assert!(ch.execs.load(Ordering::Relaxed) >= 2);
     }
 
     #[test]

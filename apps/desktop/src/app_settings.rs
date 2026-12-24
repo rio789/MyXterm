@@ -155,6 +155,8 @@ pub struct Settings {
     /// under a running program. Ids only, no host names, no secrets.
     #[serde(default)]
     pub files_seen: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub files_start_dirs: std::collections::BTreeMap<String, String>,
     /// Keyword highlighting of terminal output (TERM-015): errors, warnings, state changes, quiet timestamps.
     #[serde(default = "yes")]
     pub highlight_output: bool,
@@ -430,6 +432,7 @@ impl Default for Settings {
             session_sidebar_open: true,
             files_auto_open: true,
             files_seen: Vec::new(),
+            files_start_dirs: Default::default(),
             highlight_output: true,
             highlight_rich: false,
             recent: Vec::new(),
