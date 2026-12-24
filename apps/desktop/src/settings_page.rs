@@ -25,7 +25,7 @@ pub(crate) struct SettingDef {
     pub needs: Needs,
 }
 
-pub(crate) const SETTINGS: [SettingDef; 36] = [
+pub(crate) const SETTINGS: [SettingDef; 37] = [
     SettingDef {
         id: "theme",
         section: "Appearance",
@@ -236,18 +236,42 @@ pub(crate) const SETTINGS: [SettingDef; 36] = [
         needs: Needs::Now,
     },
     SettingDef {
-        id: "mouse_paste",
+        id: "mouse_middle",
         section: "Terminal",
-        label: "Paste with the mouse",
-        help: "A right click, a middle click or either pastes the clipboard into the terminal, as in PuTTY. Several lines or hidden characters still wait for Enter. Never in PROD sessions: paste there with ⌘V (Ctrl+Shift+V on Windows and Linux).",
+        label: "Middle click (scroll wheel)",
+        help: "Choose what pressing the scroll wheel does in the terminal. Scrolling is unchanged.",
         synonyms: &[
             "putty",
             "paste",
-            "right click",
+            "copy",
+            "paste selection",
+            "context menu",
             "middle click",
             "mouse",
             "clipboard",
-            "button",
+            "ssh",
+            "粘贴",
+            "鼠标",
+        ],
+        needs: Needs::Now,
+    },
+    SettingDef {
+        id: "mouse_right",
+        section: "Terminal",
+        label: "Right click",
+        help: "Mouse paste is disabled in PROD. Multiline or hidden text requires confirmation.",
+        synonyms: &[
+            "putty",
+            "paste",
+            "copy",
+            "paste selection",
+            "context menu",
+            "right click",
+            "mouse",
+            "clipboard",
+            "ssh",
+            "粘贴",
+            "鼠标",
         ],
         needs: Needs::Now,
     },
@@ -621,7 +645,8 @@ impl Workspace {
             "highlight_output" => self.highlight != d.highlight_output,
             "highlight_rich" => self.highlight_rich != d.highlight_rich,
             "copy_on_select" => self.copy_on_select != d.copy_on_select,
-            "mouse_paste" => self.mouse_paste != d.mouse_paste,
+            "mouse_middle" => self.mouse_action(false) != d.mouse_action(false),
+            "mouse_right" => self.mouse_action(true) != d.mouse_action(true),
             "recent" => !self.recent.is_empty(),
             "log_sessions" => self.log_settings.enabled != d.logging.enabled,
             "log_folder" => self.log_settings.folder != d.logging.folder,
@@ -676,9 +701,9 @@ impl Workspace {
                 self.copy_on_select = d.copy_on_select;
                 crate::terminal_view::set_copy_on_select(self.copy_on_select);
             }
-            "mouse_paste" => {
-                self.mouse_paste = d.mouse_paste;
-                crate::terminal_view::set_mouse_paste(self.mouse_paste);
+            "mouse_middle" | "mouse_right" => {
+                let right = id == "mouse_right";
+                self.set_mouse_action(right, d.mouse_action(right), cx);
             }
             "rdp_clipboard" => {
                 self.rdp_clipboard = d.rdp_clipboard;
@@ -1018,29 +1043,8 @@ impl Workspace {
                     },
                 )
                 .into_any_element(),
-            "mouse_paste" => self
-                .segments(
-                    "set-mouse-paste",
-                    &[
-                        text(cx, "settings-choice-off", "Off"),
-                        text(cx, "settings-choice-right-click", "Right click"),
-                        text(cx, "settings-choice-middle-click", "Middle click"),
-                        text(cx, "settings-choice-both", "Both"),
-                    ],
-                    crate::app_settings::MousePaste::ALL
-                        .iter()
-                        .position(|c| *c == self.mouse_paste)
-                        .unwrap_or(0),
-                    locked.is_none(),
-                    cx,
-                    |ws, i| {
-                        ws.mouse_paste = crate::app_settings::MousePaste::ALL
-                            .get(i)
-                            .copied()
-                            .unwrap_or_default();
-                        crate::terminal_view::set_mouse_paste(ws.mouse_paste);
-                    },
-                )
+            "mouse_middle" | "mouse_right" => self
+                .mouse_action_picker(id, locked.is_none(), cx)
                 .into_any_element(),
             "files_auto_open" => self
                 .switch(
@@ -1710,6 +1714,120 @@ impl Workspace {
         track
     }
 
+    fn mouse_action_picker(
+        &self,
+        id: &'static str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let right = id == "mouse_right";
+        let selected = self.mouse_action(right);
+        let open = enabled && self.mouse_action_menu == Some(id);
+        let labels = [
+            text(cx, "settings-choice-off", "Off"),
+            text(cx, "settings-action-terminal-copy", "Terminal copy"),
+            text(cx, "settings-action-terminal-paste", "Terminal paste"),
+            text(
+                cx,
+                "settings-action-paste-selection",
+                "Terminal paste selection",
+            ),
+            text(cx, "settings-action-context-menu", "Terminal context menu"),
+        ];
+        let trigger = focusable(div().id(id))
+            .debug_selector(move || id.into())
+            .role(gpui::Role::Button)
+            .aria_expanded(open)
+            .w(px(190.))
+            .h(px(30.))
+            .px_2()
+            .flex()
+            .items_center()
+            .justify_between()
+            .rounded(px(size::R_MD))
+            .border_1()
+            .border_color(c(color::BORDER))
+            .bg(c(color::RAISED))
+            .text_size(px(size::UI_SECONDARY))
+            .child(
+                labels[crate::app_settings::MouseAction::ALL
+                    .iter()
+                    .position(|action| *action == selected)
+                    .unwrap_or(0)]
+                .clone(),
+            )
+            .child(crate::assets::icon(
+                "chevron-down",
+                12.,
+                color::TEXT_SECONDARY,
+            ))
+            .when(enabled, |d| {
+                d.cursor_pointer()
+                    .on_click(cx.listener(move |ws, _, _, cx| {
+                        ws.mouse_action_menu = (!open).then_some(id);
+                        cx.notify();
+                    }))
+            });
+        let mut row = div().relative().child(trigger).when(open, |row| {
+            row.on_key_down(cx.listener(|ws, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    ws.mouse_action_menu = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+        });
+        if open {
+            let mut menu = div()
+                .id("mouse-action-options")
+                .role(gpui::Role::Menu)
+                .absolute()
+                .top(px(32.))
+                .left_0()
+                .right_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .p_1()
+                .rounded(px(size::R_MD))
+                .border_1()
+                .border_color(c(color::BORDER))
+                .bg(c(color::RAISED))
+                .shadow(theme::elevation(2))
+                .on_mouse_down_out(cx.listener(move |ws, _, _, cx| {
+                    if ws.mouse_action_menu == Some(id) {
+                        ws.mouse_action_menu = None;
+                        cx.notify();
+                    }
+                }));
+            for (i, label) in labels.into_iter().enumerate() {
+                let action = crate::app_settings::MouseAction::ALL[i];
+                menu = menu.child(
+                    focusable(div().id(("mouse-action", i)))
+                        .debug_selector(move || format!("mouse-action-{}", i).into())
+                        .role(gpui::Role::MenuItem)
+                        .h(px(28.))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .rounded(px(size::R_SM))
+                        .cursor_pointer()
+                        .text_size(px(size::UI_SECONDARY))
+                        .when(selected == action, |d| d.bg(c(color::SELECTED)))
+                        .hover(|s| s.bg(c(color::HOVER)))
+                        .child(label)
+                        .on_click(cx.listener(move |ws, _, _, cx| {
+                            ws.set_mouse_action(right, action, cx);
+                            ws.save_settings();
+                            cx.notify();
+                        })),
+                );
+            }
+            row = row.child(gpui::deferred(menu).priority(10));
+        }
+        row
+    }
+
     fn language_picker(&self, enabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let options = [Language::SimplifiedChinese, Language::English];
         self.segmented_control(
@@ -1833,7 +1951,7 @@ impl Workspace {
 }
 
 /// Element ids of the per-row Reset buttons, in [`SETTINGS`] order.
-const SETTING_RESET_IDS: [&str; 36] = [
+const SETTING_RESET_IDS: [&str; 37] = [
     "reset-theme",
     "reset-language",
     "reset-toast-seconds",
@@ -1853,7 +1971,8 @@ const SETTING_RESET_IDS: [&str; 36] = [
     "reset-highlight",
     "reset-highlight-rich",
     "reset-copy-on-select",
-    "reset-mouse-paste",
+    "reset-mouse-middle",
+    "reset-mouse-right",
     "reset-option-meta",
     "reset-files",
     "reset-env-labels",

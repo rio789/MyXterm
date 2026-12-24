@@ -66,7 +66,6 @@ use crate::remote_view::viewport::Scroll;
 
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(300);
 /// Desktop size before the pane has been measured.
-const DEFAULT_SIZE: (u16, u16) = (1280, 800);
 
 /// Settings > Remote desktop > "Clipboard in RDP tabs" (RDP_CLIPBOARD.md §6). Off: the channel isn't even registered.
 static CLIPBOARD_ALLOWED: AtomicBool = AtomicBool::new(true);
@@ -732,6 +731,11 @@ fn disconnect_message(reason: &str, cx: &gpui::App) -> String {
                 "Disconnected because another user connected to the server.",
             )
         }
+        "The remote server is busy rebooting" => tr(
+            cx,
+            "rdp-server-rebooting",
+            "Disconnected because the remote server is restarting.",
+        ),
         "the server closed the connection" => {
             tr(cx, "rdp-server-closed", "The server closed the connection.")
         }
@@ -861,6 +865,7 @@ pub struct RdpView {
     /// The order check for the current connection's helper events (M5).
     sequence: Option<jettyterm_rdp::Sequence>,
     phase: Phase,
+    connect_after_layout: bool,
     card_error: Option<String>,
     /// The sign-in card came back (an NLA server and nothing typed, or Reconnect): the next frame puts the cursor in
     /// the field to type next (the event that brings the card back has no window to focus with).
@@ -1133,6 +1138,7 @@ impl RdpView {
             sequence: None,
             credential,
             phase: Phase::Card,
+            connect_after_layout: false,
             card_error: None,
             focus_field: false,
             client: None,
@@ -1426,7 +1432,7 @@ impl RdpView {
             && self.clip_ready
             && let Some(paths) = clipboard_paths(cx)
         {
-            self.offer_paths(paths, cx);
+            self.offer_paths(paths, false, cx);
             return true;
         }
         if self.prod && self.clip_ready {
@@ -1836,13 +1842,13 @@ impl RdpView {
             let Ok(Ok(Some(paths))) = rx.await else {
                 return;
             };
-            let _ = this.update(cx, |v, cx| v.offer_paths(paths, cx));
+            let _ = this.update(cx, |v, cx| v.offer_paths(paths, false, cx));
         })
         .detach();
     }
 
     /// Puts local files on the remote clipboard (an explicit act: Send files, drop, or paste with files copied).
-    fn offer_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    fn offer_paths(&mut self, paths: Vec<PathBuf>, paste_on_drop: bool, cx: &mut Context<Self>) {
         if !self.clip_files || !self.clip_ready || !matches!(self.phase, Phase::Connected) {
             notify_rdp(
                 (
@@ -1859,13 +1865,14 @@ impl RdpView {
             return;
         }
         let (files, skipped) = crate::rdp_files::open_for_offer(&paths);
-        self.place_offer(files, skipped, cx);
+        self.place_offer(files, skipped, paste_on_drop, cx);
     }
 
     fn place_offer(
         &mut self,
         files: Vec<OfferedFile>,
         skipped: Vec<(String, &'static str)>,
+        paste_on_drop: bool,
         cx: &mut Context<Self>,
     ) {
         if files.is_empty() {
@@ -1892,6 +1899,25 @@ impl RdpView {
         }]);
         let n = offer.files.len();
         self.offer = Some(offer);
+        if paste_on_drop {
+            // The helper flushes OfferFiles before processing the next input command.
+            // Never repeat the user's own paste chord or paste an empty offer.
+            let paste = self.keyboard.key_down(
+                "v",
+                None,
+                Mods {
+                    control: true,
+                    ..Default::default()
+                },
+            );
+            self.send(&paste);
+            cx.emit(RdpEvent::ClearUpload);
+            if !skipped.is_empty() {
+                cx.emit(RdpEvent::UploadReady(skipped_text(&skipped), true));
+            }
+            cx.notify();
+            return;
+        }
         let mut text = if n == 1 {
             tr(
                 cx,
@@ -2084,13 +2110,13 @@ impl RdpView {
         }
     }
 
-    fn pane_size(&self) -> (u16, u16) {
+    fn pane_size(&self) -> Option<(u16, u16)> {
         let b = self.bounds.get();
         let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
         if w < 50.0 || h < 50.0 {
-            return DEFAULT_SIZE;
+            return None;
         }
-        (w.floor() as u16, h.floor() as u16)
+        Some((w.floor() as u16 & !1, h.floor() as u16))
     }
 
     /// Keep the editor password behind the normal sign-in card and certificate gate.
@@ -2117,14 +2143,17 @@ impl RdpView {
     }
 
     /// Skip only the sign-in form. The helper still verifies the certificate before requesting a secret.
-    pub(crate) fn connect_if_ready(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.phase, Phase::Card) && self.saved_login_ready(cx) {
-            self.connect(window, cx);
-        }
+    pub(crate) fn connect_after_layout_if_ready(&mut self, cx: &mut Context<Self>) {
+        self.connect_after_layout = matches!(self.phase, Phase::Card) && self.saved_login_ready(cx);
+        cx.notify();
     }
 
     /// Connect pressed (or Reconnect).
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((width, height)) = self.pane_size() else {
+            return;
+        };
+        self.connect_after_layout = false;
         self.card_error = None;
         cx.emit(RdpEvent::ClearUpload);
         cx.emit(RdpEvent::PastePrompt(None));
@@ -2220,7 +2249,6 @@ impl RdpView {
         });
         self.connect_user = user.clone();
         let (domain, username) = split_domain(&user);
-        let (width, height) = self.pane_size();
         self.requested = (width, height);
         self.sequence = Some(jettyterm_rdp::Sequence::new(policy, pin));
         let legacy_graphics = self.legacy_graphics || std::mem::take(&mut self.legacy_once);
@@ -2819,7 +2847,7 @@ impl RdpView {
                     if !self.visible {
                         self.send(&[Command::Visible(false)]);
                     }
-                    self.schedule_resize(cx);
+                    self.sync_initial_size();
                 }
                 Update::Event(Event::Connected { width, height, nla }) => {
                     // An NLA sign-in completed: a later fall to TLS on this host is a downgrade (A-1).
@@ -2843,7 +2871,7 @@ impl RdpView {
                         self.send(&[Command::Visible(false)]);
                     }
                     // The pane may have changed size while signing in.
-                    self.schedule_resize(cx);
+                    self.sync_initial_size();
                 }
                 Update::Event(Event::DesktopSize { width, height }) => {
                     self.remote = (width, height)
@@ -3015,6 +3043,9 @@ impl RdpView {
     }
 
     fn pane_resized(&mut self, cx: &mut Context<Self>) {
+        if self.connect_after_layout {
+            cx.notify();
+        }
         self.schedule_resize(cx);
     }
 
@@ -3235,6 +3266,28 @@ impl RdpView {
         cx.notify();
     }
 
+    // A resumed desktop can keep its previous size even when the initial request
+    // already specified the pane dimensions. Compare against the server's answer.
+    fn sync_initial_size(&mut self) {
+        self.requested = self.remote;
+        self.resize_to_pane();
+    }
+
+    fn resize_to_pane(&mut self) {
+        let Some(want) = self.pane_size() else { return };
+        if self.requested != want
+            && matches!(self.phase, Phase::Connected)
+            && !self.resize_unavailable
+        {
+            self.requested = want;
+            self.send(&[Command::Resize {
+                width: want.0,
+                height: want.1,
+                scale: 100,
+            }]);
+        }
+    }
+
     /// Debounced: overlays and transient layout changes never resize the remote, only a settled pane size.
     fn schedule_resize(&mut self, cx: &mut Context<Self>) {
         if !matches!(self.phase, Phase::Connected) || self.resize_unavailable {
@@ -3242,17 +3295,7 @@ impl RdpView {
         }
         self.resize_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESIZE_DEBOUNCE).await;
-            let _ = this.update(cx, |v, _| {
-                let want = v.pane_size();
-                if v.requested != want && matches!(v.phase, Phase::Connected) {
-                    v.requested = want;
-                    v.send(&[Command::Resize {
-                        width: want.0,
-                        height: want.1,
-                        scale: 100,
-                    }]);
-                }
-            });
+            let _ = this.update(cx, |v, _| v.resize_to_pane());
         }));
     }
 
@@ -4360,6 +4403,20 @@ impl RdpView {
 
 impl Render for RdpView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The canvas measures the desktop during prepaint. Servers without Display Control
+        // keep the initial resolution for the whole session.
+        if self.connect_after_layout && self.pane_size().is_some() {
+            self.connect_after_layout = false;
+            cx.on_next_frame(window, |view, window, cx| {
+                if matches!(view.phase, Phase::Card) && view.saved_login_ready(cx) {
+                    if view.pane_size().is_some() {
+                        view.connect(window, cx);
+                    } else {
+                        view.connect_after_layout = true;
+                    }
+                }
+            });
+        }
         for img in self.retired.drain(..) {
             let _ = window.drop_image(img);
         }
@@ -4508,7 +4565,7 @@ impl Render for RdpView {
                     .track_focus(&self.focus)
                     .key_context("RemoteDesktop")
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
-                        this.offer_paths(paths.paths().to_vec(), cx);
+                        this.offer_paths(paths.paths().to_vec(), true, cx);
                     }))
                     .capture_key_down(cx.listener(Self::card_key_capture))
                     .on_key_down(cx.listener(Self::key_down))
@@ -5560,6 +5617,37 @@ mod card_ui_tests {
     }
 
     #[gpui::test]
+    fn saved_login_waits_for_the_desktop_canvas(cx: &mut TestAppContext) {
+        let (rdp, cx) = card(cx, Some("ops"));
+        cx.simulate_resize(gpui::size(px(1818.0), px(934.0)));
+        cx.run_until_parked();
+        let desktop = cx.debug_bounds("rdp-desktop").unwrap();
+        rdp.update(cx, |v, cx| {
+            v.credential = Some(("test".into(), "lab".into(), None));
+            v.use_credential = true;
+            v.connect_after_layout_if_ready(cx);
+            assert!(v.connect_after_layout);
+            assert!(matches!(v.phase, Phase::Card));
+            assert_eq!(
+                v.pane_size(),
+                Some((
+                    f32::from(desktop.size.width) as u16 & !1,
+                    f32::from(desktop.size.height) as u16
+                ))
+            );
+            let measured = v.bounds.replace(Default::default());
+            assert_eq!(v.pane_size(), None);
+            assert!(v.connect_after_layout);
+            v.bounds.set(measured);
+            // Withdraw the credential before the callback, without starting a real client.
+            v.use_credential = false;
+        });
+        cx.run_until_parked();
+        assert!(rdp.read_with(cx, |v, _| !v.connect_after_layout
+            && matches!(v.phase, Phase::Card)));
+    }
+
+    #[gpui::test]
     fn only_complete_saved_logins_skip_the_card(cx: &mut TestAppContext) {
         let (rdp, cx) = card(cx, None);
         rdp.update(cx, |v, cx| {
@@ -5998,6 +6086,25 @@ mod pane_ui_tests {
     }
 
     #[gpui::test]
+    fn initial_resize_uses_the_server_reply(cx: &mut TestAppContext) {
+        let (rdp, _, cx) = connected(cx);
+        rdp.update(cx, |v, _| {
+            let pane = v.pane_size().unwrap();
+            v.requested = pane;
+            v.remote = pane;
+            v.sent_for_test.clear();
+            v.sync_initial_size();
+            assert!(v.sent_for_test.is_empty());
+            v.remote = (1280, 800);
+            v.sync_initial_size();
+            v.resize_to_pane();
+            assert_eq!(v.requested, pane);
+            assert_eq!(v.sent_for_test.len(), 1);
+            assert!(v.sent_for_test[0].starts_with("Resize"));
+        });
+    }
+
+    #[gpui::test]
     fn toolbar_refresh_requests_remote_redraw_without_resize(cx: &mut TestAppContext) {
         let (rdp, _, cx) = connected(cx);
         cx.simulate_keystrokes("f6");
@@ -6191,6 +6298,39 @@ mod pane_ui_tests {
     }
 
     #[gpui::test]
+    fn drop_pastes_once_only_after_a_valid_file_offer(cx: &mut TestAppContext) {
+        let (rdp, _, cx) = connected(cx);
+        let mut events = cx.events(&rdp);
+        rdp.update(cx, |v, cx| {
+            v.clip_ready = true;
+            v.clip_files = true;
+            v.sent_for_test.clear();
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+            v.offer_paths(vec![path.clone()], true, cx);
+            assert!(v.sent_for_test[0].starts_with("OfferFiles"));
+            assert_eq!(
+                v.sent_for_test
+                    .iter()
+                    .filter(|cmd| cmd.starts_with("Key"))
+                    .count(),
+                4
+            );
+            v.sent_for_test.clear();
+            v.offer_paths(vec![path.join("missing")], true, cx);
+            assert!(v.sent_for_test.is_empty());
+        });
+        cx.run_until_parked();
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, RdpEvent::UploadReady(_, false)));
+        }
+        rdp.update(cx, |v, cx| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+            v.offer_paths(vec![path], false, cx);
+            assert!(!v.sent_for_test.iter().any(|cmd| cmd.starts_with("Key")));
+        });
+    }
+
+    #[gpui::test]
     fn upload_emits_progress_and_one_completion(cx: &mut TestAppContext) {
         let (rdp, _, cx) = connected(cx);
         let mut events = cx.events(&rdp);
@@ -6221,9 +6361,14 @@ mod pane_ui_tests {
     #[gpui::test]
     fn disconnect_card_follows_language(cx: &mut TestAppContext) {
         use crate::i18n::{Language, change_language_in_memory};
+        let reboot = "[Protocol independent error] The remote server is busy rebooting";
         let reason = "[Protocol independent error] Another user connected to the server, forcing the disconnection of the current connection";
         cx.update(|cx| {
             crate::i18n::install_initial_language(Language::SimplifiedChinese, cx);
+            assert_eq!(
+                disconnect_message(reboot, cx),
+                "远程服务器正在重启，连接已断开。"
+            );
             assert_eq!(
                 disconnect_message(reason, cx),
                 "其他用户已连接到服务器，当前会话已断开。"
@@ -6235,6 +6380,10 @@ mod pane_ui_tests {
             assert_eq!(disconnect_message("", cx), "已断开连接。");
             assert_eq!(disconnect_message("E123", cx), "连接已断开，原因：E123");
             change_language_in_memory(Language::English, cx);
+            assert_eq!(
+                disconnect_message(reboot, cx),
+                "Disconnected because the remote server is restarting."
+            );
             assert_eq!(
                 disconnect_message("user initiated disconnect", cx),
                 "You disconnected from the remote desktop."

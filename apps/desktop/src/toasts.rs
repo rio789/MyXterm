@@ -15,6 +15,8 @@ pub(super) enum RdpToast {
     Offer(gpui::EntityId),
     Progress(gpui::EntityId),
     Paste(gpui::EntityId),
+    #[cfg(target_os = "macos")]
+    VncFiles(gpui::EntityId),
 }
 
 pub(crate) struct Toast {
@@ -122,6 +124,30 @@ impl Workspace {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn vnc_file_progress(
+        &mut self,
+        id: gpui::EntityId,
+        text: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = RdpToast::VncFiles(id);
+        match (
+            self.toasts.iter_mut().find(|toast| toast.rdp == Some(key)),
+            text,
+        ) {
+            (Some(toast), Some(text)) => {
+                text.clone_into(&mut toast.text);
+                cx.notify();
+            }
+            (None, Some(text)) => {
+                self.enqueue_toast(ToastLevel::Info, text.into(), None, Some(key), cx)
+            }
+            (Some(_), None) => self.clear_rdp_toast(key, cx),
+            (None, None) => {}
+        }
+    }
+
     pub(super) fn enqueue_toast(
         &mut self,
         level: ToastLevel,
@@ -143,7 +169,13 @@ impl Workspace {
             let oldest = self.toasts[0].id;
             self.dismiss_toast(oldest, cx);
         }
-        if self.toast_seconds != 0 && !matches!(rdp, Some(RdpToast::Progress(_))) {
+        let persistent = match rdp {
+            Some(RdpToast::Progress(_)) => true,
+            #[cfg(target_os = "macos")]
+            Some(RdpToast::VncFiles(_)) => true,
+            _ => false,
+        };
+        if self.toast_seconds != 0 && !persistent {
             let timeout = Duration::from_secs(u64::from(self.toast_seconds));
             let timeout = if action.is_some() {
                 timeout.max(ACTION_TTL)

@@ -77,12 +77,13 @@ pub enum MousePaste {
 }
 
 impl MousePaste {
-    pub const ALL: [MousePaste; 4] = [
-        MousePaste::Off,
-        MousePaste::RightClick,
-        MousePaste::MiddleClick,
-        MousePaste::Both,
-    ];
+    pub fn action(self, right: bool) -> MouseAction {
+        if self.pastes_on(right) {
+            MouseAction::Paste
+        } else {
+            MouseAction::Off
+        }
+    }
 
     /// Whether this choice pastes on a right click (`right`) or on a middle click (`!right`).
     pub fn pastes_on(self, right: bool) -> bool {
@@ -93,6 +94,28 @@ impl MousePaste {
             MousePaste::Both => true,
         }
     }
+}
+
+/// Action assigned to a terminal's middle or right mouse button (TERM-124).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum MouseAction {
+    #[default]
+    Off,
+    Copy,
+    Paste,
+    PasteSelection,
+    ContextMenu,
+}
+
+impl MouseAction {
+    pub const ALL: [MouseAction; 5] = [
+        MouseAction::Off,
+        MouseAction::Copy,
+        MouseAction::Paste,
+        MouseAction::PasteSelection,
+        MouseAction::ContextMenu,
+    ];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,9 +183,14 @@ pub struct Settings {
     /// when the button is released. Off by default.
     #[serde(default)]
     pub copy_on_select: bool,
-    /// "Paste with the mouse" (TERM-124). Off by default.
+    /// Legacy combined mouse-paste preference (TERM-124).
     #[serde(default)]
     pub mouse_paste: MousePaste,
+    /// Per-button actions. An unset button inherits the legacy mouse-paste preference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mouse_middle_action: Option<MouseAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mouse_right_action: Option<MouseAction>,
     /// "Clipboard in RDP tabs" (docs/design/RDP_CLIPBOARD.md §6). Off: the clipboard channel isn't registered.
     #[serde(default = "yes")]
     pub rdp_clipboard: bool,
@@ -182,6 +210,17 @@ pub struct Settings {
     /// "Open all" / "Open selected" (SESS-102) open cold tabs instead of connecting. Off by default.
     #[serde(default)]
     pub open_many_cold: bool,
+}
+
+impl Settings {
+    pub fn mouse_action(&self, right: bool) -> MouseAction {
+        let action = if right {
+            self.mouse_right_action
+        } else {
+            self.mouse_middle_action
+        };
+        action.unwrap_or_else(|| self.mouse_paste.action(right))
+    }
 }
 
 /// Session log format (see `jettyterm_sessionlog::Format`).
@@ -401,6 +440,8 @@ impl Default for Settings {
             vnc_client: VncClient::System,
             copy_on_select: false,
             mouse_paste: MousePaste::Off,
+            mouse_middle_action: None,
+            mouse_right_action: None,
             rdp_clipboard: true,
             restore_last_session: false,
             show_more_session_types: false,
@@ -783,7 +824,6 @@ mod tests {
         assert!(!back.contains("rdp_in_tab"));
     }
 
-    /// Discussion #90: copy on select and mouse paste are opt-in on every OS and round-trip.
     #[test]
     fn copy_on_select_and_mouse_paste_are_off_by_default_and_round_trip() {
         let d = Settings::default();
@@ -796,6 +836,8 @@ mod tests {
                 .expect("on");
         assert!(s.copy_on_select);
         assert_eq!(s.mouse_paste, MousePaste::RightClick);
+        assert_eq!(s.mouse_action(false), MouseAction::Off);
+        assert_eq!(s.mouse_action(true), MouseAction::Paste);
         let back = serde_json::to_string(&s).expect("ser");
         assert!(back.contains(r#""mouse_paste":"right-click""#), "{back}");
         // Which button pastes.
@@ -805,6 +847,29 @@ mod tests {
             !MousePaste::MiddleClick.pastes_on(true) && MousePaste::MiddleClick.pastes_on(false)
         );
         assert!(MousePaste::Both.pastes_on(true) && MousePaste::Both.pastes_on(false));
+    }
+
+    #[test]
+    fn mouse_button_actions_migrate_and_round_trip_independently() {
+        let old: Settings = serde_json::from_str(r#"{"mouse_paste":"middle-click"}"#).unwrap();
+        assert_eq!(old.mouse_action(false), MouseAction::Paste);
+        assert_eq!(old.mouse_action(true), MouseAction::Off);
+
+        let mut settings = Settings::default();
+        settings.mouse_middle_action = Some(MouseAction::Copy);
+        settings.mouse_right_action = Some(MouseAction::ContextMenu);
+        let encoded = serde_json::to_string(&settings).unwrap();
+        let loaded: Settings = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(loaded.mouse_action(false), MouseAction::Copy);
+        assert_eq!(loaded.mouse_action(true), MouseAction::ContextMenu);
+
+        let dir = tempfile::tempdir().expect("temp settings directory");
+        let path = dir.path().join(profile_db::FILE_NAME);
+        let (mut file, _, _) = SettingsFile::open(path.clone());
+        file.save(&settings).expect("save mouse actions");
+        let (_, stored, _) = SettingsFile::open(path);
+        assert_eq!(stored.mouse_action(false), MouseAction::Copy);
+        assert_eq!(stored.mouse_action(true), MouseAction::ContextMenu);
     }
 
     #[test]

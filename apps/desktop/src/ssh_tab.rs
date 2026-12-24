@@ -540,8 +540,15 @@ pub fn open_with_password(
     cx: &mut App,
 ) -> Result<(Entity<TerminalView>, EngineLink), String> {
     let link = EngineLink::default();
-    let (target, spec, requests) =
-        prepare_with_password(target, entry, sessions, (100, 30), link.clone(), password)?;
+    let (target, spec, requests) = prepare_with_password(
+        target,
+        entry,
+        sessions,
+        (100, 30),
+        link.clone(),
+        password,
+        cx,
+    )?;
     let view = TerminalView::open_engine(spec, Identity::Ssh(target), requests, prod, cx)
         .map_err(|e| e.to_string())?;
     Ok((view, link))
@@ -558,6 +565,7 @@ pub fn prepare(
     sessions: &[Entry],
     size: (u16, u16),
     link: EngineLink,
+    cx: &App,
 ) -> Result<
     (
         SshTarget,
@@ -566,7 +574,7 @@ pub fn prepare(
     ),
     String,
 > {
-    prepare_with_password(target, entry, sessions, size, link, None)
+    prepare_with_password(target, entry, sessions, size, link, None, cx)
 }
 
 fn prepare_with_password(
@@ -576,6 +584,7 @@ fn prepare_with_password(
     size: (u16, u16),
     link: EngineLink,
     password: Option<jettyterm_ssh::Secret>,
+    cx: &App,
 ) -> Result<
     (
         SshTarget,
@@ -625,20 +634,155 @@ fn prepare_with_password(
             "Compression is set for this session; the built-in SSH engine doesn't use it.",
         );
     }
-    let spec = jettyterm_sshterm::stream_spec_linked(&t, broker, size, link);
+    let spec = stream_with_connection_messages(&t, broker, size, link, cx);
     Ok((target, spec, requests))
+}
+
+// Snapshot the app language when the connection starts. The connected line is written on the reader thread,
+// before server output, and already written lines stay in the scrollback in their original language.
+fn stream_with_connection_messages(
+    target: &jettyterm_sshterm::Target,
+    broker: Arc<UiBroker>,
+    size: (u16, u16),
+    link: EngineLink,
+    cx: &App,
+) -> jettyterm_terminal::StreamSpec {
+    let tr = |key, fallback| crate::i18n::text(cx, key, fallback);
+    let connecting = connecting_line(cx, &target.label());
+    let connected = tr(
+        "terminal-ssh-line-connected",
+        "Connected to %target%%via% (%key%, %trust%); signed in with %method%.",
+    );
+    let short = tr("terminal-ssh-line-connected-short", "Connected.");
+    let via = tr("terminal-ssh-line-jumps", " through %count% jump host(s)");
+    let known = tr("terminal-ssh-line-known", "known host");
+    let trusted = tr("terminal-ssh-line-trusted", "trusted on this connection");
+    let password = tr("terminal-ssh-line-auth-password", "password");
+    let publickey = tr("terminal-ssh-line-auth-publickey", "public key");
+    let keyboard = tr(
+        "terminal-ssh-line-auth-keyboard",
+        "keyboard-interactive authentication",
+    );
+    let none = tr("terminal-ssh-line-auth-none", "no credentials");
+    jettyterm_sshterm::stream_spec_with_banners(
+        target,
+        broker,
+        size,
+        link,
+        connecting,
+        move |conn| {
+            let Some(hop) = conn.hops().last() else {
+                return short;
+            };
+            let trust = if hop.host_key_status == jettyterm_ssh::HostKeyStatus::Known {
+                &known
+            } else {
+                &trusted
+            };
+            let method = match hop.authenticated_with {
+                "password" => &password,
+                "publickey" => &publickey,
+                "keyboard-interactive" => &keyboard,
+                "none" => &none,
+                method => method,
+            };
+            let via = if conn.hops().len() > 1 {
+                via.replace("%count%", &(conn.hops().len() - 1).to_string())
+            } else {
+                String::new()
+            };
+            let key = format!(
+                "{} {}",
+                hop.host_key.algorithm(),
+                hop.host_key.fingerprint()
+            );
+            let target = format!("{}@{}", hop.label.user, hop.label.host);
+            fill_connection_line(
+                &connected,
+                [
+                    ("target", &target),
+                    ("via", &via),
+                    ("key", &key),
+                    ("trust", trust),
+                    ("method", method),
+                ],
+            )
+        },
+    )
+}
+
+fn connecting_line(cx: &App, label: &str) -> String {
+    crate::i18n::text(
+        cx,
+        "terminal-ssh-line-connecting",
+        "Connecting to %target% (built-in SSH)…",
+    )
+    .replace("%target%", label)
+}
+
+// Substitute in a single pass so placeholders in a hostname or user name remain literal.
+fn fill_connection_line(template: &str, values: [(&str, &str); 5]) -> String {
+    template
+        .split('%')
+        .enumerate()
+        .map(|(i, part)| {
+            if i % 2 == 0 {
+                part
+            } else {
+                values
+                    .iter()
+                    .find(|(key, _)| *key == part)
+                    .map_or(part, |(_, value)| *value)
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn built_in_saved_session_needs_a_remote_username() {
+    #[gpui::test]
+    fn ssh_connection_lines_use_the_app_language(cx: &mut gpui::TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language, text};
+        cx.update(|cx| {
+            install_initial_language(Language::SimplifiedChinese, cx);
+            for (language, opening, ending) in [
+                (Language::SimplifiedChinese, "正在连接到 alice@server.example（内置 SSH）…",
+                 "已连接到 alice@server.example（经由 2 台跳板主机）（ssh-ed25519 SHA256:example，已知主机），登录方式：密码。"),
+                (Language::English, "Connecting to alice@server.example (built-in SSH)…",
+                 "Connected to alice@server.example through 2 jump host(s) (ssh-ed25519 SHA256:example, known host); signed in with password."),
+            ] {
+                change_language_in_memory(language, cx);
+                let label = "alice@server.example";
+                assert_eq!(connecting_line(cx, label), opening);
+                let via = text(cx, "terminal-ssh-line-jumps", "").replace("%count%", "2");
+                let trust = text(cx, "terminal-ssh-line-known", "");
+                let method = text(cx, "terminal-ssh-line-auth-password", "");
+                let template = text(cx, "terminal-ssh-line-connected", "");
+                assert_eq!(fill_connection_line(&template, [
+                    ("target", label), ("via", &via), ("key", "ssh-ed25519 SHA256:example"),
+                    ("trust", &trust), ("method", &method),
+                ]), ending);
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn built_in_saved_session_needs_a_remote_username(cx: &mut gpui::TestAppContext) {
         let entry = ssh("saved", "server.example", None, None);
         let target = connect::from_entry(&entry).unwrap();
-        let result = prepare(&target, Some(&entry), &[], (100, 30), EngineLink::default());
-        assert!(matches!(result, Err(message) if message.contains("remote SSH username")));
+        cx.update(|cx| {
+            let result = prepare(
+                &target,
+                Some(&entry),
+                &[],
+                (100, 30),
+                EngineLink::default(),
+                cx,
+            );
+            assert!(matches!(result, Err(message) if message.contains("remote SSH username")));
+        });
     }
 
     #[cfg(unix)]

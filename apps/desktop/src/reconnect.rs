@@ -442,6 +442,7 @@ pub fn launch(
     sessions: &[Entry],
     prod: bool,
     size: (u16, u16),
+    cx: &gpui::App,
 ) -> Result<Planned, String> {
     Ok(match relaunch {
         #[cfg(unix)]
@@ -477,7 +478,7 @@ pub fn launch(
             // A fresh connection seat; the workspace hands it to the pane's Files connection.
             let link = jettyterm_sshterm::EngineLink::default();
             let (target, spec, requests) =
-                crate::ssh_tab::prepare(&target, entry, sessions, size, link.clone())?;
+                crate::ssh_tab::prepare(&target, entry, sessions, size, link.clone(), cx)?;
             (
                 Launch::Engine {
                     spec,
@@ -933,35 +934,37 @@ mod tests {
         assert!(matches!(saved, Relaunch::Engine { .. }));
     }
 
-    #[test]
-    fn only_builtin_engine_launches_hand_files_a_new_seat() {
-        let never = |_: &Entry| -> Result<SshTarget, String> { unreachable!() };
-        let engine = plan(
-            &Identity::Ssh(ssh("db1.example", true)),
-            None,
-            None,
-            never,
-            Command::default,
-        )
-        .expect("plan");
-        let (_, _, link) = launch(engine, None, &[], false, (80, 24)).expect("launch");
-        assert!(
-            link.is_some(),
-            "Files must follow the new engine connection"
-        );
-        let telnet = plan(
-            &Identity::Telnet {
-                host: "sw1".into(),
-                port: 23,
-            },
-            None,
-            None,
-            never,
-            Command::default,
-        )
-        .expect("plan");
-        let (_, _, link) = launch(telnet, None, &[], false, (80, 24)).expect("launch");
-        assert!(link.is_none());
+    #[gpui::test]
+    fn only_builtin_engine_launches_hand_files_a_new_seat(cx: &mut gpui::TestAppContext) {
+        cx.update(|app| {
+            let never = |_: &Entry| -> Result<SshTarget, String> { unreachable!() };
+            let engine = plan(
+                &Identity::Ssh(ssh("db1.example", true)),
+                None,
+                None,
+                never,
+                Command::default,
+            )
+            .expect("plan");
+            let (_, _, link) = launch(engine, None, &[], false, (80, 24), app).expect("launch");
+            assert!(
+                link.is_some(),
+                "Files must follow the new engine connection"
+            );
+            let telnet = plan(
+                &Identity::Telnet {
+                    host: "sw1".into(),
+                    port: 23,
+                },
+                None,
+                None,
+                never,
+                Command::default,
+            )
+            .expect("plan");
+            let (_, _, link) = launch(telnet, None, &[], false, (80, 24), app).expect("launch");
+            assert!(link.is_none());
+        });
     }
 
     #[test]

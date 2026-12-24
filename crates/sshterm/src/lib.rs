@@ -37,7 +37,7 @@ pub use broker::{
     Step, UiBroker, Vault,
 };
 pub use files::EngineLink;
-pub use shell::{stream_spec, stream_spec_linked};
+pub use shell::{stream_spec, stream_spec_linked, stream_spec_with_banners};
 pub use target::{Hop, Target};
 
 use std::sync::OnceLock;

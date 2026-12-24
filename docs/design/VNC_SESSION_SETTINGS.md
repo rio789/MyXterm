@@ -22,3 +22,32 @@ macOS arm64 的 GPUI 测试覆盖两种窗口尺寸与语言、表单对齐和�
 ## 验证记录（2026-12-19）
 
 GPUI 交互测试通过鼠标按下和释放选择画质，确认菜单按下时保持打开，释放后更新界面并向 helper 发送所选档位。VNC 引擎测试覆盖三档编码优先级和帧率节奏；loopback RFB 集成测试逐档验证实时连接中发送的 `SetEncodings`。桌面测试 753 项通过、34 项跳过；RFB 测试 60 项通过；VNC 测试 60 项通过；VNC 引擎测试 56 项通过。`cargo xtask bundle-macos --fast` 成功，`codesign --verify --deep --strict` 通过。构建时 `rust-objcopy` 因工具链缺少 `libLLVM.dylib` 未剥离调试信息，不影响产物。未在真实远端主机上人工比较三档画面和操作延迟。
+
+## macOS 文件传输配套助手
+
+本机和远端均需使用支持此功能的 macOS 版 JettyTerm。内置 VNC 负责画面和键盘，文件经 SSH 传输。助手在远端登录用户的图形会话中运行，SSH 使用同一个远端账户。SSH 账户需要已配置公钥认证，且本机已验证并信任该主机的 SSH 主机密钥。
+
+1. 在远端 Mac 安装 `/Applications/JettyTerm.app`。登录桌面后，在该账户的终端运行以下命令并保持运行。
+
+   ```sh
+   /Applications/JettyTerm.app/Contents/MacOS/JettyTerm --vnc-file-helper listen
+   ```
+
+2. 在本机 JettyTerm 配置目录创建 `vnc-file-companions.json`。macOS 默认配置目录为 `~/Library/Application Support/JettyTerm`。用 VNC 会话中的主机和端口填写键，用同一台 Mac 的 SSH 目标填写值。SSH 目标也可使用 `~/.ssh/config` 中的别名。IPv6 的 VNC 键使用 `[地址]:端口`。例如：
+
+   ```json
+   {
+     "mac.example.test:5900": "user@mac.example.test"
+   }
+   ```
+
+3. 重新连接内置 VNC。确认远端处于可控制状态。拖入本机文件或用工具栏的「发送文件」选择文件，文件会进入远端「下载」目录。要选择粘贴位置，先在本机 Finder 复制文件，再在 VNC 中打开目标 Finder 目录，按 `Ctrl+V` 或 `⌘V`。
+4. 从远端复制时，在 VNC 中的 Finder 选中文件，按 `Ctrl+C` 或 `⌘C`。全局提示确认接收后，在本机 Finder 按 `⌘V`。状态、进度和错误跟随界面语言。一次传输最多支持 200 个可读取、名称受支持的普通文件，合计不超过 2 GiB。文件夹和符号链接暂不支持。
+
+配套助手只在当前账户的私有 Unix 套接字上监听。远端退出登录或终止助手后，需要重新运行命令。Finder 的重名确认仍由 Finder 处理，拖入到「下载」目录时会为重名文件添加编号。
+
+### 文件互传验收
+
+- 在两台 Mac 之间拖入多个文件，核对远端「下载」目录的文件名和内容。用相同名称重复发送，核对原文件和编号副本。
+- 各用一次 Ctrl 和 ⌘ 在远端 Finder 复制并粘贴到本机，以及从本机 Finder 复制并粘贴到选定的远端目录。切换应用语言后核对全局提示。
+- 用大文件检查传输进度。断开 VNC 或停止助手，检查失败提示和已存在文件。粘贴传输中切换标签页，确认后台不会向已失去焦点的远端桌面发送粘贴键。

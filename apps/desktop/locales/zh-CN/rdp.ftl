@@ -3,6 +3,7 @@ rdp-system = 使用系统客户端打开
 rdp-disconnected = 已断开连接。
 rdp-user-disconnected = 您已主动断开远程桌面连接。
 rdp-other-user = 其他用户已连接到服务器，当前会话已断开。
+rdp-server-rebooting = 远程服务器正在重启，连接已断开。
 rdp-server-closed = 服务器已断开连接。
 rdp-idle-limit = 会话空闲超时，连接已断开。
 rdp-session-limit = 会话已达到时长上限，连接已断开。

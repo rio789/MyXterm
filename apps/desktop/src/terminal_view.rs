@@ -246,6 +246,8 @@ pub fn saved_password_bytes(secret: &[u8]) -> Vec<u8> {
 
 pub enum TerminalEvent {
     TitleChanged,
+    /// Open the terminal action menu for this pane at the click position.
+    PopupMenu(gpui::Point<Pixels>),
     Exited,
     CloseRequested,
     /// User input while broadcasting (multi-input): the workspace forwards it to the other panes.
@@ -276,12 +278,9 @@ pub enum TerminalEvent {
     Pane(PaneAction),
 }
 
-/// The identity strip's pane buttons (APP_REVIEW_R1 #5). The workspace runs them through the same split and close
-/// paths as the shortcuts, so a live pane still gets the close sheet.
+/// Closing from the strip follows the same confirmation path as the shortcut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaneAction {
-    SplitRight,
-    SplitDown,
     Close,
 }
 
@@ -998,6 +997,11 @@ impl TerminalView {
         let req = self.link.begin();
         cx.notify();
         req
+    }
+
+    pub(crate) fn reconnect_from_mouse_menu(&mut self, cx: &mut Context<Self>) {
+        let press = self.link.press(Ask::Reconnect);
+        self.apply_press(press, cx);
     }
 
     fn apply_press(&mut self, p: Press, cx: &mut Context<Self>) {
@@ -2365,13 +2369,17 @@ impl TerminalView {
         }
     }
 
-    /// Right or middle click: "Paste with the mouse" (TERM-124), when Settings turns that button on. Never in a PROD
-    /// pane (UI_SPEC §5: right-click paste off); the paste itself takes the same path as ⌘V / Ctrl+Shift+V, so a
-    /// multi-line or hidden-character paste still waits for Enter.
-    fn mouse_paste(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// The configured right or middle click action (TERM-124). A program that requested mouse reports keeps the
+    /// button, and paste actions still pass through the normal PROD and paste guards.
+    fn mouse_click_action(
+        &mut self,
+        ev: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let right = ev.button == MouseButton::Right;
         let was_focused = self.mouse_focused(window, cx);
-        // A program that asked for the mouse gets the button instead (mc's menus, tmux); Shift pastes as before.
+        // A program that requested mouse reports gets the button. Shift uses the local action.
         let button = if right {
             mouse::Button::Right
         } else {
@@ -2382,17 +2390,27 @@ impl TerminalView {
         }
         // The same PROD state as every other guard of the pane (kept current by `rebind_safety`).
         let prod = self.link.prod();
-        match click_paste(mouse_paste_setting(), right, prod) {
-            ClickPaste::Ignore => {}
-            ClickPaste::RefusedProd => {
+        match click_action(mouse_action_setting(right, cx), prod) {
+            ClickAction::Ignore => {}
+            ClickAction::RefusedProd => {
                 window.focus(&self.focus, cx);
                 self.break_note = Some(prod_paste_note(cfg!(target_os = "macos")));
                 cx.notify();
             }
-            ClickPaste::Paste => {
+            ClickAction::Copy => {
+                self.copy_selection(cx);
+            }
+            ClickAction::Paste => {
                 window.focus(&self.focus, cx);
-                let text = cx.read_from_clipboard().and_then(|i| i.text());
-                self.paste_text(text, cx);
+                self.paste_clipboard(cx);
+            }
+            ClickAction::PasteSelection => {
+                window.focus(&self.focus, cx);
+                self.paste_selection(cx);
+            }
+            ClickAction::ContextMenu => {
+                window.focus(&self.focus, cx);
+                cx.emit(TerminalEvent::PopupMenu(ev.position));
             }
         }
     }
@@ -2781,14 +2799,40 @@ impl TerminalView {
     }
 
     fn copy(&mut self, _: &Copy, _window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selection(cx);
+    }
+
+    pub(crate) fn copy_selection(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.session.selection_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
-    fn paste(&mut self, _: &Paste, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn has_selection(&self) -> bool {
+        self.session.selection_text().is_some()
+    }
+
+    pub(crate) fn mouse_paste_allowed(&self) -> bool {
+        !self.link.prod()
+    }
+
+    pub(crate) fn paste_from_mouse_menu(&mut self, cx: &mut Context<Self>) {
+        if self.mouse_paste_allowed() {
+            self.paste_clipboard(cx);
+        }
+    }
+
+    fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
         let text = cx.read_from_clipboard().and_then(|i| i.text());
         self.paste_text(text, cx);
+    }
+
+    fn paste_selection(&mut self, cx: &mut Context<Self>) {
+        self.paste_text(self.session.selection_text(), cx);
+    }
+
+    fn paste(&mut self, _: &Paste, _window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_clipboard(cx);
     }
 
     /// The one way clipboard text reaches the session, whatever asked for it (the Paste action or a mouse button).
@@ -2978,7 +3022,36 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn identity_strip(&self, focused: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn ssh_status(&self, t: &SshTarget, cx: &gpui::App) -> String {
+        use crate::i18n::text as tr;
+        let engine = if t.is_builtin() {
+            match self.auth.as_ref().and_then(|a| {
+                a.read(cx)
+                    .connected()
+                    .and_then(|c| c.hops.last())
+                    .map(|h| h.known)
+            }) {
+                Some(true) => tr(cx, "terminal-ssh-builtin", "built-in SSH"),
+                Some(false) => tr(
+                    cx,
+                    "terminal-ssh-trusted",
+                    "built-in SSH (key trusted for this connection)",
+                ),
+                None if self.exited => tr(cx, "terminal-ssh-builtin", "built-in SSH"),
+                None => tr(cx, "terminal-ssh-connecting", "built-in SSH (connecting)"),
+            }
+        } else {
+            tr(cx, "terminal-ssh-system", "system OpenSSH")
+        };
+        if let Some(jump) = &t.jump {
+            let via = tr(cx, "terminal-ssh-via", "via $host").replace("$host", &jump.to_string());
+            format!("{via} · {engine}")
+        } else {
+            engine
+        }
+    }
+
+    fn identity_strip(&self, focused: bool, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let mut warn_text: Option<&'static str> = None;
         // `text` (who and where) is never cut; `detail` (how: engine, confidence) gives way first when the pane is
         // narrow, so a note at the strip's end stays inside the pane (BUG-081).
@@ -2988,33 +3061,7 @@ impl TerminalView {
                 format!("{shell} on {}", crate::platform::local_label()),
                 String::new(),
             ),
-            Identity::Ssh(t) => {
-                let via = t
-                    .jump
-                    .as_ref()
-                    .map(|j| format!("  ·  via {j}"))
-                    .unwrap_or_default();
-                let engine = if t.is_builtin() {
-                    match self.auth.as_ref().and_then(|a| {
-                        a.read(cx)
-                            .connected()
-                            .and_then(|c| c.hops.last())
-                            .map(|h| h.known)
-                    }) {
-                        Some(true) => "built-in SSH (verified)",
-                        Some(false) => "built-in SSH (verified · key trusted now)",
-                        None if self.exited => "built-in SSH",
-                        None => "built-in SSH (connecting)",
-                    }
-                } else {
-                    "system OpenSSH (reported)"
-                };
-                (
-                    "SSH",
-                    format!("{}{via}", t.label()),
-                    format!("  ·  {engine}"),
-                )
-            }
+            Identity::Ssh(_) => ("SSH", String::new(), String::new()),
             Identity::Mosh { label, .. } => (
                 "MOSH",
                 label.clone(),
@@ -3068,7 +3115,7 @@ impl TerminalView {
         let content = StripContent {
             text_chars: text.chars().count(),
             env: spec.env.is_some(),
-            kind: kind != "LOCAL" && kind != "TELNET",
+            kind: kind != "LOCAL" && kind != "TELNET" && !text.is_empty(),
             local: kind == "LOCAL",
             telnet: kind == "TELNET",
             state: state.is_some(),
@@ -3084,6 +3131,14 @@ impl TerminalView {
                 0
             },
         };
+        if matches!(self.identity, Identity::Ssh(_))
+            && spec.env.is_none()
+            && state.is_none()
+            && log.is_none()
+            && note.is_none()
+        {
+            return None;
+        }
         let pane_buttons = self
             .bounds
             .is_some_and(|b| pane_buttons_fit(f32::from(b.size.width), &content));
@@ -3098,9 +3153,7 @@ impl TerminalView {
                 )
             })
         });
-        // A serial port can only be open once: no split buttons on a serial pane.
-        let can_split = !matches!(self.identity, Identity::Serial { .. });
-        div()
+        Some(div()
             .flex()
             .flex_col()
             .flex_none()
@@ -3113,9 +3166,7 @@ impl TerminalView {
                     .items_center()
                     .gap_2()
                     .overflow_hidden()
-                    // R3 T4, APP_REVIEW_R1 #3: which pane has the keyboard is told four ways: the RAISED plane,
-                    // primary text, the accent line on top and a keyboard glyph at the right edge. The environment
-                    // plate is never dimmed (it is the same filled plate focused or not).
+                    // Keep the environment plate fully visible even on inactive panes.
                     .bg(c(if focused { color::RAISED } else { color::APP }))
                     .text_size(px(size::UI_SECONDARY))
                     .text_color(c(if focused {
@@ -3131,7 +3182,7 @@ impl TerminalView {
                     .when(kind == "LOCAL", |d| {
                         d.child(crate::workspace::plate("LOCAL".into(), color::LOCAL, false))
                     })
-                    .child(
+.when(!text.is_empty(), |d| d.child(
                         div()
                             .debug_selector(|| "strip-text".into())
                             .flex_none()
@@ -3143,7 +3194,7 @@ impl TerminalView {
                                 color::TEXT_TERTIARY
                             }))
                             .child(text),
-                    )
+                    ))
                     // The first part of the strip to give way (cut with an ellipsis; the whole of it on hover),
                     // long before a note's text does. The strip's gap is between parts, so the detail starts right
                     // after the text.
@@ -3171,7 +3222,7 @@ impl TerminalView {
                                 .child(detail),
                         )
                     })
-                    .when(kind != "LOCAL" && kind != "TELNET", |d| {
+                    .when(content.kind, |d| {
                         d.child(
                             div()
                                 .text_size(px(12.0))
@@ -3355,74 +3406,7 @@ impl TerminalView {
                                 ),
                         )
                     })
-                    .when(pane_buttons, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(px(2.0))
-                                .when(can_split, |d| {
-                                    d.child(
-                                        Self::pane_button("pane-split-r", "split-right", focused)
-                                            .tooltip(crate::files_panel::tip(
-                                                "Split right",
-                                                crate::platform::keys(
-                                                    &["⌘", "D"],
-                                                    &["Alt", "Shift", "="],
-                                                ),
-                                            ))
-                                            .on_click(cx.listener(|_, _, _, cx| {
-                                                cx.emit(TerminalEvent::Pane(PaneAction::SplitRight))
-                                            })),
-                                    )
-                                    .child(
-                                        Self::pane_button("pane-split-d", "split-down", focused)
-                                            .tooltip(crate::files_panel::tip(
-                                                "Split down",
-                                                crate::platform::keys(
-                                                    &["⇧", "⌘", "D"],
-                                                    &["Alt", "Shift", "-"],
-                                                ),
-                                            ))
-                                            .on_click(cx.listener(|_, _, _, cx| {
-                                                cx.emit(TerminalEvent::Pane(PaneAction::SplitDown))
-                                            })),
-                                    )
-                                })
-                                .child(
-                                    Self::pane_button("pane-close", "close", focused)
-                                        .tooltip(crate::files_panel::tip(
-                                            "Close pane",
-                                            crate::platform::keys(
-                                                &["⌘", "W"],
-                                                &["Ctrl", "Shift", "W"],
-                                            ),
-                                        ))
-                                        .on_click(cx.listener(|_, _, _, cx| {
-                                            cx.emit(TerminalEvent::Pane(PaneAction::Close))
-                                        })),
-                                ),
-                        )
-                    })
-                    // The keyboard-focus glyph: drawn only on the pane that receives keystrokes. Its slot is
-                    // always reserved so the strip text never shifts when focus moves.
-                    .child(
-                        div()
-                            .id("strip-focus")
-                            .w(px(14.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .when(focused, |d| {
-                                d.child(crate::assets::icon("keyboard", 12.0, color::ACCENT))
-                                    .tooltip(crate::files_panel::tip(
-                                        "Keyboard input goes to this pane",
-                                        &[],
-                                    ))
-                            }),
-                    ),
+                    .when(pane_buttons, |d| d.child(Self::close_button(focused, cx))),
             )
             .child(match spec.band {
                 StripBand::Env => crate::workspace::band(self.environment.as_deref(), false)
@@ -3432,18 +3416,18 @@ impl TerminalView {
                     .flex_none()
                     .bg(c(col))
                     .into_any_element(),
-            })
+            }))
     }
 
-    /// A 20 px icon button for a pane action in the identity strip (APP_REVIEW_R1 #5). Quiet until hovered, so the
-    /// environment plate and the host stay the loudest things on the strip.
-    fn pane_button(
-        id: &'static str,
-        icon: &'static str,
-        focused: bool,
-    ) -> gpui::Stateful<gpui::Div> {
+    fn close_button(focused: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         div()
-            .id(id)
+            .id("pane-close")
+            .debug_selector(|| "pane-close".into())
+            .tooltip(crate::files_panel::tip(
+                crate::i18n::text(cx, "terminal-close-pane", "Close pane"),
+                crate::platform::keys(&["⌘", "W"], &["Ctrl", "Shift", "W"]),
+            ))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Pane(PaneAction::Close))))
             .size(px(PANE_BUTTON))
             .flex_none()
             .flex()
@@ -3453,7 +3437,7 @@ impl TerminalView {
             .cursor_pointer()
             .hover(|s| s.bg(c(color::HOVER)))
             .child(crate::assets::icon(
-                icon,
+                "close",
                 12.0,
                 if focused {
                     color::TEXT_SECONDARY
@@ -3780,11 +3764,13 @@ impl Render for TerminalView {
             cx.defer_in(window, move |_, window, cx| window.focus(&target, cx));
         }
 
+        let strip = self.identity_strip(focused, cx);
+        let floating_close = strip.is_none();
         div()
             .flex()
             .flex_col()
             .size_full()
-            .child(self.identity_strip(focused, cx))
+            .when_some(strip, |d, row| d.child(row))
             .when_some(self.notes_bar(cx), |d, bar| d.child(bar))
             .child(
                 div()
@@ -3801,8 +3787,8 @@ impl Render for TerminalView {
                     .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
                     // Released over another pane, the strip or a divider: the selection still ends here.
                     .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up_out))
-                    .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_paste))
-                    .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_paste))
+                    .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_click_action))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(Self::mouse_click_action))
                     // The release of a right or middle press that went to the program (TERM-102), also outside.
                     .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up_other))
                     .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up_other))
@@ -3908,6 +3894,18 @@ impl Render for TerminalView {
                         .size_full(),
                     )
                     .when_some(self.overlay(), |d, o| d.child(o))
+                    .when(floating_close, |d| {
+                        d.child(
+                            Self::close_button(focused, cx)
+                                .absolute()
+                                .top(px(4.0))
+                                .right(px(12.0))
+                                .bg(c(color::RAISED))
+                                .occlude()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                        )
+                    })
                     .when_some(self.zmodem_overlay(cx), |d, o| d.child(o))
                     .when_some(self.link_status(), |d, o| d.child(o))
                     .when_some(self.auth.clone(), |d, a| d.child(a))
@@ -4130,9 +4128,8 @@ fn option_as_meta() -> OptionAsMeta {
     }
 }
 
-/// "Copy on select" and "Paste with the mouse" (TERM-124) are app-wide: Settings flips these.
+/// "Copy on select" (TERM-124) is app-wide.
 static COPY_ON_SELECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static MOUSE_PASTE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 pub(crate) fn set_copy_on_select(on: bool) {
     COPY_ON_SELECT.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -4142,19 +4139,18 @@ fn copy_on_select() -> bool {
     COPY_ON_SELECT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-pub(crate) fn set_mouse_paste(choice: crate::app_settings::MousePaste) {
-    let i = crate::app_settings::MousePaste::ALL
-        .iter()
-        .position(|c| *c == choice)
-        .unwrap_or(0);
-    MOUSE_PASTE.store(i as u8, std::sync::atomic::Ordering::Relaxed);
+/// Live application settings shared by all terminal panes.
+#[derive(Default)]
+pub(crate) struct MouseActions {
+    pub middle: crate::app_settings::MouseAction,
+    pub right: crate::app_settings::MouseAction,
 }
 
-fn mouse_paste_setting() -> crate::app_settings::MousePaste {
-    let i = usize::from(MOUSE_PASTE.load(std::sync::atomic::Ordering::Relaxed));
-    crate::app_settings::MousePaste::ALL
-        .get(i)
-        .copied()
+impl gpui::Global for MouseActions {}
+
+fn mouse_action_setting(right: bool, cx: &App) -> crate::app_settings::MouseAction {
+    cx.try_global::<MouseActions>()
+        .map(|actions| if right { actions.right } else { actions.middle })
         .unwrap_or_default()
 }
 
@@ -4163,24 +4159,26 @@ fn copy_on_release(was_selecting: bool, setting: bool) -> bool {
     was_selecting && setting
 }
 
-/// What a right or middle click in a terminal does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ClickPaste {
-    /// The setting doesn't give this button a paste: nothing happens.
+enum ClickAction {
     Ignore,
-    /// The button would paste, but the pane is PROD (UI_SPEC §5): a note says so and nothing is read or sent.
     RefusedProd,
-    /// Paste through the normal paste path (the paste guard still applies).
+    Copy,
     Paste,
+    PasteSelection,
+    ContextMenu,
 }
 
-fn click_paste(setting: crate::app_settings::MousePaste, right: bool, prod: bool) -> ClickPaste {
-    if !setting.pastes_on(right) {
-        ClickPaste::Ignore
-    } else if prod {
-        ClickPaste::RefusedProd
-    } else {
-        ClickPaste::Paste
+fn click_action(action: crate::app_settings::MouseAction, prod: bool) -> ClickAction {
+    use crate::app_settings::MouseAction as A;
+    match action {
+        A::Off => ClickAction::Ignore,
+        A::Copy => ClickAction::Copy,
+        A::Paste if prod => ClickAction::RefusedProd,
+        A::Paste => ClickAction::Paste,
+        A::PasteSelection if prod => ClickAction::RefusedProd,
+        A::PasteSelection => ClickAction::PasteSelection,
+        A::ContextMenu => ClickAction::ContextMenu,
     }
 }
 
@@ -4752,8 +4750,8 @@ const STRIP_DETAIL_SHRINK: f32 = 1000.0;
 fn strip_needs(s: &StripContent) -> f32 {
     const CHAR: f32 = 7.3;
     const GAP: f32 = 8.0;
-    let mut w = 16.0 + 14.0 + s.text_chars as f32 * CHAR;
-    let mut items = 2.0;
+    let mut w = 16.0 + s.text_chars as f32 * CHAR;
+    let mut items = 1.0;
     let mut add = |px_: f32| {
         w += px_;
         items += 1.0;
@@ -4790,13 +4788,13 @@ fn strip_needs(s: &StripContent) -> f32 {
     w + items * GAP
 }
 
-/// Whether the split and close buttons fit beside everything else on a strip `width` px wide.
+/// Whether the close button fits beside everything else on a strip `width` px wide.
 fn pane_buttons_fit(width: f32, s: &StripContent) -> bool {
     width >= strip_needs(s) + PANE_BUTTONS
 }
 
-/// Width of the split and close buttons with their gaps.
-const PANE_BUTTONS: f32 = 3.0 * PANE_BUTTON + 2.0 * 2.0 + 8.0;
+/// Width of the close button and its gap.
+const PANE_BUTTONS: f32 = PANE_BUTTON + 8.0;
 
 /// Average advance of the 11 px UI face (the PROD note's 53 characters take about 350 px), and what wrapping at a
 /// word break can leave unused on the first line.
@@ -5073,7 +5071,6 @@ mod tests {
         );
     }
 
-    /// UI_SPEC §5: a mouse button pastes only when Settings gives it that job, and never in a PROD pane.
     /// TERM-102: reports go to the program only when it asked for the mouse, the view is live and nothing of the
     /// pane's own waits for the user.
     #[test]
@@ -5112,48 +5109,28 @@ mod tests {
         );
     }
 
-    #[test]
-    fn mouse_paste_follows_the_setting_and_is_refused_in_prod() {
-        use crate::app_settings::MousePaste::*;
-        for prod in [false, true] {
-            for right in [false, true] {
-                assert_eq!(click_paste(Off, right, prod), ClickPaste::Ignore);
-            }
-        }
-        assert_eq!(click_paste(RightClick, true, false), ClickPaste::Paste);
-        assert_eq!(click_paste(RightClick, false, false), ClickPaste::Ignore);
-        assert_eq!(click_paste(MiddleClick, false, false), ClickPaste::Paste);
-        assert_eq!(click_paste(MiddleClick, true, false), ClickPaste::Ignore);
-        assert_eq!(click_paste(Both, true, false), ClickPaste::Paste);
-        assert_eq!(click_paste(Both, false, false), ClickPaste::Paste);
-        // PROD: the button that would paste says why it doesn't; the other stays silent.
-        assert_eq!(click_paste(RightClick, true, true), ClickPaste::RefusedProd);
-        assert_eq!(click_paste(Both, false, true), ClickPaste::RefusedProd);
-        assert_eq!(click_paste(RightClick, false, true), ClickPaste::Ignore);
-    }
-
     /// REG-126 (BUG-072): a pane that is already open follows its saved session into PROD and out of it, and every
     /// guard of the pane answers from that one current state: the paste card, right-click paste, and the reconnect
     /// bar's second press. Covers both ways a session becomes PROD: an edit of the session, and its custom label
     /// being marked production-like.
     #[test]
     fn an_open_pane_follows_its_session_into_and_out_of_prod() {
-        use super::{ClickPaste, click_paste};
-        use crate::app_settings::MousePaste::RightClick;
+        use super::{ClickAction, click_action};
+        use crate::app_settings::MouseAction;
         use crate::reconnect::{Ask, Link, Press};
         use crate::workspace::Safety;
         use jettyterm_sessions::Entry;
         use jettyterm_sessions::env_labels::{self, EnvColour, EnvLabel, EnvLabels};
 
         // What the pane does with one line ending in Enter, a right click and a press of Reconnect, all read from
-        // the pane's link, as `paste_text`, `send_paste`, `mouse_paste` and the bar do.
-        fn guards(link: &mut Link) -> (bool, ClickPaste, Press) {
+        // the pane's link, as `paste_text`, `send_paste`, `mouse_click_action` and the bar do.
+        fn guards(link: &mut Link) -> (bool, ClickAction, Press) {
             link.dropped(Some("connection lost".into()));
             // Each look starts unarmed (Esc), so a second press is never mistaken for the first.
             let _ = link.key("escape");
             let asks =
                 crate::paste_guard::check("systemctl restart nginx\n").needs_confirm(link.prod());
-            let click = click_paste(RightClick, true, link.prod());
+            let click = click_action(MouseAction::Paste, link.prod());
             (asks, click, link.press(Ask::Reconnect))
         }
         // What the workspace does for every open pane when sessions or labels change (`rebind_open`).
@@ -5167,10 +5144,10 @@ mod tests {
                 None => false,
             }
         }
-        const OPEN: (bool, ClickPaste, Press) =
-            (false, ClickPaste::Paste, Press::Run(Ask::Reconnect));
-        const GUARDED: (bool, ClickPaste, Press) =
-            (true, ClickPaste::RefusedProd, Press::Armed(Ask::Reconnect));
+        const OPEN: (bool, ClickAction, Press) =
+            (false, ClickAction::Paste, Press::Run(Ask::Reconnect));
+        const GUARDED: (bool, ClickAction, Press) =
+            (true, ClickAction::RefusedProd, Press::Armed(Ask::Reconnect));
 
         let _labels = crate::workspace::labels_test_lock();
         let mut entry = Entry {
@@ -5266,7 +5243,7 @@ mod tests {
             &code[start..start + code[start..].find("\n    }\n").expect("end")]
         };
         for guard in [
-            "mouse_paste",
+            "mouse_click_action",
             "paste_text",
             "send_paste",
             "send_saved_password",
@@ -5279,23 +5256,25 @@ mod tests {
         assert_eq!(code.matches("self.link.set_prod(").count(), 1);
     }
 
-    /// The mouse paste and the Paste action share one path, so the paste guard (TERM-009) covers both: the mouse
-    /// handler never writes to the session itself.
     #[test]
-    fn mouse_paste_goes_through_the_guarded_paste_path() {
-        let src = include_str!("terminal_view.rs");
-        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(src);
-        let start = code.find("fn mouse_paste(").expect("mouse_paste");
-        let body = &code[start..start + code[start..].find("\n    }\n").expect("end")];
-        assert!(body.contains("self.paste_text("));
-        assert!(!body.contains("self.session.paste(") && !body.contains("self.pasted("));
-        assert!(!body.contains("self.session.write("));
-        // PROD is refused before the clipboard is read.
-        let refused = body
-            .find("ClickPaste::RefusedProd =>")
-            .expect("refusal arm");
-        let read = body.find("read_from_clipboard").expect("clipboard read");
-        assert!(refused < read);
+    fn mouse_button_action_keeps_copy_available_and_guards_both_pastes() {
+        use crate::app_settings::MouseAction as A;
+        assert_eq!(click_action(A::Off, false), ClickAction::Ignore);
+        assert_eq!(click_action(A::Copy, true), ClickAction::Copy);
+        assert_eq!(click_action(A::Paste, false), ClickAction::Paste);
+        assert_eq!(click_action(A::Paste, true), ClickAction::RefusedProd);
+        assert_eq!(
+            click_action(A::PasteSelection, false),
+            ClickAction::PasteSelection
+        );
+        assert_eq!(
+            click_action(A::PasteSelection, true),
+            ClickAction::RefusedProd
+        );
+        assert_eq!(
+            click_action(A::ContextMenu, false),
+            ClickAction::ContextMenu
+        );
     }
 
     /// The paint code draws palette and server colours with `lit`, never with the role resolver `c`
@@ -5385,7 +5364,7 @@ mod tests {
         let src = include_str!("terminal_view.rs");
         let code = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(src);
         let strip = code
-            .find(".child(self.identity_strip(focused, cx))")
+            .find(".when_some(strip, |d, row| d.child(row))")
             .expect("strip");
         let bar = code.find(".when_some(self.notes_bar(cx)").expect("bar");
         let term = code.find(".id(\"terminal\")").expect("terminal");
@@ -5619,10 +5598,7 @@ mod pane_tests {
         assert!(needs > 42.0 * 7.0, "the text is counted");
         assert!(pane_buttons_fit(1200.0, &prod_ssh));
         assert!(!pane_buttons_fit(needs + 20.0, &prod_ssh));
-        assert!(pane_buttons_fit(
-            needs + 3.0 * PANE_BUTTON + 12.0,
-            &prod_ssh
-        ));
+        assert!(pane_buttons_fit(needs + PANE_BUTTONS, &prod_ssh));
         // A failed log with its buttons takes more room: the pane buttons yield to it.
         let failed = StripContent {
             log: Some(true),
@@ -5645,16 +5621,11 @@ mod pane_tests {
     fn strip_buttons_are_pane_actions_with_tooltips() {
         let src = include_str!("terminal_view.rs");
         let src = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(src);
-        for (id, action, tip) in [
-            ("pane-split-r", "PaneAction::SplitRight", "\"Split right\""),
-            ("pane-split-d", "PaneAction::SplitDown", "\"Split down\""),
-            ("pane-close", "PaneAction::Close", "\"Close pane\""),
-        ] {
-            let at = src.find(id).unwrap_or_else(|| panic!("{id} is drawn"));
-            let rest = &src[at..at + 900.min(src.len() - at)];
-            assert!(rest.contains(tip), "{id} has its tooltip");
-            assert!(rest.contains(action), "{id} emits {action}");
-        }
+        assert!(!src.contains("pane-split-"));
+        let at = src.find("pane-close").unwrap();
+        let close = &src[at..at + 900];
+        assert!(close.contains("Close pane"));
+        assert!(close.contains("PaneAction::Close"));
     }
 
     /// A split divider drag holds the grid (one window change per drag), and the column estimate for the 80-column
@@ -5748,6 +5719,46 @@ mod strip_ui_tests {
         (term, cx)
     }
 
+    #[gpui::test]
+    fn ssh_identity_only_appears_in_status(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+        let (term, cx) = prod_ssh_pane(cx, "ops@127.0.0.1", 1280.0);
+        cx.update(|_, cx| install_initial_language(Language::SimplifiedChinese, cx));
+        term.update(cx, |v, cx| {
+            let Identity::Ssh(target) = v.identity() else {
+                unreachable!()
+            };
+            let zh = v.ssh_status(target, cx);
+            assert!(zh.contains("系统") || zh.contains("内置"), "{zh}");
+            change_language_in_memory(Language::English, cx);
+            let en = v.ssh_status(target, cx);
+            assert!(en.contains("system") || en.contains("built-in"), "{en}");
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("strip-text").is_none());
+        assert!(cx.debug_bounds("strip-row").is_some());
+        let rows = term.read_with(cx, |v, _| v.grid_size().1);
+        term.update(cx, |v, cx| v.rebind_safety(false, None, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("strip-row").is_none());
+        let close = cx
+            .debug_bounds("pane-close")
+            .expect("floating close button");
+        let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = clicks.clone();
+        let _watch = term.update(cx, |_, cx| {
+            cx.subscribe(&term, move |_, _, event: &TerminalEvent, _| {
+                if matches!(event, TerminalEvent::Pane(PaneAction::Close)) {
+                    count.set(count.get() + 1);
+                }
+            })
+        });
+        cx.simulate_click(close.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(clicks.get(), 1);
+        assert!(term.read_with(cx, |v, _| v.grid_size().1) > rows);
+    }
+
     fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
         inner.left() >= outer.left()
             && inner.right() <= outer.right()
@@ -5765,7 +5776,7 @@ mod strip_ui_tests {
         let strip = cx.debug_bounds("strip-row").expect("strip");
         let dock = cx.debug_bounds("files-dock").expect("dock");
         let note = cx.debug_bounds("strip-note").expect("the note is drawn");
-        let text = cx.debug_bounds("strip-text").expect("who and where");
+        assert!(cx.debug_bounds("strip-text").is_none());
         assert!(
             strip.right() <= dock.left(),
             "{what}: strip {strip:?} dock {dock:?}"
@@ -5776,8 +5787,6 @@ mod strip_ui_tests {
             "{what}: the strip keeps its height"
         );
         assert!(inside(note, strip), "{what}: note {note:?} strip {strip:?}");
-        assert!(inside(text, strip), "{what}: text {text:?} strip {strip:?}");
-        assert!(note.left() >= text.right(), "{what}: nothing overlaps");
         // The text shaped as the strip shapes it, wrapped at `width` (less a pixel, for layout rounding): how many
         // lines it takes and its width on one line.
         let shape = |cx: &mut VisualTestContext, shown: &str, width: Option<Pixels>| {
@@ -5842,7 +5851,10 @@ mod strip_ui_tests {
     /// (with an ellipsis); the note's end, the key to use, and who and where are never cut.
     #[gpui::test]
     fn the_prod_mouse_paste_note_is_inside_a_narrow_pane(cx: &mut TestAppContext) {
-        set_mouse_paste(crate::app_settings::MousePaste::Both);
+        cx.set_global(MouseActions {
+            middle: crate::app_settings::MouseAction::Paste,
+            right: crate::app_settings::MouseAction::Paste,
+        });
         let (term, cx) = prod_ssh_pane(cx, "ops@127.0.0.1", 1280.0);
         for button in [MouseButton::Right, MouseButton::Middle] {
             let at = point(px(400.0), px(300.0));
@@ -5878,13 +5890,11 @@ mod strip_ui_tests {
             let height = check_strip(wide, &format!("wide, mac {mac}"), mac);
             assert_eq!(height, px(NOTE_LINE), "wide, mac {mac}: one line");
         }
-        // QA's pane was about 67 columns with the Files dock open: a window about 1180 px wide. Narrower still, a
-        // short host. (Who and where is never cut, so a pane too narrow for it and two lines of note can't show
-        // both.)
+        // Host length no longer affects the space available for the note.
         for (width, who, short) in [
             (1180.0, "ops@127.0.0.1", false),
-            (1180.0, "admin@fw-edge-01.dc2.example.net", true),
-            (1024.0, "ops@127.0.0.1", true),
+            (1180.0, "admin@fw-edge-01.dc2.example.net", false),
+            (1024.0, "ops@127.0.0.1", false),
         ] {
             let (term, cx) = prod_ssh_pane(cx, who, width);
             let grid = term.read_with(cx, |t, _| t.grid_size());
@@ -6439,18 +6449,29 @@ mod scrollbar_tests {
         std::io::PipeWriter,
         &'a mut VisualTestContext,
     ) {
+        pane_for(
+            cx,
+            output,
+            Identity::Telnet {
+                host: "127.0.0.1".into(),
+                port: 23,
+            },
+        )
+    }
+
+    pub(super) fn pane_for<'a>(
+        cx: &'a mut TestAppContext,
+        output: &[u8],
+        identity: Identity,
+    ) -> (
+        Entity<TerminalView>,
+        Wire,
+        std::io::PipeWriter,
+        &'a mut VisualTestContext,
+    ) {
         let (spec, wire, feed) = test_stream();
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let term = TerminalView::open_stream_seeded(
-                spec,
-                Identity::Telnet {
-                    host: "127.0.0.1".into(),
-                    port: 23,
-                },
-                output,
-                cx,
-            )
-            .expect("view");
+            let term = TerminalView::open_stream_seeded(spec, identity, output, cx).expect("view");
             window.focus(&term.focus_handle(cx), cx);
             Host { term }
         });
@@ -6716,7 +6737,7 @@ mod scrollbar_tests {
 /// Shift keeps local (REG-041).
 #[cfg(test)]
 mod mouse_report_tests {
-    use super::scrollbar_tests::{Wire, lines, pane, pane_fed, settle, test_stream};
+    use super::scrollbar_tests::{Wire, lines, pane, pane_fed, pane_for, settle, test_stream};
     use super::*;
     use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point};
 
@@ -6796,7 +6817,7 @@ mod mouse_report_tests {
     }
 
     /// Right and middle buttons go to the program while it has the mouse (mc's menus, tmux), whatever the
-    /// "Paste with the mouse" setting; released outside the pane, the release is still reported (at the edge).
+    /// configured mouse actions; released outside the pane, the release is still reported at the edge.
     #[gpui::test]
     fn right_and_middle_go_to_the_program(cx: &mut TestAppContext) {
         let (term, wire, cx) = pane(cx, b"\x1b[?1049h\x1b[?1000h\x1b[?1006h");
@@ -6821,6 +6842,98 @@ mod mouse_report_tests {
         cx.simulate_mouse_up(out, MouseButton::Left, Modifiers::none());
         settle(cx);
         assert_eq!(sent(&wire), format!("\x1b[<0;1;1M\x1b[<0;{cols};{rows}m"));
+    }
+
+    #[gpui::test]
+    fn configured_middle_and_right_actions_paste_independently(cx: &mut TestAppContext) {
+        let target = crate::connect::parse("ops@127.0.0.1").expect("test target");
+        let (term, wire, _feed, cx) = pane_for(cx, b"", Identity::Ssh(target));
+        let position = at(&term, cx, 2.0, 1.0);
+
+        cx.set_global(MouseActions {
+            middle: crate::app_settings::MouseAction::Off,
+            right: crate::app_settings::MouseAction::Paste,
+        });
+        term.update(cx, |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("right-paste".into()));
+        });
+        cx.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
+        settle(cx);
+        assert_eq!(sent(&wire), "right-paste");
+
+        cx.set_global(MouseActions {
+            middle: crate::app_settings::MouseAction::Paste,
+            right: crate::app_settings::MouseAction::Off,
+        });
+        term.update(cx, |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("middle-paste".into()));
+        });
+        cx.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
+        settle(cx);
+        assert_eq!(sent(&wire), "", "disabled right click is inert");
+        cx.simulate_mouse_down(position, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(position, MouseButton::Middle, Modifiers::none());
+        settle(cx);
+        assert_eq!(sent(&wire), "middle-paste");
+        term.update(cx, |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("line one\nline two".into()));
+        });
+        cx.simulate_mouse_down(position, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(position, MouseButton::Middle, Modifiers::none());
+        settle(cx);
+        assert_eq!(sent(&wire), "");
+        assert!(term.read_with(cx, |terminal, _| terminal.pending_paste.is_some()));
+    }
+
+    #[gpui::test]
+    fn configured_copy_and_paste_selection_use_terminal_selection(cx: &mut TestAppContext) {
+        let target = crate::connect::parse("ops@127.0.0.1").expect("test target");
+        let (term, wire, _feed, cx) = pane_for(cx, b"hello world", Identity::Ssh(target));
+        let start = at(&term, cx, 0.0, 0.0);
+        let end = at(&term, cx, 4.0, 0.0);
+        cx.simulate_mouse_move(start, None, Modifiers::none());
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        settle(cx);
+        assert_eq!(
+            term.read_with(cx, |terminal, _| terminal.session.selection_text()),
+            Some("hello".into())
+        );
+
+        cx.set_global(MouseActions {
+            middle: crate::app_settings::MouseAction::PasteSelection,
+            right: crate::app_settings::MouseAction::Copy,
+        });
+        cx.simulate_mouse_down(end, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(end, MouseButton::Right, Modifiers::none());
+        assert_eq!(
+            term.read_with(cx, |_, cx| cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())),
+            Some("hello".into())
+        );
+
+        term.update(cx, |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("clipboard text".into()));
+        });
+        cx.simulate_mouse_down(end, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(end, MouseButton::Middle, Modifiers::none());
+        settle(cx);
+        assert_eq!(sent(&wire), "hello");
+        term.update(cx, |terminal, cx| {
+            terminal.rebind_safety(true, Some("PROD".into()), cx);
+        });
+        cx.run_until_parked();
+        let prod_position = at(&term, cx, 4.0, 2.0);
+        cx.simulate_mouse_move(prod_position, None, Modifiers::none());
+        cx.simulate_mouse_down(prod_position, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(prod_position, MouseButton::Middle, Modifiers::none());
+        settle(cx);
+        assert_eq!(sent(&wire), "");
+        assert!(term.read_with(cx, |terminal, _| terminal.break_note.is_some()));
     }
 
     /// REG-041: with tracking on, Shift keeps the mouse local: Shift+drag selects and sends nothing, Shift+wheel
@@ -6924,7 +7037,10 @@ mod mouse_report_tests {
     /// Shift+right-click is the local paste button and stays refused with the usual note, sending nothing.
     #[gpui::test]
     fn prod_keeps_mouse_paste_off(cx: &mut TestAppContext) {
-        set_mouse_paste(crate::app_settings::MousePaste::Both);
+        cx.set_global(MouseActions {
+            middle: crate::app_settings::MouseAction::Paste,
+            right: crate::app_settings::MouseAction::Paste,
+        });
         let (term, wire, cx) = pane(cx, b"\x1b[?1049h\x1b[?1000h\x1b[?1006h");
         term.update(cx, |t, cx| t.rebind_safety(true, Some("PROD".into()), cx));
         let p = at(&term, cx, 0.0, 0.0);

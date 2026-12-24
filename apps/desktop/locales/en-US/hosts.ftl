@@ -233,3 +233,21 @@ close-pane-title = Close this pane?
 close-one-other-host-title = Close “$name” and 1 other host$env?
 close-quit-idle = Quit the application.
 close-button-close-disconnect = Close and disconnect
+
+# SSH status bar
+terminal-ssh-trusted = built-in SSH (key trusted for this connection)
+terminal-ssh-builtin = built-in SSH
+terminal-ssh-connecting = built-in SSH (connecting)
+terminal-ssh-system = system OpenSSH
+terminal-ssh-via = via $host
+terminal-ssh-line-connecting = Connecting to %target% (built-in SSH)…
+terminal-ssh-line-connected = Connected to %target%%via% (%key%, %trust%); signed in with %method%.
+terminal-ssh-line-connected-short = Connected.
+terminal-ssh-line-jumps = {" through %count% jump host(s)"}
+terminal-ssh-line-known = known host
+terminal-ssh-line-trusted = trusted on this connection
+terminal-ssh-line-auth-password = password
+terminal-ssh-line-auth-publickey = public key
+terminal-ssh-line-auth-keyboard = keyboard-interactive authentication
+terminal-ssh-line-auth-none = no credentials
+terminal-close-pane = Close pane

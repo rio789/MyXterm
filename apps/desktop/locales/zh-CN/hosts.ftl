@@ -233,3 +233,21 @@ close-pane-title = 关闭此窗格？
 close-one-other-host-title = 关闭“$name”和其他 1 台主机$env？
 close-quit-idle = 退出应用。
 close-button-close-disconnect = 关闭并断开
+
+# SSH status bar
+terminal-ssh-trusted = 内置 SSH（本次信任密钥）
+terminal-ssh-builtin = 内置 SSH
+terminal-ssh-connecting = 内置 SSH（正在连接）
+terminal-ssh-system = 系统 OpenSSH
+terminal-ssh-via = 经由 $host
+terminal-ssh-line-connecting = 正在连接到 %target%（内置 SSH）…
+terminal-ssh-line-connected = 已连接到 %target%%via%（%key%，%trust%），登录方式：%method%。
+terminal-ssh-line-connected-short = 已连接。
+terminal-ssh-line-jumps = （经由 %count% 台跳板主机）
+terminal-ssh-line-known = 已知主机
+terminal-ssh-line-trusted = 本次连接已信任
+terminal-ssh-line-auth-password = 密码
+terminal-ssh-line-auth-publickey = 公钥
+terminal-ssh-line-auth-keyboard = 键盘交互式认证
+terminal-ssh-line-auth-none = 无需凭据
+terminal-close-pane = 关闭窗格

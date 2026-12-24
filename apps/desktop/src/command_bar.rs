@@ -40,12 +40,19 @@ impl Btn {
     }
 }
 
-const BUTTONS: [Btn; 4] = [
+const BUTTONS: [Btn; 5] = [
     Btn {
         cmd: "a-split-r",
         id: "cb-split",
-        label: "Split",
+        label: "Split right",
         label_key: "menus-bar-split",
+        group: 0,
+    },
+    Btn {
+        cmd: "a-split-d",
+        id: "cb-split-down",
+        label: "Split down",
+        label_key: "menus-bar-split-down",
         group: 0,
     },
     Btn {
@@ -777,8 +784,12 @@ impl Workspace {
         } else {
             0.0
         };
-        let mut w =
-            BUTTONS.len() as f32 * (ICON_BTN - 2.0) + labels_w + SEP + 4.0 * ROW_GAP + 8.0 + 4.0;
+        let mut w = BUTTONS.len() as f32 * (ICON_BTN - 2.0)
+            + labels_w
+            + SEP
+            + BUTTONS.len() as f32 * ROW_GAP
+            + 8.0
+            + 4.0;
         if !self.bar_pinned {
             w += ICON_BTN;
             if Self::csd(window) {
@@ -834,9 +845,11 @@ impl Workspace {
             let tip = match (b.cmd, blocked) {
                 ("a-files", _) => files.map(|(_, tip)| tip).unwrap_or_default(),
                 (_, Some(why)) => format!("{label}: {}", why.to_lowercase()),
-                ("a-split-r", _) => match &focused_label {
+                ("a-split-r" | "a-split-d", _) => match &focused_label {
                     Some(name) => format!(
-                        "Split right: a new connection to {name}{}  {}",
+                        "{label} · {}{}  {}",
+                        text(cx, "menus-bar-split-target", "New connection to $name")
+                            .replace("$name", name),
                         if focused_prod { " (PROD)" } else { "" },
                         cmd.shortcut
                     ),
@@ -1292,6 +1305,13 @@ mod tests {
                 "a-creds"
             ]
         );
-        assert_eq!(BUTTONS.len(), 4);
+        assert_eq!(BUTTONS.len(), 5);
+        for (button, command, icon) in [
+            (&BUTTONS[0], "a-split-r", "split-right"),
+            (&BUTTONS[1], "a-split-d", "split-down"),
+        ] {
+            assert_eq!(button.cmd, command);
+            assert_eq!(cmds.iter().find(|c| c.id == command).unwrap().icon, icon);
+        }
     }
 }

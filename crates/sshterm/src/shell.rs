@@ -32,8 +32,27 @@ pub fn stream_spec_linked(
     initial: (u16, u16),
     link: EngineLink,
 ) -> StreamSpec {
-    let config = target.connect_config();
     let label = target.label();
+    stream_spec_with_banners(
+        target,
+        broker,
+        initial,
+        link,
+        format!("Connecting to {label} (built-in SSH)…"),
+        connected_line,
+    )
+}
+
+/// Lets a front end supply its own connection messages while keeping them separate from remote shell output.
+pub fn stream_spec_with_banners(
+    target: &Target,
+    broker: Arc<UiBroker>,
+    initial: (u16, u16),
+    link: EngineLink,
+    connecting: String,
+    connected: impl FnOnce(&Connection) -> String + Send + 'static,
+) -> StreamSpec {
+    let config = target.connect_config();
     let term = target.term.clone();
     let x11 = target.x11;
     let hop_count = target.jumps.len() + 1;
@@ -45,7 +64,7 @@ pub fn stream_spec_linked(
         user: target.hop.user.clone(),
     };
     StreamSpec {
-        connecting: Some(format!("Connecting to {label} (built-in SSH)…")),
+        connecting: Some(connecting),
         connect: Box::new(move || {
             // Whatever ends this closure early (error, cancel) ends the link too; `Ctl` takes over once connected.
             let guard = EndOnDrop(Some(link.clone()));
@@ -82,7 +101,7 @@ pub fn stream_spec_linked(
             let (conn, shell) = opened;
             let conn = Arc::new(conn);
             broker.connected(&conn);
-            let banner = connected_line(&conn);
+            let banner = connected(&conn);
             let (reader, writer) = shell.split();
             let writer = Arc::new(writer);
             let (close_tx, close_rx) = watch::channel(false);

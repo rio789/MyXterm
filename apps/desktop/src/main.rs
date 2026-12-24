@@ -57,6 +57,10 @@ mod theme;
 mod tunnels_view;
 mod updates;
 mod vault_io;
+#[cfg(target_os = "macos")]
+mod vnc_file_helper;
+#[cfg(target_os = "macos")]
+mod vnc_files;
 mod vnc_view;
 mod window_geometry;
 mod workspace;
@@ -469,6 +473,15 @@ fn crash_reports() {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some("--vnc-file-helper") {
+        let args: Vec<_> = std::env::args().skip(2).collect();
+        if let Err(error) = vnc_file_helper::main(&args) {
+            eprintln!("VNC file helper: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // The system-OpenSSH engine's askpass helper (VAULT-101): ssh runs `myxterm "<prompt>"` with MYXTERM_ASKPASS_*
     // set. It asks the pane over its private socket, or reads ssh's own terminal; no window, no store, no logging.
     #[cfg(unix)]

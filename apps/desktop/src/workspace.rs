@@ -1,6 +1,7 @@
 //! The window: Sessions sidebar, tab bar, the active pane (terminal or tool tab), status bar, and the quick-connect box.
 
 use crate::about::{self, AboutView};
+use crate::app_settings::{MouseAction, MousePaste};
 use crate::assets::icon;
 use crate::commander::CommanderView;
 use crate::connect::{self, SshTarget};
@@ -13,7 +14,7 @@ use crate::nettools_view::NettoolsView;
 use crate::run_on_view::RunOnView;
 use crate::session_editor::{EditorEvent, SessionEditor};
 use crate::splits::Splits;
-use crate::terminal_view::{Identity, PaneAction, TerminalEvent, TerminalView};
+use crate::terminal_view::{Identity, MouseActions, PaneAction, TerminalEvent, TerminalView};
 use crate::text_input::TextInput;
 use crate::theme::{self, c, color, size};
 use crate::tunnels_view::{TunnelsEvent, TunnelsView};
@@ -377,6 +378,7 @@ enum MenuTarget {
     Hosts(Vec<String>),
     /// The "Import" button's source picker.
     Import,
+    Terminal(Entity<TerminalView>),
     /// One menu of the menu bar (index into `palette::MENUS`): its commands with their shortcuts.
     Menu(usize),
     /// The menu titles folded into ☰ when the window is too narrow for them.
@@ -592,9 +594,12 @@ pub struct Workspace {
     highlight: bool,
     /// The Rich highlighting profile (ENV_COLOUR_R1 §4.2), app-wide.
     highlight_rich: bool,
-    /// "Copy on select" and "Paste with the mouse" (TERM-124), app-wide, both off by default.
+    /// "Copy on select" (TERM-124), app-wide and off by default.
     copy_on_select: bool,
-    mouse_paste: crate::app_settings::MousePaste,
+    mouse_action_menu: Option<&'static str>,
+    legacy_mouse_paste: MousePaste,
+    mouse_middle_action: Option<MouseAction>,
+    mouse_right_action: Option<MouseAction>,
     /// Session logging preferences (TERM-014).
     log_settings: crate::app_settings::LogSettings,
     /// The Settings page's log folder and file name fields (created with the page).
@@ -946,10 +951,10 @@ impl Workspace {
                 crate::terminal_view::set_copy_on_select(settings.copy_on_select);
                 settings.copy_on_select
             },
-            mouse_paste: {
-                crate::terminal_view::set_mouse_paste(settings.mouse_paste);
-                settings.mouse_paste
-            },
+            mouse_action_menu: None,
+            legacy_mouse_paste: settings.mouse_paste,
+            mouse_middle_action: settings.mouse_middle_action,
+            mouse_right_action: settings.mouse_right_action,
             log_settings: settings.logging.clone(),
             log_inputs: None,
             store,
@@ -973,6 +978,7 @@ impl Workspace {
             shut_down: false,
             _subs: Vec::new(),
         };
+        ws.publish_mouse_actions(cx);
         // Issue #212: the window comes back where it was (written once it has been still for a moment, and at quit).
         let sub = cx.observe_window_bounds(window, |ws, window, cx| {
             ws.geometry
@@ -1595,7 +1601,7 @@ impl Workspace {
                     view.update(cx, |v, cx| v.prefill_password(password, cx));
                 } else {
                     // Only an explicit open starts a connection. Restored views stay idle.
-                    view.update(cx, |v, cx| v.connect_if_ready(window, cx));
+                    view.update(cx, |v, cx| v.connect_after_layout_if_ready(cx));
                 }
                 self.tabs.push(Tab::Rdp(view));
                 self.activate(self.tabs.len() - 1, window, cx);
@@ -1636,6 +1642,14 @@ impl Workspace {
             window,
             |ws, v, ev: &crate::vnc_view::VncEvent, window, cx| match ev {
                 crate::vnc_view::VncEvent::StatusChanged => cx.notify(),
+                #[cfg(target_os = "macos")]
+                crate::vnc_view::VncEvent::FileProgress(text) => {
+                    ws.vnc_file_progress(v.entity_id(), text.as_deref(), cx);
+                }
+                #[cfg(target_os = "macos")]
+                crate::vnc_view::VncEvent::FileNotice(level, text) => {
+                    ws.notify_user(*level, text.clone(), cx);
+                }
                 crate::vnc_view::VncEvent::OpenInSystemClient(e) => {
                     ws.open_in_system_client(e, false, window, cx)
                 }
@@ -1933,6 +1947,11 @@ impl Workspace {
             window,
             |ws, view, ev: &TerminalEvent, window, cx| match ev {
                 TerminalEvent::TitleChanged => cx.notify(),
+                TerminalEvent::PopupMenu(at) => {
+                    ws.follow_pane_focus(view, window, cx);
+                    ws.open_menu(MenuTarget::Terminal(view.clone()), *at, cx);
+                    window.focus(&ws.menu_focus, cx);
+                }
                 // A sign-in card shown or answered, signed in, failed, ended: what the bulk-connect queue waits
                 // for. These events drive it; it keeps no timer of its own for them (BUG-076).
                 TerminalEvent::Exited | TerminalEvent::Attention => {
@@ -2804,6 +2823,7 @@ impl Workspace {
         // already on the new tab, so Esc no longer reached it (found in the phase A pass).
         self.palette = None;
         self.menu = None;
+        self.mouse_action_menu = None;
         if i != self.active
             && let Some(Tab::Credentials(view)) = self.tabs.get(self.active)
         {
@@ -3301,6 +3321,10 @@ impl Workspace {
                 if let Tab::Rdp(view) = &gone {
                     self.clear_upload(view.entity_id(), cx);
                     self.clear_rdp_toast(toasts::RdpToast::Paste(view.entity_id()), cx);
+                }
+                #[cfg(target_os = "macos")]
+                if let Tab::Vnc(view) = &gone {
+                    self.vnc_file_progress(view.entity_id(), None, cx);
                 }
                 self.forget_tab(gone.key());
                 if self.active > i {
@@ -4608,6 +4632,13 @@ impl Workspace {
         .child(self.tab_bar_tail(window, cx))
     }
 
+    fn ssh_status_active(&self, cx: &App) -> bool {
+        matches!(
+            self.tabs.get(self.active),
+            Some(Tab::Terminal(t)) if matches!(t.pane().view.read(cx).identity(), Identity::Ssh(_))
+        )
+    }
+
     fn status_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         // DES-002 §5.2: right side, leftmost of the application segments; nothing when there is no update.
         let update = self.updates_indicator(cx);
@@ -4657,7 +4688,27 @@ impl Workspace {
                         if let Some(env) = focused_env.clone() {
                             left = left.child(env_plate(&env, true));
                         }
-                        left = left.child(mono_fact(t.label())).child("SSH");
+                        let detail = v.ssh_status(t, cx);
+                        left = left
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .whitespace_nowrap()
+                            .child(
+                                mono_fact(t.label()).debug_selector(|| "ssh-status-address".into()),
+                            )
+                            .child("SSH")
+                            .child(
+                                div()
+                                    .id("ssh-status-detail")
+                                    .debug_selector(|| "ssh-status-detail".into())
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .tooltip(crate::files_panel::tip(detail.clone(), &[]))
+                                    .child(detail),
+                            );
                     }
                     Identity::Serial { port, settings, .. } => {
                         if let Some(env) = focused_env.clone() {
@@ -4763,7 +4814,9 @@ impl Workspace {
             .text_color(c(color::TEXT_TERTIARY))
             .gap_3()
             .child(left)
-            .when(!remote_active, |d| d.child(div().flex_1()))
+            .when(!remote_active && !self.ssh_status_active(cx), |d| {
+                d.child(div().flex_1())
+            })
             .children(update)
             .when(self.main_width(window, cx) >= hints_min_width, |d| {
                 // A selected host on Hosts: the keys for it, with "Connect to PROD" said out loud (R2 S1).
@@ -4919,7 +4972,7 @@ impl Render for Workspace {
         let full_width_status = matches!(
             self.tabs.get(self.active),
             Some(Tab::Home | Tab::Rdp(_) | Tab::Vnc(_))
-        );
+        ) || self.ssh_status_active(cx);
         let rail = self
             .navigation_rail(full_width_status, cx)
             .into_any_element();
@@ -7463,6 +7516,32 @@ impl Workspace {
         cx.notify();
     }
 
+    fn mouse_action(&self, right: bool) -> MouseAction {
+        let action = if right {
+            self.mouse_right_action
+        } else {
+            self.mouse_middle_action
+        };
+        action.unwrap_or_else(|| self.legacy_mouse_paste.action(right))
+    }
+
+    fn publish_mouse_actions(&self, cx: &mut App) {
+        cx.set_global(MouseActions {
+            middle: self.mouse_action(false),
+            right: self.mouse_action(true),
+        });
+    }
+
+    fn set_mouse_action(&mut self, right: bool, action: MouseAction, cx: &mut App) {
+        if right {
+            self.mouse_right_action = Some(action);
+        } else {
+            self.mouse_middle_action = Some(action);
+        }
+        self.mouse_action_menu = None;
+        self.publish_mouse_actions(cx);
+    }
+
     fn save_settings(&mut self) {
         let s = crate::app_settings::Settings {
             language: Default::default(),
@@ -7479,7 +7558,9 @@ impl Workspace {
             highlight_output: self.highlight,
             highlight_rich: self.highlight_rich,
             copy_on_select: self.copy_on_select,
-            mouse_paste: self.mouse_paste,
+            mouse_paste: self.legacy_mouse_paste,
+            mouse_middle_action: self.mouse_middle_action,
+            mouse_right_action: self.mouse_right_action,
             recent: self.recent.clone(),
             logging: self.log_settings.clone(),
             collapsed_folders: self.tree.collapsed_for_settings(),
@@ -7704,10 +7785,42 @@ impl Workspace {
         shortcut_caps(s).pl_4()
     }
 
+    fn menu_separator() -> gpui::Div {
+        div().h(px(1.0)).mx_2().my_1().bg(c(color::BORDER))
+    }
+
+    fn disabled_menu_item(
+        id: &'static str,
+        icon_name: &'static str,
+        label: String,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .h(px(28.0))
+            .px_2()
+            .mx_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(px(size::UI_TEXT))
+            .text_color(c(color::TEXT_TERTIARY))
+            .child(
+                div()
+                    .w(px(16.0))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .child(icon(icon_name, 16.0, color::TEXT_TERTIARY)),
+            )
+            .child(label)
+    }
+
     fn context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let m = self.menu.as_ref()?;
         // The tab and strip menus own the keyboard (TAB_MENU_R1 M3); the others keep their row-focus model.
         let owns_keys = matches!(m.target, MenuTarget::Tab(_) | MenuTarget::Strip);
+        let terminal_menu = matches!(m.target, MenuTarget::Terminal(_));
         let compact_hosts_menu = matches!(m.target, MenuTarget::Hosts(_));
         // DES-007 §5.8 / R3 M1: as wide as its rows, 200 to 320 px.
         let mut items = div()
@@ -7724,6 +7837,7 @@ impl Workspace {
             .flex_col()
             // Clicks on the menu must never reach the card or row underneath (it would connect).
             .occlude()
+            .when(terminal_menu, |d| d.track_focus(&self.menu_focus))
             .when(owns_keys, |d| {
                 // Key bindings run before key listeners: Tab and Shift+F10 must not move focus out of the open
                 // menu or open another one. Tab walks the rows, like the arrows.
@@ -7742,6 +7856,9 @@ impl Workspace {
                     return ws.dismiss_tab_menu(window, cx);
                 }
                 ws.menu = None;
+                if terminal_menu {
+                    ws.refocus_active(window, cx);
+                }
                 cx.notify();
             }))
             .on_key_down(cx.listener(move |ws, ev: &KeyDownEvent, window, cx| {
@@ -8117,6 +8234,140 @@ impl Workspace {
                             )),
                     );
             }
+            MenuTarget::Terminal(view) => {
+                let view = view.clone();
+                let can_paste = view.read(cx).mouse_paste_allowed();
+                let has_selection = view.read(cx).has_selection();
+                let host = match view.read(cx).identity() {
+                    Identity::Ssh(target) => Some(target.host.clone()),
+                    _ => None,
+                };
+                let paste_label = text(cx, "terminal-context-paste", "Paste");
+                let paste = if can_paste {
+                    Self::menu_item("terminal-paste-clipboard", "clipboard", paste_label, false)
+                        .debug_selector(|| "terminal-paste-clipboard".into())
+                        .on_click(cx.listener({
+                            let view = view.clone();
+                            move |ws, _, window, cx| {
+                                ws.menu = None;
+                                ws.refocus_active(window, cx);
+                                view.update(cx, |terminal, cx| terminal.paste_from_mouse_menu(cx));
+                                cx.notify();
+                            }
+                        }))
+                        .into_any_element()
+                } else {
+                    let why = text(
+                        cx,
+                        "terminal-context-prod",
+                        "Mouse paste is disabled in PROD.",
+                    );
+                    Self::disabled_menu_item("terminal-paste-clipboard", "clipboard", paste_label)
+                        .tooltip(crate::files_panel::tip(why, &[]))
+                        .into_any_element()
+                };
+                if host.is_some() {
+                    for (id, key, label, shortcut, layout) in [
+                        (
+                            "split-right",
+                            "menus-bar-split",
+                            "Split right",
+                            tab_menu::SPLIT_RIGHT_SHORTCUT,
+                            Layout::Columns,
+                        ),
+                        (
+                            "split-down",
+                            "menus-bar-split-down",
+                            "Split down",
+                            tab_menu::SPLIT_DOWN_SHORTCUT,
+                            Layout::Rows,
+                        ),
+                    ] {
+                        let view = view.clone();
+                        items = items.child(
+                            Self::menu_item(id, id, text(cx, key, label), false)
+                                .debug_selector(move || id.into())
+                                .child(Self::menu_shortcut(shortcut))
+                                .on_click(cx.listener(move |ws, _, window, cx| {
+                                    ws.menu = None;
+                                    if let Some(Tab::Terminal(tab)) = ws.tabs.get_mut(ws.active)
+                                        && let Some(index) =
+                                            tab.panes.iter().position(|pane| pane.view == view)
+                                    {
+                                        tab.focused = index;
+                                        ws.refocus_active(window, cx);
+                                        ws.split(layout, window, cx);
+                                    }
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                    let reconnect_label = text(cx, "terminal-context-reconnect", "Reconnect");
+                    let reconnect = if view.read(cx).link().is_down() {
+                        let view = view.clone();
+                        Self::menu_item("terminal-reconnect", "refresh", reconnect_label, false)
+                            .debug_selector(|| "terminal-reconnect".into())
+                            .on_click(cx.listener(move |ws, _, window, cx| {
+                                ws.menu = None;
+                                ws.refocus_active(window, cx);
+                                view.update(cx, |terminal, cx| {
+                                    terminal.reconnect_from_mouse_menu(cx)
+                                });
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                    } else {
+                        Self::disabled_menu_item("terminal-reconnect", "refresh", reconnect_label)
+                            .into_any_element()
+                    };
+                    items = items.child(Self::menu_separator()).child(reconnect);
+                }
+                items = items
+                    .child(if has_selection {
+                        Self::menu_item(
+                            "terminal-copy-selection",
+                            "copy",
+                            text(cx, "terminal-context-copy", "Copy"),
+                            false,
+                        )
+                        .on_click(cx.listener({
+                            let view = view.clone();
+                            move |ws, _, window, cx| {
+                                ws.menu = None;
+                                view.update(cx, |terminal, cx| terminal.copy_selection(cx));
+                                ws.refocus_active(window, cx);
+                                cx.notify();
+                            }
+                        }))
+                        .into_any_element()
+                    } else {
+                        Self::disabled_menu_item(
+                            "terminal-copy-selection",
+                            "copy",
+                            text(cx, "terminal-context-copy", "Copy"),
+                        )
+                        .into_any_element()
+                    })
+                    .child(paste);
+                if let Some(host) = host {
+                    let label = text(cx, "terminal-context-copy", "Copy");
+                    items = items.child(Self::menu_separator()).child(
+                        Self::menu_item(
+                            "terminal-copy-address",
+                            "copy",
+                            format!("{label} {host}"),
+                            false,
+                        )
+                        .debug_selector(|| "terminal-copy-address".into())
+                        .on_click(cx.listener(move |ws, _, window, cx| {
+                            ws.menu = None;
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(host.clone()));
+                            ws.refocus_active(window, cx);
+                            cx.notify();
+                        })),
+                    );
+                }
+            }
             MenuTarget::Folder(path) => {
                 items = self.folder_menu_items(items, path, cx);
             }
@@ -8172,8 +8423,7 @@ impl Workspace {
                         }
                     }))
                     .child(p.view.clone())
-                    // Participation (amber) and focus (accent) are separate rings, so focus never disappears. Only with
-                    // multi-input on: otherwise the 1 px divider is the only line between panes.
+                    // Keep the multi-input indicator outside the focus ring.
                     .when(t.broadcast, |d| {
                         d.child(div().absolute().inset_0().border_1().border_color(c(
                             if receives {
@@ -8183,17 +8433,19 @@ impl Workspace {
                             },
                         )))
                     })
-                    // DES-007 §5.11: the focused pane of a split is marked by a line on top, not a box (a box around a
-                    // terminal reads as a form field).
+                    // Overlay the outline so switching focus never resizes the terminal grid.
                     .when(focused && n > 1, |d| {
+                        let inset = px(if t.broadcast { 1.0 } else { 0.0 });
                         d.child(
                             div()
+                                .debug_selector(|| "pane-focus-ring".into())
                                 .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(2.0))
-                                .bg(c(color::ACCENT)),
+                                .top(inset)
+                                .bottom(inset)
+                                .left(inset)
+                                .right(inset)
+                                .border_2()
+                                .border_color(c(color::ACCENT)),
                         )
                     })
                     .when(receives, |d| {
@@ -9066,7 +9318,7 @@ impl Workspace {
             |e| self.saved_target(e),
             || local_command(None),
         )
-        .and_then(|r| crate::reconnect::launch(r, entry.as_ref(), sessions, bound_prod, size));
+        .and_then(|r| crate::reconnect::launch(r, entry.as_ref(), sessions, bound_prod, size, cx));
         let restarted = view.update(cx, |v, cx| {
             let started = planned.and_then(|(launch, identity, link)| {
                 v.restart(launch, identity, cx)
@@ -11164,7 +11416,10 @@ mod mouse_focus_ui_tests {
         let (a, b) = ws.update_in(cx, |ws, window, cx| {
             // Streams that never open (see scrollbar_ui_tests): only the seeded output is shown. B runs a program
             // with the mouse on.
-            let pane = |out: &[u8], cx: &mut Context<Workspace>| {
+            let pane = |ws: &mut Workspace,
+                        out: &[u8],
+                        window: &mut Window,
+                        cx: &mut Context<Workspace>| {
                 let spec = StreamSpec {
                     connecting: None,
                     connect: Box::new(|| {
@@ -11175,26 +11430,15 @@ mod mouse_focus_ui_tests {
                 };
                 let view = TerminalView::open_stream_seeded(
                     spec,
-                    Identity::Telnet {
-                        host: "127.0.0.1".into(),
-                        port: 23,
-                    },
+                    Identity::Ssh(crate::connect::parse("ops@127.0.0.1").expect("test target")),
                     out,
                     cx,
                 )
                 .expect("view");
-                Pane {
-                    view,
-                    session: None,
-                    files: None,
-                    conn: None,
-                    link: None,
-                    dock: Some(false),
-                    auto_dock: false,
-                }
+                ws.wire_pane(view, None, window, cx)
             };
-            let a = pane(b"", cx);
-            let b = pane(b"\x1b[?1049h\x1b[?1000h\x1b[?1006h", cx);
+            let a = pane(ws, b"", window, cx);
+            let b = pane(ws, b"\x1b[?1049h\x1b[?1000h\x1b[?1006h", window, cx);
             let views = (a.view.clone(), b.view.clone());
             let uid = next_tab_uid(cx);
             ws.tabs.push(Tab::Terminal(TermTab::new(
@@ -11216,6 +11460,23 @@ mod mouse_focus_ui_tests {
             })
         };
         assert_eq!(focused_pane(&ws, cx), 0);
+        let rail = cx.debug_bounds("navigation-rail").unwrap();
+        let addr = cx.debug_bounds("ssh-status-address").unwrap();
+        let detail = cx.debug_bounds("ssh-status-detail").unwrap();
+        assert_eq!(addr.left(), rail.left() + px(8.0));
+        assert_eq!(
+            rail.bottom(),
+            cx.debug_bounds("status-left").unwrap().top() - px(1.0)
+        );
+        assert!(detail.left() > addr.right());
+        let before = cx.debug_bounds("pane-focus-ring").expect("pane A outline");
+        let grids = |cx: &mut gpui::VisualTestContext| {
+            [
+                a.read_with(cx, |t, _| t.grid_size()),
+                b.read_with(cx, |t, _| t.grid_size()),
+            ]
+        };
+        let sizes = grids(cx);
         let p = b
             .read_with(cx, |t, _| t.cell_centre(1, 1))
             .expect("pane B laid out");
@@ -11231,6 +11492,54 @@ mod mouse_focus_ui_tests {
             )
         });
         assert!(fb && !fa, "keyboard focus is in pane B");
+        let after = cx.debug_bounds("pane-focus-ring").expect("pane B outline");
+        assert!(after.left() >= before.right());
+        assert!(after.contains(&p));
+        assert_eq!(grids(cx), sizes);
+        cx.set_global(crate::terminal_view::MouseActions {
+            middle: crate::app_settings::MouseAction::Off,
+            right: crate::app_settings::MouseAction::ContextMenu,
+        });
+        let menu_at = a
+            .read_with(cx, |terminal, _| terminal.cell_centre(1, 1))
+            .expect("pane A laid out");
+        cx.simulate_mouse_move(menu_at, None, Modifiers::none());
+        cx.simulate_mouse_down(menu_at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(menu_at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            ws.read_with(cx, |ws, _| matches!(
+                ws.menu.as_ref().map(|menu| &menu.target),
+                Some(MenuTarget::Terminal(view)) if view == &a
+            )),
+            "the configured action opens the terminal context menu"
+        );
+        for id in [
+            "split-right",
+            "split-down",
+            "terminal-reconnect",
+            "terminal-copy-selection",
+            "terminal-paste-clipboard",
+            "terminal-copy-address",
+        ] {
+            assert!(cx.debug_bounds(id).is_some(), "missing {id}");
+        }
+        let copy = cx.debug_bounds("terminal-copy-selection").unwrap().center();
+        cx.simulate_click(copy, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            ws.read_with(cx, |ws, _| ws.menu.is_some()),
+            "Copy is disabled without a selection"
+        );
+        let address = cx.debug_bounds("terminal-copy-address").unwrap().center();
+        cx.simulate_click(address, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+                .as_deref(),
+            Some("127.0.0.1"),
+        );
+        assert_eq!(focused_pane(&ws, cx), 0);
     }
 }
 
@@ -11639,6 +11948,61 @@ mod settings_scroll_ui_tests {
     #[test]
     fn the_settings_page_scrolls() {
         in_profile("workspace::settings_scroll_ui_tests::settings_scroll_child");
+    }
+
+    #[test]
+    fn mouse_actions_can_be_selected_independently_in_settings() {
+        in_profile("workspace::settings_scroll_ui_tests::mouse_action_settings_child");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile"]
+    fn mouse_action_settings_child(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 0);
+        ws.update_in(cx, |ws, window, cx| {
+            ws.open_settings(window, cx);
+            ws.settings_search
+                .as_ref()
+                .unwrap()
+                .update(cx, |search, cx| {
+                    search.set_text("mouse", cx);
+                });
+        });
+        cx.run_until_parked();
+        let click = |cx: &mut VisualTestContext, id: &'static str| {
+            let p = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"))
+                .center();
+            cx.simulate_click(p, Modifiers::none());
+            cx.run_until_parked();
+        };
+        click(cx, "mouse_middle");
+        for id in [
+            "mouse-action-0",
+            "mouse-action-1",
+            "mouse-action-2",
+            "mouse-action-3",
+            "mouse-action-4",
+        ] {
+            assert!(cx.debug_bounds(id).is_some(), "missing {id}");
+        }
+        click(cx, "mouse-action-3");
+        click(cx, "mouse_right");
+        click(cx, "mouse-action-4");
+        ws.read_with(cx, |ws, cx| {
+            assert_eq!(ws.mouse_action(false), MouseAction::PasteSelection);
+            assert_eq!(ws.mouse_action(true), MouseAction::ContextMenu);
+            assert_eq!(
+                cx.global::<MouseActions>().middle,
+                MouseAction::PasteSelection
+            );
+            assert_eq!(cx.global::<MouseActions>().right, MouseAction::ContextMenu);
+        });
+        let (saved, notice) = crate::app_settings::load();
+        assert!(notice.is_none());
+        assert_eq!(saved.mouse_action(false), MouseAction::PasteSelection);
+        assert_eq!(saved.mouse_action(true), MouseAction::ContextMenu);
     }
 
     /// REG-161 (BUG-098): in a 1024x700 window the Settings page is taller than the window; the wheel moves it.

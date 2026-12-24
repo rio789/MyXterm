@@ -514,8 +514,6 @@ impl Workspace {
         };
         t.focused = pi;
         match action {
-            PaneAction::SplitRight => self.split(Layout::Columns, window, cx),
-            PaneAction::SplitDown => self.split(Layout::Rows, window, cx),
             PaneAction::Close => self.request_close_pane(view.clone(), window, cx),
         }
     }
@@ -625,11 +623,9 @@ mod tests {
     }
 
     #[test]
-    fn the_strip_split_buttons_reuse_the_split_flow() {
+    fn the_strip_close_button_targets_the_clicked_pane() {
         let action = body("pane_action");
-        assert!(action.contains("PaneAction::SplitRight => self.split(Layout::Columns"));
-        assert!(action.contains("PaneAction::SplitDown => self.split(Layout::Rows"));
-        // The clicked pane is the one split or closed.
+        // The clicked pane is the one closed.
         assert!(action.contains("t.focused = pi"));
     }
 

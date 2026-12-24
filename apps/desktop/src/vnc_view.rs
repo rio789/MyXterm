@@ -9,6 +9,9 @@
 //! (a password card) → the desktop. PROD never connects without TLS and opens view-only. A failure is a card in
 //! MyXterm's words, with what the server said under Details.
 
+#[cfg(target_os = "macos")]
+mod files;
+
 use crate::i18n::text as tr;
 use crate::remote_view::capture::{is_release_chord, mods, os_reserved, plain_tab};
 use crate::remote_view::chrome;
@@ -293,6 +296,10 @@ enum Armed {
 
 pub enum VncEvent {
     StatusChanged,
+    #[cfg(target_os = "macos")]
+    FileProgress(Option<String>),
+    #[cfg(target_os = "macos")]
+    FileNotice(crate::workspace::toasts::ToastLevel, String),
     /// Open the session in the system VNC app.
     OpenInSystemClient(Box<Entry>),
     /// Open the session editor.
@@ -397,6 +404,8 @@ pub struct VncView {
     marked: Option<String>,
     notice: Option<(String, bool)>,
     cut_text_noted: bool,
+    #[cfg(target_os = "macos")]
+    files: files::Files,
     /// Remote clipboard text stays in the session until the user explicitly copies it locally.
     remote_clipboard_text: Option<String>,
     bell: Option<Instant>,
@@ -603,6 +612,8 @@ impl VncView {
             marked: None,
             notice: None,
             cut_text_noted: false,
+            #[cfg(target_os = "macos")]
+            files: files::Files::default(),
             remote_clipboard_text: None,
             bell: None,
             wake: tx,
@@ -752,6 +763,8 @@ impl VncView {
 
     /// Ends the attempt with `card`. The typed password is wiped and no answer is carried any further.
     fn end(&mut self, card: Card, detail: Option<String>, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        self.cancel_files(cx);
         if let Some(s) = &mut self.session {
             s.disconnect();
         }
@@ -899,12 +912,18 @@ impl VncView {
     /// Starts an attempt. The order (VNC-UI-R4 M1): the pin, the record, the PROD arm, the engine; an unreadable
     /// pin or record file stops before anything else.
     fn start(&mut self, how: Attempt, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        self.cancel_files(cx);
         self.vault_task = None;
         self.submitted_password = None;
         // A new attempt takes the edited session's identity; a retry keeps the one it retries.
         if matches!(how, Attempt::New { .. }) {
             self.host = self.entry.host.trim().to_string();
             self.port = self.entry.port.unwrap_or(VNC_PORT);
+            #[cfg(target_os = "macos")]
+            if matches!(self.dial, Dial::Engine) {
+                self.files.set_endpoint(&self.address());
+            }
             let username = login_username(&self.entry);
             self.user
                 .update(cx, |field, cx| field.set_text(&username, cx));
@@ -1867,7 +1886,10 @@ impl VncView {
             ToolbarAction::Refresh => self.refresh(cx),
             ToolbarAction::Reconnect => self.reconnect(false, window, cx),
             ToolbarAction::Disconnect => self.disconnect(cx),
-            ToolbarAction::SendFiles => {}
+            ToolbarAction::SendFiles => {
+                #[cfg(target_os = "macos")]
+                self.choose_files(window, cx);
+            }
             ToolbarAction::ToggleViewOnly => self.toggle_view_only(cx),
             ToolbarAction::Quality => {
                 self.toolbar_menu = (self.toolbar_menu != Some(toolbar::Menu::Quality))
@@ -2066,6 +2088,10 @@ impl VncView {
             self.release_keyboard(cx);
             return true;
         }
+        #[cfg(target_os = "macos")]
+        if self.file_chord(k, window, cx) {
+            return true;
+        }
         if os_reserved(k) {
             return false;
         }
@@ -2091,6 +2117,8 @@ impl VncView {
     }
 
     fn release_keyboard(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        self.files.input();
         self.armed = None;
         self.marked = None;
         let out = self.keyboard.release_all();
@@ -2123,6 +2151,8 @@ impl VncView {
     }
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        self.files.input();
         if self.toolbar_hit_areas.contains(ev.position) {
             return;
         }
@@ -2493,8 +2523,24 @@ const USER_ENDED: &str = "You ended the session.";
 const SERVER_CLOSED: &str = "The server closed the connection (the computer was shut down, the user logged out, or the \
                      VNC server stopped).";
 
+fn localized_protocol_error(body: &str, cx: &App) -> Option<String> {
+    let code = body
+        .strip_prefix("The server sent something JettyTerm can't read (error ")?
+        .strip_suffix(").")?;
+    Some(tr(cx, "vnc-card-protocol-body", body).replace("%code%", code))
+}
+
 fn localized_card_text(card: &Card, cx: &App) -> (String, String) {
     let title = match card.title.as_str() {
+        "Not a VNC server" => tr(cx, "vnc-card-not-vnc-title", &card.title),
+        "The server refused the connection" => tr(cx, "vnc-card-refused-title", &card.title),
+        "Connection closed" => tr(cx, "vnc-card-closed-title", &card.title),
+        "TLS did not start" => tr(cx, "vnc-card-tls-start-title", &card.title),
+        "TLS failed" => tr(cx, "vnc-card-tls-title", &card.title),
+        "Sign-in locked" => tr(cx, "vnc-card-locked-title", &card.title),
+        "Wrong password" => tr(cx, "vnc-card-password-title", &card.title),
+        "Timed out" => tr(cx, "vnc-card-timeout-title", &card.title),
+        "Protocol error" => tr(cx, "vnc-card-protocol-title", &card.title),
         "Disconnected" => tr(cx, "vnc-card-disconnected-title", "Disconnected"),
         "Kerberos sign-in failed" => {
             tr(cx, "vnc-kerberos-failure-title", "Kerberos sign-in failed")
@@ -2513,6 +2559,48 @@ fn localized_card_text(card: &Card, cx: &App) -> (String, String) {
         _ => card.title.clone(),
     };
     let card_body = match card.body.as_str() {
+        "The server closed the connection before showing the desktop." => {
+            tr(cx, "vnc-card-closed-desktop", &card.body)
+        }
+        "The server closed the connection during sign-in." => {
+            tr(cx, "vnc-card-closed-auth", &card.body)
+        }
+        "The server closed the connection during TLS." => tr(cx, "vnc-card-closed-tls", &card.body),
+        "The server closed the connection while agreeing on security." => {
+            tr(cx, "vnc-card-closed-security", &card.body)
+        }
+        "The server closed the connection at once." => tr(cx, "vnc-card-closed-now", &card.body),
+        "TLS failed." => tr(cx, "vnc-card-tls", &card.body),
+        "The TLS handshake failed." => tr(cx, "vnc-card-tls-handshake", &card.body),
+        "The server's TLS version is too old." => tr(cx, "vnc-card-tls-version", &card.body),
+        "The host name can't be used to check a certificate." => {
+            tr(cx, "vnc-card-tls-name", &card.body)
+        }
+        "The server sent unencrypted data where TLS should start. JettyTerm stopped; nothing was sent." => {
+            tr(cx, "vnc-card-tls-start", &card.body)
+        }
+        "The server refuses sign-ins for now (too many failed attempts). Wait before trying again." => {
+            tr(cx, "vnc-card-locked", &card.body)
+        }
+        "The server did not accept the password." => tr(cx, "vnc-card-password", &card.body),
+        "The server did not answer in time." => tr(cx, "vnc-card-timeout", &card.body),
+        "The server stopped reading what JettyTerm sends." => tr(cx, "vnc-card-write", &card.body),
+        "No answer for 5 minutes. Nothing was sent." => tr(cx, "vnc-card-wait", &card.body),
+        "A network error ended the connection." => tr(cx, "vnc-card-network", &card.body),
+        "The host did not answer." => tr(cx, "vnc-card-no-answer", &card.body),
+        "The connection was reset." => tr(cx, "vnc-card-reset", &card.body),
+        "Nothing accepts connections on that port: is the VNC server running?" => {
+            tr(cx, "vnc-card-refused", &card.body)
+        }
+        "The host name could not be found." => tr(cx, "vnc-card-resolve", &card.body),
+        "The server gave no reason." => tr(cx, "vnc-card-no-reason", &card.body),
+        "The server gave a reason (see Details)." => tr(cx, "vnc-card-reason", &card.body),
+        "This port does not answer like a VNC server. Check the port." => {
+            tr(cx, "vnc-card-not-vnc", &card.body)
+        }
+        "This port answers like an SSH server, not a VNC server. Check the port." => {
+            tr(cx, "vnc-card-ssh", &card.body)
+        }
         USER_ENDED => tr(cx, "vnc-card-user-ended", USER_ENDED),
         SERVER_CLOSED => tr(cx, "vnc-card-server-closed", SERVER_CLOSED),
         "Check your Kerberos ticket and the server name, or use the system VNC app." => tr(
@@ -2525,7 +2613,8 @@ fn localized_card_text(card: &Card, cx: &App) -> (String, String) {
             "vnc-card-connect-failed-body",
             "The network can't reach the host.",
         ),
-        _ => localized_tls_required_body(&card.body, cx)
+        _ => localized_protocol_error(&card.body, cx)
+            .or_else(|| localized_tls_required_body(&card.body, cx))
             .or_else(|| localized_security_unsupported_body(&card.body, cx))
             .unwrap_or_else(|| card.body.clone()),
     };
@@ -2737,18 +2826,21 @@ impl VncView {
                             this.details_open = !this.details_open;
                             cx.notify();
                         }))
-                        .child(if open {
-                            "\u{25be} Details"
-                        } else {
-                            "\u{25b8} Details"
-                        }),
+                        .child(format!(
+                            "{} {}",
+                            if open { "▾" } else { "▸" },
+                            tr(cx, "vnc-card-details", "Details")
+                        )),
                 )
                 .when(open, |b| {
-                    b.child(chrome::note("Text from the server:", color::TEXT_TERTIARY))
-                        .child(
-                            chrome::note(d.to_string(), color::TEXT_TERTIARY)
-                                .font_family(theme::MONO_FONT),
-                        )
+                    b.child(chrome::note(
+                        tr(cx, "vnc-card-server-text", "Text from the server:"),
+                        color::TEXT_TERTIARY,
+                    ))
+                    .child(
+                        chrome::note(d.to_string(), color::TEXT_TERTIARY)
+                            .font_family(theme::MONO_FONT),
+                    )
                 });
         }
         let buttons = card_buttons(self.prod, card)
@@ -2824,7 +2916,7 @@ impl VncView {
     fn connecting_card(&self, s: Stage, cx: &mut Context<Self>) -> gpui::Div {
         let buttons = vec![self.card_button(
             0,
-            "Cancel",
+            tr(cx, "vnc-button-cancel", "Cancel"),
             ButtonKind::Secondary,
             |this, _, cx| this.disconnect(cx),
             cx,
@@ -2838,7 +2930,7 @@ impl VncView {
                 color::TEXT_SECONDARY,
             ))
             .child(self.buttons_row(buttons));
-        chrome::card_frame(self.prod, "Connecting".into(), body)
+        chrome::card_frame(self.prod, tr(cx, "vnc-card-connecting", "Connecting"), body)
     }
 
     fn waiting_line(&self) -> Option<gpui::Div> {
@@ -3069,7 +3161,7 @@ impl VncView {
         let buttons = vec![
             self.card_button(
                 0,
-                "Cancel",
+                tr(cx, "vnc-button-cancel", "Cancel"),
                 ButtonKind::Secondary,
                 |this, _, cx| this.disconnect(cx),
                 cx,
@@ -3439,6 +3531,15 @@ impl Render for VncView {
                     .bg(c(if connected { 0x000000 } else { color::TERMINAL }))
                     .track_focus(&self.focus)
                     .key_context("RemoteDesktop")
+                    .map(|desktop| {
+                        #[cfg(target_os = "macos")]
+                        let desktop = desktop.on_drop(cx.listener(
+                            |this, paths: &gpui::ExternalPaths, window, cx| {
+                                this.drop_files(paths.paths().to_vec(), window, cx);
+                            },
+                        ));
+                        desktop
+                    })
                     .aria_label(format!("Remote desktop, {}, {sec_text}", self.address()))
                     .capture_key_down(cx.listener(Self::card_key_capture))
                     .on_key_down(cx.listener(Self::key_down))
@@ -3472,7 +3573,16 @@ impl Render for VncView {
                         self.is_armed(Armed::Control),
                         Some((self.view_only, self.view_only_label(cx), self.quality)),
                         self.input_on(),
-                        false,
+                        {
+                            #[cfg(target_os = "macos")]
+                            {
+                                self.input_on() && self.files.enabled()
+                            }
+                            #[cfg(not(target_os = "macos"))]
+                            {
+                                false
+                            }
+                        },
                         self.remote_clipboard_text.is_some(),
                         toolbar::constrain_position(self.toolbar_position, {
                             let bounds = self.bounds.get();
@@ -3679,6 +3789,39 @@ mod tests {
         }
         assert!(apple_security_disclosure(Some(security::VNC_AUTH)).is_none());
         assert!(apple_security_disclosure(None).is_none());
+    }
+
+    #[gpui::test]
+    fn connection_progress_and_protocol_error_follow_language(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+        cx.update(|cx| {
+            let mut numbers = [0; 10];
+            numbers[0] = 1103;
+            let card = policy::card_for(
+                FailKind::Protocol,
+                &numbers,
+                &policy::Context {
+                    prod: false,
+                    narrowed: Default::default(),
+                    offered: None,
+                    can_retry_without_tls: false,
+                    minor: 0,
+                    has_detail: false,
+                },
+            );
+            install_initial_language(Language::SimplifiedChinese, cx);
+            assert_eq!(stage_text(Stage::Negotiating, cx), "正在协商安全设置…");
+            assert_eq!(
+                localized_card_text(&card, cx),
+                (
+                    "协议错误".into(),
+                    "JettyTerm 无法解析服务器发送的数据（错误码 1103）。".into()
+                )
+            );
+            change_language_in_memory(Language::English, cx);
+            assert_eq!(stage_text(Stage::Negotiating, cx), "Agreeing on security…");
+            assert_eq!(localized_card_text(&card, cx), (card.title, card.body));
+        });
     }
 
     #[gpui::test]

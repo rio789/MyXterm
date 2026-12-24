@@ -3,6 +3,7 @@ rdp-system = Open in system client
 rdp-disconnected = Disconnected.
 rdp-user-disconnected = You disconnected from the remote desktop.
 rdp-other-user = Disconnected because another user connected to the server.
+rdp-server-rebooting = Disconnected because the remote server is restarting.
 rdp-server-closed = The server closed the connection.
 rdp-idle-limit = Disconnected because the session was idle for too long.
 rdp-session-limit = Disconnected because the session reached its time limit.
