@@ -20,6 +20,25 @@ default = ["update-checker"]
 update-checker = ["jettyterm-update/checker"]
 
 [dependencies]
+# Native SFTP code editor and syntax grammars. crates.io, Apache-2.0, https://github.com/longbridge/gpui-component
+gpui-component = { version = "=0.12.0", features = ["tree-sitter-bash", "tree-sitter-yaml", "tree-sitter-toml", "tree-sitter-python", "tree-sitter-rust", "tree-sitter-go", "tree-sitter-java", "tree-sitter-c", "tree-sitter-cpp", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-markdown", "tree-sitter-php", "tree-sitter-lua", "tree-sitter-sql"] }
+# Embedded Lucide assets required by the editor Find/Replace controls. crates.io, Apache-2.0.
+gpui-kit-assets = "=0.12.0"
+# Wait for the file worker without blocking the GPUI executor. crates.io, Apache-2.0 OR MIT.
+blocking = "=1.7.0"
+# Regex search over SFTP text buffers. crates.io, MIT OR Apache-2.0.
+regex = "=1.13.2"
+# Line diff for SFTP conflict review. crates.io, Apache-2.0, https://github.com/mitsuhiko/similar
+similar = "=2.7.0"
+# Dockerfile grammar. crates.io, MIT, https://github.com/c-gamble/tree-sitter-dockerfile
+tree-sitter-dockerfile-updated = "=0.2.0"
+# Nginx grammar v1.0.1. crates.io, MIT, https://github.com/opa-oz/tree-sitter-nginx
+tree-sitter-nginx = "=1.0.1"
+# INI grammar v1.4.0. crates.io, Apache-2.0, https://github.com/justinmk/tree-sitter-ini
+tree-sitter-ini = "=1.4.0"
+# Dotenv grammar v1.1.4. MIT, https://github.com/pnx/tree-sitter-dotenv
+# Vendored generated parser and scanner at a8c8c604a4a63f670199bd55c09cebb4b3f5a9b3 with a minimal Rust binding.
+tree-sitter-dotenv = { version = "=1.1.4", path = "src/remote_editor/tree-sitter-dotenv" }
 jettyterm-terminal = { path = "../../crates/terminal" }
 jettyterm-zmodem = { path = "../../crates/zmodem" }
 jettyterm-sessions = { path = "../../crates/sessions" }

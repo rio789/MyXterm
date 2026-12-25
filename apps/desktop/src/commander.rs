@@ -18,9 +18,7 @@
 //! and after own operations, ENGINEERING_RULES §4).
 
 use crate::assets::icon;
-use crate::file_conn::{
-    ConflictCard, Conn, ConnEvent, FileConn, Outcome, TransferModel, folder_history_summary,
-};
+use crate::file_conn::{ConflictCard, Conn, ConnEvent, FileConn, Outcome, TransferModel};
 use crate::file_list::{
     Columns, DraggedFiles, FileList, ListHost, MONO_CHAR_PX, Side, crumbs, display_name,
     fit_crumbs, human_size, local_crumbs, middle_ellipsis, now_secs,
@@ -1696,7 +1694,10 @@ impl CommanderView {
         let last = all.len() - 1;
         let mut row = row
             .cursor_text()
-            .tooltip(tip("Edit path", keys::EDIT_PATH_CAPS))
+            .tooltip(tip(
+                crate::i18n::text(cx, "sftp-toolbar-edit-path", "Edit path"),
+                keys::EDIT_PATH_CAPS,
+            ))
             .on_click(cx.listener(move |v, _, window, cx| {
                 let f = Field::new(v.panel(side).list.path.clone(), cx.focus_handle());
                 v.set_active(side, window, cx);
@@ -2415,93 +2416,90 @@ impl CommanderView {
             };
             let what = match t.folder_count_label(zh) {
                 Some(count) => count,
-                None if t.total == 0 && t.done == 0 => "queued".into(),
+                None if t.total == 0 && t.done == 0 => if zh { "排队中" } else { "queued" }.into(),
                 None => format!("{} / {}", human_size(t.done), human_size(t.total)),
             };
-            rows =
-                rows.child(
-                    div()
-                        .px(px(10.0))
-                        .py(px(3.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .text_size(px(size::UI_SECONDARY))
-                        .child(icon(
-                            if t.upload { "arrow-up" } else { "arrow-down" },
-                            14.0,
-                            color::TEXT_SECONDARY,
-                        ))
-                        .child(
-                            div()
-                                .w(px(180.0))
-                                .flex_none()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_color(c(color::TEXT))
-                                .child(display_name(&t.name).into_owned()),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .h(px(2.0))
-                                .rounded(px(1.0))
-                                .bg(c(color::SEPARATOR))
-                                .child(
-                                    div()
-                                        .h_full()
-                                        .w(relative(frac))
-                                        .rounded(px(1.0))
-                                        .bg(c(color::ACCENT)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .font_family(theme::MONO_FONT)
-                                .text_size(px(size::TAG))
-                                .text_color(c(color::TEXT_SECONDARY))
-                                .child(what),
-                        )
-                        .child(
-                            div()
-                                .id(("cmd-cancel", id as usize))
-                                .size(px(20.0))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(size::R_SM))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(c(color::HOVER)))
-                                .tooltip(tip("Cancel transfer", &[]))
-                                .on_click(cx.listener(move |v, _, _, cx| {
+            rows = rows.child(
+                div()
+                    .px(px(10.0))
+                    .py(px(3.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_size(px(size::UI_SECONDARY))
+                    .child(icon(
+                        if t.upload { "arrow-up" } else { "arrow-down" },
+                        14.0,
+                        color::TEXT_SECONDARY,
+                    ))
+                    .child(
+                        div()
+                            .w(px(180.0))
+                            .flex_none()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_color(c(color::TEXT))
+                            .child(display_name(&t.name).into_owned()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(2.0))
+                            .rounded(px(1.0))
+                            .bg(c(color::SEPARATOR))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(frac))
+                                    .rounded(px(1.0))
+                                    .bg(c(color::ACCENT)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(theme::MONO_FONT)
+                            .text_size(px(size::TAG))
+                            .text_color(c(color::TEXT_SECONDARY))
+                            .child(what),
+                    )
+                    .child(
+                        div()
+                            .id(("cmd-cancel", id as usize))
+                            .size(px(20.0))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(size::R_SM))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(c(color::HOVER)))
+                            .tooltip(tip(
+                                crate::i18n::text(cx, "sftp-transfer-cancel", "Cancel transfer"),
+                                &[],
+                            ))
+                            .on_click(
+                                cx.listener(move |v, _, _, cx| {
                                     v.fc.update(cx, |c, _| c.cancel(id))
-                                }))
-                                .child(icon("close", 12.0, color::TEXT_SECONDARY)),
-                        ),
-                );
+                                }),
+                            )
+                            .child(icon("close", 12.0, color::TEXT_SECONDARY)),
+                    ),
+            );
         }
         for f in tm.history.iter().take(5) {
-            let (icon_name, col, detail) = match &f.outcome {
-                Outcome::Done(at, check) => ("status-ok", color::OK, format!("{check} · {at}")),
-                Outcome::Folder(at, summary) => {
-                    let (icon, color) = if summary.complete() {
-                        ("status-ok", color::OK)
-                    } else {
-                        ("status-error", color::WARN)
-                    };
-                    (
-                        icon,
-                        color,
-                        format!("{} · {at}", folder_history_summary(summary, zh)),
-                    )
+            let (icon_name, col) = match &f.outcome {
+                Outcome::Done(..) => ("status-ok", color::OK),
+                Outcome::Folder(_, summary) if summary.complete() => ("status-ok", color::OK),
+                Outcome::Folder(..) => ("status-error", color::WARN),
+                Outcome::Failed(_) => ("status-error", color::ERROR),
+                Outcome::Skipped(_) | Outcome::DirectWritePending(_) => {
+                    ("info", color::TEXT_TERTIARY)
                 }
-                Outcome::Failed(m) => ("status-error", color::ERROR, m.clone()),
-                Outcome::Skipped(w) => ("info", color::TEXT_TERTIARY, format!("skipped: {w}")),
-                Outcome::Cancelled => ("close", color::TEXT_TERTIARY, "cancelled".into()),
+                Outcome::Cancelled => ("close", color::TEXT_TERTIARY),
             };
+            let detail = f.outcome.detail(zh);
             rows = rows.child(
                 div()
                     .h(px(22.0))
@@ -2510,6 +2508,11 @@ impl CommanderView {
                     .items_center()
                     .gap(px(8.0))
                     .text_size(px(size::CAPTION))
+                    .child(div().flex_none().child(icon(
+                        if f.upload { "arrow-up" } else { "arrow-down" },
+                        14.0,
+                        color::TEXT_SECONDARY,
+                    )))
                     .child(icon(icon_name, 14.0, col))
                     .child(
                         div()

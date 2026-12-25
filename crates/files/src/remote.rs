@@ -177,6 +177,20 @@ pub(crate) trait RemoteFs {
 
     fn caps(&self) -> Caps;
 
+    /// Only SFTP can offer the editor's staged, atomic replacement contract.
+    async fn edit(
+        &self,
+        _job: &crate::editor::Job,
+        _atomic: bool,
+        _control: &crate::Control,
+    ) -> crate::editor::Outcome {
+        Err(crate::EditorError::Unsupported)
+    }
+
+    async fn search(&self, job: crate::search::Job) {
+        job.finish(Err("Remote text search requires SFTP.".into()));
+    }
+
     /// The server's canonical form of `path` (SFTP realpath).
     async fn canonicalize(&self, path: &str) -> Result<String, FsError>;
     /// The entries of a folder (bounded by the back end's listing cap), names as the server sent them.

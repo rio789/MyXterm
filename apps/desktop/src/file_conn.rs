@@ -11,7 +11,7 @@ use futures::StreamExt;
 use gpui::{Context, EventEmitter, Task};
 use jettyterm_files::{
     Channels, ConflictChoice, EditSession, Event, FileEntry, Files, FolderSummary, Mode, Remote,
-    SourceAfter, Verified,
+    SkipReason, SourceAfter, Verified,
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -94,7 +94,8 @@ pub(crate) enum Source {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Transfer {
-    edit: bool,
+    /// Stable local edit copy, shared by its upload snapshots.
+    edit_copy: Option<PathBuf>,
     pub id: u64,
     pub name: String,
     pub upload: bool,
@@ -142,13 +143,13 @@ pub(crate) struct ConflictCard {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Outcome {
-    /// Where it landed, and what was verified ("SHA-256 verified", "size verified"), plus a move's note.
-    Done(String, String),
+    /// Destination, verification result and what happened to the source.
+    Done(String, Verified, SourceAfter),
     /// Where the folder landed and its result, formatted in the active language by each view.
     Folder(String, Rc<FolderSummary>),
     Failed(String),
-    /// The target existed and was kept.
-    Skipped(String),
+    Skipped(SkipReason),
+    DirectWritePending(String),
     Cancelled,
 }
 
@@ -187,24 +188,116 @@ pub(crate) struct Finished {
     pub upload: bool,
     pub elapsed: std::time::Duration,
     pub outcome: Outcome,
+    edit_copy: Option<PathBuf>,
 }
 
-/// What the strip says about a finished transfer's verification (XFER-002).
-pub(crate) fn check_label(v: &Verified) -> String {
-    match v {
-        Verified::Size {
-            checksum_unavailable: Some(why),
-        } => format!("size verified (no checksum: {why})"),
-        Verified::NotVerified { reason } => format!("written, not verified: {reason}"),
-        other => other.label().to_string(),
+impl Outcome {
+    /// Shared presentation for the Files dock and Commander. Format at render time so old rows
+    /// follow language changes. Paths and backend diagnostics stay intact.
+    pub(crate) fn detail(&self, zh: bool) -> String {
+        match self {
+            Self::Done(at, verified, source) => {
+                let check = check_label(verified, zh);
+                match source {
+                    SourceAfter::Kept => format!("{check} · {at}"),
+                    SourceAfter::Removed => {
+                        let moved = if zh { "已移动" } else { "moved" };
+                        format!("{check} · {moved} · {at}")
+                    }
+                    SourceAfter::KeptBecause(why) if zh => {
+                        format!("{check} · 已复制，源文件已保留（{why}） · {at}")
+                    }
+                    SourceAfter::KeptBecause(why) => {
+                        format!("{check} · copied, source kept ({why}) · {at}")
+                    }
+                }
+            }
+            Self::Folder(at, summary) => format!("{} · {at}", folder_history_summary(summary, zh)),
+            Self::Failed(m) if zh => format!("传输失败：{m}"),
+            Self::Failed(m) => format!("transfer failed: {m}"),
+            Self::Skipped(reason) => {
+                let (en, cn) = match reason {
+                    SkipReason::TargetExists => ("it already exists", "目标已存在"),
+                    SkipReason::ExistingNewer => (
+                        "the existing file is as new or newer",
+                        "目标文件的修改时间相同或更新",
+                    ),
+                    SkipReason::DatesIncomparable => (
+                        "the dates can't be compared, so nothing was replaced",
+                        "无法比较修改时间，未覆盖",
+                    ),
+                    SkipReason::FileInNewFolder => (
+                        "a file already exists in the new download folder",
+                        "新下载目录中已有同名文件",
+                    ),
+                    SkipReason::TargetChanged => (
+                        "the target appeared or changed during the download",
+                        "下载期间目标文件出现或发生变化",
+                    ),
+                    SkipReason::EditOverwriteDeclined => ("edit overwrite declined", "未确认覆盖"),
+                    SkipReason::FolderSkipped => {
+                        return if zh {
+                            "已跳过文件夹".into()
+                        } else {
+                            "skipped: folder skipped".into()
+                        };
+                    }
+                };
+                if zh {
+                    format!("已跳过：{cn}")
+                } else {
+                    format!("skipped: {en}")
+                }
+            }
+            Self::DirectWritePending(at) if zh => {
+                format!("已跳过：{at} 已存在，确认后才会覆盖")
+            }
+            Self::DirectWritePending(at) => {
+                format!("skipped: {at} exists; not replaced unless you choose to")
+            }
+            Self::Cancelled if zh => "已取消".into(),
+            Self::Cancelled => "cancelled".into(),
+        }
     }
 }
 
-fn source_note(s: &SourceAfter) -> &'static str {
-    match s {
-        SourceAfter::Kept => "",
-        SourceAfter::Removed => " · moved",
-        SourceAfter::KeptBecause(_) => " · copied, source kept",
+/// What the strip says about a finished transfer's verification (XFER-002).
+fn check_label(v: &Verified, zh: bool) -> String {
+    let label = if zh {
+        match v {
+            Verified::Sha256(_) => "SHA-256 校验通过",
+            Verified::Size { .. } => "文件大小校验通过",
+            Verified::ByName {
+                sha256: Some(_), ..
+            } => "SHA-256 校验通过（按文件名）",
+            Verified::ByName { sha256: None, .. } => "文件大小校验通过（按文件名）",
+            Verified::NotVerified { .. } => "已写入，未校验",
+        }
+    } else {
+        v.label()
+    };
+    match v {
+        Verified::Size {
+            checksum_unavailable: Some(why),
+        }
+        | Verified::ByName {
+            sha256: None,
+            checksum_unavailable: Some(why),
+        } if zh => {
+            format!("{label}（未核对校验和：{why}）")
+        }
+        Verified::Size {
+            checksum_unavailable: Some(why),
+        }
+        | Verified::ByName {
+            sha256: None,
+            checksum_unavailable: Some(why),
+        } => {
+            format!("{label} (no checksum: {why})")
+        }
+        Verified::NotVerified { reason } if zh => format!("{label}：{reason}"),
+        Verified::NotVerified { reason } => format!("{label}: {reason}"),
+        _ => label.into(),
     }
 }
 
@@ -243,7 +336,7 @@ impl TransferModel {
         self.next_batch += 1;
         for (id, name, total) in items {
             self.active.push(Transfer {
-                edit: false,
+                edit_copy: None,
                 id,
                 name,
                 upload,
@@ -294,19 +387,10 @@ impl TransferModel {
                 verified,
                 source,
                 ..
-            } => {
-                let note = match source {
-                    SourceAfter::KeptBecause(why) => format!(" ({why})"),
-                    _ => String::new(),
-                };
-                self.end(
-                    *id,
-                    Outcome::Done(
-                        local_or_remote.clone(),
-                        format!("{}{}{note}", check_label(verified), source_note(source)),
-                    ),
-                )
-            }
+            } => self.end(
+                *id,
+                Outcome::Done(local_or_remote.clone(), verified.clone(), source.clone()),
+            ),
             Event::FolderDone {
                 id, at, summary, ..
             } => self.end(*id, Outcome::Folder(at.clone(), Rc::new(summary.clone()))),
@@ -314,16 +398,11 @@ impl TransferModel {
                 self.end(*id, Outcome::Failed(message.clone()))
             }
             Event::TransferCancelled { id, .. } => self.end(*id, Outcome::Cancelled),
-            Event::TransferSkipped { id, reason, .. } => {
-                self.end(*id, Outcome::Skipped(reason.clone()))
-            }
+            Event::TransferSkipped { id, reason, .. } => self.end(*id, Outcome::Skipped(*reason)),
             // Nothing was written; the question is the connection's (it knows the local file).
-            Event::NeedsDirectWrite { id, target, .. } => self.end(
-                *id,
-                Outcome::Skipped(format!(
-                    "{target} exists; not replaced unless you choose to"
-                )),
-            ),
+            Event::NeedsDirectWrite { id, target, .. } => {
+                self.end(*id, Outcome::DirectWritePending(target.clone()))
+            }
             Event::Conflict {
                 directory,
                 id,
@@ -350,7 +429,7 @@ impl TransferModel {
                     }
                     self.conflicts.push(ConflictCard {
                         directory: *directory,
-                        edit: transfer.edit,
+                        edit: transfer.edit_copy.is_some(),
                         id: *id,
                         name: name.clone(),
                         upload: *upload,
@@ -373,13 +452,7 @@ impl TransferModel {
         self.conflicts
             .retain(|c| c.id != id && c.folder != Some(id));
         let ok = matches!(outcome, Outcome::Done(..) | Outcome::Folder(..));
-        self.history.push_front(Finished {
-            elapsed: t.queued_at.elapsed(),
-            name: t.name.clone(),
-            upload: t.upload,
-            outcome,
-        });
-        self.history.truncate(HISTORY_CAP);
+        self.record_finished(&t, outcome);
         let last_into_dir = !self
             .active
             .iter()
@@ -391,6 +464,22 @@ impl TransferModel {
             last_into_dir,
             ok,
         })
+    }
+
+    fn record_finished(&mut self, transfer: &Transfer, outcome: Outcome) {
+        // A private edit copy is unique even if the same remote path is reopened after reconnecting.
+        if let Some(copy) = &transfer.edit_copy {
+            self.history
+                .retain(|row| row.edit_copy.as_ref() != Some(copy));
+        }
+        self.history.push_front(Finished {
+            elapsed: transfer.queued_at.elapsed(),
+            name: transfer.name.clone(),
+            upload: transfer.upload,
+            outcome,
+            edit_copy: transfer.edit_copy.clone(),
+        });
+        self.history.truncate(HISTORY_CAP);
     }
 
     /// The question for `id` was answered (here or in the other view): it disappears everywhere.
@@ -420,14 +509,8 @@ impl TransferModel {
     /// The connection went away: everything still running failed, and nobody can answer the questions.
     pub(crate) fn connection_lost(&mut self, why: &str) {
         for t in std::mem::take(&mut self.active) {
-            self.history.push_front(Finished {
-                elapsed: t.queued_at.elapsed(),
-                name: t.name,
-                upload: t.upload,
-                outcome: Outcome::Failed(why.to_string()),
-            });
+            self.record_finished(&t, Outcome::Failed(why.to_string()));
         }
-        self.history.truncate(HISTORY_CAP);
         self.conflicts.clear();
     }
 }
@@ -534,6 +617,16 @@ impl FileConn {
         };
         c.connect(cx);
         c
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn attach_test_channels(
+        &mut self,
+        channels: std::sync::Arc<dyn jettyterm_files::Channels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.source = Some(Source::Engine(channels));
+        self.connect(cx);
     }
 
     /// The pane's built-in-engine connection was replaced (reconnect): SFTP moves to the new one.
@@ -838,16 +931,17 @@ impl FileConn {
         &mut self,
         edit: &EditSession,
         local: PathBuf,
-        name: String,
+        edit_copy: &std::path::Path,
         dir: String,
         size: u64,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
+        let name = edit_copy.file_name()?.to_str()?.to_owned();
         let id = self.files()?.upload_edit(edit, local, self.is_prod())?;
         self.transfers
             .started(vec![(id, name, size)], true, Mode::Copy, dir);
         if let Some(transfer) = self.transfers.active.last_mut() {
-            transfer.edit = true;
+            transfer.edit_copy = Some(edit_copy.to_owned());
         }
         cx.notify();
         Some(id)
@@ -1044,7 +1138,7 @@ mod tests {
             .on_event(&Event::TransferSkipped {
                 id: 2,
                 name: "b".into(),
-                reason: "exists".into(),
+                reason: SkipReason::TargetExists,
             })
             .expect("ended");
         assert!(ended.last_into_dir);
@@ -1176,10 +1270,90 @@ mod tests {
     }
 
     #[test]
-    fn an_unverified_scp_upload_never_reads_as_verified() {
-        let label = check_label(&Verified::NotVerified {
-            reason: "read-back over SCP failed".into(),
+    fn transfer_history_renders_existing_rows_in_either_language() {
+        let mut model = TransferModel::default();
+        model.started(
+            vec![(1, "配置.yml".into(), 5), (2, "other.yml".into(), 5)],
+            true,
+            Mode::Copy,
+            "/cfg".into(),
+        );
+        model.on_event(&Event::TransferSkipped {
+            id: 1,
+            name: "配置.yml".into(),
+            reason: SkipReason::TargetExists,
         });
+        model.on_event(&Event::TransferDone {
+            id: 2,
+            name: "other.yml".into(),
+            local_or_remote: "/cfg/other.yml".into(),
+            bytes: 5,
+            verified: Verified::Sha256("hash".into()),
+            commit: jettyterm_files::Commit::Local,
+            source: SourceAfter::Kept,
+        });
+
+        assert_eq!(
+            model.history[0].outcome.detail(true),
+            "SHA-256 校验通过 · /cfg/other.yml"
+        );
+        assert_eq!(
+            model.history[0].outcome.detail(false),
+            "SHA-256 verified · /cfg/other.yml"
+        );
+        assert_eq!(model.history[1].outcome.detail(true), "已跳过：目标已存在");
+        assert_eq!(
+            model.history[1].outcome.detail(false),
+            "skipped: it already exists"
+        );
+        assert_eq!(Outcome::Cancelled.detail(true), "已取消");
+        assert_eq!(Outcome::Cancelled.detail(false), "cancelled");
+        assert_eq!(
+            Outcome::Failed("Permission denied".into()).detail(true),
+            "传输失败：Permission denied"
+        );
+    }
+
+    #[test]
+    fn verification_labels_distinguish_scope_and_keep_diagnostics() {
+        assert_eq!(
+            check_label(
+                &Verified::Size {
+                    checksum_unavailable: Some("exec denied".into())
+                },
+                true
+            ),
+            "文件大小校验通过（未核对校验和：exec denied）"
+        );
+        assert_eq!(
+            check_label(
+                &Verified::ByName {
+                    sha256: Some("hash".into()),
+                    checksum_unavailable: None
+                },
+                true
+            ),
+            "SHA-256 校验通过（按文件名）"
+        );
+        assert_eq!(
+            check_label(
+                &Verified::NotVerified {
+                    reason: "read-back failed".into()
+                },
+                true
+            ),
+            "已写入，未校验：read-back failed"
+        );
+    }
+
+    #[test]
+    fn an_unverified_scp_upload_never_reads_as_verified() {
+        let label = check_label(
+            &Verified::NotVerified {
+                reason: "read-back over SCP failed".into(),
+            },
+            false,
+        );
         assert!(label.starts_with("written, not verified"), "{label}");
         assert!(!label.contains("size verified"), "{label}");
     }
@@ -1205,7 +1379,7 @@ mod tests {
         assert!(!ended.ok);
         assert!(m.active.is_empty(), "nothing keeps spinning in the strip");
         assert!(
-            matches!(&m.history[0].outcome, Outcome::Skipped(w) if w.contains("flash:/fw.bin")),
+            matches!(&m.history[0].outcome, Outcome::DirectWritePending(w) if w == "flash:/fw.bin"),
             "{:?}",
             m.history[0].outcome
         );
@@ -1244,21 +1418,66 @@ mod tests {
         };
         m.on_event(&done(1, SourceAfter::Removed));
         m.on_event(&done(2, SourceAfter::KeptBecause("it changed".into())));
-        let lines: Vec<String> = m
-            .history
-            .iter()
-            .map(|f| match &f.outcome {
-                Outcome::Done(_, check) => check.clone(),
-                o => format!("{o:?}"),
-            })
-            .collect();
+        let lines: Vec<String> = m.history.iter().map(|f| f.outcome.detail(false)).collect();
         assert_eq!(
             lines,
             [
-                "SHA-256 verified · copied, source kept (it changed)",
-                "SHA-256 verified · moved"
+                "SHA-256 verified · copied, source kept (it changed) · /tmp/x",
+                "SHA-256 verified · moved · /tmp/x"
             ]
         );
+    }
+
+    #[test]
+    fn history_keeps_the_download_and_latest_upload_for_each_external_edit_copy() {
+        let mut model = TransferModel::default();
+        let first_copy = PathBuf::from("/tmp/first/config.yml");
+        let second_copy = PathBuf::from("/tmp/second/config.yml");
+        let start = |model: &mut TransferModel, id, upload, copy: Option<&PathBuf>| {
+            model.started(
+                vec![(id, "config.yml".into(), 10)],
+                upload,
+                Mode::Copy,
+                "/cfg".into(),
+            );
+            model.active.last_mut().unwrap().edit_copy = copy.cloned();
+        };
+        let done = |path: &str| {
+            Outcome::Done(
+                path.into(),
+                Verified::Sha256("hash".into()),
+                SourceAfter::Kept,
+            )
+        };
+
+        start(&mut model, 1, false, None);
+        model.end(1, done("/tmp/first/config.yml"));
+        for id in [2, 3, 4] {
+            start(&mut model, id, true, Some(&first_copy));
+            model.end(id, done("/cfg/config.yml"));
+        }
+        assert_eq!(model.history.len(), 2);
+        assert!(model.history[0].upload);
+        assert!(!model.history[1].upload);
+
+        // A different edit copy and an ordinary upload to the same remote path stay separate.
+        start(&mut model, 5, true, Some(&second_copy));
+        model.end(5, done("/cfg/config.yml"));
+        start(&mut model, 6, true, None);
+        model.end(6, done("/cfg/config.yml"));
+        assert_eq!(model.history.len(), 4);
+
+        start(&mut model, 7, true, Some(&first_copy));
+        model.connection_lost("connection ended");
+        assert_eq!(model.history.len(), 4);
+        assert_eq!(
+            model.history[0].outcome,
+            Outcome::Failed("connection ended".into())
+        );
+        assert_eq!(model.history[0].edit_copy.as_ref(), Some(&first_copy));
+        assert!(model.history[1].edit_copy.is_none());
+        assert_eq!(model.history[2].edit_copy.as_ref(), Some(&second_copy));
+        assert!(!model.history[3].upload);
     }
 
     #[test]

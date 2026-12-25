@@ -41,6 +41,14 @@ impl Language {
             Self::SimplifiedChinese => &SIMPLIFIED_CHINESE,
         }
     }
+
+    fn sync_component_locale(self) {
+        // The component's native input menu uses its own locale catalog.
+        gpui_component::set_locale(match self {
+            Self::English => "en",
+            Self::SimplifiedChinese => "zh-CN",
+        });
+    }
 }
 
 #[derive(Default)]
@@ -100,6 +108,7 @@ pub(crate) fn install_initial_language(language: Language, cx: &mut App) {
     {
         t.apply_reload(load_packs(&dir));
     }
+    language.sync_component_locale();
     cx.set_global(t);
 }
 
@@ -115,6 +124,7 @@ pub(crate) fn change_language_in_memory(language: Language, cx: &mut App) {
     let state = cx.global_mut::<Translations>();
     state.language = language;
     state.revision += 1;
+    language.sync_component_locale();
     refresh(cx);
 }
 
@@ -415,15 +425,58 @@ mod tests {
     }
 
     #[test]
+    fn sftp_transfer_and_scp_tooltips_resolve_in_both_languages() {
+        check_file_strings("sftp-transfer-", "$path", 2);
+        check_file_strings("sftp-scp-", "$path", 3);
+    }
+
+    #[test]
     fn file_list_strings_resolve_in_both_languages() {
-        check_file_strings("file-list-", "$count", 26);
+        check_file_strings("file-list-", "$count", 25);
     }
 
     #[test]
     fn sftp_menu_strings_resolve_in_both_languages() {
-        check_file_strings("sftp-menu-", "$count", 25);
+        check_file_strings("sftp-menu-", "$count", 26);
+        check_file_strings("sftp-find-", "$count", 18);
+        check_file_strings("remote-", "$path", 41);
         check_file_strings("sftp-new-", "$path", 4);
-        check_file_strings("sftp-delete-", "$name", 9);
+        check_file_strings("sftp-delete-", "$name", 7);
+    }
+
+    #[test]
+    fn sftp_comparison_baseline_strings_resolve_in_both_languages() {
+        for (key, english, chinese) in [
+            (
+                "sftp-compare-select-base",
+                "Select for comparison",
+                "选作对比基准",
+            ),
+            (
+                "sftp-compare-with-base",
+                "Compare with baseline",
+                "与基准文件对比",
+            ),
+            (
+                "sftp-compare-clear-base",
+                "Clear comparison baseline",
+                "清除对比基准",
+            ),
+            (
+                "sftp-compare-base-status",
+                "Comparison baseline: $path",
+                "对比基准：$path",
+            ),
+        ] {
+            assert_eq!(
+                resolve(None, Language::English, key).as_deref(),
+                Some(english)
+            );
+            assert_eq!(
+                resolve(None, Language::SimplifiedChinese, key).as_deref(),
+                Some(chinese),
+            );
+        }
     }
 
     #[test]

@@ -36,6 +36,7 @@ mod rdp_host_security;
 mod rdp_view;
 mod reconnect;
 mod remote_desktop;
+mod remote_editor;
 mod remote_view;
 mod run_on;
 mod run_on_view;
@@ -589,6 +590,7 @@ fn main() {
                 eprintln!("myxterm: couldn't load the bundled font, using the system mono: {e}");
             }
             bindings(cx);
+            remote_editor::init(cx);
             text_input::bind_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             // One main window: closing it (after the live-session guard) quits, on every OS.
@@ -623,7 +625,8 @@ fn main() {
                 ..Default::default()
             };
             cx.open_window(options, |window, cx| {
-                cx.new(|cx| Workspace::new(window, cx))
+                let workspace = cx.new(|cx| Workspace::new(window, cx));
+                cx.new(|cx| gpui_component::Root::new(workspace, window, cx))
             })
             .expect("open the main window");
             menus(cx);

@@ -7,10 +7,11 @@ use crate::commander::CommanderView;
 use crate::connect::{self, SshTarget};
 use crate::credentials_view::CredentialsView;
 use crate::file_conn::FileConn;
-use crate::files_panel::{FilesEvent, FilesPanel};
+use crate::files_panel::{ComparisonBaseline, ComparisonFile, FilesEvent, FilesPanel};
 use crate::i18n::text;
 use crate::keys_view::KeysView;
 use crate::nettools_view::NettoolsView;
+use crate::remote_editor::{RemoteEditor, standalone::RemoteComparison};
 use crate::run_on_view::RunOnView;
 use crate::session_editor::{EditorEvent, SessionEditor};
 use crate::splits::Splits;
@@ -67,6 +68,7 @@ fn sessions_filter_placeholder(cx: &App) -> String {
 
 #[path = "command_bar.rs"]
 mod command_bar;
+mod editor_tabs;
 #[path = "env_labels_page.rs"]
 mod env_labels_page;
 #[path = "import_view.rs"]
@@ -258,6 +260,8 @@ enum Tab {
     Settings,
     /// Two-panel Commander over an SSH tab's connection (SFTP-005).
     Commander(Entity<CommanderView>),
+    Editor(Entity<RemoteEditor>),
+    FileComparison(Entity<RemoteComparison>),
     /// A remote desktop in a tab (PROTO-003, experimental): one helper process per tab.
     Rdp(Entity<crate::rdp_view::RdpView>),
     /// VNC in a tab (PROTO-004): one helper process per tab, like RDP.
@@ -300,6 +304,8 @@ impl Tab {
             Tab::Keys(v) => v.entity_id().as_u64(),
             Tab::RunOn(v) => v.entity_id().as_u64(),
             Tab::Commander(v) => v.entity_id().as_u64(),
+            Tab::Editor(v) => v.entity_id().as_u64(),
+            Tab::FileComparison(v) => v.entity_id().as_u64(),
             Tab::Rdp(v) => v.entity_id().as_u64(),
             Tab::Vnc(v) => v.entity_id().as_u64(),
         }
@@ -321,6 +327,8 @@ impl Tab {
             Tab::Workspaces => "Workspaces".into(),
             Tab::Cold(_) => "Not connected".into(),
             Tab::Commander(v) => v.read(cx).title(),
+            Tab::Editor(v) => v.read(cx).title(cx),
+            Tab::FileComparison(v) => v.read(cx).title(cx),
             Tab::Rdp(v) => v.read(cx).title(),
             Tab::Vnc(v) => v.read(cx).title(),
             Tab::Home => text(cx, "hosts-title", "Hosts"),
@@ -338,6 +346,8 @@ impl Tab {
             Tab::RunOn(v) => Some(v.clone().into()),
             Tab::Settings | Tab::Updates | Tab::Workspaces | Tab::Cold(_) => None,
             Tab::Commander(v) => Some(v.clone().into()),
+            Tab::Editor(v) => Some(v.clone().into()),
+            Tab::FileComparison(v) => Some(v.clone().into()),
             Tab::Rdp(v) => Some(v.clone().into()),
             Tab::Vnc(v) => Some(v.clone().into()),
             Tab::Terminal(_) | Tab::Home => None,
@@ -359,6 +369,8 @@ impl Tab {
             Tab::Workspaces => "grid",
             Tab::Cold(t) => t.icon,
             Tab::Commander(_) => "columns",
+            Tab::Editor(_) => "file",
+            Tab::FileComparison(_) => "columns",
             Tab::Rdp(_) => kind_icon(Kind::Rdp),
             Tab::Vnc(_) => kind_icon(Kind::Vnc),
             Tab::Terminal(t) if t.panes.len() > 1 => "grid",
@@ -595,6 +607,10 @@ pub struct Workspace {
     files_resize_terminal: Option<(u64, bool)>,
     /// "Open Files automatically" (files_auto).
     files_auto: bool,
+    default_editor: crate::app_settings::FileEditor,
+    editor_dock: bool,
+    editor_close: Option<editor_tabs::EditorClose>,
+    comparison_baseline: Entity<ComparisonBaseline>,
     /// Ids of the saved sessions whose server had SFTP the last time it answered: their tabs open with the Files
     /// column already in place (files_auto, BUG-075).
     files_seen: Vec<String>,
@@ -801,6 +817,7 @@ impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Workspace {
         let (settings, settings_notice) = crate::app_settings::load();
         crate::i18n::install_initial_language(settings.language, cx);
+        cx.set_global(settings.default_editor);
         let side_filter = cx.new(|cx| {
             TextInput::new(&sessions_filter_placeholder(cx), "", cx)
                 .bare()
@@ -950,6 +967,10 @@ impl Workspace {
             files_width: None,
             files_resize_terminal: None,
             files_auto: settings.files_auto_open,
+            default_editor: settings.default_editor,
+            editor_dock: true,
+            editor_close: None,
+            comparison_baseline: cx.new(|_| ComparisonBaseline::default()),
             files_seen: settings.files_seen.clone(),
             files_start_dirs: settings.files_start_dirs.clone(),
             files_preferences: settings.files_preferences.clone(),
@@ -2137,6 +2158,9 @@ impl Workspace {
 
     /// Whether the Files dock is shown for the active tab (files_auto::dock_open).
     fn dock_visible(&self, _cx: &App) -> bool {
+        if matches!(self.tabs.get(self.active), Some(Tab::Editor(_))) {
+            return self.editor_dock;
+        }
         crate::files_auto::dock_open(self.files_auto, self.files_open, self.dock_tab())
     }
 
@@ -2820,6 +2844,8 @@ impl Workspace {
             Some(Tab::NetTools(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::Keys(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::RunOn(v)) => window.focus(&v.focus_handle(cx), cx),
+            Some(Tab::Editor(v)) => window.focus(&v.focus_handle(cx), cx),
+            Some(Tab::FileComparison(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::Commander(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::Rdp(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::Vnc(v)) => window.focus(&v.focus_handle(cx), cx),
@@ -2871,6 +2897,8 @@ impl Workspace {
                 None => window.focus(&self.focus, cx),
             },
             Tab::Commander(v) => window.focus(&v.focus_handle(cx), cx),
+            Tab::Editor(v) => window.focus(&v.focus_handle(cx), cx),
+            Tab::FileComparison(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::Rdp(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::Vnc(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::Updates => window.focus(&self.focus, cx),
@@ -2979,7 +3007,12 @@ impl Workspace {
             .and_then(|id| self.files_preferences.get(id))
             .copied()
             .unwrap_or_default();
-        let panel = cx.new(|cx| FilesPanel::new(fc, &target, start, prefs, cwd, cx));
+        let baseline = self.comparison_baseline.clone();
+        let panel = cx.new(|cx| {
+            let mut panel = FilesPanel::new(fc, &target, start, prefs, cwd, cx);
+            panel.share_comparison_baseline(baseline, cx);
+            panel
+        });
         pane.files = Some(panel.clone());
         self.wire_files(view, &panel, window, cx);
         cx.notify();
@@ -3009,7 +3042,7 @@ impl Workspace {
         self._subs.push(cx.subscribe_in(
             panel,
             window,
-            move |ws, _, ev: &FilesEvent, window, cx| match ev {
+            move |ws, panel, ev: &FilesEvent, window, cx| match ev {
                 FilesEvent::StartDirectory(_)
                 | FilesEvent::Follow(_)
                 | FilesEvent::ShowHidden(_) => {
@@ -3040,6 +3073,15 @@ impl Workspace {
                 }
                 // Nothing moves: not the dock (files_auto, BUG-075), not the keyboard.
                 FilesEvent::SftpChanged => ws.sftp_changed(&source, cx),
+                FilesEvent::OpenEditor { dir, name } => {
+                    ws.open_remote_editor(panel.clone(), dir, name, window, cx);
+                }
+                FilesEvent::CompareFiles { files } => {
+                    ws.open_file_comparison(files.clone(), window, cx);
+                }
+                FilesEvent::OpenSearchHit { dir, name, line } => {
+                    ws.open_remote_editor_at_line(panel.clone(), dir, name, *line, window, cx);
+                }
                 FilesEvent::OpenCommander => {
                     if let Some(view) = source.upgrade() {
                         ws.open_commander_for(&view, window, cx);
@@ -3128,6 +3170,7 @@ impl Workspace {
 
     fn files_dock(&self, cx: &App) -> gpui::AnyElement {
         match self.tabs.get(self.active) {
+            Some(Tab::Editor(v)) => v.read(cx).panel().clone().into_any_element(),
             Some(Tab::Terminal(t)) if t.pane().files.is_some() => t
                 .pane()
                 .files
@@ -3223,7 +3266,7 @@ impl Workspace {
             return;
         }
         if !self.close_asks(&tabs, cx) {
-            self.close_now(tabs, window, cx);
+            self.close_with_editors(tabs, window, cx);
         } else {
             self.menu = None;
             self.pending_disconnect = false;
@@ -3894,6 +3937,8 @@ impl Workspace {
                     .map(|p| self.session_env(p.session.as_deref())),
             ),
             Tab::Commander(v) => v.read(cx).environment(),
+            Tab::Editor(v) => v.read(cx).panel().read(cx).environment().map(str::to_owned),
+            Tab::FileComparison(v) => v.read(cx).environment().map(str::to_owned),
             Tab::Rdp(v) => v.read(cx).environment(),
             Tab::Vnc(v) => v.read(cx).environment(),
             Tab::SshLogin(v) => self.session_env(Some(&v.entry_id)),
@@ -3927,6 +3972,7 @@ impl Workspace {
     /// The tab's title: a split shows its first pane's, so the title doesn't follow focus around the tab.
     fn tab_title(&self, tab: &Tab, cx: &App) -> String {
         match tab {
+            Tab::Editor(v) if v.read(cx).dirty(cx) => format!("{} •", v.read(cx).title(cx)),
             Tab::Terminal(t) => self.pane_title(&t.panes[0], cx),
             Tab::Cold(t) => self.cold_title(t),
             // Two RDP tabs on one host at different ports: each title names its port.
@@ -3968,6 +4014,8 @@ impl Workspace {
                 .collect::<Vec<_>>()
                 .join(" "),
             Tab::Cold(t) => self.cold_hosts(t),
+            Tab::Editor(v) => v.read(cx).panel().read(cx).host_label().to_owned(),
+            Tab::FileComparison(v) => v.read(cx).host().to_owned(),
             _ => String::new(),
         }
     }
@@ -4759,6 +4807,8 @@ impl Workspace {
                 | Tab::Settings
                 | Tab::Updates
                 | Tab::Workspaces
+                | Tab::Editor(_)
+                | Tab::FileComparison(_)
                 | Tab::Commander(_)
                 | Tab::SshLogin(_),
             ) => {}
@@ -5264,6 +5314,7 @@ impl Render for Workspace {
                 match ws.tabs.get_mut(ws.active) {
                     // Auto mode: the choice belongs to this pane; other tabs keep following SFTP.
                     Some(Tab::Terminal(t)) if auto => t.pane_mut().dock = Some(open),
+                    Some(Tab::Editor(_)) => ws.editor_dock = open,
                     _ => ws.files_open = open,
                 }
                 if open {
@@ -7473,7 +7524,14 @@ impl Workspace {
     /// operations are running (BUG-064: they used to stop without a question). True: nothing live, go ahead.
     fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let all: Vec<usize> = (0..self.tabs.len()).collect();
+        if self.editor_close.is_some() {
+            return false;
+        }
         if !self.close_asks(&all, cx) && self.quit_work(cx).is_empty() {
+            if self.editor_needs_close(cx) {
+                self.start_editor_close(editor_tabs::EditorCloseTarget::Quit, window, cx);
+                return false;
+            }
             return true;
         }
         let tabs: Vec<usize> = all
@@ -7509,6 +7567,7 @@ impl Workspace {
         let conns = self.tabs.iter().flat_map(|t| -> Vec<Entity<FileConn>> {
             match t {
                 Tab::Terminal(tt) => tt.panes.iter().filter_map(|p| p.conn.clone()).collect(),
+                Tab::Editor(v) => vec![v.read(cx).panel().read(cx).connection().clone()],
                 Tab::Commander(v) => vec![v.read(cx).connection().clone()],
                 _ => Vec::new(),
             }
@@ -7638,6 +7697,7 @@ impl Workspace {
             files_auto_open: self.files_auto,
             files_seen: self.files_seen.clone(),
             files_start_dirs: self.files_start_dirs.clone(),
+            default_editor: self.default_editor,
             files_preferences: self.files_preferences.clone(),
             highlight_output: self.highlight,
             highlight_rich: self.highlight_rich,
@@ -7705,7 +7765,11 @@ impl Workspace {
                 Some("Select a saved session first")
             }
             // APP_REVIEW_R1 #11: Files needs a focused SSH pane; an open panel can still be closed.
-            "a-files" if self.focused_ssh_target(cx).is_none() && !self.dock_visible(cx) => {
+            "a-files"
+                if self.focused_ssh_target(cx).is_none()
+                    && !self.dock_visible(cx)
+                    && !matches!(self.tabs.get(self.active), Some(Tab::Editor(_))) =>
+            {
                 Some(command_bar::FILES_NEEDS_SSH)
             }
             _ => None,
@@ -11058,6 +11122,26 @@ colour = "red"
         in_profile("workspace::hosts_ui_tests::tool_tab_language_switch");
     }
 
+    #[test]
+    fn editor_context_menu_locale_follows_interface_language() {
+        in_profile("workspace::hosts_ui_tests::editor_context_menu_locale_profile");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a separate process to isolate the component locale"]
+    fn editor_context_menu_locale_profile(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+
+        cx.update(|cx| {
+            install_initial_language(Language::SimplifiedChinese, cx);
+            assert_eq!(&*gpui_component::locale(), "zh-CN");
+            change_language_in_memory(Language::English, cx);
+            assert_eq!(&*gpui_component::locale(), "en");
+            change_language_in_memory(Language::SimplifiedChinese, cx);
+            assert_eq!(&*gpui_component::locale(), "zh-CN");
+        });
+    }
+
     #[gpui::test]
     #[ignore = "runs in a throw-away profile, started by open_tool_tabs_follow_the_interface_language"]
     fn tool_tab_language_switch(cx: &mut TestAppContext) {
@@ -12021,7 +12105,6 @@ mod close_guard_ui_tests {
         for key in [
             "sftp-menu-refresh",
             "sftp-menu-copy",
-            "sftp-menu-home",
             "sftp-menu-upload",
             "sftp-menu-folder",
             "sftp-menu-file",
@@ -12029,6 +12112,7 @@ mod close_guard_ui_tests {
             assert!(cx.debug_bounds(key).is_some(), "{key}");
         }
         assert!(cx.debug_bounds("sftp-menu-delete").is_none());
+        assert!(cx.debug_bounds("sftp-menu-home").is_none());
         click(cx, "sftp-menu-copy");
         assert_eq!(
             cx.update(|_, app| app.read_from_clipboard().and_then(|i| i.text()))
@@ -12138,14 +12222,21 @@ mod close_guard_ui_tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(cx.debug_bounds("sftp-menu-delete").is_none());
-        right_click(cx, "files-list-area");
+        right_click(cx, "file-row-1");
         click(cx, "sftp-menu-home");
         assert!(ws.read_with(cx, |ws, _| {
-            ws.files_start_dirs.values().any(|path| path == "/root")
+            ws.files_start_dirs
+                .values()
+                .any(|path| path == "/root/sample-folder")
         }));
         let (saved, warning) = crate::app_settings::load();
         assert!(warning.is_none(), "{warning:?}");
-        assert!(saved.files_start_dirs.values().any(|path| path == "/root"));
+        assert!(
+            saved
+                .files_start_dirs
+                .values()
+                .any(|path| path == "/root/sample-folder")
+        );
         let (default_files, default_terminal) = widths(cx);
         assert_eq!(default_files, 380.0);
         for (delta, expected) in [(-100.0, 480.0), (140.0, 340.0)] {

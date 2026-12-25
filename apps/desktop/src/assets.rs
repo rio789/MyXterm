@@ -116,10 +116,10 @@ impl AssetSource for Assets {
         if path == APP_ICON {
             return Ok(Some(Cow::Borrowed(APP_ICON_PNG)));
         }
-        Ok(ICONS
-            .iter()
-            .find(|(p, _)| *p == path)
-            .map(|(_, b)| Cow::Borrowed(*b)))
+        if let Some((_, bytes)) = ICONS.iter().find(|(p, _)| *p == path) {
+            return Ok(Some(Cow::Borrowed(*bytes)));
+        }
+        Ok(gpui_kit_assets::Assets.load(path).ok().flatten())
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {

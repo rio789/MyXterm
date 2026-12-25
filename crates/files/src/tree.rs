@@ -191,7 +191,7 @@ impl<F: RemoteFs> Loop<'_, '_, F> {
             ) {
                 self.start_tree(t, true).await;
             } else {
-                self.finished(t, Err(Stop::Skipped("folder skipped".into())))
+                self.finished(t, Err(Stop::Skipped(SkipReason::FolderSkipped)))
                     .await;
             }
             return;

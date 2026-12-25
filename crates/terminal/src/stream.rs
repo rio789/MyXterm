@@ -165,10 +165,13 @@ impl Handle {
 /// Starts the reader thread (which connects, then starts the writer). Returns the session's handle.
 /// Where received output goes besides the grid: the in-band transfer filter (first, on the raw bytes), the
 /// session-log tee and the OSC 8 link table.
+type DisconnectLine = Box<dyn FnOnce(&str) -> String + Send>;
+
 pub(crate) struct OutputSide {
     pub filter: crate::filter::FilterReader,
     pub tee: crate::tee::TeeReader,
     pub links: Arc<LinkTable>,
+    pub disconnect_line: DisconnectLine,
 }
 
 pub(crate) fn start(
@@ -257,6 +260,7 @@ fn reader(
         mut filter,
         mut tee,
         links,
+        disconnect_line,
     } = out;
     // Filter + parser + OSC 133 marks (TERM-008, TERM-010).
     let mut parser = Feeder::new(links);
@@ -396,7 +400,7 @@ fn reader(
             &term,
             &listener,
             "\x1b[33m",
-            &format!("Disconnected: {r}"),
+            &disconnect_line(&r),
         );
         finish(&shared, &listener, Some(r));
     } else {

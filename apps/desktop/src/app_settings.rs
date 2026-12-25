@@ -126,6 +126,20 @@ impl MouseAction {
     ];
 }
 
+/// Only fixed text editors can be selected. Never interpret a setting as a command.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileEditor {
+    #[default]
+    Builtin,
+    System,
+    VsCode,
+    Cursor,
+    Zed,
+}
+
+impl gpui::Global for FileEditor {}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_toast_seconds")]
@@ -158,6 +172,8 @@ pub struct Settings {
     /// without SFTP (switches, routers) keep it closed and quiet.
     #[serde(default = "yes")]
     pub files_auto_open: bool,
+    #[serde(default)]
+    pub default_editor: FileEditor,
     /// Ids of the saved sessions whose server had SFTP the last time it answered (at most
     /// `files_auto::SEEN_MAX`): their tabs open with the Files column already in place, so it never appears
     /// under a running program. Ids only, no host names, no secrets.
@@ -441,6 +457,7 @@ impl Default for Settings {
             sidebar_width: None,
             session_sidebar_open: true,
             files_auto_open: true,
+            default_editor: FileEditor::default(),
             files_seen: Vec::new(),
             files_start_dirs: Default::default(),
             files_preferences: Default::default(),
@@ -974,6 +991,22 @@ mod tests {
         let back: Settings =
             serde_json::from_str(&serde_json::to_string(&s).expect("ser")).expect("de");
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn file_editor_defaults_to_builtin_and_round_trips() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.default_editor, FileEditor::Builtin);
+        let settings = Settings {
+            default_editor: FileEditor::VsCode,
+            ..old
+        };
+        let bytes = serde_json::to_vec(&settings).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Settings>(&bytes).unwrap(),
+            settings
+        );
+        assert!(serde_json::from_str::<FileEditor>(r#""/tmp/command""#).is_err());
     }
 
     #[test]

@@ -281,25 +281,67 @@ pub(crate) const FILES_NEEDS_SSH: &str = "Select an SSH pane to open its files";
 /// SSH pane; greyed with the reason otherwise. An open panel can always be closed, so the button stays enabled
 /// while the dock shows even without an SSH pane. `target`: the focused pane's `user@host` (and hop chain) and
 /// whether it is PROD (UI_SPEC §5: PROD is named wherever the target is).
-pub(crate) fn files_button(
+fn files_button(
     target: Option<(&str, bool)>,
     dock_open: bool,
     keys: &str,
+    cx: &App,
 ) -> (bool, String) {
+    let needs_ssh = || text(cx, "menus-bar-files-needs-ssh", FILES_NEEDS_SSH);
     match (target, dock_open) {
-        (Some((label, prod)), _) => (
-            true,
-            format!(
-                "Files for {label}{}  {keys}",
-                if prod { " (PROD)" } else { "" }
-            ),
-        ),
+        (Some((label, prod)), _) => {
+            let label = format!("{label}{}", if prod { " (PROD)" } else { "" });
+            let tip =
+                text(cx, "menus-bar-files-target", "Files for $target").replace("$target", &label);
+            (true, format!("{tip}  {keys}"))
+        }
         (None, true) => (
             true,
-            format!("Hide the Files panel. {FILES_NEEDS_SSH}  {keys}"),
+            format!(
+                "{} {}  {keys}",
+                text(cx, "menus-bar-files-hide", "Hide the Files panel."),
+                needs_ssh()
+            ),
         ),
-        (None, false) => (false, FILES_NEEDS_SSH.to_string()),
+        (None, false) => (false, needs_ssh()),
     }
+}
+
+fn multi_input_tip(active: bool, receiving: usize, panes: usize, keys: &str, cx: &App) -> String {
+    let tip = if active {
+        text(
+            cx,
+            "menus-bar-multi-on",
+            "Multi-input is on: typing goes to $receiving of $panes panes in this tab. Click to turn off.",
+        )
+        .replace("$receiving", &receiving.to_string())
+        .replace("$panes", &panes.to_string())
+    } else {
+        text(
+            cx,
+            "menus-bar-multi-off",
+            "Multi-input: type in every pane of this tab (PROD panes left out)",
+        )
+    };
+    format!("{tip}  {keys}")
+}
+
+fn blocked_toolbar_tip(label: &str, why: &str, cx: &App) -> String {
+    let reason = match why {
+        "This tab is not connected" => {
+            text(cx, "menus-bar-needs-connected", "this tab is not connected")
+        }
+        "Needs a terminal tab" => text(cx, "menus-bar-needs-terminal", "needs a terminal tab"),
+        "Needs a split terminal tab (two panes or more)" => text(
+            cx,
+            "menus-bar-needs-split",
+            "needs a split terminal tab (two panes or more)",
+        ),
+        _ => why.to_owned(),
+    };
+    text(cx, "menus-bar-blocked-tip", "$label: $reason")
+        .replace("$reason", &reason)
+        .replace("$label", label)
 }
 
 impl Workspace {
@@ -505,9 +547,10 @@ impl Workspace {
         match pane.view.read(cx).identity() {
             Identity::Ssh(target) => {
                 let mut label = target.label();
-                if let Some(j) = &target.jump {
-                    label.push_str(" via ");
-                    label.push_str(j);
+                if let Some(jump) = &target.jump {
+                    let via = text(cx, "menus-bar-ssh-via", "via $jump").replace("$jump", jump);
+                    label.push(' ');
+                    label.push_str(&via);
                 }
                 Some((label, self.pane_is_prod(pane)))
             }
@@ -837,6 +880,7 @@ impl Workspace {
                     target.as_ref().map(|(label, prod)| (label.as_str(), *prod)),
                     dock_open,
                     cmd.shortcut,
+                    cx,
                 )
             });
             let enabled = files
@@ -847,7 +891,7 @@ impl Workspace {
             let label = b.label(cx);
             let tip = match (b.cmd, blocked) {
                 ("a-files", _) => files.map(|(_, tip)| tip).unwrap_or_default(),
-                (_, Some(why)) => format!("{label}: {}", why.to_lowercase()),
+                (_, Some(why)) => blocked_toolbar_tip(&label, why, cx),
                 ("a-split-r" | "a-split-d", _) => match &focused_label {
                     Some(name) => format!(
                         "{label} · {}{}  {}",
@@ -858,14 +902,7 @@ impl Workspace {
                     ),
                     None => format!("{label}  {}", cmd.shortcut),
                 },
-                ("a-multi", _) if multi_on => format!(
-                    "Multi-input is on: typing goes to {receiving} of {panes} panes in this tab. Click to turn off.  {}",
-                    cmd.shortcut
-                ),
-                ("a-multi", _) => format!(
-                    "Multi-input: type in every pane of this tab (PROD panes left out)  {}",
-                    cmd.shortcut
-                ),
+                ("a-multi", _) => multi_input_tip(multi_on, receiving, panes, cmd.shortcut, cx),
                 _ => format!("{}  {}", command_label(cmd, cx), cmd.shortcut),
             };
             let fg = if !enabled {
@@ -1253,25 +1290,80 @@ mod tests {
         assert!(w >= 2.0 * SEARCH_PAD + SEARCH_ICON + 200.0 + SEARCH_CAPS + 2.0 * LABEL_GAP);
     }
 
-    #[test]
-    fn files_button_names_the_focused_ssh_target() {
-        let (on, tip) = files_button(Some(("admin@192.0.2.1", false)), false, "⌘⇧L");
-        assert!(on);
-        assert_eq!(tip, "Files for admin@192.0.2.1  ⌘⇧L");
-        let (on, tip) = files_button(Some(("admin@fw via bastion", true)), true, "⌘⇧L");
-        assert!(on);
-        assert_eq!(tip, "Files for admin@fw via bastion (PROD)  ⌘⇧L");
+    #[gpui::test]
+    fn toolbar_tooltips_in_english(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::i18n::install_initial_language(crate::i18n::Language::English, cx);
+            let (on, tip) = files_button(Some(("admin@192.0.2.1", false)), false, "⌘⇧L", cx);
+            assert!(on);
+            assert_eq!(tip, "Files for admin@192.0.2.1  ⌘⇧L");
+            let (on, tip) = files_button(Some(("admin@fw via bastion", true)), true, "⌘⇧L", cx);
+            assert!(on);
+            assert_eq!(tip, "Files for admin@fw via bastion (PROD)  ⌘⇧L");
+            let (on, tip) = files_button(None, false, "⌘⇧L", cx);
+            assert!(!on);
+            assert_eq!(tip, "Select an SSH pane to open its files");
+            // An open panel can always be closed.
+            let (on, tip) = files_button(None, true, "⌘⇧L", cx);
+            assert!(on);
+            assert!(tip.starts_with("Hide the Files panel. Select an SSH pane"));
+            assert_eq!(
+                multi_input_tip(false, 0, 3, "⌘I", cx),
+                "Multi-input: type in every pane of this tab (PROD panes left out)  ⌘I"
+            );
+            assert_eq!(
+                multi_input_tip(true, 2, 3, "⌘I", cx),
+                "Multi-input is on: typing goes to 2 of 3 panes in this tab. Click to turn off.  ⌘I"
+            );
+        });
     }
 
-    #[test]
-    fn files_button_is_greyed_without_an_ssh_pane_unless_the_panel_is_open() {
-        let (on, tip) = files_button(None, false, "⌘⇧L");
-        assert!(!on);
-        assert_eq!(tip, "Select an SSH pane to open its files");
-        // An open panel can always be closed.
-        let (on, tip) = files_button(None, true, "⌘⇧L");
-        assert!(on);
-        assert!(tip.starts_with("Hide the Files panel. Select an SSH pane"));
+    #[gpui::test]
+    fn toolbar_tooltips_in_simplified_chinese(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::i18n::install_initial_language(crate::i18n::Language::SimplifiedChinese, cx);
+            assert_eq!(
+                files_button(Some(("admin@fw （经由 bastion）", true)), true, "⌘⇧L", cx),
+                (
+                    true,
+                    "admin@fw （经由 bastion） (PROD) 的文件  ⌘⇧L".to_owned()
+                )
+            );
+            assert_eq!(
+                files_button(None, false, "⌘⇧L", cx),
+                (false, "请选择 SSH 窗格以打开其文件".to_owned())
+            );
+            assert_eq!(
+                files_button(None, true, "⌘⇧L", cx),
+                (
+                    true,
+                    "隐藏文件面板。 请选择 SSH 窗格以打开其文件  ⌘⇧L".to_owned()
+                )
+            );
+            assert_eq!(
+                multi_input_tip(false, 0, 3, "⌘I", cx),
+                "多窗格输入：将输入发送到本标签页的所有窗格（PROD 窗格除外）  ⌘I"
+            );
+            assert_eq!(
+                multi_input_tip(true, 2, 3, "⌘I", cx),
+                "多窗格输入已开启。本标签页共 3 个窗格，其中 2 个接收输入。点击关闭。  ⌘I"
+            );
+            for (label, reason, expected) in [
+                ("查找", "Needs a terminal tab", "查找：需要终端标签页"),
+                (
+                    "左右拆分",
+                    "This tab is not connected",
+                    "左右拆分：此标签页尚未连接",
+                ),
+                (
+                    "多窗格输入",
+                    "Needs a split terminal tab (two panes or more)",
+                    "多窗格输入：需要至少有两个窗格的终端标签页",
+                ),
+            ] {
+                assert_eq!(blocked_toolbar_tip(label, reason, cx), expected);
+            }
+        });
     }
 
     #[test]

@@ -17,17 +17,24 @@
 
 #![forbid(unsafe_code)]
 
+mod editor;
 mod ftp;
 pub mod ftp_signin;
 pub mod local;
 mod remote;
 mod scp;
+mod search;
 mod sftp;
+pub use editor::{EDITOR_MAX_BYTES, EditorError, EditorFile, EditorRevision};
 mod tree;
 
 pub use remote::{Caps, HashCap, NoclobberCommit};
 use remote::{ErrorKind, FsError, Meta, NoHash, RemoteFs, Seal};
 use russh_sftp::client::SftpSession;
+pub use search::{
+    TextSearchCancel, TextSearchEvent, TextSearchJob, TextSearchMatch, TextSearchQuery,
+    TextSearchSummary,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -233,7 +240,7 @@ pub enum Event {
     TransferSkipped {
         id: u64,
         name: String,
-        reason: String,
+        reason: SkipReason,
     },
     /// A file operation (new folder, …) failed. The current listing stays valid; a fresh one follows.
     OperationFailed { message: String },
@@ -315,6 +322,18 @@ impl ConflictPolicy {
             _ => ConflictPolicy::Ask,
         }
     }
+}
+
+/// Why a file or folder transfer left the destination untouched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipReason {
+    TargetExists,
+    ExistingNewer,
+    DatesIncomparable,
+    FileInNewFolder,
+    TargetChanged,
+    EditOverwriteDeclined,
+    FolderSkipped,
 }
 
 /// What was checked before a transfer was reported as done (XFER-002).
@@ -516,6 +535,8 @@ impl FolderSummary {
 
 #[derive(Debug)]
 enum Request {
+    Editor(editor::Job),
+    Search(search::Job),
     List {
         path: String,
         generation: u64,
@@ -924,7 +945,7 @@ pub const MAX_QUEUED_TRANSFERS: usize = 1000;
 enum Stop {
     Cancelled,
     /// The target existed and was kept; nothing was written.
-    Skipped(String),
+    Skipped(SkipReason),
     /// The policy is Ask and the user hasn't answered: an [`Event::Conflict`] was sent and the transfer waits aside
     /// so the rest of the queue keeps moving (M7). Nothing has been committed.
     Park((u64, Option<u32>)),
@@ -1828,6 +1849,9 @@ async fn serve<F: RemoteFs>(
     // Answers and cancels for parked transfers; bounded by the queue cap too (one answer per parked transfer is useful,
     // extras are dropped).
     let (answer_tx, answer_rx) = mpsc::channel::<Answer>(MAX_QUEUED_TRANSFERS);
+    let (edit_tx, mut edit_rx) = mpsc::channel::<editor::Job>(4);
+    let (search_tx, mut search_rx) = mpsc::channel::<search::Job>(1);
+    let (stop_search, mut search_stopped) = tokio::sync::oneshot::channel::<()>();
     let ended = std::cell::Cell::new(false);
     let (stop_host, host_stopped) = tokio::sync::oneshot::channel::<()>();
     let requests = async {
@@ -1842,6 +1866,17 @@ async fn serve<F: RemoteFs>(
             };
             let Some(req) = req else { break };
             match req {
+                Request::Editor(job) => {
+                    if let Err(err) = edit_tx.try_send(job) {
+                        let _ = err.into_inner().reply.send(Err(EditorError::Busy));
+                    }
+                }
+                Request::Search(job) => {
+                    if let Err(err) = search_tx.try_send(job) {
+                        err.into_inner()
+                            .finish(Err("The search queue is full. Retry shortly.".into()));
+                    }
+                }
                 Request::List { path, generation } => {
                     notify(list_event(fs, &path, generation).await);
                 }
@@ -1920,6 +1955,9 @@ async fn serve<F: RemoteFs>(
                 },
             }
         }
+        drop(edit_tx);
+        drop(search_tx);
+        drop(stop_search);
         drop(stop_host);
         drop(queue_tx);
         drop(answer_tx);
@@ -1952,7 +1990,32 @@ async fn serve<F: RemoteFs>(
             }
         }
     };
-    tokio::join!(requests, transfers, host, probes);
+    let edits = async {
+        while let Some(job) = edit_rx.recv().await {
+            if ended.get() || control.closed.load(Ordering::Relaxed) {
+                break;
+            }
+            let result = fs.edit(&job, options.posix_rename, control).await;
+            let _ = job.reply.send(result);
+        }
+    };
+    let searches = async {
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut search_stopped => break,
+                job = search_rx.recv() => {
+                    let Some(job) = job else { break };
+                    tokio::select! {
+                        biased;
+                        _ = &mut search_stopped => break,
+                        _ = fs.search(job) => {}
+                    }
+                }
+            }
+        }
+    };
+    tokio::join!(requests, transfers, host, probes, edits, searches);
 }
 
 /// What [`serve`] may run on the server besides file operations (helper commands on their own channels).
@@ -3102,7 +3165,7 @@ async fn create_remote_part_probed<F: RemoteFs>(
 enum Resolved {
     Overwrite,
     Rename,
-    Skip(String),
+    Skip(SkipReason),
 }
 
 /// The two sides of a conflict: (size, mtime) of the file being sent and of the one already there.
@@ -3136,11 +3199,11 @@ fn decide<F>(
     Ok(match policy {
         ConflictPolicy::Overwrite => Resolved::Overwrite,
         ConflictPolicy::Rename => Resolved::Rename,
-        ConflictPolicy::Skip | ConflictPolicy::Ask => Resolved::Skip("it already exists".into()),
+        ConflictPolicy::Skip | ConflictPolicy::Ask => Resolved::Skip(SkipReason::TargetExists),
         ConflictPolicy::NewerOnly => match (sides.source.1, sides.existing.1) {
             (Some(new), Some(old)) if new > old => Resolved::Overwrite,
-            (Some(_), Some(_)) => Resolved::Skip("the existing file is as new or newer".into()),
-            _ => Resolved::Skip("the dates can't be compared, so nothing was replaced".into()),
+            (Some(_), Some(_)) => Resolved::Skip(SkipReason::ExistingNewer),
+            _ => Resolved::Skip(SkipReason::DatesIncomparable),
         },
     })
 }
@@ -3513,9 +3576,7 @@ async fn download<F: RemoteFs>(
             .into());
         }
         if strict && !ctx.merge_approved {
-            return Err(Stop::Skipped(
-                "a file already exists in the new download folder".into(),
-            ));
+            return Err(Stop::Skipped(SkipReason::FileInNewFolder));
         }
         let sides = Sides {
             source: (total, meta.mtime),
@@ -3664,9 +3725,7 @@ async fn download<F: RemoteFs>(
             match now {
                 Some(_) if strict => {
                     cleanup().await;
-                    return Err(Stop::Skipped(
-                        "the target appeared or changed during the download".into(),
-                    ));
+                    return Err(Stop::Skipped(SkipReason::TargetChanged));
                 }
                 Some(existing) => {
                     let sides = Sides {
@@ -3950,7 +4009,7 @@ async fn upload<F: RemoteFs>(
                 Some((ConflictChoice::Overwrite, shown)) if shown == sides.existing => {
                     Resolved::Overwrite
                 }
-                Some(_) => return Err(Stop::Skipped("edit overwrite declined".into())),
+                Some(_) => return Err(Stop::Skipped(SkipReason::EditOverwriteDeclined)),
                 None => return Err(ask_conflict(ctx, id, name, true, &target, sides)),
             },
             None => decide(ctx, id, name, true, &target, sides, answer)?,
@@ -4255,6 +4314,8 @@ async fn upload_in_place<F: RemoteFs>(
 
 #[cfg(test)]
 mod tests {
+    #[path = "remote_search.rs"]
+    mod search_tests;
     use super::*;
 
     #[test]
@@ -4437,6 +4498,124 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn editor_roundtrip_preserves_mode_and_detects_same_stamp_conflict() {
+        use std::os::unix::fs::MetadataExt;
+        let Some(h) = Harness::start("editor-save") else {
+            return;
+        };
+        let path = format!("{}/a.yaml", h.remote());
+        std::fs::write(&path, b"old").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o751)).unwrap();
+        let before = std::fs::metadata(&path).unwrap();
+        let read = || {
+            h.files
+                .read_editor(path.clone())
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+                .unwrap()
+        };
+        let save = |bytes, revision| {
+            h.files
+                .save_editor(path.clone(), bytes, revision)
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+        };
+        let first = read();
+        assert_eq!(first.bytes, b"old");
+        let content = b"\xef\xbb\xbfkey: 1\r\n# test";
+        let saved = save(content.to_vec(), first.revision).unwrap();
+        assert_eq!(read().revision, saved.revision);
+        assert_eq!(std::fs::read(&path).unwrap(), content);
+        let after = std::fs::metadata(&path).unwrap();
+        assert_eq!(
+            (before.uid(), before.gid(), before.mode()),
+            (after.uid(), after.gid(), after.mode())
+        );
+        let mut other = content.to_vec();
+        other[0] = 1;
+        std::fs::write(&path, &other).unwrap();
+        std::fs::File::open(&path)
+            .unwrap()
+            .set_modified(after.modified().unwrap())
+            .unwrap();
+        assert!(matches!(
+            save(vec![], saved.revision),
+            Err(EditorError::Conflict)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), other);
+        assert_eq!(std::fs::read_dir(h.remote()).unwrap().count(), 1);
+        assert!(save(vec![], read().revision).unwrap().bytes.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn editor_refuses_links_replaced_paths_and_oversized_files() {
+        let Some(h) = Harness::start("editor-limits") else {
+            return;
+        };
+        let target = format!("{}/target", h.remote());
+        let path = format!("{}/file", h.remote());
+        std::fs::write(&path, vec![0; EDITOR_MAX_BYTES + 1]).unwrap();
+        let read = || {
+            h.files
+                .read_editor(path.clone())
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+        };
+        assert!(matches!(read(), Err(EditorError::TooLarge)));
+        std::fs::write(&path, b"safe").unwrap();
+        let rev = read().unwrap().revision;
+        let save = |bytes| {
+            h.files
+                .save_editor(path.clone(), bytes, rev.clone())
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+        };
+        assert!(matches!(
+            save(vec![0; EDITOR_MAX_BYTES + 1]),
+            Err(EditorError::TooLarge)
+        ));
+        std::fs::rename(&path, &target).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(matches!(read(), Err(EditorError::UnsafePath)));
+        assert!(matches!(save(vec![]), Err(EditorError::UnsafePath)));
+        assert_eq!(std::fs::read(&target).unwrap(), b"safe");
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+    }
+
+    #[test]
+    fn editor_requires_atomic_replace_and_cleans_staging() {
+        let Some(h) = Harness::with(
+            "editor-atomic",
+            Options {
+                posix_rename: false,
+                ..Options::default()
+            },
+        ) else {
+            return;
+        };
+        let path = format!("{}/original", h.remote());
+        std::fs::write(&path, b"original").unwrap();
+        let revision = h
+            .files
+            .read_editor(path.clone())
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap()
+            .revision;
+        let result = h
+            .files
+            .save_editor(path.clone(), b"new".to_vec(), revision)
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        assert!(matches!(result, Err(EditorError::Unsupported)));
+        assert_eq!(std::fs::read(path).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(h.remote()).unwrap().count(), 1);
     }
 
     #[test]

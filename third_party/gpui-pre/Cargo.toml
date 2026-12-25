@@ -1,0 +1,15 @@
+# Local compatibility facade for gpui-component 0.12.0. Use JettyTerm's single GPUI runtime.
+[package]
+name = "gpui-pre"
+version = "0.3.15"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+test-support = ["gpui/test-support"]
+inspector = ["gpui/inspector"]
+bench-support = []
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377" }

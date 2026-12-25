@@ -41,20 +41,23 @@ to the tab again. "The user acts" = activating the tab, moving the keyboard to a
 setting. Chosen over "reserve for every SSH tab" (an empty column beside every network device until the user acts) and over
 "always wait for the next user action" (Files would never be beside a freshly opened server tab, the MobaXterm behaviour the
 setting exists for). What is remembered is the session id only (`files_seen` in settings.toml, capped), never a host name.
-Right-click the Files list background to refresh, copy the current path, set the start folder, upload or create a folder or file.
+Right-click the Files list background to refresh, copy the current path, upload or create a folder or file.
+Only right-clicking a directory entry (excluding symbolic links) offers **Set as start folder**. It saves that directory.
 New file and New folder open the same window-centered modal with the destination, a focused name field, Cancel and Create. Enter submits, Esc cancels.
 Right-click an entry to select it and act on that entry. Delete opens a centered confirmation dialog immediately. Standard SFTP deletion counts a folder after confirmation and before deleting it. Quick Delete (rm) uses the remote SSH shell and skips the count. Both are permanent and require a second confirmation on PROD.
 Rename edits the name in its original list row. Enter saves, and Esc or a click outside cancels.
 Transfer conflicts open a centered dialog comparing both files. Esc skips the current conflict. Batch choices retain PROD overwrite safeguards.
 For folder uploads and downloads, ask once before merging each existing destination root. Skip writes nothing. Overwrite includes matching nested files and preserves entries found only at the destination. PROD confirms the root twice. Downloads into new folders need no confirmation. If a conflicting file appears in a new download folder during transfer, leave it untouched and report it as skipped.
-Uploads and downloads show cumulative bytes, a size-based progress bar, elapsed time since queuing and an ETA based on transfer progress when available. The average speed uses cumulative transferred bytes and time since the first transfer progress update. It appears after at least one second of progress, even when the total size is unknown. History retains total elapsed time.
+Uploads and downloads show cumulative bytes, a size-based progress bar, elapsed time since queuing and an ETA based on transfer progress when available. The average speed uses cumulative transferred bytes and time since the first transfer progress update. It appears after at least one second of progress, even when the total size is unknown. History retains total elapsed time. Transfer history in the Files dock and Commander displays status in the current UI language and preserves file paths and backend diagnostic text.
 The active transfer row shows bytes and percentage between the name and the folder file count. Below the progress bar, average speed appears before elapsed time and ETA.
 Folder transfers count successfully copied files, including nested and empty files. Uploads count the local source before copying. Downloads start copying from each directory as soon as it is listed. The total is shown once all source directories have been listed successfully.
 Download in the toolbar and the context menu works for files and folders. Folder downloads preserve the directory structure, including empty folders, in the local Downloads folder. Symbolic links inside the folder are skipped. Enter and double-click still open folders for browsing.
 Folder history summaries and the download history tooltip's file-manager hint follow the interface language. Names, paths and diagnostic text are kept as received.
 Each saved SSH session remembers its start folder, Follow terminal folder and Show hidden files. Both switches default to off. When following, a known directory on the bound host takes precedence over the start folder. A missing start folder falls back to the server home.
-Edit opens a private local copy in a text editor. Saving queues an upload to the original path. Consecutive saves are
-combined while the current upload finishes. The dock uses transfer history for the result and adds no edit controls.
+External editing (SFTP-006) opens a private local copy in a text editor. Saving queues an upload to the original path. Consecutive saves are
+combined while the current upload finishes. For each local edit copy, transfer history keeps the initial download
+and the latest upload result once a save has been attempted. Files and Commander show the transfer direction
+and outcome with separate icons. Ordinary transfers keep separate history entries.
 The original remote revision is checked before committing. PROD still requires overwrite confirmation. If a save fails,
 keep the local edit copy and show its path. Closing the panel entity removes clean copies.
 The Files toolbar replaces the host title row above the path. Narrow docks hide the SFTP badge to keep actions accessible.
@@ -62,6 +65,113 @@ Drag the divider at the left edge of Files to change its width. The window keeps
 and reduces it when space is limited. The terminal applies its new grid size when the drag ends.
 Core implication: all terminal state lives in the Rust core; renderers are stateless views.
 Wireframes at 1440×900 and 1280×720: R1 §1.4–1.5.
+
+### 2.21 Built-in SFTP editor (EDIT-001, first release)
+
+In Files, **Edit** opens the built-in editor by default. **Open With** offers the built-in editor, the system
+default text editor and detected external editors in a submenu. Hover or click **Open With** to show the
+submenu beside the still-visible context menu. Prefer the right side and open to the left when space is limited.
+Choosing an editor here leaves the default in Settings unchanged. External saves follow SFTP-006.
+
+Open a native GPUI Component editor tab beside the terminal. Keep Files bound to the source SSH session.
+Reuse a tab only for the same session, host, account and full remote path. Show the filename and a dirty dot
+in the tab, host and full path above the buffer, and save state, line, column, encoding, line ending and language
+in the status bar. Editor status and line/column labels follow the current interface language. Backend diagnostics stay as received. Apply §5 production indicators and confirmations. Switching tabs preserves caret, selection,
+scroll position and unsaved text. Editor shortcuts apply only while editing and never send input to the shell.
+
+Provide Save, Reload, Undo, Redo, Find and Replace. Support regex search, go to line, line numbers, current-line
+highlighting, automatic indentation, matching brackets, folding where supported, soft wrap, font sizing and
+Chinese input. Follow the app's light and dark themes. Use Tree-sitter with filename and extension detection.
+Use GPUI Component 0.12.0 (Apache-2.0) with JettyTerm's pinned GPUI runtime. YAML (including Compose), JSON,
+shell (including .bashrc and .profile), Dockerfile, Nginx, INI and dotenv have highlight tests in both themes.
+Detect dotenv files such as `.env`, `.env.local` and `staging.env`. Detect Nginx by filename or a recognized
+configuration path under an `nginx` directory. TOML, Python, JavaScript, TypeScript, PHP, Lua, Rust, Go, Java,
+C/C++, SQL and Markdown also have grammar mappings. Logs, Apache, generic `.conf` files, XML and unknown
+formats use plain text.
+
+Read through the existing SFTP connection. Preserve encoding, BOM, line endings and final newline state.
+For binary data, unsupported encodings or files above the 2 MiB editable size limit, explain the reason and offer
+read-only viewing where safe or external opening. Never upload a lossy conversion.
+
+**Save** (Cmd+S on macOS, Ctrl+S elsewhere) checks the original or last confirmed revision, including content.
+Stage and verify the upload, recheck the destination before atomic replacement and preserve ownership and mode.
+Stop if safe replacement is unavailable or the path has become a symbolic link. Confirm PROD writes with host
+and path. Clear the dot only after the server confirms the current buffer revision. A newer edit stays dirty.
+SFTP v3 has no conditional rename. Another writer can still change the file between the final check and rename.
+
+On conflict, retain the buffer and offer to inspect both versions, reload with discard confirmation, or explicitly
+overwrite the reviewed revision. A further remote change prompts again. On failure or disconnect show the reason,
+retain edits and allow retry on the original identity after reconnect. Reload and any close affecting dirty buffers
+offer **Save / Discard / Cancel**. Wait for successful saves before continuing. Cancel or failure leaves the buffer open.
+Folder search follows the separate EDIT-101 design below. Language-server completion is outside this slice.
+
+#### 2.21.1 Find in Folder (EDIT-101, remote first)
+
+In a connected remote Files panel, right-click a directory or the list background and choose **Find in Folder**.
+Use the selected directory or the current location, respectively. Show the source connection and search root so
+the scope stays clear if Files later changes location. The search accepts a literal query or a regular expression
+and an optional filename filter. Matching is case-sensitive and line-based. The filename filter matches a
+substring of the basename, or the full basename with `*` and `?` wildcards. An invalid regular expression shows
+an inline error without scanning.
+
+Scan the selected tree through the current SFTP connection using read-only operations. Skip binary files and
+symbolic links. Bound the scan and the number of results. Keep the UI responsive and offer **Cancel** while
+scanning. Distinguish a finished search with no matches from a cancelled, limited or failed search so users can
+tell when results are incomplete. Each scan allows up to 128 directories, 8,192 listing entries, 512 candidate
+files, 16 descendant levels, 2 MiB per file, 16 MiB of file contents in total, 1,000 matching lines and 20 seconds
+of scan time. Each input accepts up to 1,024 UTF-8 bytes. The results contain one preview per matching line.
+The scan works on UTF-8 text and does not provide a snapshot of a directory being modified concurrently.
+
+Each result shows the file path, line number and matching text preview. Select a result to open the built-in
+editor and move to the reported line. Reuse an existing tab only for the same remote identity and full path.
+Jump within the current buffer when reusing a tab, preserving unsaved edits and the dirty state. Editing and
+saving continue through the existing editor and its conflict checks.
+
+Local folder search and the general Find in Files workflow are deferred. Batch replacement is outside this slice.
+Initial acceptance targets macOS. Windows and Linux desktop acceptance is deferred.
+
+### 2.22 SFTP conflict comparison (EDIT-002, first slice)
+
+After a save conflict, **Compare with remote** reads the current remote revision and opens a read-only
+comparison. Show unsaved local text on the left and reviewed remote text on the right. Keep both columns
+aligned and scrolled together, with independent line numbers, +/− markers and changed-row colors. A marker
+identifies a changed last line with no final newline. Group adjacent changed rows and show the current group
+and total count. The view selects the first group on opening. **Previous change** and **Next change** scroll
+both columns to the selected group, mark it in the left margin and stop at the ends.
+**Edit and view full files** restores the editable local buffer
+and a read-only remote buffer, including text clipped in the comparison. **Reload remote** asks before
+discarding local edits.
+
+Compute the comparison off the UI thread. Automatic alignment is limited to 50,000 lines and 2 MiB
+per side. Above the limit, show the full-file view. Use `similar` 2.7.0 (Apache-2.0), with a time limit
+that can group unmatched lines into larger changes. Comparison does not save or reload anything.
+Overwrite requires confirmation and a revision check against the reviewed snapshot. A subsequent
+remote change clears the review, preserves unsaved text and requires a new comparison.
+If the remote encoding or line endings changed, require reload before overwrite.
+In a connected Files list, select two files with Cmd/Ctrl-click or mark them with Space, then right-click
+one of them and choose **Compare files**. The files open side by side in list order in a separate read-only tab.
+Read the saved versions over that Files panel's SFTP connection. The comparison has no access to unsaved
+editor buffers and offers no write action. Show the host and both paths. Reuse the conflict view's line numbers,
+aligned columns, synchronized scrolling, change count and navigation. **View full files** displays the
+read-only snapshots, including when alignment exceeds its line limit. **Reload files** explicitly reads both
+paths again. Reject symbolic links, special files, binary data, unsupported encodings and files over 2 MiB.
+For files in different folders or on different connected hosts in the same workspace, right-click the first file and
+use **Select for comparison**. Navigate or switch to the second file and choose **Compare with baseline**.
+The baseline opens on the left. Both the diff and full-file views label each column with its originating host
+and path. Hover the label to read it in full. Each file is read through its own active SFTP connection. The
+comparison never connects or reconnects a host. If either source is unavailable, name it in the comparison error.
+The Files footer shows the baseline's host and path. The baseline survives folder and host-tab changes and can
+be reused, replaced, or removed with **Clear comparison baseline**. Disconnecting the baseline's source clears it.
+The two reads may observe different points in time. Captured output and routing tables remain outside this slice.
+
+### SSH pane after disconnect (SSH-012)
+
+The upper-right pane close button floats above the terminal. The top strip does not repeat the disconnect status.
+Keep other applicable indicators, such as the production label and logging status. The reconnect bar and Files
+disconnect card use the current interface language. The terminal records the disconnect line in the language selected
+when the stream started. Localize recognized SSH and SFTP
+disconnect reasons, including the address-assignment error. Keep host identifiers, OS error codes and unrecognized
+diagnostic details. Only a closed SFTP channel reports that the terminal still works.
 
 ## 3. The decisions everything else follows
 1. **Chrome is a dial, not a layout.**

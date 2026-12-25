@@ -7,6 +7,9 @@ New entries go under `## [Unreleased]`. Before a release is tagged, rename that 
 ## [Unreleased]
 
 ### Added
+- **SFTP editor menu.** Open With expands beside the Files context menu and opens to the left when there is not enough space on the right.
+- **Built-in SFTP editor (EDIT-001, EDIT-002).** Highlight Nginx, INI and dotenv files. The conflict comparison counts changes and lets you jump to the previous or next change.
+- **Remote Find in Folder (EDIT-101).** Search from a directory or the current location in Files with literal text, regular expressions and a filename filter. The read-only SFTP scan is bounded and cancellable. Results show the path, line and a preview. Open a result to jump to its line in the built-in editor while keeping unsaved edits.
 - **SSH session settings (SSH-113).** Expand Advanced settings to choose an SSH engine, configure keepalives and forwarding, or connect through ordered jump hosts and proxies. The editor keeps drafts across tabs and offers a separate command preview with copy feedback in English and Simplified Chinese.
 - **SSH private key import.** Paste a complete private key or drop a file in the session editor or Credentials. Pasted keys are masked and must be stored in Credentials before saving a session. File selection still supports path-based sessions.
 - **SSH session passwords.** Choose Store in Credentials beside the password field to create a credential for the current host and select it in the editor. The credential is saved immediately, even if you later cancel the session.

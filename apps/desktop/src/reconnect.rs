@@ -15,15 +15,14 @@
 //!   credentials go through the normal release rules. Nothing typed into the earlier connection is kept or resent.
 
 use crate::connect::SshTarget;
+use crate::i18n::text as tr;
 use crate::terminal_view::{Identity, Launch};
+use gpui::App;
 use jettyterm_sessions::{Entry, Kind};
 use jettyterm_terminal::Command;
 
 /// The reason a pane shows after the user's own Disconnect (not a lost connection).
 pub const BY_USER: &str = "disconnected by you";
-
-/// The reconnect bar after the user's own Disconnect: only R or the button reconnects.
-pub const BY_USER_BAR: &str = "Disconnected by you. Press R or click Reconnect to connect again.";
 
 /// Where the pane's session is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -494,16 +493,169 @@ pub fn launch(
 
 /// What the bar says while a PROD press is armed: the second press it waits for and where it connects (RC2 S7.04:
 /// "PROD: press R again or click Reconnect to connect to …"). `None` for Close, which is never armed.
-pub fn armed_text(ask: Ask, dest: &str) -> Option<String> {
-    match ask {
-        Ask::Reconnect => Some(format!(
-            "PROD: press R again or click Reconnect to connect to {dest}"
-        )),
-        Ask::Duplicate => Some(format!(
-            "PROD: press N again or click Duplicate to open {dest} in a new tab"
-        )),
-        Ask::Close => None,
+pub fn armed_text(ask: Ask, dest: &str, cx: &App) -> Option<String> {
+    let message = match ask {
+        Ask::Reconnect => tr(
+            cx,
+            "terminal-rc-arm-reconnect",
+            "PROD: press R again or click Reconnect to connect to $host",
+        ),
+        Ask::Duplicate => tr(
+            cx,
+            "terminal-rc-arm-duplicate",
+            "PROD: press N again or click Duplicate as new tab to open $host in a new tab",
+        ),
+        Ask::Close => return None,
+    };
+    Some(message.replace("$host", dest))
+}
+
+/// Localize known disconnect diagnostics and keep unrecognized details intact.
+pub(crate) struct ReasonText {
+    lost: String,
+    remote_closed: String,
+    exit_code: String,
+    signal: String,
+    target: String,
+    address_unavailable: String,
+    ssh_ended: String,
+    ssh_ended_with_reason: String,
+    sftp_closed: String,
+    terminal_disconnected: String,
+}
+
+impl ReasonText {
+    pub(crate) fn new(cx: &App) -> Self {
+        Self {
+            lost: tr(cx, "terminal-disconnect-lost", "connection lost: $reason"),
+            remote_closed: tr(cx, "terminal-disconnect-remote", "closed by the remote end"),
+            exit_code: tr(cx, "terminal-disconnect-exit-code", "exit code $code"),
+            signal: tr(cx, "terminal-disconnect-signal", "killed by signal $signal"),
+            target: tr(cx, "ssh-disconnect-target", "target $target: $reason"),
+            address_unavailable: tr(
+                cx,
+                "ssh-disconnect-address-unavailable",
+                "Can't assign requested address (os error $code)",
+            ),
+            ssh_ended: tr(cx, "file-ssh-ended", "The SSH connection ended."),
+            ssh_ended_with_reason: tr(
+                cx,
+                "file-ssh-ended-reason",
+                "The SSH connection ended ($reason)",
+            ),
+            sftp_closed: tr(
+                cx,
+                "file-sftp-channel-closed",
+                "The SFTP channel closed. The terminal keeps working.",
+            ),
+            terminal_disconnected: tr(
+                cx,
+                "file-terminal-disconnected",
+                "The terminal was disconnected. Reconnect it to use Files again.",
+            ),
+        }
     }
+
+    pub(crate) fn describe(&self, reason: &str) -> String {
+        if reason == "closed by the remote end" {
+            self.remote_closed.clone()
+        } else if let Some(detail) = reason.strip_prefix("connection lost: ") {
+            self.lost.replace("$reason", &self.describe_ssh(detail))
+        } else if let Some(code) = reason.strip_prefix("exit code ") {
+            self.exit_code.replace("$code", code)
+        } else if let Some(signal) = reason.strip_prefix("killed by signal ") {
+            self.signal.replace("$signal", signal)
+        } else {
+            self.describe_ssh(reason)
+        }
+    }
+
+    pub(crate) fn describe_file_disconnect(&self, reason: &str) -> String {
+        match reason {
+            "the SSH connection ended" => self.ssh_ended.clone(),
+            "the SFTP channel closed; the terminal keeps working" => self.sftp_closed.clone(),
+            "Disconnected: reconnect the terminal to use Files again." => {
+                self.terminal_disconnected.clone()
+            }
+            _ => {
+                if let Some(detail) = reason
+                    .strip_prefix("the SSH connection ended (")
+                    .and_then(|detail| detail.strip_suffix(')'))
+                {
+                    self.ssh_ended_with_reason
+                        .replace("$reason", &self.describe(detail))
+                } else {
+                    self.describe(reason)
+                }
+            }
+        }
+    }
+
+    fn describe_ssh(&self, reason: &str) -> String {
+        let describe_error = |error: &str| {
+            // Match the OS text as well as the code. Numeric OS errors alone are platform-specific.
+            let code = error
+                .strip_prefix("Can't assign requested address (os error ")
+                .or_else(|| error.strip_prefix("Cannot assign requested address (os error "))
+                .and_then(|code| code.strip_suffix(')'));
+            match code {
+                Some(code @ ("49" | "99")) => self.address_unavailable.replace("$code", code),
+                _ => error.to_owned(),
+            }
+        };
+        if let Some((target, error)) = reason
+            .strip_prefix("target ")
+            .and_then(|detail| detail.split_once(": "))
+        {
+            self.target
+                .replace("$reason", &describe_error(error))
+                .replace("$target", target)
+        } else {
+            describe_error(reason)
+        }
+    }
+}
+
+#[gpui::test]
+fn file_disconnect_describes_the_ssh_error_and_tracks_language(cx: &mut gpui::TestAppContext) {
+    use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+
+    let reason = "the SSH connection ended (target ops@[::1]:22: Can't assign requested address (os error 49))";
+    cx.update(|cx| {
+        install_initial_language(Language::SimplifiedChinese, cx);
+        let zh = ReasonText::new(cx);
+        assert_eq!(
+            zh.describe_file_disconnect(reason),
+            "SSH 连接已结束（目标 ops@[::1]:22：无法分配请求的地址（系统错误 49））"
+        );
+        assert_eq!(
+            zh.describe_file_disconnect("the SFTP channel closed; the terminal keeps working"),
+            "SFTP 通道已关闭，终端仍可使用。"
+        );
+        assert_eq!(
+            zh.describe_file_disconnect("the SSH connection ended (target ops@fixture:22: server diagnostic)"),
+            "SSH 连接已结束（目标 ops@fixture:22：server diagnostic）"
+        );
+        assert_eq!(
+            zh.describe_file_disconnect("Disconnected: reconnect the terminal to use Files again."),
+            "终端已断开。重新连接终端后即可使用文件面板。"
+        );
+        assert_eq!(
+            zh.describe("connection lost: Cannot assign requested address (os error 99)"),
+            "连接中断：无法分配请求的地址（系统错误 99）"
+        );
+
+        change_language_in_memory(Language::English, cx);
+        let en = ReasonText::new(cx);
+        assert_eq!(
+            en.describe_file_disconnect(reason),
+            "The SSH connection ended (target ops@[::1]:22: Can't assign requested address (os error 49))"
+        );
+        assert_eq!(
+            en.describe_file_disconnect("unrecognized server diagnostic"),
+            "unrecognized server diagnostic"
+        );
+    });
 }
 
 /// Tab order of the reconnect bar (RC1 S7.04): from the terminal (`None`) Tab goes to the first button and
@@ -803,17 +955,30 @@ mod tests {
     }
 
     /// RC2 S7.04: the armed bar names the second press and the destination; Close has no armed text.
-    #[test]
-    fn the_armed_bar_says_press_again() {
-        assert_eq!(
-            armed_text(Ask::Reconnect, "db1.example").as_deref(),
-            Some("PROD: press R again or click Reconnect to connect to db1.example")
-        );
-        assert_eq!(
-            armed_text(Ask::Duplicate, "db1.example").as_deref(),
-            Some("PROD: press N again or click Duplicate to open db1.example in a new tab")
-        );
-        assert_eq!(armed_text(Ask::Close, "db1.example"), None);
+    #[gpui::test]
+    fn the_armed_bar_says_press_again(cx: &mut gpui::TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+        cx.update(|cx| {
+            install_initial_language(Language::English, cx);
+            assert_eq!(
+                armed_text(Ask::Reconnect, "db1.example", cx).as_deref(),
+                Some("PROD: press R again or click Reconnect to connect to db1.example")
+            );
+            assert_eq!(
+                armed_text(Ask::Duplicate, "db1.example", cx).as_deref(),
+                Some("PROD: press N again or click Duplicate as new tab to open db1.example in a new tab")
+            );
+            assert_eq!(armed_text(Ask::Close, "db1.example", cx), None);
+            change_language_in_memory(Language::SimplifiedChinese, cx);
+            assert_eq!(
+                armed_text(Ask::Reconnect, "db1.example", cx).as_deref(),
+                Some("PROD：再次按 R 或点击「重新连接」以连接到 db1.example")
+            );
+            assert_eq!(
+                armed_text(Ask::Duplicate, "db1.example", cx).as_deref(),
+                Some("PROD：再次按 N 或点击「复制到新标签页」以在新标签页打开 db1.example")
+            );
+        });
     }
 
     #[test]

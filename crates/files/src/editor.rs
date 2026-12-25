@@ -1,0 +1,250 @@
+//! EDIT-001. Byte-preserving snapshots on the panel's authenticated SFTP session.
+//! The caller binds revisions to the same connection identity across reconnects.
+use crate::{Files, Request, join_remote, parent_remote, part_name};
+use russh_sftp::{
+    client::{SftpSession, fs::Metadata},
+    protocol::OpenFlags,
+};
+use sha2::{Digest, Sha256};
+use std::{fmt, sync::mpsc};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+pub const EDITOR_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Attributes {
+    size: u64,
+    mtime: u32,
+    mode: u32,
+    uid: u32,
+    gid: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditorRevision {
+    path: String,
+    attrs: Attributes,
+    digest: [u8; 32],
+}
+
+#[derive(Clone)]
+pub struct EditorFile {
+    pub bytes: Vec<u8>,
+    pub revision: EditorRevision,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EditorError {
+    Conflict,
+    TooLarge,
+    UnsafePath,
+    Unsupported,
+    Busy,
+    Verification,
+    Remote(String),
+}
+
+impl fmt::Display for EditorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Conflict => "The remote file changed. Reload before saving.",
+            Self::TooLarge => "The editor limit is 2 MiB.",
+            Self::UnsafePath => "Editing requires a regular file, not a link or special file.",
+            Self::Unsupported => {
+                "Editing requires SFTP with full file attributes and atomic replacement."
+            }
+            Self::Busy => "The editor queue is full. Retry shortly.",
+            Self::Verification => "File contents or permissions could not be verified.",
+            Self::Remote(reason) => reason,
+        })
+    }
+}
+impl std::error::Error for EditorError {}
+fn remote(e: impl fmt::Display) -> EditorError {
+    EditorError::Remote(e.to_string())
+}
+
+pub(crate) type Outcome = Result<EditorFile, EditorError>;
+pub(crate) struct Job {
+    path: String,
+    save: Option<(Vec<u8>, EditorRevision)>,
+    pub reply: mpsc::Sender<Outcome>,
+}
+
+impl fmt::Debug for Job {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EditorJob")
+            .field("save", &self.save.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Files {
+    /// Receive off the UI thread. A disconnected receiver means no confirmed result.
+    pub fn read_editor(&self, path: String) -> mpsc::Receiver<Outcome> {
+        self.queue_editor(path, None)
+    }
+
+    /// Save against the last confirmed snapshot. Never retries an ambiguous commit.
+    pub fn save_editor(
+        &self,
+        path: String,
+        bytes: Vec<u8>,
+        expected: EditorRevision,
+    ) -> mpsc::Receiver<Outcome> {
+        self.queue_editor(path, Some((bytes, expected)))
+    }
+
+    fn queue_editor(
+        &self,
+        path: String,
+        save: Option<(Vec<u8>, EditorRevision)>,
+    ) -> mpsc::Receiver<Outcome> {
+        let (reply, rx) = mpsc::channel();
+        if save
+            .as_ref()
+            .is_some_and(|(bytes, _)| bytes.len() > EDITOR_MAX_BYTES)
+        {
+            let _ = reply.send(Err(EditorError::TooLarge));
+        } else {
+            let _ = self.tx.send(Request::Editor(Job { path, save, reply }));
+        }
+        rx
+    }
+}
+
+fn attrs(m: Metadata) -> Result<Attributes, EditorError> {
+    use EditorError::Unsupported;
+    if !m.file_type().is_file() {
+        return Err(EditorError::UnsafePath);
+    }
+    let size = m.size.ok_or(Unsupported)?;
+    if size > EDITOR_MAX_BYTES as u64 {
+        return Err(EditorError::TooLarge);
+    }
+    Ok(Attributes {
+        size,
+        mtime: m.mtime.ok_or(Unsupported)?,
+        mode: m.permissions.ok_or(Unsupported)? & 0o7777,
+        uid: m.uid.ok_or(Unsupported)?,
+        gid: m.gid.ok_or(Unsupported)?,
+    })
+}
+
+async fn stat(s: &SftpSession, path: &str) -> Result<Attributes, EditorError> {
+    attrs(s.symlink_metadata(path).await.map_err(remote)?)
+}
+
+async fn snapshot(s: &SftpSession, path: &str) -> Outcome {
+    let before = stat(s, path).await?;
+    let mut file = s.open(path).await.map_err(remote)?;
+    if attrs(file.metadata().await.map_err(remote)?)? != before {
+        return Err(EditorError::Conflict);
+    }
+    let mut bytes = Vec::with_capacity(before.size as usize);
+    (&mut file)
+        .take(EDITOR_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(remote)?;
+    if bytes.len() > EDITOR_MAX_BYTES {
+        return Err(EditorError::TooLarge);
+    }
+    if bytes.len() as u64 != before.size || stat(s, path).await? != before {
+        return Err(EditorError::Conflict);
+    }
+    let revision = EditorRevision {
+        path: path.into(),
+        attrs: before,
+        digest: Sha256::digest(&bytes).into(),
+    };
+    Ok(EditorFile { bytes, revision })
+}
+
+impl Job {
+    pub async fn run(&self, s: &SftpSession, atomic: bool, control: &crate::Control) -> Outcome {
+        let path = self.path.as_str();
+        if !path.starts_with('/')
+            || path.contains('\0')
+            || path[1..].split('/').any(|p| matches!(p, "" | "." | ".."))
+        {
+            return Err(EditorError::UnsafePath);
+        }
+        let Some((bytes, expected)) = &self.save else {
+            return snapshot(s, path).await;
+        };
+        if expected.path != path || stat(s, path).await? != expected.attrs {
+            return Err(EditorError::Conflict);
+        }
+        // Never grant setuid/setgid to edited contents. A writable directory alone
+        // must not allow bypassing the original file's write access check.
+        if expected.attrs.mode & 0o7000 != 0 {
+            return Err(EditorError::Unsupported);
+        }
+        let mut check = s
+            .open_with_flags(path, OpenFlags::WRITE)
+            .await
+            .map_err(remote)?;
+        check.shutdown().await.map_err(remote)?;
+        let tmp = join_remote(&parent_remote(path), &part_name("editor"))
+            .ok_or(EditorError::UnsafePath)?;
+        let mut private = Metadata::empty();
+        private.permissions = Some(0o600);
+        let mut file = s
+            .open_with_flags_and_attributes(
+                tmp.as_str(),
+                OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE,
+                private,
+            )
+            .await
+            .map_err(remote)?;
+        let result = async {
+            let initial = attrs(file.metadata().await.map_err(remote)?)?;
+            if initial.size != 0 || initial.mode & !0o600 != 0 {
+                return Err(EditorError::Verification);
+            }
+            file.write_all(bytes).await.map_err(remote)?;
+            file.flush().await.map_err(remote)?;
+            let old = &expected.attrs;
+            if (initial.uid, initial.gid) != (old.uid, old.gid) {
+                let mut owner = Metadata::empty();
+                owner.uid = Some(old.uid);
+                owner.gid = Some(old.gid);
+                file.set_metadata(owner).await.map_err(remote)?;
+            }
+            let mut mode = Metadata::empty();
+            mode.permissions = Some(old.mode);
+            file.set_metadata(mode).await.map_err(remote)?;
+            file.sync_all().await.map_err(remote)?;
+            file.shutdown().await.map_err(remote)?;
+            let mut staged = snapshot(s, &tmp).await?;
+            let new = &staged.revision.attrs;
+            if staged.bytes != *bytes
+                || (new.uid, new.gid, new.mode) != (old.uid, old.gid, old.mode)
+            {
+                return Err(EditorError::Verification);
+            }
+            // SFTP v3 has no compare-and-swap. Recheck contents immediately
+            // before POSIX rename. Never unlink the original as a fallback.
+            if snapshot(s, path).await?.revision != *expected {
+                return Err(EditorError::Conflict);
+            }
+            if stat(s, &tmp).await? != *new {
+                return Err(EditorError::Verification);
+            }
+            if control.closed.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(remote("The file session closed before saving."));
+            }
+            if !atomic || !s.posix_rename(tmp.as_str(), path).await.map_err(remote)? {
+                return Err(EditorError::Unsupported);
+            }
+            staged.revision.path = path.into();
+            Ok(staged)
+        }
+        .await;
+        if result.is_err() {
+            let _ = s.remove_file(tmp.as_str()).await;
+        }
+        result
+    }
+}

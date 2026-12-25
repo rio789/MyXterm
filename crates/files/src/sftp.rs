@@ -68,6 +68,19 @@ impl RemoteFs for SftpFs<'_> {
     type Reader = File;
     type Handle = File;
 
+    async fn edit(
+        &self,
+        job: &crate::editor::Job,
+        atomic: bool,
+        control: &crate::Control,
+    ) -> crate::editor::Outcome {
+        job.run(self.sftp, atomic, control).await
+    }
+
+    async fn search(&self, job: crate::search::Job) {
+        job.run(self.transport).await;
+    }
+
     fn caps(&self) -> Caps {
         Caps {
             exclusive_create: true,

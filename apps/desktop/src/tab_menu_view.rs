@@ -767,7 +767,7 @@ impl Workspace {
             self.activate(self.active, window, cx);
             return;
         }
-        self.close_now(tabs, window, cx);
+        self.close_with_editors(tabs, window, cx);
     }
 
     /// Rebind the file panel and any Commander view to the system SSH pane's new control socket.

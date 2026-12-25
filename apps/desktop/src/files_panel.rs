@@ -9,9 +9,11 @@
 //! engine's own thread (`jettyterm-files`); the UI thread only receives events. Focus moves only on a user action.
 
 mod context_menu;
+mod editors;
+mod text_search;
 use crate::assets::icon;
 use crate::connect::SshTarget;
-use crate::file_conn::{ConflictCard, Conn, ConnEvent, FileConn, Outcome, folder_history_summary};
+use crate::file_conn::{ConflictCard, Conn, ConnEvent, FileConn, Outcome};
 use crate::file_list::{
     Columns, FileList, ListHost, MONO_CHAR_PX, Side, UI_CHAR_PX, crumbs, display_name, fit_crumbs,
     human_size, middle_ellipsis, modified_label, now_secs, path_ellipsis, perms_label, tail_cols,
@@ -459,6 +461,8 @@ pub struct FilesPanel {
     list_focus: FocusHandle,
     path_field: Option<Field>,
     popup: Option<context_menu::Popup>,
+    comparison_baseline: Entity<ComparisonBaseline>,
+    text_search: Option<text_search::FolderSearch>,
     edits: std::collections::HashMap<String, context_menu::EditCopy>,
     creating_file: bool,
     start_dir: Option<String>,
@@ -689,6 +693,35 @@ struct Chmod {
     field: Field,
 }
 
+/// A saved remote file, bound to the connection from which it was selected.
+#[derive(Clone)]
+pub struct ComparisonFile {
+    pub(crate) connection: gpui::WeakEntity<FileConn>,
+    pub(crate) path: String,
+    pub(crate) host: String,
+    pub(crate) environment: Option<String>,
+}
+
+impl ComparisonFile {
+    pub(crate) fn live_connection(&self, cx: &App) -> Option<Entity<FileConn>> {
+        let connection = self.connection.upgrade()?;
+        let fc = connection.read(cx);
+        (fc.conn == Conn::Ready && fc.files().is_some()).then_some(connection)
+    }
+
+    pub(crate) fn label(&self) -> String {
+        format!(
+            "{} · {}",
+            display_name(&self.host),
+            display_name(&self.path)
+        )
+    }
+}
+
+/// The baseline is shared by the Files panels in one workspace.
+#[derive(Default)]
+pub(crate) struct ComparisonBaseline(Option<ComparisonFile>);
+
 /// What the Files panel asks the workspace to do.
 pub enum FilesEvent {
     StartDirectory(String),
@@ -696,6 +729,19 @@ pub enum FilesEvent {
     ShowHidden(bool),
     /// [`FilesPanel::sftp`] changed (the dock follows it: files_auto).
     SftpChanged,
+    /// Open a built-in editor on this panel's connection, independent of subsequent navigation.
+    OpenEditor {
+        dir: String,
+        name: String,
+    },
+    CompareFiles {
+        files: [ComparisonFile; 2],
+    },
+    OpenSearchHit {
+        dir: String,
+        name: String,
+        line: usize,
+    },
     /// "Open in Commander" was pressed in the dock header.
     OpenCommander,
 }
@@ -820,14 +866,28 @@ impl ListHost for FilesPanel {
         _: Side,
         vi: usize,
         click_count: usize,
-        _: Modifiers,
+        modifiers: Modifiers,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.list_focus, cx);
         self.path_field = None;
+        if modifiers.platform || modifiers.control {
+            if let Some(name) = self.list.entry_at(vi).map(|entry| entry.name.clone()) {
+                if self.list.marked.is_empty()
+                    && let Some(previous) = self.list.selected_entry().filter(|e| e.name != name)
+                {
+                    self.list.marked.insert(previous.name.clone());
+                }
+                if !self.list.marked.remove(&name) {
+                    self.list.marked.insert(name);
+                }
+            }
+        } else {
+            self.list.marked.clear();
+        }
         self.list.selected = Some(vi);
-        if click_count >= 2 {
+        if click_count >= 2 && !(modifiers.platform || modifiers.control) {
             self.open(vi, cx);
         }
         cx.notify();
@@ -892,6 +952,8 @@ impl FilesPanel {
             list_focus: cx.focus_handle(),
             path_field: None,
             popup: None,
+            comparison_baseline: cx.new(|_| ComparisonBaseline::default()),
+            text_search: None,
             edits: Default::default(),
             creating_file: false,
             start_dir,
@@ -945,6 +1007,16 @@ impl FilesPanel {
         self.popup = None;
         self.home = home;
         if self.conn != Conn::Ready {
+            if self
+                .comparison_baseline
+                .read(cx)
+                .0
+                .as_ref()
+                .is_some_and(|base| base.connection.entity_id() == self.fc.entity_id())
+            {
+                self.set_comparison_baseline(None, cx);
+            }
+            self.interrupt_text_search();
             self.interrupt_edits(cx);
         }
         self.ever_ready = ever_ready;
@@ -1080,10 +1152,8 @@ impl FilesPanel {
             | ConnEvent::OperationFailed { .. } => {}
             ConnEvent::TransferEnded(ended) => {
                 self.edit_transfer_ended(&ended, cx);
-                let refresh =
-                    ended.upload && ended.ok && ended.last_into_dir && ended.dir == self.list.path;
-                if refresh && self.conn == Conn::Ready && !self.loading {
-                    self.navigate(self.list.path.clone(), Pending::Refresh, cx);
+                if ended.upload && ended.ok && ended.last_into_dir {
+                    self.refresh_after_save(&ended.dir, cx);
                 }
             }
         }
@@ -1104,6 +1174,61 @@ impl FilesPanel {
         self.notice = None;
         self.pending = pending;
         self.requested = path;
+    }
+
+    pub(crate) fn share_comparison_baseline(
+        &mut self,
+        baseline: Entity<ComparisonBaseline>,
+        cx: &mut Context<Self>,
+    ) {
+        self._subs
+            .push(cx.observe(&baseline, |_, _, cx| cx.notify()));
+        self.comparison_baseline = baseline;
+    }
+
+    fn set_comparison_baseline(&mut self, file: Option<ComparisonFile>, cx: &mut Context<Self>) {
+        self.comparison_baseline.update(cx, |baseline, cx| {
+            baseline.0 = file;
+            cx.notify();
+        });
+    }
+
+    pub(crate) fn comparison_file(&self, path: String) -> ComparisonFile {
+        ComparisonFile {
+            connection: self.fc.downgrade(),
+            path,
+            host: self.label.clone(),
+            environment: self.environment.clone(),
+        }
+    }
+
+    pub(crate) fn host_label(&self) -> &str {
+        &self.label
+    }
+
+    pub(crate) fn environment(&self) -> Option<&str> {
+        self.environment.as_deref()
+    }
+
+    pub(crate) fn connection(&self) -> &Entity<FileConn> {
+        &self.fc
+    }
+
+    /// Resolve the live SFTP handle for each request, including after reconnect. SCP cannot edit.
+    pub(crate) fn editor_files<'a>(&'a self, cx: &'a App) -> Option<&'a jettyterm_files::Files> {
+        let fc = self.connection().read(cx);
+        if fc.conn != Conn::Ready {
+            return None;
+        }
+        fc.files()
+    }
+
+    /// Never redirect an in-progress browse when a background editor finishes saving.
+    pub(crate) fn refresh_after_save(&mut self, dir: &str, cx: &mut Context<Self>) {
+        if self.conn == Conn::Ready && !self.loading && self.list.path == dir {
+            self.navigate(dir.to_owned(), Pending::Refresh, cx);
+            cx.notify();
+        }
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -1831,6 +1956,7 @@ impl FilesPanel {
             k if k == keys::PERMISSIONS => self.begin_chmod(window, cx),
             k if k == keys::DELETE => self.begin_delete(false, cx),
             "f2" => self.begin_rename(window, cx),
+            "space" | "insert" => self.list.toggle_mark_and_advance(),
             "down" => self.list.select(cur.map_or(0, |i| i + 1)),
             "up" => self.list.select(cur.map_or(0, |i| i.saturating_sub(1))),
             "pagedown" => self.list.select(cur.map_or(0, |i| i + page)),
@@ -1844,7 +1970,10 @@ impl FilesPanel {
             "escape" => match list_escape(self.nav.id) {
                 Some(safe) => self.press(safe, window, cx),
                 None if self.confirm_delete.is_some() => self.confirm_delete = None,
-                None => self.list.selected = None,
+                None => {
+                    self.list.marked.clear();
+                    self.list.selected = None;
+                }
             },
             _ => return,
         }
@@ -2404,7 +2533,10 @@ impl FilesPanel {
             let last = all.len() - 1;
             let mut row = row
                 .cursor_text()
-                .tooltip(tip("Edit path", keys::EDIT_PATH_CAPS))
+                .tooltip(tip(
+                    crate::i18n::text(cx, "sftp-toolbar-edit-path", "Edit path"),
+                    keys::EDIT_PATH_CAPS,
+                ))
                 .on_click(cx.listener(|p, _, window, cx| p.begin_path_edit(window, cx)));
             let mut shown: Vec<usize> = vec![0];
             shown.extend(start..all.len());
@@ -3336,17 +3468,36 @@ impl FilesPanel {
                 .flex()
                 .gap(px(6.0))
                 .child(
-                    text_button("files-scp-download", "Download", true)
-                        .tooltip(tip(
+                    text_button(
+                        "files-scp-download",
+                        tr(cx, "sftp-menu-download", "Download"),
+                        true,
+                    )
+                    .tooltip(tip(
+                        tr(
+                            cx,
+                            "sftp-scp-download-tip",
                             "Copies the typed file into your Downloads folder",
-                            &["↵"],
-                        ))
-                        .on_click(cx.listener(|p, _, _, cx| p.scp_download(cx))),
+                        ),
+                        &["↵"],
+                    ))
+                    .on_click(cx.listener(|p, _, _, cx| p.scp_download(cx))),
                 )
                 .child(
-                    text_button("files-scp-upload", "Upload files…", false)
-                        .tooltip(tip("Sends the files you pick into the typed folder", &[]))
-                        .on_click(cx.listener(|p, _, _, cx| p.scp_upload(cx))),
+                    text_button(
+                        "files-scp-upload",
+                        tr(cx, "sftp-scp-upload", "Upload files…"),
+                        false,
+                    )
+                    .tooltip(tip(
+                        tr(
+                            cx,
+                            "sftp-scp-upload-tip",
+                            "Sends the files you pick into the typed folder",
+                        ),
+                        &[],
+                    ))
+                    .on_click(cx.listener(|p, _, _, cx| p.scp_upload(cx))),
                 ),
         );
         if let Some(ask) = ask {
@@ -3491,10 +3642,10 @@ impl FilesPanel {
                     "disconnected",
                     color::TEXT_TERTIARY,
                     crate::i18n::text(cx, "file-list-disconnected", "Files disconnected"),
-                    vec![
-                        (reason.clone(), false),
-                        (crate::i18n::text(cx, "file-list-unaffected", "The terminal is not affected."), false),
-                    ],
+                    vec![(
+                        crate::reconnect::ReasonText::new(cx).describe_file_disconnect(reason),
+                        false,
+                    )],
                 )
                 .when(can_retry, |d| {
                     d.child(
@@ -4031,11 +4182,7 @@ impl FilesPanel {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(c(color::HOVER)))
                                     .tooltip(tip(
-                                        if zh {
-                                            "取消传输"
-                                        } else {
-                                            "Cancel transfer"
-                                        },
+                                        tr(cx, "sftp-transfer-cancel", "Cancel transfer"),
                                         &[],
                                     ))
                                     .on_click(cx.listener(move |p, _, _, cx| {
@@ -4089,34 +4236,33 @@ impl FilesPanel {
             );
         }
         for (i, f) in tm.history.iter().enumerate() {
-            let (icon_name, icon_col, detail) = match &f.outcome {
-                Outcome::Done(at, check) => ("status-ok", color::OK, format!("{check} · {at}")),
-                Outcome::Folder(at, summary) => {
-                    let (icon, color) = if summary.complete() {
-                        ("status-ok", color::OK)
-                    } else {
-                        ("status-error", color::WARN)
-                    };
-                    (
-                        icon,
-                        color,
-                        format!("{} · {at}", folder_history_summary(summary, zh)),
-                    )
+            let (icon_name, icon_col) = match &f.outcome {
+                Outcome::Done(..) => ("status-ok", color::OK),
+                Outcome::Folder(_, summary) if summary.complete() => ("status-ok", color::OK),
+                Outcome::Folder(..) => ("status-error", color::WARN),
+                Outcome::Failed(_) => ("status-error", color::ERROR),
+                Outcome::Skipped(_) | Outcome::DirectWritePending(_) => {
+                    ("info", color::TEXT_TERTIARY)
                 }
-                Outcome::Failed(m) => ("status-error", color::ERROR, m.clone()),
-                Outcome::Skipped(why) => ("info", color::TEXT_TERTIARY, format!("skipped: {why}")),
-                Outcome::Cancelled => ("close", color::TEXT_TERTIARY, "cancelled".to_string()),
+                Outcome::Cancelled => ("close", color::TEXT_TERTIARY),
             };
+            let detail = f.outcome.detail(zh);
             let reveal = match &f.outcome {
-                Outcome::Done(at, _) | Outcome::Folder(at, ..) if !f.upload => {
+                Outcome::Done(at, ..) | Outcome::Folder(at, ..) if !f.upload => {
                     Some(PathBuf::from(at))
                 }
                 _ => None,
             };
+            let direction = match (f.upload, zh) {
+                (true, true) => "上传",
+                (false, true) => "下载",
+                (true, false) => "Upload",
+                (false, false) => "Download",
+            };
             let full = if zh {
-                format!("{}：{detail}", f.name)
+                format!("{direction} {}：{detail}", f.name)
             } else {
-                format!("{}: {detail}", f.name)
+                format!("{direction} {}: {detail}", f.name)
             };
             list = list.child(
                 div()
@@ -4142,6 +4288,11 @@ impl FilesPanel {
                             .hover(|s| s.bg(c(color::HOVER)))
                             .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path)))
                     })
+                    .child(div().flex_none().child(icon(
+                        if f.upload { "arrow-up" } else { "arrow-down" },
+                        14.0,
+                        color::TEXT_SECONDARY,
+                    )))
                     .child(icon(icon_name, 14.0, icon_col))
                     .child({
                         let duration = if f.elapsed.as_secs() == 0 {
@@ -4240,6 +4391,9 @@ impl FilesPanel {
 impl Render for FilesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_card(window, cx);
+        if self.text_search.is_some() {
+            crate::remote_editor::sync_component_theme(window, cx);
+        }
         let ready = self.conn == Conn::Ready;
         let width = self.width.clone();
         let entity = cx.entity().downgrade();
@@ -4249,7 +4403,7 @@ impl Render for FilesPanel {
             .as_ref()
             .is_some_and(|f| f.focus.is_focused(window));
         let current = self.list.path.clone();
-        let show_list_chrome = ready && self.error.is_none();
+        let show_list_chrome = ready && self.error.is_none() && self.text_search.is_none();
         div()
             .size_full()
             .relative()
@@ -4290,7 +4444,9 @@ impl Render for FilesPanel {
                     cx,
                 ))
             })
-            .child(
+            .child(if let Some(search) = &self.text_search {
+                search.render(ready, &self.label, cx).into_any_element()
+            } else {
                 div()
                     .id("files-list-area")
                     .on_mouse_down(
@@ -4334,11 +4490,15 @@ impl Render for FilesPanel {
                     })
                     // A stale listing stays readable while the next one loads.
                     .when(self.loading, |d| d.opacity(0.6))
-                    .child(self.body(list_focused, scp_focused, cx)),
-            )
-            .child(self.footer(cx))
+                    .child(self.body(list_focused, scp_focused, cx))
+                    .into_any_element()
+            })
+            .when(self.text_search.is_none(), |d| {
+                d.children(self.comparison_base_status(cx))
+                    .child(self.footer(cx))
+            })
             .children(self.transfers(cx))
-            .children(self.popup_view(cx))
+            .children(self.popup_view(window, cx))
     }
 }
 

@@ -673,8 +673,23 @@ impl TerminalView {
             cell_width: 8,
             cell_height: 16,
         };
-        let session = Session::spawn_stream_seeded(spec, initial, prelude, notify)?;
+        let session = Self::spawn_stream_session(spec, initial, prelude, notify, cx)?;
         Ok(cx.new(|cx| TerminalView::from_parts(session, inbox, identity, cx)))
+    }
+
+    fn spawn_stream_session(
+        spec: StreamSpec,
+        size: Size,
+        prelude: &[u8],
+        notify: impl Fn(Notice) + Send + Sync + 'static,
+        cx: &App,
+    ) -> std::io::Result<Session> {
+        // Like the connection banners, terminal history keeps the language chosen at session start.
+        let line = crate::i18n::text(cx, "terminal-disconnect-line", "Disconnected: $reason");
+        let text = crate::reconnect::ReasonText::new(cx);
+        Session::spawn_stream_with_disconnect_line(spec, size, prelude, notify, move |reason| {
+            line.replace("$reason", &text.describe(reason))
+        })
     }
 
     /// Delivers a session's notices to the view: everything that arrived since the last wake-up, at once. The
@@ -1042,7 +1057,7 @@ impl TerminalView {
                 (Session::spawn_seeded(&cmd, size, &prelude, notify)?, None)
             }
             Launch::Stream(spec) => (
-                Session::spawn_stream_seeded(spec, size, &prelude, notify)?,
+                Self::spawn_stream_session(spec, size, &prelude, notify, cx)?,
                 None,
             ),
             Launch::Engine {
@@ -1050,7 +1065,7 @@ impl TerminalView {
                 requests,
                 prod,
             } => (
-                Session::spawn_stream_seeded(spec, size, &prelude, notify)?,
+                Self::spawn_stream_session(spec, size, &prelude, notify, cx)?,
                 Some((requests, prod)),
             ),
         };
@@ -3089,7 +3104,7 @@ impl TerminalView {
             }
         };
         let spec = strip_spec(&self.identity, self.environment.as_deref());
-        let state = if self.exited {
+        let state = if self.exited && !matches!(self.identity, Identity::Ssh(_)) {
             Some((
                 if self.identity.is_stream() {
                     "DISCONNECTED"
@@ -3410,7 +3425,9 @@ impl TerminalView {
                                 ),
                         )
                     })
-                    .when(pane_buttons, |d| d.child(Self::close_button(focused, cx))),
+                    .when(pane_buttons && !self.uses_floating_close(), |d| {
+                        d.child(Self::close_button(focused, cx))
+                    }),
             )
             .child(match spec.band {
                 StripBand::Env => crate::workspace::band(self.environment.as_deref(), false)
@@ -3421,6 +3438,10 @@ impl TerminalView {
                     .bg(c(col))
                     .into_any_element(),
             }))
+    }
+
+    fn uses_floating_close(&self) -> bool {
+        self.exited && matches!(self.identity, Identity::Ssh(_))
     }
 
     fn close_button(focused: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -3769,7 +3790,7 @@ impl Render for TerminalView {
         }
 
         let strip = self.identity_strip(focused, cx);
-        let floating_close = strip.is_none();
+        let floating_close = strip.is_none() || self.uses_floating_close();
         div()
             .flex()
             .flex_col()
@@ -3936,32 +3957,58 @@ impl TerminalView {
     /// readable; it never takes focus. State and reason, then Reconnect · Duplicate as new tab · Close. On PROD the
     /// first Reconnect / Duplicate arms and the bar says what the second press will do.
     fn reconnect_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::i18n::text as tr;
+        use crate::reconnect::ReasonText;
         let link = &self.link;
-        let (state, state_col) = match link.phase() {
-            Phase::Failed => ("RECONNECT FAILED", color::ERROR),
-            Phase::Reconnecting => ("RECONNECTING", color::ACCENT),
-            _ if link.is_by_user() => ("DISCONNECTED", color::TEXT_SECONDARY),
-            _ if self.identity.is_stream() => ("DISCONNECTED", color::WARN),
-            _ => ("EXITED", color::WARN),
+        let (key, fallback, state_col) = match link.phase() {
+            Phase::Failed => ("terminal-rc-failed", "RECONNECT FAILED", color::ERROR),
+            Phase::Reconnecting => ("terminal-rc-reconnecting", "RECONNECTING", color::ACCENT),
+            _ if link.is_by_user() => (
+                "terminal-rc-disconnected",
+                "DISCONNECTED",
+                color::TEXT_SECONDARY,
+            ),
+            _ if self.identity.is_stream() || matches!(self.identity, Identity::Ssh(_)) => {
+                ("terminal-rc-disconnected", "DISCONNECTED", color::WARN)
+            }
+            _ => ("terminal-rc-exited", "EXITED", color::WARN),
         };
+        let state = tr(cx, key, fallback);
         let dest = self.identity.default_title();
         let armed = link
             .armed()
-            .and_then(|a| crate::reconnect::armed_text(a, &dest));
+            .and_then(|a| crate::reconnect::armed_text(a, &dest, cx));
         let (detail, detail_col) = match armed {
             Some(text) => (text, color::PROD_TEXT),
             None => match (link.error(), link.reason()) {
-                (Some(e), _) => (format!("Couldn't reconnect: {e}"), color::ERROR),
+                (Some(e), _) => (
+                    tr(cx, "terminal-rc-error", "Couldn't reconnect: $reason")
+                        .replace("$reason", &ReasonText::new(cx).describe(e)),
+                    color::ERROR,
+                ),
                 (None, _) if link.is_by_user() => (
-                    crate::reconnect::BY_USER_BAR.to_string(),
+                    tr(
+                        cx,
+                        "terminal-rc-by-user",
+                        "Disconnected by you. Press R or click Reconnect to connect again.",
+                    ),
                     color::TEXT_SECONDARY,
                 ),
-                (None, Some(r)) => (r.to_string(), color::TEXT_SECONDARY),
-                (None, None) if self.identity.is_stream() => {
-                    ("The connection closed.".to_string(), color::TEXT_SECONDARY)
+                (None, Some(r)) => (ReasonText::new(cx).describe(r), color::TEXT_SECONDARY),
+                (None, None)
+                    if self.identity.is_stream() || matches!(self.identity, Identity::Ssh(_)) =>
+                {
+                    (
+                        tr(cx, "terminal-rc-closed", "The connection closed."),
+                        color::TEXT_SECONDARY,
+                    )
                 }
                 (None, None) => (
-                    "The process in this pane has exited.".to_string(),
+                    tr(
+                        cx,
+                        "terminal-rc-process-exited",
+                        "The process in this pane has exited.",
+                    ),
                     color::TEXT_SECONDARY,
                 ),
             },
@@ -3970,7 +4017,7 @@ impl TerminalView {
         let prod = link.prod();
         let armed = link.armed();
         let button = |id: &'static str,
-                      label: &'static str,
+                      label: String,
                       key: &'static str,
                       ask: Ask,
                       focus: &FocusHandle,
@@ -3978,7 +4025,7 @@ impl TerminalView {
             crate::workspace::focusable(div().id(id))
                 .track_focus(focus)
                 .role(gpui::Role::Button)
-                .aria_label(label)
+                .aria_label(label.clone())
                 .h(px(20.0))
                 .px_2()
                 .flex()
@@ -4007,6 +4054,7 @@ impl TerminalView {
         };
         div()
             .id("reconnect-bar")
+            .debug_selector(|| "reconnect-bar".into())
             .h(px(28.0))
             .flex_none()
             .px_3()
@@ -4036,20 +4084,21 @@ impl TerminalView {
             )
             .when(attempts > 0 && link.phase() == Phase::Dropped, |d| {
                 d.child(
-                    div()
-                        .flex_none()
-                        .text_color(c(color::TEXT_TERTIARY))
-                        .child(format!(
-                            "after {attempts} reconnect{}",
-                            if attempts == 1 { "" } else { "s" }
-                        )),
+                    div().flex_none().text_color(c(color::TEXT_TERTIARY)).child(
+                        if attempts == 1 {
+                            tr(cx, "terminal-rc-retry-one", "after $count reconnect")
+                        } else {
+                            tr(cx, "terminal-rc-retry-many", "after $count reconnects")
+                        }
+                        .replace("$count", &attempts.to_string()),
+                    ),
                 )
             })
             .when(prod, |d| d.child(crate::workspace::env_plate("prod", true)))
             .on_key_down(cx.listener(Self::bar_key))
             .child(button(
                 "rc-reconnect",
-                "Reconnect",
+                tr(cx, "terminal-rc-reconnect", "Reconnect"),
                 "R",
                 Ask::Reconnect,
                 &self.bar_focus[0],
@@ -4057,7 +4106,7 @@ impl TerminalView {
             ))
             .child(button(
                 "rc-duplicate",
-                "Duplicate as new tab",
+                tr(cx, "terminal-rc-duplicate", "Duplicate as new tab"),
                 "N",
                 Ask::Duplicate,
                 &self.bar_focus[1],
@@ -4065,7 +4114,7 @@ impl TerminalView {
             ))
             .child(button(
                 "rc-close",
-                "Close",
+                tr(cx, "terminal-rc-close", "Close"),
                 crate::platform::key("⌘W", "Ctrl+Shift+W"),
                 Ask::Close,
                 &self.bar_focus[2],
@@ -5761,6 +5810,102 @@ mod strip_ui_tests {
         cx.run_until_parked();
         assert_eq!(clicks.get(), 1);
         assert!(term.read_with(cx, |v, _| v.grid_size().1) > rows);
+    }
+
+    #[gpui::test]
+    fn disconnected_ssh_keeps_the_floating_close_and_localizes_the_notice(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+
+        let reason = "connection lost: target ops@127.0.0.1:22: Can't assign requested address (os error 49)";
+        let (host, cx) = cx.add_window_view(|_, cx| {
+            install_initial_language(Language::SimplifiedChinese, cx);
+            let spec = StreamSpec {
+                connecting: None,
+                connect: Box::new(move || {
+                    struct DropLink(&'static str);
+                    impl std::io::Read for DropLink {
+                        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                            Err(std::io::Error::other(self.0))
+                        }
+                    }
+                    Ok(jettyterm_terminal::Stream {
+                        reader: Box::new(DropLink(reason)),
+                        writer: Box::new(std::io::sink()),
+                        control: std::sync::Arc::new(jettyterm_terminal::NoControl),
+                        banner: None,
+                    })
+                }),
+            };
+            let target = crate::connect::parse("ops@127.0.0.1").unwrap();
+            let term = TerminalView::open_stream(spec, Identity::Ssh(target), cx).unwrap();
+            Host {
+                term,
+                left: 0.0,
+                right: 0.0,
+            }
+        });
+        cx.simulate_resize(size(px(1280.0), px(720.0)));
+        let term = host.read_with(cx, |h, _| h.term.clone());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !term.read_with(cx, |t, _| t.exited) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "stream did not disconnect"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+        }
+        cx.run_until_parked();
+        let ends = term.read_with(cx, |t, cx| {
+            assert_eq!(t.session.exit_reason().as_deref(), Some(reason));
+            assert_eq!(
+                crate::reconnect::ReasonText::new(cx).describe(reason),
+                "连接中断：目标 ops@127.0.0.1:22：无法分配请求的地址（系统错误 49）"
+            );
+            t.session.transcript()
+        });
+        assert!(
+            ends.contains(
+                "已断开：连接中断：目标 ops@127.0.0.1:22：无法分配请求的地址（系统错误 49）"
+            ),
+            "{ends:?}"
+        );
+        assert!(cx.debug_bounds("strip-row").is_none());
+        let close = cx
+            .debug_bounds("pane-close")
+            .expect("floating close after disconnect");
+        let bar = cx
+            .debug_bounds("reconnect-bar")
+            .expect("bottom reconnect bar");
+        assert!(close.bottom() < bar.top());
+        cx.update(|_, cx| change_language_in_memory(Language::English, cx));
+        cx.run_until_parked();
+        term.read_with(cx, |t, cx| {
+            assert_eq!(
+                crate::reconnect::ReasonText::new(cx).describe(reason),
+                reason
+            );
+            assert_eq!(t.session.transcript(), ends);
+        });
+        let labels = [
+            ("terminal-rc-disconnected", "DISCONNECTED", "已断开"),
+            ("terminal-rc-reconnect", "Reconnect", "重新连接"),
+            (
+                "terminal-rc-duplicate",
+                "Duplicate as new tab",
+                "复制到新标签页",
+            ),
+            ("terminal-rc-close", "Close", "关闭"),
+        ];
+        cx.update(|_, cx| {
+            for (key, en, _) in labels {
+                assert_eq!(crate::i18n::text(cx, key, ""), en);
+            }
+            change_language_in_memory(Language::SimplifiedChinese, cx);
+            for (key, _, zh) in labels {
+                assert_eq!(crate::i18n::text(cx, key, ""), zh);
+            }
+        });
     }
 
     fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {

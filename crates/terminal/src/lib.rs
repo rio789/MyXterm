@@ -579,6 +579,19 @@ impl Session {
         prelude: &[u8],
         notify: impl Fn(Notice) + Send + Sync + 'static,
     ) -> std::io::Result<Session> {
+        Self::spawn_stream_with_disconnect_line(spec, size, prelude, notify, |reason| {
+            format!("Disconnected: {reason}")
+        })
+    }
+
+    /// Draws the caller's disconnect message while retaining the original reason for diagnostics.
+    pub fn spawn_stream_with_disconnect_line(
+        spec: StreamSpec,
+        size: Size,
+        prelude: &[u8],
+        notify: impl Fn(Notice) + Send + Sync + 'static,
+        disconnect_line: impl FnOnce(&str) -> String + Send + 'static,
+    ) -> std::io::Result<Session> {
         let notify: Notify = Arc::new(notify);
         let sender_cell = Arc::new(OnceLock::new());
         let pending = Arc::new(Pending::default());
@@ -620,6 +633,7 @@ impl Session {
                 filter: reader_filter,
                 tee: reader_tee,
                 links: links.clone(),
+                disconnect_line: Box::new(disconnect_line),
             },
         )?;
         Ok(Session {

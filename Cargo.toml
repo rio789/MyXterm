@@ -41,4 +41,5 @@ split-debuginfo = "unpacked"
 # point 5): third_party/russh = the crates.io tarball named in scripts/vendor/russh.env + third_party/russh/myxterm.patch
 # (CI: `scripts/vendor/russh.sh check`). Keep the version equal to the one in Cargo.lock, or this patch is not used.
 [patch.crates-io]
+gpui-pre = { path = "third_party/gpui-pre" }
 russh = { path = "third_party/russh" }

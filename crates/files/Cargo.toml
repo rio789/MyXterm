@@ -10,6 +10,9 @@ license.workspace = true
 [dependencies]
 jettyterm-paths = { path = "../paths" }
 russh-sftp = "4"
+# Bounded line regex matching (EDIT-101). Same lockfile version as desktop.
+# https://github.com/rust-lang/regex, MIT OR Apache-2.0.
+regex = "=1.13.2"
 sha2 = "0.10"
 # Unpredictable per-transfer temporary names (already in the lockfile).
 getrandom = "0.3"

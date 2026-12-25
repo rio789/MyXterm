@@ -264,7 +264,11 @@ impl Workspace {
     fn updates_restart_request(&mut self, cx: &mut Context<Self>) {
         let live: usize = (0..self.tabs.len()).map(|i| self.live_panes(i, cx).0).sum();
         let work = self.quit_work(cx);
-        if !crate::updates::restart_asks(live, self.editor.is_some(), &work) {
+        if !crate::updates::restart_asks(
+            live,
+            self.editor.is_some() || self.editor_needs_close(cx),
+            &work,
+        ) {
             self.upd.restart_after = true;
             cx.quit();
             return;
@@ -301,12 +305,14 @@ impl Workspace {
                 self.refocus_active(window, cx);
             }
             SheetAction::RestartNow => {
-                self.upd.restart_after = true;
-                if mode == Some(SheetMode::Revert) {
-                    self.upd.revert_on_quit = true;
-                }
                 self.upd_sheet = None;
-                cx.quit();
+                self.start_editor_close(
+                    editor_tabs::EditorCloseTarget::Restart {
+                        revert: mode == Some(SheetMode::Revert),
+                    },
+                    window,
+                    cx,
+                );
             }
             SheetAction::Nothing => return,
         }

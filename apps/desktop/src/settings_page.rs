@@ -25,7 +25,7 @@ pub(crate) struct SettingDef {
     pub needs: Needs,
 }
 
-pub(crate) const SETTINGS: [SettingDef; 37] = [
+pub(crate) const SETTINGS: [SettingDef; 38] = [
     SettingDef {
         id: "theme",
         section: "Appearance",
@@ -295,6 +295,14 @@ pub(crate) const SETTINGS: [SettingDef; 37] = [
         help: "When an SSH session's server offers SFTP, the Files panel connects and opens by itself.",
         synonyms: &["sftp", "browser", "file manager", "auto", "panel", "dock"],
         needs: Needs::Reconnect,
+    },
+    SettingDef {
+        id: "default_editor",
+        section: "Files",
+        label: "Default editor",
+        help: "Edit SFTP files with this editor. Open With selects another editor for one file.",
+        synonyms: &["SFTP", "VS Code", "Cursor", "Zed", "编辑器"],
+        needs: Needs::Now,
     },
     SettingDef {
         id: "environment_labels",
@@ -641,6 +649,7 @@ impl Workspace {
             "toast_seconds" => self.toast_seconds != d.toast_seconds,
             "command_bar_pinned" => self.bar_pinned != d.command_bar_pinned,
             "command_bar_labels" => self.bar_labels != d.command_bar_labels,
+            "default_editor" => self.default_editor != d.default_editor,
             "files_auto_open" => self.files_auto != d.files_auto_open,
             "highlight_output" => self.highlight != d.highlight_output,
             "highlight_rich" => self.highlight_rich != d.highlight_rich,
@@ -694,6 +703,10 @@ impl Workspace {
             "toast_seconds" => self.toast_seconds = d.toast_seconds,
             "command_bar_pinned" => self.bar_pinned = d.command_bar_pinned,
             "command_bar_labels" => self.bar_labels = d.command_bar_labels,
+            "default_editor" => {
+                self.default_editor = d.default_editor;
+                cx.set_global(self.default_editor);
+            }
             "files_auto_open" => self.files_auto = d.files_auto_open,
             "rdp_client" => self.rdp_client = d.rdp_client,
             "vnc_client" => self.vnc_client = d.vnc_client,
@@ -1046,6 +1059,28 @@ impl Workspace {
             "mouse_middle" | "mouse_right" => self
                 .mouse_action_picker(id, locked.is_none(), cx)
                 .into_any_element(),
+            "default_editor" => {
+                let editors = crate::app_settings::FileEditor::available();
+                let labels: Vec<_> = editors.iter().map(|e| e.label(cx)).collect();
+                let selected = editors
+                    .iter()
+                    .position(|e| *e == self.default_editor)
+                    .unwrap_or(0);
+                self.segmented_control(
+                    "set-default-editor",
+                    &labels,
+                    selected,
+                    locked.is_none(),
+                    cx,
+                    move |ws, i, cx| {
+                        ws.default_editor = editors[i];
+                        cx.set_global(ws.default_editor);
+                        ws.save_settings();
+                        cx.notify();
+                    },
+                )
+                .into_any_element()
+            }
             "files_auto_open" => self
                 .switch(
                     "set-files",
@@ -1951,7 +1986,7 @@ impl Workspace {
 }
 
 /// Element ids of the per-row Reset buttons, in [`SETTINGS`] order.
-const SETTING_RESET_IDS: [&str; 37] = [
+const SETTING_RESET_IDS: [&str; 38] = [
     "reset-theme",
     "reset-language",
     "reset-toast-seconds",
@@ -1975,6 +2010,7 @@ const SETTING_RESET_IDS: [&str; 37] = [
     "reset-mouse-right",
     "reset-option-meta",
     "reset-files",
+    "reset-default-editor",
     "reset-env-labels",
     "reset-recent",
     "reset-tree-lock",
