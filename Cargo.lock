@@ -4168,6 +4168,46 @@ name = "jettyterm-alloc-cap"
 version = "0.1.0"
 
 [[package]]
+name = "jettyterm-compare-app"
+version = "0.1.0"
+dependencies = [
+ "blocking",
+ "gpui",
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui_platform",
+ "jettyterm-compare-core",
+ "jettyterm-compare-engine",
+ "jettyterm-compare-ui",
+ "tempfile",
+]
+
+[[package]]
+name = "jettyterm-compare-core"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "similar",
+]
+
+[[package]]
+name = "jettyterm-compare-engine"
+version = "0.1.0"
+dependencies = [
+ "jettyterm-compare-core",
+ "libc",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "jettyterm-compare-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "jettyterm-compare-core",
+]
+
+[[package]]
 name = "jettyterm-comport"
 version = "0.1.0"
 dependencies = [
@@ -4180,6 +4220,7 @@ version = "0.1.0"
 dependencies = [
  "blocking",
  "embed-resource",
+ "encoding_rs",
  "fluent-templates",
  "futures",
  "gethostname",
@@ -4188,6 +4229,9 @@ dependencies = [
  "gpui-kit-assets",
  "gpui_platform",
  "image",
+ "jettyterm-compare-core",
+ "jettyterm-compare-ui",
+ "jettyterm-editor-ui",
  "jettyterm-files",
  "jettyterm-highlight",
  "jettyterm-kbd-probe",
@@ -4218,17 +4262,40 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "similar",
  "tempfile",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
+ "unicode-segmentation",
+ "unicode-width",
+ "zeroize",
+]
+
+[[package]]
+name = "jettyterm-editor-engine"
+version = "0.1.0"
+dependencies = [
+ "blocking",
+ "gpui",
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui_platform",
+ "jettyterm-editor-ui",
+ "objc2 0.6.5",
+ "tempfile",
+ "url",
+]
+
+[[package]]
+name = "jettyterm-editor-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "gpui-component",
+ "tempfile",
  "tree-sitter-dockerfile-updated",
  "tree-sitter-dotenv",
  "tree-sitter-ini",
  "tree-sitter-nginx",
- "unicode-segmentation",
- "unicode-width",
- "zeroize",
 ]
 
 [[package]]
@@ -4236,6 +4303,7 @@ name = "jettyterm-files"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
+ "jettyterm-compare-core",
  "jettyterm-ftp",
  "jettyterm-paths",
  "jettyterm-vault",

@@ -79,7 +79,7 @@ const BUTTONS: [Btn; 5] = [
 ];
 const GROUPS: usize = 2;
 
-const NAV_BUTTONS: [Btn; 6] = [
+const NAV_BUTTONS: [Btn; 7] = [
     Btn {
         cmd: "a-new",
         id: "nav-new",
@@ -120,6 +120,13 @@ const NAV_BUTTONS: [Btn; 6] = [
         id: "nav-credentials",
         label: "Credentials",
         label_key: "navigation-credentials",
+        group: 0,
+    },
+    Btn {
+        cmd: "a-compare",
+        id: "nav-compare",
+        label: "Compare",
+        label_key: "menus-command-a-compare",
         group: 0,
     },
 ];
@@ -345,14 +352,14 @@ fn blocked_toolbar_tip(label: &str, why: &str, cx: &App) -> String {
 }
 
 impl Workspace {
-    /// The vertical rail keeps the six frequent session and tool commands within reach.
+    /// The vertical rail keeps frequent session and tool commands within reach.
     pub(super) fn navigation_rail(
         &mut self,
         full_width_status: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let cmds = crate::palette::commands();
-        let item_height = if self.navigation_labels { 54.0 } else { 40.0 };
+        let item_height = if self.navigation_labels { 50.0 } else { 40.0 };
         let item_gap = if self.navigation_labels { 4.0 } else { 2.0 };
         let mut rail = div()
             .id("navigation-rail")
@@ -467,10 +474,11 @@ impl Workspace {
             };
             let action = cmd.action;
             let selector = button.id;
-            let sidebar_active = button.cmd == "a-sidebar" && self.sidebar_open;
+            let active = (button.cmd == "a-sidebar" && self.sidebar_open)
+                || (button.cmd == "a-compare" && self.show_comparison_history());
             let fg = if !enabled {
                 color::TEXT_TERTIARY
-            } else if sidebar_active {
+            } else if active {
                 color::ACCENT
             } else {
                 color::TEXT_SECONDARY
@@ -491,7 +499,7 @@ impl Workspace {
             .rounded(px(size::R_MD))
             .text_size(px(10.0))
             .text_color(c(fg))
-            .when(sidebar_active, |d| d.bg(c(color::HOVER)))
+            .when(active, |d| d.bg(c(color::HOVER)))
             .when(!enabled, |d| d.opacity(0.45))
             .when(enabled, |d| {
                 d.cursor_pointer()
@@ -1399,7 +1407,8 @@ mod tests {
                 "a-local",
                 "a-tunnels",
                 "a-nettools",
-                "a-creds"
+                "a-creds",
+                "a-compare",
             ]
         );
         assert_eq!(BUTTONS.len(), 5);

@@ -32,6 +32,8 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
             "jettyterm-desktop",
             "-p",
             "jettyterm-vnc-engine",
+            "-p",
+            "jettyterm-compare-engine",
         ])
         .env("MYXTERM_COMMIT", &commit)
         .current_dir(root)
@@ -64,6 +66,11 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
         macos.join("jettyterm-vnc-engine"),
     )
     .map_err(|e| format!("copy VNC engine: {e}"))?;
+    std::fs::copy(
+        out.join("jettyterm-compare-engine"),
+        macos.join("jettyterm-compare-engine"),
+    )
+    .map_err(|e| format!("copy compare engine: {e}"))?;
     // The app icon (docs/design/APP_ICON.md): macOS 26 draws the layered icon from Assets.car (CFBundleIconName);
     // older systems read AppIcon.icns (CFBundleIconFile). With only the .icns, macOS 26 puts it on a grey plate at
     // 16 and 32 px, so both are required.
@@ -84,12 +91,149 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
         &[
             macos.join("jettyterm-rdp-engine"),
             macos.join("jettyterm-vnc-engine"),
+            macos.join("jettyterm-compare-engine"),
         ],
     )?;
     Ok(format!(
         "built {} ({version}, {commit}, {profile}); ad-hoc signed, not notarized",
         app.display()
     ))
+}
+
+/// Builds an independent editor bundle with explicit document-open support.
+pub fn editor_macos(root: &Path, profile: &str) -> Result<String, String> {
+    standalone_macos(
+        root,
+        profile,
+        "JettyEditor.app",
+        "jettyterm-editor-engine",
+        "engines/editor-engine/Cargo.toml",
+        editor_info_plist,
+    )
+}
+
+/// Builds and signs the standalone comparison GUI.
+pub fn compare_macos(root: &Path, profile: &str) -> Result<String, String> {
+    standalone_macos(
+        root,
+        profile,
+        "JettyCompare.app",
+        COMPARE_EXECUTABLE,
+        "apps/compare/Cargo.toml",
+        compare_info_plist,
+    )
+}
+
+const COMPARE_EXECUTABLE: &str = "jettyterm-compare-app";
+
+fn standalone_macos(
+    root: &Path,
+    profile: &str,
+    bundle_name: &str,
+    executable: &str,
+    manifest: &str,
+    info_plist: fn(&str) -> String,
+) -> Result<String, String> {
+    if !cfg!(target_os = "macos") {
+        return Err(format!("{bundle_name} packaging requires macOS"));
+    }
+    let version = manifest_version(root, manifest)?;
+    let status = Command::new("cargo")
+        .args([
+            "build",
+            "--locked",
+            "--profile",
+            profile,
+            "-p",
+            executable,
+            "--bin",
+            executable,
+        ])
+        .current_dir(root)
+        .status()
+        .map_err(|e| format!("cargo: {e}"))?;
+    if !status.success() {
+        return Err(format!("{profile} {executable} build failed"));
+    }
+
+    let out = root.join("target").join(profile);
+    let app = out.join(bundle_name);
+    let macos = app.join("Contents/MacOS");
+    let resources = app.join("Contents/Resources");
+    if app.exists() {
+        std::fs::remove_dir_all(&app).map_err(|e| format!("{}: {e}", app.display()))?;
+    }
+    std::fs::create_dir_all(&macos).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&resources).map_err(|e| e.to_string())?;
+    std::fs::copy(out.join(executable), macos.join(executable))
+        .map_err(|e| format!("copy {executable}: {e}"))?;
+    for doc in ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md"] {
+        std::fs::copy(root.join(doc), resources.join(doc))
+            .map_err(|e| format!("copy {doc}: {e}"))?;
+    }
+    std::fs::write(app.join("Contents/Info.plist"), info_plist(&version))
+        .map_err(|e| e.to_string())?;
+    adhoc_sign(&app, &[])?;
+    Ok(format!(
+        "built {} ({version}, {profile}); ad-hoc signed, not notarized",
+        app.display()
+    ))
+}
+
+fn editor_info_plist(version: &str) -> String {
+    let short = version.split(['-', '+']).next().unwrap_or(version);
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>JettyEditor</string>
+  <key>CFBundleDisplayName</key><string>JettyEditor</string>
+  <key>CFBundleIdentifier</key><string>org.myxterm.JettyEditor</string>
+  <key>CFBundleExecutable</key><string>jettyterm-editor-engine</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>{short}</string>
+  <key>CFBundleVersion</key><string>{short}</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Text document</string>
+      <key>CFBundleTypeRole</key><string>Editor</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array><string>public.text</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>
+"#
+    )
+}
+
+fn compare_info_plist(version: &str) -> String {
+    let short = version.split(['-', '+']).next().unwrap_or(version);
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>JettyCompare</string>
+  <key>CFBundleDisplayName</key><string>JettyCompare</string>
+  <key>CFBundleIdentifier</key><string>org.myxterm.JettyCompare</string>
+  <key>CFBundleExecutable</key><string>{COMPARE_EXECUTABLE}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>{short}</string>
+  <key>CFBundleVersion</key><string>{short}</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+"#
+    )
 }
 
 /// Ad-hoc signs the bundle (no Developer ID yet) and checks the result. Without it only the linker's signature on
@@ -160,8 +304,11 @@ fn workspace_version(root: &Path) -> Result<String, String> {
     {
         return Ok(v);
     }
-    let manifest =
-        std::fs::read_to_string(root.join("apps/desktop/Cargo.toml")).map_err(|e| e.to_string())?;
+    manifest_version(root, "apps/desktop/Cargo.toml")
+}
+
+fn manifest_version(root: &Path, path: &str) -> Result<String, String> {
+    let manifest = std::fs::read_to_string(root.join(path)).map_err(|e| e.to_string())?;
     manifest
         .lines()
         .find_map(|l| {
@@ -169,7 +316,7 @@ fn workspace_version(root: &Path) -> Result<String, String> {
                 .and_then(|v| v.strip_suffix('"'))
         })
         .map(str::to_string)
-        .ok_or_else(|| "no version in apps/desktop/Cargo.toml".into())
+        .ok_or_else(|| format!("no version in {path}"))
 }
 
 fn info_plist(version: &str, commit: &str) -> String {
@@ -227,6 +374,48 @@ mod tests {
             plist.contains("<key>CFBundleIdentifier</key><string>org.myxterm.MyXterm</string>")
         );
         assert!(plist.contains("<key>CFBundleExecutable</key><string>JettyTerm</string>"));
+    }
+
+    #[test]
+    fn the_editor_bundle_has_its_own_identity_and_alternate_text_role() {
+        let plist = editor_info_plist("1.2.3");
+        for value in [
+            "<key>CFBundleIdentifier</key><string>org.myxterm.JettyEditor</string>",
+            "<key>CFBundleExecutable</key><string>jettyterm-editor-engine</string>",
+            "<key>CFBundleTypeRole</key><string>Editor</string>",
+            "<key>LSHandlerRank</key><string>Alternate</string>",
+            "<array><string>public.text</string></array>",
+        ] {
+            assert!(plist.contains(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn the_compare_bundle_has_its_own_identity_and_no_document_types() {
+        let plist = compare_info_plist("1.2.3-beta.1+abc1234");
+        for value in [
+            "<key>CFBundleName</key><string>JettyCompare</string>",
+            "<key>CFBundleDisplayName</key><string>JettyCompare</string>",
+            "<key>CFBundleIdentifier</key><string>org.myxterm.JettyCompare</string>",
+            "<key>CFBundleExecutable</key><string>jettyterm-compare-app</string>",
+            "<key>CFBundlePackageType</key><string>APPL</string>",
+            "<key>CFBundleShortVersionString</key><string>1.2.3</string>",
+            "<key>CFBundleVersion</key><string>1.2.3</string>",
+        ] {
+            assert!(plist.contains(value), "{value}");
+        }
+        assert!(!plist.contains("CFBundleDocumentTypes"));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_compare_bundle_requires_macos() {
+        for profile in ["fast", "release"] {
+            assert_eq!(
+                compare_macos(Path::new(""), profile),
+                Err("JettyCompare.app packaging requires macOS".into())
+            );
+        }
     }
 
     #[test]

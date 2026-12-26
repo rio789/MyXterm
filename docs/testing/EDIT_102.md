@@ -8,7 +8,7 @@ macOS arm64. Directory comparison and confirmed single-file copying.
 - To compare two SFTP sources, right-click the first folder or the open listing background and choose **Use as folder baseline**. On the second source, right-click the other folder or listing background and choose **Compare with folder**. The baseline appears on the left.
 - The comparison tab shows both hosts or the local computer and their absolute roots. Enter optional ignore globs such as `.git, *.log` and start the scan. Relative paths identify the differing entries. Hover a clipped path to see it in full.
 - On a **Contents differ** row, click **View differences** or double-click the row. The new read-only tab shows both sources and absolute paths in the original order. Return to the directory tab to continue reviewing the previous scan.
-- The file comparison reads the current contents when opened or reloaded. Each file must be UTF-8 text and 2 MiB or smaller. Binary files and unavailable sources display a reason for the affected side.
+- The file comparison reads the current contents when opened or reloaded. Saved-file text comparison accepts UTF-8 and GB18030 files up to 2 MiB per side. Binary files and unavailable sources display a reason for the affected side.
 
 - On a regular file difference, choose **Copy to left** or **Copy to right**. Check the source and destination in the warning and choose **Overwrite file**. Cancel leaves both files untouched. Only this comparison row is updated after the copy.
 

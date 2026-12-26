@@ -509,6 +509,7 @@ pub fn commands() -> Vec<Cmd> {
             "",
             OpenCredentials
         ),
+        p!("a-compare", "Tools", "columns", "Compare", "", OpenCompare),
         c!(
             "a-keys",
             "Tools",

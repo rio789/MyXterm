@@ -1,0 +1,13 @@
+[package]
+name = "jettyterm-compare-ui"
+version = "0.1.0"
+publish = false
+description = "Shared GPUI renderers for JettyTerm comparisons"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Same Zed revision as the desktop and editor UI (Apache-2.0).
+gpui = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377" }
+jettyterm-compare-core = { path = "../compare-core" }

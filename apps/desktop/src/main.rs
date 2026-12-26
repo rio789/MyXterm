@@ -115,6 +115,7 @@ actions!(
         ToggleMultiInput,
         Find,
         OpenCredentials,
+        OpenCompare,
         OpenPalette,
         ShowOpenTabs,
         TabActions,

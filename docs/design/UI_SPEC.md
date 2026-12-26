@@ -187,17 +187,32 @@ next change work in all modes that show differences. Matching lines hides change
 keeps the selected change for when the user returns to a mode that shows it. A successful reload
 keeps the display mode and selects the first change if one exists.
 
+Put **Word wrap** next to **View full files** in the text comparison toolbar. Default it to off
+for each tab. When enabled, wrap both panes to their current widths and keep the next pair
+of aligned rows level. Keep original line numbers, character highlights, inline editing and
+change navigation. The toggle also applies to the full-file panes. It never changes saved bytes
+or adds line endings. With wrapping off, each overflowing pane has its own horizontal
+scrollbar beside its line and column indicator. Horizontal scrolling moves the text while
+line numbers, change markers and merge arrows stay fixed. Use **View full files** to read
+past the aligned preview limit.
+
+Drag within either text pane to select a continuous range across lines. Ctrl+A selects
+the entire file on the focused side, including lines hidden by a comparison filter.
+Command+A also works on macOS. Selection and copying are available on read-only panes.
+
 A narrow strip to the left of the standalone comparison shows the whole aligned document. Its left,
 center and right lanes mark left-only lines, replacements and right-only lines. The mark positions
 remain fixed across display filters. An outline spans the first through last visible aligned rows,
 and an accent highlights the selected change. Clicking the strip jumps both columns to the nearest
-change. Matching lines switches to Context before jumping. The strip follows scrolling and reflects
+change. Matching lines switches to Context before jumping. Drag the strip with the primary mouse
+button to scroll both panes together, including when Word wrap is enabled. Dragging keeps the
+current filter and selected change. The strip follows scrolling and reflects
 new difference positions after merges, undo or reload. Swapping sides exchanges the outer lanes.
 The tooltip explains the lanes and outline in English and Simplified Chinese.
 
 **Swap sides** exchanges the sources, aligned columns and full-file snapshots without fetching the
 files again. The displayed host and path follow each column. Reload reads the sources in the displayed
-order.
+order. In the text comparison headers, local files use **Local** before the absolute path.
 
 Each changed block has directional arrows for writable targets. The arrow on the left applies the
 left block to the right draft. The arrow on the right applies the right block to the left draft. Tooltips
@@ -206,13 +221,99 @@ deletes the corresponding lines in the target draft. The comparison is recalcula
 to disk. **View full files** includes the drafts and remains non-editable. **Undo merge** restores
 the previous draft, with up to 16 operations retained. Swapping sides also swaps drafts and the
 undo targets. Reloading or closing with unsaved drafts requires explicit discard confirmation.
+For close, show a themed GPUI dialog with both source paths. Cancel and Escape keep the
+comparison open with its drafts. Discard closes it without writing either source.
 
-Save either modified side independently. Confirm the exact host and path, including the PROD
-label when applicable. Reuse the editor revision and replacement checks. A conflict, disconnect or
-unconfirmed save preserves the draft. SFTP writes require the original connection and a canonical destination path.
-Preserve the target BOM and line endings. Disable writes to mixed-line-ending targets and on
-platforms without a safe local save. Comparison rules, captured output and routing tables remain
-outside this slice.
+Click a writable line's text once to place the caret and edit the draft in the aligned
+comparison. Alignment, line numbers and difference controls remain visible. The two sides
+keep independent text and undo state. An inserted newline or pasted block can change
+alignment, which refreshes in the background after typing pauses. Alignment gaps
+do not accept input. In **All lines**, writable files have an editable empty end line
+when the file is empty or ends with a newline. When a draft grows beyond the alignment
+budget, keep the last alignment visible and suspend merge actions until the draft fits.
+**Edit files** opens the full editor panes in a local comparison for work on clipped lines.
+Comparisons with SFTP sources offer **Edit drafts**.
+Keep unsupported destinations read-only. A manual edit supersedes the block undo
+history on that side. Saving follows the policy for the selected destination.
+
+Above the comparison status bar, show each side's line and column and two line previews.
+Follow the active caret while editing, or use the inspected row and difference navigation
+when the user is browsing the aligned view.
+In paired changed lines, color just the changed character spans in the aligned view and
+line previews. Use the added and removed colors for the respective sides, and the minor
+difference color for changes treated as minor by the comparison rules.
+
+The saved-file comparison starts with its toolbar. File names stay in the tab and source
+headers. Group the unsaved indicator, save actions, Undo merge and the edit action at
+the right end of the toolbar. Keep the PROD indicator on the left when applicable.
+Show merge progress and save results in the bottom status bar between the difference count and
+load time. Use Local for local paths and show the full message on hover if clipped.
+Drag the divider to resize both sides together with their metadata and line-position indicators.
+Keep the width ratio when switching between the aligned view and editor panes. Double-click
+the divider to restore equal widths.
+
+Save either modified side independently. Ctrl+S and macOS Command+S save the focused
+side. When neither editor has focus, save the only dirty side or use the inspected side
+when both are dirty. Local saves run without a confirmation dialog. On macOS, use a staged
+replacement for ordinary files. A file carrying `com.apple.macl` needs an in-place write
+to preserve access metadata. Recheck the revision before writing and verify the original
+inode and supported metadata afterward. An interruption during an in-place write can leave
+partial contents. Keep unsaved edits and report any failed save in the bottom status bar.
+
+SFTP saves still ask for confirmation in a themed GPUI dialog with the exact source and
+path. For a PROD destination, show the PROD label and style Save as a danger action.
+SFTP writes require the original connection and a canonical destination path.
+All saves check the destination revision and preserve the target BOM and line endings.
+A conflict, disconnect or unconfirmed save preserves the unsaved edits. Disable writes
+to mixed-line-ending targets and on platforms without a safe local save.
+
+Saved-file comparison starts in exact mode. The **Rules** toolbar dropdown contains localized
+options for ignoring trailing spaces and tabs, changes in whitespace runs, and letter case.
+Show a check next to each active rule. Keep **Reset rules** disabled in exact mode. Ignoring whitespace
+changes collapses each run of spaces or tabs to one space and removes trailing spaces and tabs.
+Whitespace between words remains significant when it is present on only one side. Case
+comparison uses Unicode lowercase conversion. Inserted or deleted lines and the presence of
+the final newline remain significant.
+
+With any rule active, **Major differences** and **Minor differences** filter and navigate
+their own blocks. A minor block contains aligned lines whose original text differs but whose
+comparison keys match. The line gutter marks those lines with `≈`. All lines and Context show
+both classes. A jump from the overview to a hidden block switches the filter to Context.
+Changing rules runs the comparison again on the current drafts without reading or writing files.
+Rules stay with the open tab during swaps and reloads. Reset restores exact comparison.
+Each merge arrow copies original text. Major and minor blocks merge independently, and that
+merge still uses the existing undo and confirmed save workflow.
+
+Keep the saved-file comparison controls together at the top. Each column shows the full source
+path on hover and reports the snapshot's modified time, byte size, line endings and encoding.
+Select a path to edit it in place. Apply or press Enter to compare the new absolute path on the
+same local or SFTP source. Escape cancels. Changing paths requires clean drafts and no pending
+operation. Reset the encoding override for the replaced file and preserve the other side's choice.
+
+Check both loaded files for a changed revision about every five seconds while the comparison tab
+is active and idle. Use the existing bounded local and SFTP reads. Failed checks keep the current
+snapshot. Show the affected sources in one centered, themed in-app dialog with Reload files
+and Ignore. Escape acts like Ignore. Ignoring suppresses the same revision only. If there are
+unsaved merge drafts, warn in that dialog and require Discard drafts and reload before
+replacing them.
+Put the change position or text equality, any merge destination restriction, and the initial read
+and comparison time in the bottom status bar.
+Follow the application theme and keep the difference overview on the left.
+
+Each side has a scrollable encoding menu grouped by language, with a check beside the current
+override. No override is the default. Honor UTF-8 and UTF-16 byte order marks, then try UTF-8
+followed by strict GB18030 for files without a byte order mark. Explicit choices include UTF-8,
+UTF-16LE/BE, GB18030, Big5, Japanese and Korean encodings, and selected ISO, Windows, and DOS
+encodings. Keep each choice with its file on swap or reload. Rereading with another encoding
+requires clean drafts and no pending operations. Place a directional arrow beside each changed
+block for every writable destination. An arrow modifies only the destination draft. UTF-8 and
+GB18030 saves preserve the destination encoding and line endings. Reject merges that cannot be
+encoded losslessly. Other encodings and mixed line endings remain read-only as merge targets.
+Keep the 2 MiB per-file raw byte limit and the 2 MiB decoded text and 50,000 line limits for
+alignment. When alignment exceeds its limits, show the full files. Use hex comparison for
+unsupported encodings or binary data. An equal text result can still differ at the byte level.
+
+Custom rules, captured output and routing tables remain outside this slice.
 
 ### 2.22.1 Folder comparison (EDIT-102)
 
@@ -234,8 +335,8 @@ the original SFTP connection, without reconnecting. Each scan observes a live tr
 For a regular file row marked **Contents differ**, click **View differences** or double-click the row. A separate
 file comparison tab preserves the directory comparison's left and right order and shows
 each source and absolute file path. Closing the file comparison leaves the prior scan results
-available. The file comparison reads current saved files and uses the existing UTF-8 and 2 MiB
-per-file limits. It reports an error for an unsupported or unavailable file and does not reconnect,
+available. The file comparison reads saved files up to 2 MiB per side using the text comparison encoding rules.
+It reports an error for an unsupported or unavailable file and does not reconnect,
 write, or replace either file. One-sided, type mismatch, and unverified rows have no file comparison action.
 
 A **Contents differ** row for two existing regular files offers **Copy to left** and **Copy to right**.
@@ -245,6 +346,74 @@ the worker is replaced, the old confirmation cannot authorize an overwrite. Afte
 two files. Remove the row if they match, keep it if they still differ, or mark it unverified if a reread
 fails. Keep other results. Copy works on raw bytes up to 2 MiB per file. Symbolic links, directories,
 missing targets, bulk copy and deletion are outside this slice.
+
+### 2.22.2 Compare workspace (EDIT-103)
+
+Place **Compare** below **Credentials** on the activity rail. Keep existing tabs open.
+Show recent comparisons in a compact sidebar within the content area, below the tab bar
+and above the status bar. Show entry cards in the main pane for text and directory comparison. Each side selects a local path or a path on an existing
+SFTP connection. Accept a single file or folder dropped onto either local side and fill only
+that side's path. Keep the selected comparison kind and wait for **Start comparison**. Remote
+sides ignore local drops. Empty local path fields invite a file or folder drop according to the
+comparison kind. Empty SFTP path fields prompt for an absolute path. Use the application theme
+for both path inputs and the folder ignore input, including their focus states. Show both
+origins and paths in the result. Open results in
+the existing comparison tabs. Preserve existing context menus, navigation and write confirmations.
+
+Show each history entry as a compact card with a comparison type icon, both file or folder
+names and a source badge for each side. Use **Local** for local sources. If both names and
+source labels match, show the parent directory when available. Hover to read the full path.
+
+Keep the last 32 launches from the Compare workspace on the device. Store the comparison kind,
+ordered paths, stable saved host references, and directory ignore rules. Existing contextual entry
+points keep their current behavior. Unsaved SSH sessions can be compared while connected. Read the latest contents when reopening. Report
+missing connections without starting a login. Keep file contents, drafts and credentials
+out of history. Localize controls and errors in English and Simplified Chinese.
+
+Keep text alignment, merge calculations, and directory snapshot comparison in a shared Rust
+core without GPUI or SSH dependencies. Provide the separately buildable read-only
+`jettyterm-compare-engine` for local text and directory comparison. JettyTerm can link the
+same core in-process. The macOS bundle includes the CLI without requiring it for desktop
+comparisons. Defer a separate desktop application and additional comparison formats.
+
+### 2.22.3 Read-only hexadecimal comparison (EDIT-104)
+
+Add a **Hex comparison** card to Compare and an explicit **Hex** action for changed regular-file
+pairs in directory results. The action tooltip reads **Compare as hex**. Reuse the local and connected SFTP
+source selectors. Preserve source order and paths in comparison history. A comparison
+reads saved bytes from each source, with a maximum of 2 MiB per file.
+
+Align bytes at identical offsets. Show 16 bytes per row with a zero-based hexadecimal
+offset and printable ASCII. Highlight changed bytes and mark missing counterparts.
+Previous and next difference select contiguous runs of changed offsets. Insertions and
+deletions in the middle can shift subsequent bytes. The result has no write controls.
+Localize the interface in English and Simplified Chinese.
+
+### 2.22.4 Shared editor UI and standalone editor (EDIT-105)
+
+Put the reusable GPUI editor view, syntax registration, text format and checked local file
+operations in `jettyterm-editor-ui`. JettyTerm owns its existing tab, SFTP connection,
+remote saves and conflict review. The shared crate has no desktop or SSH dependency.
+
+`jettyterm-editor-engine` opens a standalone window for local text documents on macOS.
+Support an optional file path on the command line, a native picker and document-open
+events in `JettyEditor.app`. Use the common syntax highlighting and find and replace.
+Preserve UTF-8 BOM and consistent line endings. Reject non-text input and files above
+2 MiB. Show mixed line endings read-only. A save against a stale disk revision leaves
+the draft open. Prompt about unsaved edits before closing the document or quitting.
+The bundle advertises an alternate text editor role and leaves the user's defaults intact.
+
+### 2.22.5 Standalone JettyCompare (EDIT-106)
+
+JettyCompare opens a macOS window for local text, folder and hexadecimal comparisons.
+Each side has a native picker and a drop target. Folder mode accepts ignore rules and
+offers text and hexadecimal views of changed regular-file pairs. Returning from a file
+restores the folder result. Comparison does not modify source files.
+
+The standalone app uses the existing comparison core and the local input library
+from the compare engine. Share GPUI text and hex rendering with JettyTerm.
+Keep CLI commands and exit codes stable. The JettyTerm workspace continues to own
+SFTP, history, and merge actions.
 
 ### SSH pane after disconnect (SSH-012)
 

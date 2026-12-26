@@ -8,6 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+jettyterm-compare-core = { path = "../compare-core" }
 jettyterm-paths = { path = "../paths" }
 russh-sftp = "4"
 # Bounded line regex matching (EDIT-101). Same lockfile version as desktop.

@@ -276,6 +276,10 @@ pub(crate) struct OpenDifference(pub(crate) [ComparisonSource; 2]);
 
 impl EventEmitter<OpenDifference> for FolderCompareView {}
 
+pub(crate) struct OpenHexDifference(pub(crate) [ComparisonSource; 2]);
+
+impl EventEmitter<OpenHexDifference> for FolderCompareView {}
+
 impl FolderCompareView {
     pub(crate) fn new(roots: [FolderRoot; 2], window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ignore = cx.new(|cx| InputState::new(window, cx));
@@ -317,6 +321,17 @@ impl FolderCompareView {
             self.roots[0].source_label(cx),
             self.roots[1].source_label(cx)
         )
+    }
+
+    pub(crate) fn compare_with_rules(
+        &mut self,
+        rules: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ignore
+            .update(cx, |input, cx| input.set_value(rules, window, cx));
+        self.start(cx);
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
@@ -417,7 +432,7 @@ impl FolderCompareView {
         }
     }
 
-    fn open_difference(&self, index: usize, cx: &mut Context<Self>) {
+    fn open_difference(&self, index: usize, hex: bool, cx: &mut Context<Self>) {
         let State::Done(result) = &self.state else {
             return;
         };
@@ -430,7 +445,11 @@ impl FolderCompareView {
                 .each_ref()
                 .map(|root| root.comparison_source(&row.path))
         {
-            cx.emit(OpenDifference([left, right]));
+            if hex {
+                cx.emit(OpenHexDifference([left, right]));
+            } else {
+                cx.emit(OpenDifference([left, right]));
+            }
         }
     }
 
@@ -622,8 +641,11 @@ impl FolderCompareView {
             )
             .child(
                 div()
+                    .id(("folder-compare-path", index))
+                    .debug_selector(move || format!("folder-compare-path-{index}"))
                     .min_w_0()
                     .flex_1()
+                    .overflow_hidden()
                     .font_family(theme::MONO_FONT)
                     .text_ellipsis()
                     .child(path.clone()),
@@ -634,7 +656,7 @@ impl FolderCompareView {
                     .hover(|d| d.bg(c(color::HOVER)))
                     .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
                         if event.click_count() >= 2 {
-                            view.open_difference(index, cx);
+                            view.open_difference(index, false, cx);
                         }
                     }))
                     .child(
@@ -647,7 +669,22 @@ impl FolderCompareView {
                         .debug_selector(move || format!("folder-compare-open-{index}"))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             cx.stop_propagation();
-                            view.open_difference(index, cx);
+                            view.open_difference(index, false, cx);
+                        })),
+                    )
+                    .child(
+                        Workspace::button_kind(
+                            ("folder-compare-hex", index),
+                            "",
+                            text(cx, "hex-compare-short", "Hex"),
+                            ButtonKind::Ghost,
+                        )
+                        .px_2()
+                        .debug_selector(move || format!("folder-compare-hex-{index}"))
+                        .tooltip(tip(text(cx, "hex-compare-open", "Compare as hex"), &[]))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            view.open_difference(index, true, cx);
                         })),
                     )
                     .children((0..2).filter(|_| !self.copy.busy()).map(|target| {

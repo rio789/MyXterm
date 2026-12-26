@@ -22,6 +22,10 @@ Commands:
   bundle-macos      Build target/release/JettyTerm.app (shipping build: fat LTO, slow)
   bundle-macos --fast
                     Build target/fast/JettyTerm.app (everyday build: seconds after a change)
+  bundle-editor-macos [--fast]
+                    Build the standalone JettyEditor.app
+  bundle-compare-macos [--fast]
+                    Build the standalone JettyCompare.app
   run               bundle-macos --fast, then open the app
   ssh-fixtures keys|up|down|status
                     Manage the test-only SSH servers in test-infrastructure/ssh (needs ssh-keygen + docker)
@@ -45,6 +49,10 @@ fn main() -> ExitCode {
         ["flatpak-symbols"] => report(update_meta::flatpak_symbols(&repo_root())),
         ["bundle-macos"] => report(bundle::macos(&repo_root(), "release")),
         ["bundle-macos", "--fast"] => report(bundle::macos(&repo_root(), "fast")),
+        ["bundle-editor-macos"] => report(bundle::editor_macos(&repo_root(), "release")),
+        ["bundle-editor-macos", "--fast"] => report(bundle::editor_macos(&repo_root(), "fast")),
+        ["bundle-compare-macos"] => report(bundle::compare_macos(&repo_root(), "release")),
+        ["bundle-compare-macos", "--fast"] => report(bundle::compare_macos(&repo_root(), "fast")),
         ["run"] => report(bundle::macos(&repo_root(), "fast").and_then(|msg| {
             let app = repo_root()
                 .join("target/fast")

@@ -1,0 +1,17 @@
+[package]
+name = "jettyterm-compare-engine"
+version = "0.1.0"
+publish = false
+description = "Read-only local text and directory comparison for JettyTerm"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+jettyterm-compare-core = { path = "../../crates/compare-core" }
+# Same SHA-256 inventory digests as jettyterm-files (MIT OR Apache-2.0).
+sha2 = "=0.10.9"
+
+[target.'cfg(unix)'.dependencies]
+# Existing workspace version. Read-only open flags (MIT OR Apache-2.0).
+libc = "=0.2.191"

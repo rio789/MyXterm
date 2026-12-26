@@ -1,5 +1,8 @@
 use super::*;
-use crate::remote_editor::{CloseApproved, CloseCancelled, standalone::ComparisonSource};
+use crate::remote_editor::{
+    CloseApproved, CloseCancelled,
+    standalone::{ComparisonPathsChanged, ComparisonSource},
+};
 use gpui::EntityId;
 use gpui_component::input::Rope;
 use std::collections::HashMap;
@@ -25,6 +28,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_folder_comparison_with_rules(roots, None, window, cx);
+    }
+
+    pub(super) fn open_folder_comparison_with_rules(
+        &mut self,
+        roots: [FolderRoot; 2],
+        rules: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let view = cx.new(|cx| FolderCompareView::new(roots, window, cx));
         cx.subscribe_in(
             &view,
@@ -34,8 +47,32 @@ impl Workspace {
             },
         )
         .detach();
+        cx.subscribe_in(
+            &view,
+            window,
+            |ws, _, event: &crate::folder_compare::OpenHexDifference, window, cx| {
+                ws.note_hex_from_folder(&event.0, cx);
+                ws.open_hex_comparison(event.0.clone(), window, cx);
+            },
+        )
+        .detach();
         let at = self.active + 1;
         self.tabs.insert(at, Tab::FolderComparison(view));
+        self.activate(at, window, cx);
+        if let (Some(rules), Tab::FolderComparison(view)) = (rules, &self.tabs[at]) {
+            view.update(cx, |view, cx| view.compare_with_rules(rules, window, cx));
+        }
+    }
+
+    pub(super) fn open_hex_comparison(
+        &mut self,
+        files: [ComparisonSource; 2],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.new(|cx| HexCompareView::new(files, cx));
+        let at = self.active + 1;
+        self.tabs.insert(at, Tab::HexComparison(view));
         self.activate(at, window, cx);
     }
 
@@ -48,13 +85,25 @@ impl Workspace {
         self.open_comparison_sources(files.map(ComparisonSource::Sftp), window, cx);
     }
 
-    fn open_comparison_sources(
+    pub(super) fn open_comparison_sources(
         &mut self,
         files: [ComparisonSource; 2],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let view = cx.new(|cx| RemoteComparison::new(files, window, cx));
+        cx.subscribe(&view, |_, _, _: &ComparisonPathsChanged, cx| cx.notify())
+            .detach();
+        let workspace = cx.entity().downgrade();
+        let id = view.entity_id();
+        view.update(cx, |view, cx| {
+            view.start_change_watch(window, cx, move |cx| {
+                workspace.upgrade().is_some_and(|workspace| {
+                    let workspace = workspace.read(cx);
+                    matches!(workspace.tabs.get(workspace.active), Some(Tab::FileComparison(view)) if view.entity_id() == id)
+                })
+            });
+        });
         let at = self.active + 1;
         self.tabs.insert(at, Tab::FileComparison(view));
         self.activate(at, window, cx);
@@ -250,36 +299,19 @@ impl Workspace {
             if let Tab::FileComparison(comparison) = &self.tabs[index] {
                 let state = comparison.read(cx);
                 if state.busy() {
-                    self.banner = Some(text(
-                        cx,
-                        "remote-merge-working",
-                        "Merge operation in progress…",
-                    ));
                     self.activate(index, window, cx);
                     return;
                 }
                 let id = comparison.entity_id();
                 let generation = state.generation();
                 if state.dirty() && plan.approved_comparisons.get(&id) != Some(&generation) {
-                    let labels = state.labels(cx).join("\n");
+                    let comparison = comparison.clone();
                     self.activate(index, window, cx);
-                    let prompt = window.prompt(
-                        gpui::PromptLevel::Warning,
-                        &text(
-                            cx,
-                            "remote-merge-discard-close",
-                            "Discard the unsaved comparison drafts?",
-                        ),
-                        Some(&labels),
-                        &[
-                            gpui::PromptButton::cancel(text(cx, "remote-goto-cancel", "Cancel")),
-                            gpui::PromptButton::new(text(cx, "remote-discard", "Discard")),
-                        ],
-                        cx,
-                    );
+                    let prompt = comparison
+                        .update(cx, |view, cx| view.open_discard_close_dialog(window, cx));
                     self.editor_close = Some(plan);
                     cx.spawn_in(window, async move |this, cx| {
-                        let confirmed = prompt.await.ok() == Some(1);
+                        let confirmed = prompt.await.unwrap_or(false);
                         let _ = this.update_in(cx, |ws, window, cx| {
                             if let Some(mut plan) = ws.editor_close.take()
                                 && confirmed
@@ -650,15 +682,15 @@ mod tests {
         assert!(cx.debug_bounds("folder-compare-open-1").is_none());
         assert!(cx.debug_bounds("folder-compare-open-2").is_none());
         assert!(cx.debug_bounds("folder-compare-open-3").is_none());
-        click(cx, "folder-compare-row-0");
+        click(cx, "folder-compare-path-0");
         workspace.read_with(cx, |ws, _| {
             assert!(matches!(&ws.tabs[ws.active], Tab::FolderComparison(open) if open == &view));
         });
         click(cx, "folder-compare-open-0");
-        let local_diff = expect_diff(cx, "这台计算机");
+        let local_diff = expect_diff(cx, "本地");
         workspace.update_in(cx, |ws, window, cx| {
             crate::i18n::change_language_in_memory(crate::i18n::Language::English, cx);
-            assert!(local_diff.read(cx).labels(cx)[0].starts_with("This computer · "));
+            assert!(local_diff.read(cx).labels(cx)[0].starts_with("Local · "));
             let index = ws
                 .tabs
                 .iter()
@@ -721,7 +753,7 @@ mod tests {
             })
         };
         assert_eq!(paths(&view, cx), paths(&remote_view, cx));
-        let position = cx.debug_bounds("folder-compare-row-0").unwrap().center();
+        let position = cx.debug_bounds("folder-compare-path-0").unwrap().center();
         for click_count in 1..=2 {
             cx.simulate_event(gpui::MouseDownEvent {
                 button: gpui::MouseButton::Left,
@@ -931,6 +963,11 @@ mod tests {
             crate::i18n::install_initial_language(crate::i18n::Language::English, cx);
         });
         let (workspace, cx) = super::super::hosts_ui_tests::open(cx, 0);
+        cx.update(|window, cx| {
+            window.replace_root(cx, |window, cx| {
+                gpui_component::Root::new(workspace.clone(), window, cx)
+            });
+        });
         let panel = cx.update(|_, cx| {
             let conn = cx.new(|cx| FileConn::new(&target, None, None, cx));
             conn.update(cx, |conn, cx| {
@@ -1226,11 +1263,11 @@ mod tests {
                 Some((Some(0), 1))
             );
             click(cx, "remote-merge-save-left");
-            cx.simulate_prompt_answer("Cancel");
+            click(cx, "compare-save-dialog-cancel");
             cx.run_until_parked();
             assert_eq!(std::fs::read_to_string(&other).unwrap(), other_text);
             click(cx, "remote-merge-save-left");
-            cx.simulate_prompt_answer("Save");
+            click(cx, "compare-save-dialog-confirm");
             wait(cx, |cx| merging.read_with(cx, |view, _| !view.dirty()));
             let saved = std::fs::read_to_string(&other).unwrap();
             assert_eq!(saved.lines().next(), original.lines().next());
@@ -1241,7 +1278,7 @@ mod tests {
             wait(cx, |cx| merging.read_with(cx, |view, _| view.dirty()));
             std::fs::write(&other, "external edit\n").unwrap();
             click(cx, "remote-merge-save-left");
-            cx.simulate_prompt_answer("Save");
+            click(cx, "compare-save-dialog-confirm");
             wait(cx, |cx| {
                 merging.read_with(cx, |view, _| view.test_merge_conflict())
             });
@@ -1251,13 +1288,38 @@ mod tests {
             cx.simulate_prompt_answer("Cancel");
             cx.run_until_parked();
             assert!(merging.read_with(cx, |view, _| view.dirty()));
+            let assert_draft_open = |cx: &mut VisualTestContext| {
+                assert!(cx.debug_bounds("compare-discard-dialog").is_none());
+                assert!(merging.read_with(cx, |view, _| view.dirty()));
+                workspace.read_with(cx, |ws, _| {
+                    assert!(ws.editor_close.is_none());
+                    assert!(
+                        matches!(&ws.tabs[ws.active], Tab::FileComparison(view) if view == &merging)
+                    );
+                });
+            };
             close(cx);
-            cx.simulate_prompt_answer("Cancel");
             cx.run_until_parked();
-            assert!(merging.read_with(cx, |view, _| view.dirty()));
+            click(cx, "compare-discard-dialog-cancel");
+            assert_draft_open(cx);
             close(cx);
-            cx.simulate_prompt_answer("Discard");
             cx.run_until_parked();
+            assert!(cx.debug_bounds("compare-discard-dialog").is_some());
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert_draft_open(cx);
+            close(cx);
+            cx.run_until_parked();
+            click(cx, "compare-discard-dialog-confirm");
+            workspace.read_with(cx, |ws, _| {
+                assert!(
+                    !ws.tabs
+                        .iter()
+                        .any(|tab| matches!(tab, Tab::FileComparison(view) if view == &merging))
+                );
+            });
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), "external edit\n");
+            assert_eq!(std::fs::read_to_string(root.join(name)).unwrap(), original);
             assert_eq!(open(cx), editor);
             std::fs::write(&other, &other_text).unwrap();
 

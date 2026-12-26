@@ -1,0 +1,29 @@
+[package]
+name = "jettyterm-editor-engine"
+version = "0.1.0"
+publish = false
+description = "Standalone local text editor for JettyTerm"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+jettyterm-editor-ui = { path = "../../crates/editor-ui" }
+# Same GPUI revision and features as the desktop, Apache-2.0.
+gpui = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377", features = ["font-kit", "runtime_shaders"] }
+# Shared native editor, buttons and embedded Lucide assets (Apache-2.0).
+gpui-component = "=0.12.0"
+gpui-kit-assets = "=0.12.0"
+# Run local file I/O off the UI thread, same pin as desktop (Apache-2.0 OR MIT).
+blocking = "=1.7.0"
+# Already in Cargo.lock. Decode AppKit file URLs including percent escapes (MIT OR Apache-2.0).
+url = "=2.5.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Same as GPUI macOS. Add the termination veto to GPUI's application delegate (MIT).
+objc2 = "=0.6.5"
+
+[dev-dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377", features = ["test-support"] }
+tempfile = "3"

@@ -24,6 +24,13 @@ After that, edits to the file have no effect unless you import it manually. Dele
 keeps the saved list empty. If loading fails, JettyTerm applies PROD safeguards to all custom tags
 until the definitions are repaired. Manual import and export still use TOML.
 
+## Comparison history
+
+The active profile keeps the last 32 Compare workspace launches in `compare-history.json`.
+It records comparison types, paths in left-to-right order, references to saved hosts,
+and directory ignore rules. Credentials, file contents and editor drafts are excluded.
+Remote history entries require an existing SFTP connection when reopened.
+
 ## Installed (the .msi, Microsoft Store, .deb, .rpm, AppImage, .dmg, and the macOS .zip)
 
 | What | macOS | Windows | Linux |

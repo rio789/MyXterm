@@ -512,12 +512,25 @@ mod tests {
     #[test]
     fn file_comparison_filters_and_swap_resolve_in_both_languages() {
         for (key, chinese) in [
+            ("remote-diff-rules", "规则"),
+            ("remote-diff-rule-trailing", "忽略行尾空白"),
+            ("remote-diff-rule-space", "忽略空白变化"),
+            ("remote-diff-rule-case", "忽略大小写"),
+            ("remote-diff-rule-reset", "重置规则"),
+            ("remote-diff-rules-working", "正在更新比较规则…"),
+            ("remote-diff-filter-major", "主要差异"),
+            ("remote-diff-no-major", "没有主要差异"),
+            ("remote-diff-filter-minor", "次要差异"),
+            ("remote-diff-no-minor", "没有次要差异"),
             ("remote-diff-filter-all", "全部"),
             ("remote-diff-filter-changes", "仅差异"),
             ("remote-diff-filter-equal", "仅相同"),
             ("remote-diff-filter-context", "上下文（3 行）"),
             ("remote-diff-no-matching-lines", "没有相同的行"),
             ("remote-compare-swap", "交换左右"),
+            ("remote-compare-reload", "重载"),
+            ("remote-compare-local", "本地"),
+            ("remote-merge-discard-close", "丢弃未保存的对比草稿？"),
             ("remote-compare-show-diff", "返回对比"),
         ] {
             let english = resolve(None, Language::English, key).expect(key);
@@ -556,6 +569,36 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 20);
+        let key = "remote-compare-resize";
+        assert!(
+            resolve(None, Language::English, key)
+                .unwrap()
+                .contains("double-click")
+        );
+        assert!(
+            resolve(None, Language::SimplifiedChinese, key)
+                .unwrap()
+                .contains("双击")
+        );
+    }
+
+    #[test]
+    fn hexadecimal_comparison_strings_resolve_in_both_languages() {
+        let mut count = 0;
+        for (key, _) in include_str!("../locales/en-US/file-comparison.ftl")
+            .lines()
+            .filter_map(|line| line.split_once(" = "))
+            .filter(|(key, _)| key.starts_with("hex-compare-"))
+        {
+            let en = resolve(None, Language::English, key).expect(key);
+            let zh = resolve(None, Language::SimplifiedChinese, key).expect(key);
+            assert_ne!(en, zh, "{key}");
+            for marker in ["$index", "$total", "$offset"] {
+                assert_eq!(en.contains(marker), zh.contains(marker), "{key} {marker}");
+            }
+            count += 1;
+        }
+        assert_eq!(count, 10);
     }
 
     #[test]

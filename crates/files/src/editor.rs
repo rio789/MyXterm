@@ -27,6 +27,16 @@ pub struct EditorRevision {
     digest: [u8; 32],
 }
 
+impl EditorRevision {
+    pub fn byte_len(&self) -> u64 {
+        self.attrs.size
+    }
+
+    pub fn modified_unix_seconds(&self) -> i64 {
+        i64::from(self.attrs.mtime)
+    }
+}
+
 #[derive(Clone)]
 pub struct EditorFile {
     pub bytes: Vec<u8>,

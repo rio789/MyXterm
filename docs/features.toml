@@ -1461,11 +1461,20 @@ acceptance = '''
 6. Select a regular file as a comparison baseline, navigate to a different folder on the same SFTP connection and compare another regular file. The baseline opens on the left. Reuse or clear the baseline from Files. Disconnect clears it. Reject comparing a path with itself on the same connection. [all]
 7. Select a baseline on one connected host and compare from another connected host in the same workspace. Read each file through its originating SFTP connection, including when the paths are identical. Show each host and path in both comparison modes. Name an unavailable source without connecting or reconnecting it. [all]
 8. In the standalone file comparison, switch between all lines, differences only, matching lines and differences with three context rows on either side. Preserve original line numbers and navigate changes in display modes that include them. Present the controls and empty states in English and Simplified Chinese. [all]
-9. Swap sides in the standalone comparison. The host, path, diff and full-file snapshot must stay aligned. Reload each source in the swapped order, and keep both file views non-editable. [all]
-10. Apply a changed block in either direction, including a one-sided insertion or deletion. Verify that only the target draft changes, the comparison updates, and undo restores the previous draft. Confirm an exact host and path before saving either side. Reject stale revisions, retain unsaved drafts on failure, and guard reload and close. [all]
-11. Show a left-side difference overview in standalone text comparisons. Place left-only, right-only and replacement marks using full aligned row positions. Indicate the selected block and visible range. Click to jump both columns to the nearest block, switching from Matching lines to Context as needed. Keep the overview current during scrolling, filtering, merging, undo and swapping. Provide a tooltip in English and Simplified Chinese. [all]
+9. Swap sides in the standalone comparison. The host, path, diff and full-file snapshot must stay aligned. Reload each source in the swapped order, and keep View full files read-only. [all]
+10. Apply a changed block in either direction, including a one-sided insertion or deletion. Verify that only the target draft changes, the comparison updates, and undo restores the previous draft. Save a local target without confirmation. When macOS requires an in-place write because of com.apple.macl, recheck the revision and save in place without opening a dialog. For SFTP, confirm the exact source and path, including PROD when applicable, in a themed GPUI dialog. Cancel or Escape keeps the edits. Support Ctrl+S and macOS Command+S for the focused side. Verify the inode and supported metadata after the write. Reject stale revisions, retain unsaved drafts on failure, and guard reload and close. [all]
+11. Show a left-side difference overview in standalone text comparisons. Place left-only, right-only and replacement marks using full aligned row positions. Indicate the selected block and visible range. Click to jump both columns to the nearest block, switching from Matching lines to Context as needed. Drag the strip to scroll both columns together in either wrap mode, preserving the filter and selected change. Keep the overview current during scrolling, filtering, merging, undo and swapping. Provide a tooltip in English and Simplified Chinese. [all]
+12. Start each saved-file comparison in exact mode. Offer independently checkable options for trailing whitespace, whitespace-run changes and case in the Rules dropdown. Disable reset in exact mode. Mark rule-equivalent changed lines as minor, separate their merge blocks from major differences, and navigate either class in a filtered view. Keep the unnormalized draft text through rule switches, both merge directions, undo and confirmed saves. Retain per-tab rules when swapping or reloading, and localize controls and empty states in English and Simplified Chinese. [all]
+13. Show a toolbar above the saved-file comparison, independent path and metadata rows for each side, and a bottom status with the change position and load time. Offer an independent, scrollable encoding menu on each side. Group supported Unicode and legacy encodings by language and mark the selected override. Allow UTF-8 and GB18030 merge destinations with supported line endings. Preserve the destination encoding and reject text that cannot be encoded losslessly. Other encodings remain read-only as merge destinations. [all]
+14. Edit either absolute path directly in the saved-file comparison and compare again using the existing source. Support Apply, Enter and Escape. Prevent switching files while a merge draft is unsaved. [all]
+15. Detect revisions changed outside the active saved-file comparison. Identify affected files in a themed GPUI dialog. Offer Reload files or Ignore and let Escape ignore the revision. Require explicit confirmation in the same modal to discard unsaved drafts and reload. [all]
+16. Single-click the text of either writable source and edit its draft in the aligned view. Keep line numbers, difference navigation and independent saving. Update alignment from both drafts after typing pauses. Keep Edit drafts as a full-file alternative. Preserve revision checks and discard prompts, and show the caret position and aligned line previews above the status bar. [all]
+17. Highlight changed characters within paired lines in the aligned text and line previews. Keep shared characters in the normal text color and preserve whole-line and final-newline markers. [all]
+18. Resize the comparison by dragging its divider. Keep both source headers, text panes and line-position indicators aligned. Keep the ratio when entering or leaving edit mode and reset it on double-click. Keep the PROD indicator in the toolbar and file names in the tab and source headers. Group the unsaved indicator and actions on the right. Use file-save labels for local destinations. Show merge progress and save notices in the bottom status bar with Local for local paths. [all]
+19. Toggle Word wrap beside View full files in a saved-file comparison. Default it to off per tab. Wrap both panes without changing file contents. Keep paired rows aligned, preserve change navigation and allow clicking and editing wrapped text. Reflow when the pane width changes. When wrapping is off, provide an independent horizontal scrollbar for each overflowing pane and keep the line numbers and merge controls fixed. [all]
+20. Drag to select text across lines in either saved-file comparison pane. Ctrl+A and macOS Command+A select the entire focused file. Allow copying from read-only panes without enabling edits. [all]
 '''
-notes = "The conflict view and independent comparison of two saved SFTP files share change counts and navigation. Same-list, cross-folder and cross-host comparisons are implemented. The standalone view supports row filters, context and swapping sides. Block merging uses staged drafts and revision-checked saves. Comparison rules, captured output and routing tables remain outside this slice. Windows and Linux desktop acceptance is deferred. See docs/testing/EDIT_001_002.md."
+notes = "The conflict view and independent comparison of two saved SFTP files share change counts and navigation. Same-list, cross-folder and cross-host comparisons are implemented. The standalone view supports row filters, context and swapping sides. Block merging uses staged drafts and revision-checked saves. Basic text comparison rules are implemented for saved-file comparison tabs. Custom rules, captured output and routing tables remain outside this slice. Windows and Linux desktop acceptance is deferred. See docs/testing/EDIT_001_002.md."
 
 [[feature]]
 id = "AUTO-001"
@@ -3578,5 +3587,74 @@ acceptance = """
 4. Username is optional for Save and Save & connect. Use the session username first, then the selected credential username. If both are absent, collect the remote username in the SSH tab before starting either engine. Closing or cancelling the prompt starts no connection. Keep one-time credentials out of the saved session and preserve host-key and credential release checks. Windows OpenSSH requests the password in the terminal.
 5. Center SSH password prompts within the terminal pane. Localize the password prompt and Files sign-in waiting state in English and Simplified Chinese. Switching language preserves the typed password.
 6. Give every new or reconnected system-OpenSSH pane a unique control socket and disable persistent masters. Files and terminal-here commands reuse only their owning pane's socket. [macOS]
+19. When closing a comparison with unsaved drafts, show a themed GPUI confirmation with both source paths. Cancel or Escape keeps the comparison and drafts open. Discard closes without saving. Label the text comparison toolbar action Reload and its local source headers Local in both interface languages. [all]
 """
 notes = "macOS GPUI regression tests cover Save & connect with blank credentials and the deferred SSH login tab, including cancellation without starting an SSH process. System OpenSSH control-socket tests verify independent launches do not share authentication and pane-owned Files commands reuse only their own socket. SSH terminal tests cover one-time password release only at the first trusted target prompt. Native cross-platform checks and real SSH hosts remain unverified. See docs/design/SSH_SESSION_SETTINGS.md."
+
+[[feature]]
+id = "EDIT-103"
+name = "Compare workspace, history and standalone engine"
+area = "editor"
+tier = "P2"
+status = "implemented"
+test_status = "partial"
+mobaxterm = "both"
+source = "UI_SPEC §2.22.2"
+acceptance = '''
+1. Open Compare from the left activity rail. Show comparison history inside the content area, below the tab bar and above the status bar, and put comparison entry points in the main pane. Keep existing tabs open and localize the workspace in English and Simplified Chinese. [all]
+2. Pick left and right locations independently. Compare two local text files or two files on an already connected SFTP host. Keep existing cross-host and context menu workflows. Open results in existing comparison tabs. [all]
+3. Compare two local directories, a local and remote directory, or two remote directories. Apply ignore rules and open supported text differences in the existing file comparison. Preserve explicit confirmations for writes. [all]
+4. Persist recent comparisons across restarts. Record the kind, ordered paths, saved host references and ignore rules. Reopen by reading current contents. Report unavailable remote sources without connecting automatically. Exclude credentials, contents and drafts from history. [all]
+5. Build jettyterm-compare-engine independently. Compare local files and directories without writes. Share the diff model, merge calculation and directory snapshot comparison with the desktop. Verify that the same text yields the same aligned difference blocks in the engine and desktop. [all]
+6. Drop one file or folder onto either local side to fill its path without starting a comparison. Keep remote paths unchanged. Show a localized drop hint inside each empty local path field, and an absolute-path hint for SFTP. Style both paths and the directory ignore input using the application theme. [all]
+7. Show compact history cards with both file or folder names and source badges. Use the localized Local label for local entries. Show parent directories for matching names from the same source and reveal full paths on hover. [all]
+'''
+notes = "macOS arm64 automated desktop, shared core, CLI, and Fast App checks passed. History records launches from the Compare workspace for local paths and saved remote sessions. See docs/testing/EDIT_103.md. External SSH host acceptance, Windows and Linux desktop checks, a separate application, media, hex, table comparison and directory synchronization are deferred."
+
+[[feature]]
+id = "EDIT-104"
+name = "Read-only hexadecimal comparison"
+area = "editor"
+tier = "P2"
+status = "implemented"
+test_status = "partial"
+mobaxterm = "both"
+source = "UI_SPEC §2.22.3"
+acceptance = '''
+1. Open hexadecimal comparison from the Compare workspace or a changed regular-file pair in directory results. Select local or connected SFTP files independently and show both source paths.
+2. Display aligned zero-based offsets, hexadecimal bytes and ASCII. Highlight changed and missing bytes and navigate consecutive changed ranges.
+3. Reuse comparison history and reject files larger than 2 MiB per side. Use read-only operations and localize controls and errors in English and Simplified Chinese.
+'''
+notes = "macOS arm64 automated desktop and compare-core tests passed. See docs/testing/EDIT_104.md. External SSH host testing was not performed. Windows and Linux desktop acceptance is deferred. Binary editing, merging and insertion-aware alignment are outside this slice."
+
+[[feature]]
+id = "EDIT-105"
+name = "Shared editor UI and standalone macOS editor"
+area = "editor"
+tier = "P2"
+status = "implemented"
+test_status = "partial"
+mobaxterm = "both"
+source = "UI_SPEC §2.22.4"
+acceptance = '''
+1. Build jettyterm-editor-ui as a reusable GPUI library. JettyTerm and the standalone editor share the editor view, text codec, and syntax configuration. JettyTerm retains its existing SFTP and local editing behavior.
+2. Build jettyterm-editor-engine independently. Open local text from the command line, the picker, or a Finder document-open event delivered to JettyEditor.app. Provide syntax highlighting and find and replace.
+3. Preserve supported text encoding and line endings. Use checked local saves, refuse stale revisions, and prompt before closing or quitting with unsaved changes.
+'''
+notes = "macOS arm64 Fast bundles and standalone editing verified. See docs/testing/EDIT_105.md. Windows and Linux desktop acceptance and standalone SFTP are deferred."
+
+[[feature]]
+id = "EDIT-106"
+name = "Standalone JettyCompare macOS app"
+area = "editor"
+tier = "P2"
+status = "implemented"
+test_status = "partial"
+mobaxterm = "both"
+source = "UI_SPEC §2.22.5"
+acceptance = '''
+1. Build JettyCompare.app independently. Keep the existing compare CLI and JettyTerm SFTP flows available.
+2. Choose or drop local paths into either side. Compare text, directories and raw bytes without writing the sources.
+3. Open verified changed regular-file pairs from directory results and return to the directory results. Share GPUI comparison rendering between JettyCompare and JettyTerm.
+'''
+notes = "macOS Fast bundle and local GUI verified. See docs/testing/EDIT_106.md. Standalone SFTP and write operations are out of scope."

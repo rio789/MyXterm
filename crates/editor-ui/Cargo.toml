@@ -1,0 +1,22 @@
+[package]
+name = "jettyterm-editor-ui"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377" }
+tempfile = "3"
+# Native SFTP code editor and syntax grammars. crates.io, Apache-2.0, https://github.com/longbridge/gpui-component
+gpui-component = { version = "=0.12.0", features = ["tree-sitter-bash", "tree-sitter-yaml", "tree-sitter-toml", "tree-sitter-python", "tree-sitter-rust", "tree-sitter-go", "tree-sitter-java", "tree-sitter-c", "tree-sitter-cpp", "tree-sitter-javascript", "tree-sitter-typescript", "tree-sitter-markdown", "tree-sitter-php", "tree-sitter-lua", "tree-sitter-sql"] }
+# Dockerfile grammar. crates.io, MIT, https://github.com/c-gamble/tree-sitter-dockerfile
+tree-sitter-dockerfile-updated = "=0.2.0"
+# Nginx grammar v1.0.1. crates.io, MIT, https://github.com/opa-oz/tree-sitter-nginx
+tree-sitter-nginx = "=1.0.1"
+# INI grammar v1.4.0. crates.io, Apache-2.0, https://github.com/justinmk/tree-sitter-ini
+tree-sitter-ini = "=1.4.0"
+# Dotenv grammar v1.1.4. MIT, https://github.com/pnx/tree-sitter-dotenv
+# Vendored generated parser and scanner at a8c8c604a4a63f670199bd55c09cebb4b3f5a9b3 with a minimal Rust binding.
+tree-sitter-dotenv = { version = "=1.1.4", path = "src/tree-sitter-dotenv" }

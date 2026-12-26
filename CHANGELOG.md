@@ -7,6 +7,10 @@ New entries go under `## [Unreleased]`. Before a release is tagged, rename that 
 ## [Unreleased]
 
 ### Added
+- **Standalone comparison (EDIT-106).** JettyCompare for macOS compares local text, folders, and bytes in a read-only window. Changed file pairs can be opened from folder results.
+- **Standalone editor (EDIT-105).** Build JettyEditor for macOS to edit local text with the same GPUI editor and highlighting as JettyTerm.
+- **Hex comparison (EDIT-104).** Compare local and connected SFTP files as raw bytes from Compare or directory results. See byte offsets, hex and ASCII side by side, and jump between changed ranges. This view is read-only.
+- **Compare workspace (EDIT-103).** Compare local or connected SFTP files and directories from the activity rail. The sidebar remembers recent comparisons launched there. macOS bundles include a separately buildable read-only CLI for local text and directory comparisons.
 - **SFTP editor menu.** Open With expands beside the Files context menu and opens to the left when there is not enough space on the right.
 - **Built-in SFTP editor (EDIT-001, EDIT-002).** Highlight Nginx, INI and dotenv files. The conflict comparison counts changes and lets you jump to the previous or next change.
 - **Remote Find in Folder (EDIT-101).** Search from a directory or the current location in Files with literal text, regular expressions and a filename filter. The read-only SFTP scan is bounded and cancellable. Results show the path, line and a preview. Open a result to jump to its line in the built-in editor while keeping unsaved edits.
@@ -45,6 +49,7 @@ New entries go under `## [Unreleased]`. Before a release is tagged, rename that 
 - **The RDP engine never writes its memory to disk on a crash**: the helper process behind each RDP tab now turns core dumps off before it reads anything from the app (on Linux it also refuses debugger attachment from other processes of the same user), because its memory can hold the password, TLS keys and the remote screen. An internal error on any of its threads now ends the whole helper at once (the tab shows that the engine stopped) instead of leaving a process with a dead session, and its message no longer includes text that may have come from the server. The memory ceiling is in force from the helper's first allocation. The code that keeps the helper alive exactly as long as its tab is now shared with the coming VNC engine (ADR-0014). Windows still relies on its own crash reporting settings. Covered by automated tests.
 
 ### Fixed
+- **Compare workspace (EDIT-103).** The compact comparison history stays below the tab bar and above the status bar.
 - **RDP and VNC certificate card, "Why" line**: an untrusted certificate is now explained in words ("Not signed by an authority this computer trusts (self-signed, or a private CA).", "Expired.", "Not issued for this host name.") instead of the TLS library's internal error text. A message the system gives that MyXterm doesn't know is still shown, escaped, after "The system refused it:".
 
 ### Removed

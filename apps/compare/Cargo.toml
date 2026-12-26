@@ -1,0 +1,24 @@
+[package]
+name = "jettyterm-compare-app"
+version = "0.1.0"
+publish = false
+description = "Standalone local comparison for JettyTerm"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+jettyterm-compare-core = { path = "../../crates/compare-core" }
+jettyterm-compare-engine = { path = "../../engines/compare-engine" }
+jettyterm-compare-ui = { path = "../../crates/compare-ui" }
+# Same pinned GPUI and assets as JettyEditor. Apache-2.0.
+gpui = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377", features = ["font-kit", "runtime_shaders"] }
+gpui-component = "=0.12.0"
+gpui-kit-assets = "=0.12.0"
+# Existing workspace pin for local disk reads off the UI thread. Apache-2.0 OR MIT.
+blocking = "=1.7.0"
+
+[dev-dependencies]
+tempfile = "3"
+gpui = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377", features = ["test-support"] }

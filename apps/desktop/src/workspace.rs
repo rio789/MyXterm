@@ -12,7 +12,10 @@ use crate::folder_compare::{CompareFolders, FolderCompareView, FolderRoot};
 use crate::i18n::text;
 use crate::keys_view::KeysView;
 use crate::nettools_view::NettoolsView;
-use crate::remote_editor::{RemoteEditor, standalone::RemoteComparison};
+use crate::remote_editor::{
+    RemoteEditor,
+    standalone::{HexCompareView, RemoteComparison},
+};
 use crate::run_on_view::RunOnView;
 use crate::session_editor::{EditorEvent, SessionEditor};
 use crate::splits::Splits;
@@ -69,6 +72,7 @@ fn sessions_filter_placeholder(cx: &App) -> String {
 
 #[path = "command_bar.rs"]
 mod command_bar;
+mod compare_workspace;
 mod editor_tabs;
 #[path = "env_labels_page.rs"]
 mod env_labels_page;
@@ -128,7 +132,7 @@ struct TabMark;
 /// live PROD tab then showed and acted on "Close “About MyXterm”?". The id is now an `EntityId` too, taken from
 /// GPUI's one allocator: two tabs never share a key, and the id of an entity, once handed out, is never handed out
 /// again (its slot's version changes when it is freed; GPUI's weak handles rely on that). The fixed keys of the
-/// singleton tabs (0 to 3) are below every `EntityId`, whose version is never 0.
+/// singleton tabs (0 to 4) are below every `EntityId`, whose version is never 0.
 fn next_tab_uid(cx: &mut App) -> u64 {
     cx.new(|_| TabMark).entity_id().as_u64()
 }
@@ -264,6 +268,8 @@ enum Tab {
     Editor(Entity<RemoteEditor>),
     FileComparison(Entity<RemoteComparison>),
     FolderComparison(Entity<FolderCompareView>),
+    HexComparison(Entity<HexCompareView>),
+    CompareHome,
     /// A remote desktop in a tab (PROTO-003, experimental): one helper process per tab.
     Rdp(Entity<crate::rdp_view::RdpView>),
     /// VNC in a tab (PROTO-004): one helper process per tab, like RDP.
@@ -296,6 +302,7 @@ impl Tab {
             Tab::Settings => 1,
             Tab::Updates => 2,
             Tab::Workspaces => 3,
+            Tab::CompareHome => 4,
             Tab::Cold(t) => t.uid,
             Tab::Terminal(t) => t.uid,
             Tab::SshLogin(v) => v.uid,
@@ -309,6 +316,7 @@ impl Tab {
             Tab::Editor(v) => v.entity_id().as_u64(),
             Tab::FileComparison(v) => v.entity_id().as_u64(),
             Tab::FolderComparison(v) => v.entity_id().as_u64(),
+            Tab::HexComparison(v) => v.entity_id().as_u64(),
             Tab::Rdp(v) => v.entity_id().as_u64(),
             Tab::Vnc(v) => v.entity_id().as_u64(),
         }
@@ -328,11 +336,13 @@ impl Tab {
             Tab::Settings => text(cx, "settings-title", "Settings"),
             Tab::Updates => "Updates".into(),
             Tab::Workspaces => "Workspaces".into(),
+            Tab::CompareHome => text(cx, "menus-command-a-compare", "Compare"),
             Tab::Cold(_) => "Not connected".into(),
             Tab::Commander(v) => v.read(cx).title(cx),
             Tab::Editor(v) => v.read(cx).title(cx),
             Tab::FileComparison(v) => v.read(cx).title(cx),
             Tab::FolderComparison(v) => v.read(cx).title(cx),
+            Tab::HexComparison(v) => v.read(cx).title(cx),
             Tab::Rdp(v) => v.read(cx).title(),
             Tab::Vnc(v) => v.read(cx).title(),
             Tab::Home => text(cx, "hosts-title", "Hosts"),
@@ -348,11 +358,14 @@ impl Tab {
             Tab::NetTools(v) => Some(v.clone().into()),
             Tab::Keys(v) => Some(v.clone().into()),
             Tab::RunOn(v) => Some(v.clone().into()),
-            Tab::Settings | Tab::Updates | Tab::Workspaces | Tab::Cold(_) => None,
+            Tab::Settings | Tab::Updates | Tab::Workspaces | Tab::CompareHome | Tab::Cold(_) => {
+                None
+            }
             Tab::Commander(v) => Some(v.clone().into()),
             Tab::Editor(v) => Some(v.clone().into()),
             Tab::FileComparison(v) => Some(v.clone().into()),
             Tab::FolderComparison(v) => Some(v.clone().into()),
+            Tab::HexComparison(v) => Some(v.clone().into()),
             Tab::Rdp(v) => Some(v.clone().into()),
             Tab::Vnc(v) => Some(v.clone().into()),
             Tab::Terminal(_) | Tab::Home => None,
@@ -373,9 +386,9 @@ impl Tab {
             Tab::Updates => "arrow-down",
             Tab::Workspaces => "grid",
             Tab::Cold(t) => t.icon,
-            Tab::Commander(_) => "columns",
+            Tab::Commander(_) | Tab::CompareHome => "columns",
             Tab::Editor(_) => "file",
-            Tab::FileComparison(_) | Tab::FolderComparison(_) => "columns",
+            Tab::FileComparison(_) | Tab::FolderComparison(_) | Tab::HexComparison(_) => "columns",
             Tab::Rdp(_) => kind_icon(Kind::Rdp),
             Tab::Vnc(_) => kind_icon(Kind::Vnc),
             Tab::Terminal(t) if t.panes.len() > 1 => "grid",
@@ -528,6 +541,7 @@ pub struct Workspace {
     bar_metrics: Option<command_bar::Metrics>,
     /// Recently opened session ids, newest first (Hosts page "Recent"; saved in the profile database).
     recent: Vec<String>,
+    comparison_page: compare_workspace::Page,
     /// Tab keys (`Tab::key`), most recently activated first: the palette's "Open tabs" order.
     tab_mru: Vec<u64>,
     /// The last focus move was Tab / Shift+Tab: inputs then show the full focus ring, not only the accent border
@@ -921,6 +935,7 @@ impl Workspace {
             drag_armed: false,
             bar_metrics: None,
             recent: settings.recent.clone(),
+            comparison_page: compare_workspace::Page::default(),
             tab_mru: Vec::new(),
             tab_nav: false,
             settings_search: None,
@@ -2852,6 +2867,7 @@ impl Workspace {
             Some(Tab::Editor(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::FileComparison(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::FolderComparison(v)) => window.focus(&v.focus_handle(cx), cx),
+            Some(Tab::HexComparison(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::Commander(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::Rdp(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::Vnc(v)) => window.focus(&v.focus_handle(cx), cx),
@@ -2906,9 +2922,10 @@ impl Workspace {
             Tab::Editor(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::FileComparison(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::FolderComparison(v) => window.focus(&v.focus_handle(cx), cx),
+            Tab::HexComparison(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::Rdp(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::Vnc(v) => window.focus(&v.focus_handle(cx), cx),
-            Tab::Updates => window.focus(&self.focus, cx),
+            Tab::Updates | Tab::CompareHome => window.focus(&self.focus, cx),
             Tab::Workspaces => window.focus(&self.wsp.page_focus, cx),
             Tab::Cold(t) => window.focus(&t.default_focus(), cx),
             Tab::Home => window.focus(&self.home_focus, cx),
@@ -3984,6 +4001,7 @@ impl Workspace {
                 .and_then(|p| p.read(cx).environment())
                 .map(str::to_owned),
             Tab::FileComparison(v) => v.read(cx).environment().map(str::to_owned),
+            Tab::HexComparison(v) => v.read(cx).environment().map(str::to_owned),
             Tab::Rdp(v) => v.read(cx).environment(),
             Tab::Vnc(v) => v.read(cx).environment(),
             Tab::SshLogin(v) => self.session_env(Some(&v.entry_id)),
@@ -4063,6 +4081,7 @@ impl Workspace {
             Tab::Editor(v) => v.read(cx).source_label(cx),
             Tab::FileComparison(v) => v.read(cx).host(cx),
             Tab::FolderComparison(v) => v.read(cx).hosts(cx),
+            Tab::HexComparison(v) => v.read(cx).hosts(cx),
             _ => String::new(),
         }
     }
@@ -4343,6 +4362,10 @@ impl Workspace {
             .child(list)
     }
 
+    fn session_sidebar_visible(&self) -> bool {
+        self.sidebar_open && !self.show_comparison_history()
+    }
+
     fn tab_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         // DES-007 §5.3: inset pills, 4 px apart, no accent line. R3 T5: a 1 × 14 divider in the gap between two
         // inactive, unhovered tabs, so fixed-width inactive tabs still read as separate targets.
@@ -4350,7 +4373,9 @@ impl Workspace {
         let n_tabs = self.tabs.len();
         // Refilled by the drawn pills' prepaint: a tab that moved into the overflow list has no position.
         self.tab_bounds.borrow_mut().clear();
+        let show_sessions = self.session_sidebar_visible();
         let mut bar = div()
+            .debug_selector(|| "workspace-tab-bar".into())
             .h(px(size::TAB_BAR))
             .flex_none()
             .flex()
@@ -4359,18 +4384,18 @@ impl Workspace {
             .bg(c(color::APP))
             .border_b_1()
             .border_color(c(color::SEPARATOR))
-            .when(!self.sidebar_open, |d| d.pl(px(self.top_inset().max(4.0))));
+            .when(!show_sessions, |d| d.pl(px(self.top_inset().max(4.0))));
         // APP_REVIEW_R1 #6: when the tabs don't fit at their minimum width, draw the ones that do (always the active
         // tab and Hosts) and a trailing "N open" button that lists them all.
         let order: Vec<usize> = {
             use crate::tab_overflow as ov;
-            let side = if self.sidebar_open {
+            let side = if show_sessions {
                 self.session_sidebar_width(window)
             } else {
                 0.0
             };
             let avail = f32::from(window.viewport_size().width) - NAV_RAIL_W - side;
-            let lead = if self.sidebar_open {
+            let lead = if show_sessions {
                 4.0
             } else {
                 self.top_inset().max(4.0)
@@ -4857,6 +4882,8 @@ impl Workspace {
                 | Tab::Editor(_)
                 | Tab::FileComparison(_)
                 | Tab::FolderComparison(_)
+                | Tab::HexComparison(_)
+                | Tab::CompareHome
                 | Tab::Commander(_)
                 | Tab::SshLogin(_),
             ) => {}
@@ -4890,6 +4917,7 @@ impl Workspace {
             None => {}
         }
         div()
+            .debug_selector(|| "workspace-status-bar".into())
             .h(px(size::STATUS_BAR))
             .flex_none()
             .px_2()
@@ -4978,7 +5006,7 @@ impl Workspace {
 
     /// Width shared by the terminal and the Files dock.
     fn content_width(&self, window: &Window) -> f32 {
-        let side = if self.sidebar_open {
+        let side = if self.session_sidebar_visible() {
             self.session_sidebar_width(window) + SIDEBAR_RESIZE_W
         } else {
             0.0
@@ -5140,6 +5168,7 @@ impl Render for Workspace {
         let content: Option<gpui::AnyElement> = match self.tabs.get(self.active) {
             Some(Tab::Home) => Some(self.home(window, cx).into_any_element()),
             Some(Tab::Settings) => Some(self.settings_page(cx)),
+            Some(Tab::CompareHome) => Some(self.comparison_home(window, cx).into_any_element()),
             Some(Tab::Updates) => Some(self.updates_page(cx)),
             Some(Tab::Terminal(t)) => Some(self.panes_view(t, cx)),
             Some(Tab::Cold(t)) => Some(self.cold_card(t, window, cx)),
@@ -5152,14 +5181,18 @@ impl Render for Workspace {
             .then(|| self.command_bar(false, window, cx).into_any_element());
         let peek = (!self.bar_pinned && self.bar_peek)
             .then(|| self.command_bar(true, window, cx).into_any_element());
-        let full_width_status = matches!(
-            self.tabs.get(self.active),
-            Some(Tab::Home | Tab::Rdp(_) | Tab::Vnc(_))
-        ) || self.ssh_status_active(cx);
+        let show_comparison_history = self.show_comparison_history();
+        let full_width_status = show_comparison_history
+            || matches!(
+                self.tabs.get(self.active),
+                Some(Tab::Home | Tab::Rdp(_) | Tab::Vnc(_))
+            )
+            || self.ssh_status_active(cx);
         let rail = self
             .navigation_rail(full_width_status, cx)
             .into_any_element();
         let edges = self.csd_resize_edges(window);
+        let show_sessions = self.session_sidebar_visible();
         div()
             .size_full()
             .relative()
@@ -5239,6 +5272,9 @@ impl Render for Workspace {
                 ws.save_output(jettyterm_terminal::export::Scope::Screen, false, cx)
             }))
             .on_action(cx.listener(|ws, _: &ReconnectDropped, _, cx| ws.reconnect_dropped(cx)))
+            .on_action(
+                cx.listener(|ws, _: &OpenCompare, window, cx| ws.open_compare_home(window, cx)),
+            )
             .on_action(
                 cx.listener(|ws, _: &OpenCredentials, window, cx| ws.open_credentials(window, cx)),
             )
@@ -5442,8 +5478,8 @@ impl Render for Workspace {
                     .min_h_0()
                     .flex()
                     .child(rail)
-                    .when(self.sidebar_open, |d| d.child(self.sidebar(window, cx)))
-                    .when(self.sidebar_open, |d| {
+                    .when(show_sessions, |d| d.child(self.sidebar(window, cx)))
+                    .when(show_sessions, |d| {
                         d.child(
                             div()
                                 .id("session-sidebar-resize")
@@ -5480,6 +5516,9 @@ impl Render for Workspace {
                                     .flex_1()
                                     .min_h_0()
                                     .flex()
+                                    .when(show_comparison_history, |d| {
+                                        d.child(self.comparison_history(window, cx))
+                                    })
                                     .child(div().flex_1().min_w_0().children(content))
                                     .when(self.dock_visible(cx), |d| {
                                         d.child(self.files_column(window, cx))
@@ -10977,6 +11016,7 @@ colour = "red"
             "nav-tunnels",
             "nav-network",
             "nav-credentials",
+            "nav-compare",
             "nav-theme",
             "nav-settings",
             "nav-about",
