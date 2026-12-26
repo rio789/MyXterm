@@ -138,6 +138,34 @@ use crate::palette::Item as PaletteItem;
 const PALETTE_PLACEHOLDER: &str = "Search tabs, hosts and commands, or type user@host";
 const CONNECT_PLACEHOLDER: &str = "user@host, ssh command, or a saved name";
 
+fn palette_placeholder(cx: &App) -> String {
+    text(
+        cx,
+        "palette-placeholder",
+        PALETTE_PLACEHOLDER,
+    )
+}
+
+fn connect_placeholder(cx: &App) -> String {
+    text(
+        cx,
+        "palette-connect-placeholder",
+        CONNECT_PLACEHOLDER,
+    )
+}
+
+fn palette_group_label(cx: &App, group: &str) -> String {
+    let (key, fallback) = match group {
+        "Open tabs" => ("palette-group-open-tabs", "Open tabs"),
+        "Recent hosts" => ("palette-group-recent-hosts", "Recent hosts"),
+        "Hosts" => ("palette-group-hosts", "Hosts"),
+        "Commands" => ("palette-group-commands", "Commands"),
+        "Workspaces" => ("palette-group-workspaces", "Workspaces"),
+        _ => return group.to_owned(),
+    };
+    text(cx, key, fallback)
+}
+
 /// The entity a terminal or saved (cold) tab takes its key from. It holds nothing.
 struct TabMark;
 
@@ -5458,7 +5486,7 @@ impl Render for Workspace {
             .on_action(
                 // R3 P4: one box. "Connect" opens it with a connect-first placeholder.
                 cx.listener(|ws, _: &QuickConnect, window, cx| {
-                    ws.open_palette_with(CONNECT_PLACEHOLDER, "", window, cx)
+                    ws.open_palette_with(&connect_placeholder(cx), "", window, cx)
                 }),
             )
             .on_action(cx.listener(|ws, _: &EditSession, window, cx| {
@@ -6628,7 +6656,7 @@ impl Workspace {
                         // The one box, starting from what was searched (it connects user@host).
                         .on_click(cx.listener(|ws, _, window, cx| {
                             let text = ws.filter.trim().to_string();
-                            ws.open_palette_with(CONNECT_PLACEHOLDER, &text, window, cx)
+                            ws.open_palette_with(&connect_placeholder(cx), &text, window, cx)
                         })),
                     ),
             );
@@ -8812,13 +8840,15 @@ impl Workspace {
 
 impl Workspace {
     fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette_with(PALETTE_PLACEHOLDER, "", window, cx)
+        let placeholder = palette_placeholder(cx);
+        self.open_palette_with(&placeholder, "", window, cx)
     }
 
     /// The open-tab list (APP_REVIEW_R1 #6): the palette restricted to open tabs, every one of them in tab-bar
     /// order, the current tab selected. Enter or a click switches to the tab; Esc closes it.
     fn open_tab_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_palette_with("Filter open tabs", "", window, cx);
+        let placeholder = text(cx, "palette-filter-open-tabs", "Filter open tabs");
+        self.open_palette_with(&placeholder, "", window, cx);
         let current = self
             .tab_list_rows(cx)
             .iter()
@@ -9076,7 +9106,10 @@ impl Workspace {
                     .text_size(px(size::UI_SECONDARY))
                     .text_color(c(color::TEXT_SECONDARY))
                     .child(icon("warning", 16.0, color::WARN))
-                    .child(format!("Can't connect: {e}")),
+                    .child(format!(
+                        "{}: {e}",
+                        text(cx, "palette-cant-connect", "Can't connect")
+                    )),
             );
         }
         let first = p.selected.unwrap_or(0).saturating_sub(VISIBLE - 1);
@@ -9098,7 +9131,7 @@ impl Workspace {
                         .text_size(px(size::UI_SECONDARY))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(color::TEXT_TERTIARY))
-                        .child(group.unwrap_or_default()),
+                        .child(palette_group_label(cx, group.unwrap_or_default())),
                 );
             }
             // icon · label · "open" · plate · detail (mono, right) · shortcut keycaps
@@ -9215,7 +9248,7 @@ impl Workspace {
                                 .flex_none()
                                 .text_size(px(size::UI_SECONDARY))
                                 .text_color(c(color::TEXT_TERTIARY))
-                                .child("open"),
+                                .child(text(cx, "palette-open", "open")),
                         )
                     })
                     // Filled for PROD (Enter would connect there), tinted for the rest.
@@ -9247,18 +9280,22 @@ impl Workspace {
                     .py_2()
                     .text_color(c(color::TEXT_TERTIARY))
                     .child(if p.tabs_only {
-                        "No open tab matches."
+                        text(cx, "palette-no-open-tab-matches", "No open tab matches.")
                     } else {
-                        "Nothing matches. Type user@host to connect."
+                        text(
+                            cx,
+                            "palette-nothing-matches",
+                            "Nothing matches. Type user@host to connect.",
+                        )
                     }),
             );
         }
         // R3 P3/P8: hints say only what the keys do now, capitalised like the status bar.
         let mut hints = div().flex().items_center().gap_3();
         match selected.map(|(_, it)| it) {
-            None => hints = hints.child(hint(&["↓"], "Choose")),
+            None => hints = hints.child(hint(&["↓"], &text(cx, "palette-choose", "Choose"))),
             Some(it) => {
-                hints = hints.child(hint(&["↑", "↓"], "Choose"));
+                hints = hints.child(hint(&["↑", "↓"], &text(cx, "palette-choose", "Choose")));
                 hints = match it {
                     // DES-007 §5.13: say it when Enter would connect to production.
                     PaletteItem::Host(_) if prod_highlighted => hints.child(
@@ -9271,25 +9308,34 @@ impl Workspace {
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c(color::PROD_TEXT))
-                                    .child("Connect to PROD"),
+                                    .child(text(cx, "palette-connect-prod", "Connect to PROD")),
                             ),
                     ),
-                    PaletteItem::Host(_) | PaletteItem::Tab(_) => hints.child(hint(&["↩"], "Open")),
-                    PaletteItem::Command(_) => hints.child(hint(&["↩"], "Run")),
-                    PaletteItem::Connect(_) => hints.child(hint(&["↩"], "Connect")),
+                    PaletteItem::Host(_) | PaletteItem::Tab(_) => {
+                        hints.child(hint(&["↩"], &text(cx, "palette-open", "Open")))
+                    }
+                    PaletteItem::Command(_) => {
+                        hints.child(hint(&["↩"], &text(cx, "palette-run", "Run")))
+                    }
+                    PaletteItem::Connect(_) => {
+                        hints.child(hint(&["↩"], &text(cx, "palette-connect", "Connect")))
+                    }
                     PaletteItem::Workspace(_) | PaletteItem::Template(_) => {
-                        hints.child(hint(&["↩"], "Add its tabs, not connected"))
+                        hints.child(hint(
+                            &["↩"],
+                            &text(cx, "palette-add-tabs", "Add its tabs, not connected"),
+                        ))
                     }
                 };
                 hints = match it {
                     PaletteItem::Host(_) => hints.child(hint(&["⇧", "↩"], "New tab")),
                     PaletteItem::Connect(_) => hints.child(hint(
                         crate::platform::keys(&["⌘", "↩"], &["Ctrl", "↩"]),
-                        "Save and connect",
+                        &text(cx, "palette-save-connect", "Save and connect"),
                     )),
                     _ => hints,
                 };
-                hints = hints.child(hint(&["esc"], "Close"));
+                hints = hints.child(hint(&["esc"], &text(cx, "palette-close", "Close")));
             }
         }
         let vh = f32::from(window.viewport_size().height);
