@@ -350,8 +350,13 @@ missing targets, bulk copy and deletion are outside this slice.
 ### 2.22.2 Compare workspace (EDIT-103)
 
 Place **Compare** below **Credentials** on the activity rail. Keep existing tabs open.
-Show recent comparisons in a compact sidebar within the content area, below the tab bar
-and above the status bar. Show entry cards in the main pane for text and directory comparison. Each side selects a local path or a path on an existing
+Use a compact tree in the sidebar below the tab bar and above the status bar. Under **New**,
+show folder, text and hexadecimal comparison. Each entry opens an empty form in the comparison
+home and keeps existing results open. Let users drag the sidebar's right divider to resize it
+on the home page and in comparison results. Use the session sidebar's drag limits. Save the
+comparison width separately in the profile database when the drag ends and restore it on
+startup. A narrow window only limits the displayed width. Keep the main pane's comparison cards. Each side selects a
+local path or a path on an existing
 SFTP connection. Accept a single file or folder dropped onto either local side and fill only
 that side's path. Keep the selected comparison kind and wait for **Start comparison**. Remote
 sides ignore local drops. Empty local path fields invite a file or folder drop according to the
@@ -360,12 +365,16 @@ for both path inputs and the folder ignore input, including their focus states. 
 origins and paths in the result. Open results in
 the existing comparison tabs. Preserve existing context menus, navigation and write confirmations.
 
-Show each history entry as a compact card with a comparison type icon, both file or folder
-names and a source badge for each side. Use **Local** for local sources. If both names and
-source labels match, show the parent directory when available. Hover to read the full path.
+Group **Comparison history** by local calendar date, newest first. Use **Today**, **Yesterday**
+and calendar dates. List existing records with no timestamp under **Unknown date**. Expand the
+newest group by default. Allow the **New** section, **Comparison history** section and individual
+date groups to collapse. Show one row per comparison with its type icon and both names. If both
+names and source labels match, include the parent directory when available. Show both full paths
+and source labels on hover. Use **Local** for local sources.
 
 Keep the last 32 launches from the Compare workspace on the device. Store the comparison kind,
-ordered paths, stable saved host references, and directory ignore rules. Existing contextual entry
+ordered paths, stable saved host references, directory ignore rules and last-opened timestamp.
+Existing contextual entry
 points keep their current behavior. Unsaved SSH sessions can be compared while connected. Read the latest contents when reopening. Report
 missing connections without starting a login. Keep file contents, drafts and credentials
 out of history. Localize controls and errors in English and Simplified Chinese.

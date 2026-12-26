@@ -45,13 +45,31 @@ fn sidebar_w(window: &Window) -> f32 {
     (f32::from(window.viewport_size().width) * 0.3).clamp(SIDEBAR_MIN_W, SIDEBAR_W)
 }
 
-fn clamp_session_sidebar_width(width: f32, viewport: f32) -> f32 {
+fn clamp_sidebar_width(width: f32, viewport: f32) -> f32 {
     let max = (viewport - NAV_RAIL_W - 320.0).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
     width.clamp(SIDEBAR_MIN_W, max)
 }
 
 #[derive(Clone, Copy)]
-struct SidebarResize;
+enum SidebarResize {
+    Sessions,
+    Compare,
+}
+
+impl SidebarResize {
+    fn handle(self, id: &'static str) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .w(px(SIDEBAR_RESIZE_W))
+            .h_full()
+            .flex_none()
+            .occlude()
+            .cursor(gpui::CursorStyle::ResizeLeftRight)
+            .hover(|style| style.bg(c(color::SEPARATOR_STRONG)))
+            .on_drag(self, |_, _, _, cx| cx.new(|_| gpui::Empty))
+    }
+}
 
 struct FilesResize;
 
@@ -619,7 +637,8 @@ pub struct Workspace {
     focus: FocusHandle,
     sidebar_open: bool,
     sidebar_width: Option<f32>,
-    sidebar_width_dirty: bool,
+    compare_sidebar_width: Option<u16>,
+    sidebar_widths_dirty: bool,
     files_open: bool,
     files_width: Option<f32>,
     /// Terminal tab UID and whether a pane was already narrower than 80 columns before the drag.
@@ -982,7 +1001,8 @@ impl Workspace {
             focus: cx.focus_handle(),
             sidebar_open: settings.session_sidebar_open,
             sidebar_width: settings.sidebar_width.map(f32::from),
-            sidebar_width_dirty: false,
+            compare_sidebar_width: settings.compare_sidebar_width,
+            sidebar_widths_dirty: false,
             files_open: false,
             files_width: None,
             files_resize_terminal: None,
@@ -4128,19 +4148,24 @@ impl Workspace {
         // A narrow window temporarily limits the visible width without changing the preference.
         self.sidebar_width.map_or_else(
             || sidebar_w(window),
-            |width| clamp_session_sidebar_width(width, window.viewport_size().width.into()),
+            |width| clamp_sidebar_width(width, window.viewport_size().width.into()),
         )
     }
 
-    fn resize_session_sidebar(
-        &mut self,
-        ev: &DragMoveEvent<SidebarResize>,
-        cx: &mut Context<Self>,
-    ) {
+    fn resize_sidebar(&mut self, ev: &DragMoveEvent<SidebarResize>, cx: &mut Context<Self>) {
         let viewport = f32::from(ev.bounds.size.width);
         let width = f32::from(ev.event.position.x - ev.bounds.origin.x) - NAV_RAIL_W;
-        self.sidebar_width = Some(clamp_session_sidebar_width(width, viewport).round());
-        self.sidebar_width_dirty = true;
+        let width = clamp_sidebar_width(width, viewport).round();
+        match ev.drag(cx) {
+            SidebarResize::Sessions if self.session_sidebar_visible() => {
+                self.sidebar_width = Some(width);
+            }
+            SidebarResize::Compare if self.show_comparison_history() => {
+                self.compare_sidebar_width = Some(width as u16);
+            }
+            _ => return,
+        }
+        self.sidebar_widths_dirty = true;
         cx.notify();
     }
 
@@ -4153,7 +4178,7 @@ impl Workspace {
         if ev.button != MouseButton::Left {
             return;
         }
-        if std::mem::take(&mut self.sidebar_width_dirty) {
+        if std::mem::take(&mut self.sidebar_widths_dirty) {
             self.save_settings();
             cx.notify();
         }
@@ -5209,9 +5234,11 @@ impl Render for Workspace {
             .font_features(theme::no_ligatures())
             .track_focus(&self.focus)
             .key_context("Workspace")
-            .on_drag_move(cx.listener(|ws, ev: &DragMoveEvent<SidebarResize>, _, cx| {
-                ws.resize_session_sidebar(ev, cx)
-            }))
+            .on_drag_move(
+                cx.listener(|ws, ev: &DragMoveEvent<SidebarResize>, _, cx| {
+                    ws.resize_sidebar(ev, cx)
+                }),
+            )
             .on_drag_move(
                 cx.listener(|ws, ev: &DragMoveEvent<FilesResize>, window, cx| {
                     ws.resize_files_dock(ev, window, cx)
@@ -5480,18 +5507,7 @@ impl Render for Workspace {
                     .child(rail)
                     .when(show_sessions, |d| d.child(self.sidebar(window, cx)))
                     .when(show_sessions, |d| {
-                        d.child(
-                            div()
-                                .id("session-sidebar-resize")
-                                .debug_selector(|| "session-sidebar-resize".into())
-                                .w(px(SIDEBAR_RESIZE_W))
-                                .h_full()
-                                .flex_none()
-                                .occlude()
-                                .cursor(gpui::CursorStyle::ResizeLeftRight)
-                                .hover(|style| style.bg(c(color::SEPARATOR_STRONG)))
-                                .on_drag(SidebarResize, |_, _, _, cx| cx.new(|_| gpui::Empty)),
-                        )
+                        d.child(SidebarResize::Sessions.handle("session-sidebar-resize"))
                     })
                     .child(
                         div()
@@ -5517,7 +5533,9 @@ impl Render for Workspace {
                                     .min_h_0()
                                     .flex()
                                     .when(show_comparison_history, |d| {
-                                        d.child(self.comparison_history(window, cx))
+                                        d.child(self.comparison_history(window, cx)).child(
+                                            SidebarResize::Compare.handle("compare-sidebar-resize"),
+                                        )
                                     })
                                     .child(div().flex_1().min_w_0().children(content))
                                     .when(self.dock_visible(cx), |d| {
@@ -7790,6 +7808,7 @@ impl Workspace {
             command_bar_labels: self.bar_labels,
             navigation_labels: self.navigation_labels,
             sidebar_width: self.sidebar_width.map(|w| w.round() as u16),
+            compare_sidebar_width: self.compare_sidebar_width,
             session_sidebar_open: self.sidebar_open,
             files_auto_open: self.files_auto,
             files_seen: self.files_seen.clone(),
@@ -10944,9 +10963,9 @@ colour = "red"
 
     #[test]
     fn session_sidebar_width_obeys_drag_limits() {
-        assert_eq!(clamp_session_sidebar_width(100.0, 1600.0), SIDEBAR_MIN_W);
-        assert_eq!(clamp_session_sidebar_width(600.0, 1600.0), SIDEBAR_MAX_W);
-        assert_eq!(clamp_session_sidebar_width(600.0, 700.0), 320.0);
+        assert_eq!(clamp_sidebar_width(100.0, 1600.0), SIDEBAR_MIN_W);
+        assert_eq!(clamp_sidebar_width(600.0, 1600.0), SIDEBAR_MAX_W);
+        assert_eq!(clamp_sidebar_width(600.0, 700.0), 320.0);
     }
 
     #[test]

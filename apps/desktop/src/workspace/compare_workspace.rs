@@ -3,14 +3,16 @@ use super::*;
 use crate::file_conn::Conn;
 use crate::remote_editor::standalone::ComparisonSource;
 use gpui_component::input::{Input, InputState};
+use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
 };
 
 const HISTORY_LIMIT: usize = 32;
-const HISTORY_MAX_WIDTH: f32 = 216.0;
+const HISTORY_DEFAULT_WIDTH: f32 = 248.0;
 const MAX_HISTORY_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -95,9 +97,33 @@ struct Record {
     kind: Kind,
     sides: [Location; 2],
     ignore: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opened_at: Option<i64>,
 }
 
 impl Record {
+    fn day(&self, zone: &TimeZone) -> Option<Date> {
+        let timestamp = Timestamp::from_second(self.opened_at?).ok()?;
+        Some(timestamp.to_zoned_datetime(zone.clone()).date())
+    }
+
+    fn history_names(&self, origins: &[String; 2]) -> [String; 2] {
+        let names = self.sides.each_ref().map(Location::history_name);
+        let show_parent = names[0] == names[1] && origins[0] == origins[1];
+        std::array::from_fn(|side| {
+            let name = crate::file_list::display_name(names[side]);
+            if let Some(parent) = show_parent
+                .then(|| self.sides[side].history_parent())
+                .flatten()
+            {
+                let parent = crate::file_list::display_name(parent);
+                format!("{name} ({parent})")
+            } else {
+                name.into_owned()
+            }
+        })
+    }
+
     fn valid(&self) -> bool {
         self.ignore.len() <= 4096
             && self.sides.iter().all(|side| {
@@ -154,7 +180,9 @@ fn read_history(path: &Path) -> io::Result<Vec<Record>> {
 }
 
 fn push_history(rows: &mut Vec<Record>, record: &Record) {
-    rows.retain(|row| row != record);
+    rows.retain(|row| {
+        row.kind != record.kind || row.sides != record.sides || row.ignore != record.ignore
+    });
     rows.insert(0, record.clone());
     rows.truncate(HISTORY_LIMIT);
 }
@@ -172,6 +200,17 @@ fn write_history(path: &Path, record: &Record) -> io::Result<Vec<Record>> {
         serde_json::to_vec(&rows).map_err(io::Error::other)
     })?;
     Ok(rows)
+}
+
+fn history_days<'a>(
+    records: &'a [Record],
+    zone: &TimeZone,
+) -> BTreeMap<Option<Date>, Vec<(usize, &'a Record)>> {
+    let mut days = BTreeMap::<_, Vec<_>>::new();
+    for (i, record) in records.iter().enumerate() {
+        days.entry(record.day(zone)).or_default().push((i, record));
+    }
+    days
 }
 
 struct Source {
@@ -194,6 +233,9 @@ pub(super) struct Page {
     history: Vec<Record>,
     loaded: bool,
     history_error: bool,
+    new_collapsed: bool,
+    history_collapsed: bool,
+    expanded_days: BTreeMap<Option<Date>, bool>,
 }
 
 struct Resolved {
@@ -281,6 +323,7 @@ impl Workspace {
             kind,
             sides: [left, right],
             ignore: ignore.into(),
+            opened_at: Some(Timestamp::now().as_second()),
         };
         if !record.valid() {
             return;
@@ -587,18 +630,119 @@ impl Workspace {
         }
     }
 
+    fn comparison_tree_row(
+        id: impl Into<gpui::ElementId>,
+        depth: f32,
+    ) -> gpui::Stateful<gpui::Div> {
+        focusable(div().id(id))
+            .flex_none()
+            .min_w_0()
+            .h(px(26.))
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .pl(px(6. + depth * 13.))
+            .pr_1()
+            .rounded(px(size::R_SM))
+            .hover(|row| row.bg(c(color::HOVER)))
+            .cursor_pointer()
+    }
+
+    fn comparison_tree_branch(
+        id: impl Into<gpui::ElementId>,
+        depth: f32,
+        expanded: bool,
+        glyph: &'static str,
+        label: String,
+    ) -> gpui::Stateful<gpui::Div> {
+        Self::comparison_tree_row(id, depth)
+            .font_weight(FontWeight::MEDIUM)
+            .child(
+                icon(
+                    if expanded {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    11.,
+                    color::TEXT_SECONDARY,
+                )
+                .flex_none(),
+            )
+            .child(icon(glyph, 13., color::ACCENT).flex_none())
+            .child(div().min_w_0().truncate().child(label))
+    }
+
+    fn comparison_history_row(i: usize, record: &Record, cx: &Context<Self>) -> impl IntoElement {
+        let origins = record.sides.each_ref().map(|side| side.history_origin(cx));
+        let names = record.history_names(&origins);
+        let tooltip = format!(
+            "{}\n{} · {}\n{} · {}",
+            record.kind.label(cx),
+            origins[0],
+            crate::file_list::display_name(&record.sides[0].path),
+            origins[1],
+            crate::file_list::display_name(&record.sides[1].path),
+        );
+        let [left, right] = names;
+        let replay = record.clone();
+        Self::comparison_tree_row(("compare-history-row", i), 3.)
+            .debug_selector(move || format!("compare-history-row-{i}"))
+            .child(icon(record.kind.history_icon(), 13., color::ACCENT).flex_none())
+            .child(
+                div()
+                    .debug_selector(move || format!("compare-history-name-{i}"))
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .max_w(gpui::relative(0.46))
+                            .min_w_0()
+                            .truncate()
+                            .child(left),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(c(color::TEXT_SECONDARY))
+                            .child("↔"),
+                    )
+                    .child(div().min_w_0().truncate().child(right)),
+            )
+            .tooltip(crate::files_panel::tip(tooltip, &[]))
+            .on_click(
+                cx.listener(move |ws, _, window, cx| ws.reopen_comparison(&replay, window, cx)),
+            )
+    }
+
+    fn comparison_sidebar_width(&self, viewport: f32) -> f32 {
+        self.compare_sidebar_width.map_or_else(
+            || HISTORY_DEFAULT_WIDTH.min(viewport * 0.27),
+            |width| clamp_sidebar_width(f32::from(width), viewport),
+        )
+    }
+
     pub(super) fn comparison_history(
         &mut self,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         self.load_comparison_history();
+        let page = &self.comparison_page;
+        let now = ZonedDateTime::now();
+        let today = now.date();
+        let yesterday = today.yesterday().ok();
+        let days = history_days(&page.history, now.time_zone());
+        let newest = days.last_key_value().map(|(&day, _)| day);
         div()
             .id("compare-history")
             .debug_selector(|| "compare-history".into())
-            .w(px(
-                HISTORY_MAX_WIDTH.min(f32::from(window.viewport_size().width) * 0.27)
-            ))
+            .w(px(self.comparison_sidebar_width(
+                window.viewport_size().width.into(),
+            )))
             .flex_none()
             .min_h_0()
             .flex()
@@ -613,27 +757,14 @@ impl Workspace {
                     .border_b_1()
                     .border_color(c(color::SEPARATOR))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(text(cx, "compare-home-history", "Comparison history")),
+                    .child(text(cx, "menus-command-a-compare", "Compare")),
             )
-            .when(self.comparison_page.history_error, |d| {
+            .when(page.history_error, |d| {
                 d.child(div().px_3().py_1().text_color(c(color::WARN)).child(text(
                     cx,
                     "compare-home-history-error",
                     "Could not read or save comparison history.",
                 )))
-            })
-            .when(self.comparison_page.history.is_empty(), |d| {
-                d.child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .text_color(c(color::TEXT_SECONDARY))
-                        .child(text(
-                            cx,
-                            "compare-home-history-empty",
-                            "No comparisons yet.",
-                        )),
-                )
             })
             .child(
                 div()
@@ -641,131 +772,137 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_2()
+                    .p_1()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .children(self.comparison_page.history.iter().enumerate().map(
-                        |(i, record)| {
-                            let origins =
-                                record.sides.each_ref().map(|side| side.history_origin(cx));
-                            let names = record.sides.each_ref().map(Location::history_name);
-                            let show_parent = names[0] == names[1] && origins[0] == origins[1];
-                            let tooltip = record
-                                .sides
-                                .iter()
-                                .zip(&origins)
-                                .map(|(side, origin)| {
-                                    format!(
-                                        "{origin} · {}",
-                                        crate::file_list::display_name(&side.path)
-                                    )
-                                })
-                                .collect::<Vec<_>>()
-                                .join("\n");
-                            let replay = record.clone();
-                            focusable(
-                                div()
-                                    .id(("compare-history-row", i))
-                                    .debug_selector(move || format!("compare-history-row-{i}")),
-                            )
-                            .flex_none()
-                            .min_w_0()
-                            .p_2()
-                            .rounded(px(size::R_MD))
-                            .border_1()
-                            .border_color(c(color::BORDER))
-                            .bg(c(color::RAISED))
-                            .hover(|d| {
-                                d.bg(c(color::HOVER))
-                                    .border_color(c(color::SEPARATOR_STRONG))
-                            })
-                            .cursor_pointer()
-                            .tooltip(crate::files_panel::tip(tooltip, &[]))
-                            .child(
-                                div()
-                                    .mb_1()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c(color::TEXT_SECONDARY))
+                    .child(
+                        Self::comparison_tree_branch(
+                            "compare-tree-new",
+                            0.,
+                            !page.new_collapsed,
+                            "plus",
+                            text(cx, "compare-home-new", "New"),
+                        )
+                        .debug_selector(|| "compare-tree-new".into())
+                        .on_click(cx.listener(|ws, _, _, cx| {
+                            ws.comparison_page.new_collapsed = !ws.comparison_page.new_collapsed;
+                            cx.notify();
+                        })),
+                    )
+                    .when(!page.new_collapsed, |d| {
+                        d.children(
+                            [
+                                (Kind::Folder, "compare-tree-folder"),
+                                (Kind::Text, "compare-tree-text"),
+                                (Kind::Hex, "compare-tree-hex"),
+                            ]
+                            .map(|(kind, id)| {
+                                let selected =
+                                    matches!(self.tabs.get(self.active), Some(Tab::CompareHome))
+                                        && page.form.as_ref().is_some_and(|form| form.kind == kind);
+                                Self::comparison_tree_row(id, 2.)
+                                    .debug_selector(move || id.into())
+                                    .when(selected, |row| row.bg(c(color::SELECTED)))
                                     .child(
-                                        icon(record.kind.history_icon(), 13., color::ACCENT)
-                                            .flex_none(),
+                                        icon(kind.history_icon(), 13., color::ACCENT).flex_none(),
                                     )
-                                    .child(div().min_w_0().truncate().child(record.kind.label(cx))),
+                                    .child(div().min_w_0().truncate().child(kind.label(cx)))
+                                    .on_click(cx.listener(move |ws, _, window, cx| {
+                                        ws.comparison_page.form = None;
+                                        ws.open_compare_home(window, cx);
+                                        ws.select_compare_kind(kind, window, cx);
+                                    }))
+                            }),
+                        )
+                    })
+                    .child(
+                        Self::comparison_tree_branch(
+                            "compare-tree-history",
+                            0.,
+                            !page.history_collapsed,
+                            "folder",
+                            text(cx, "compare-home-history", "Comparison history"),
+                        )
+                        .debug_selector(|| "compare-tree-history".into())
+                        .mt_1()
+                        .on_click(cx.listener(|ws, _, _, cx| {
+                            ws.comparison_page.history_collapsed =
+                                !ws.comparison_page.history_collapsed;
+                            cx.notify();
+                        })),
+                    )
+                    .when(!page.history_collapsed, |d| {
+                        d.when(days.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .pl_6()
+                                    .py_1()
+                                    .text_color(c(color::TEXT_SECONDARY))
+                                    .child(text(
+                                        cx,
+                                        "compare-home-history-empty",
+                                        "No comparisons yet.",
+                                    )),
                             )
-                            .children(record.sides.iter().zip(origins).enumerate().map(
-                                |(side, (location, origin))| {
+                        })
+                        .children(
+                            days.into_iter()
+                                .rev()
+                                .enumerate()
+                                .map(|(i, (day, records))| {
+                                    let expanded = page
+                                        .expanded_days
+                                        .get(&day)
+                                        .copied()
+                                        .unwrap_or(day == Some(today) || Some(day) == newest);
+                                    let label = match day {
+                                        Some(day) if day == today => {
+                                            text(cx, "compare-history-today", "Today")
+                                        }
+                                        Some(day) if Some(day) == yesterday => {
+                                            text(cx, "compare-history-yesterday", "Yesterday")
+                                        }
+                                        Some(day) => day.to_string(),
+                                        None => text(cx, "compare-history-undated", "Unknown date"),
+                                    };
                                     div()
-                                        .debug_selector(move || {
-                                            format!("compare-history-side-{i}-{side}")
-                                        })
+                                        .flex_none()
                                         .flex()
-                                        .items_start()
-                                        .gap_1()
-                                        .py_0p5()
+                                        .flex_col()
                                         .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .child(
-                                                    div()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .truncate()
-                                                        .child(
-                                                            crate::file_list::display_name(
-                                                                location.history_name(),
-                                                            )
-                                                            .into_owned(),
-                                                        ),
-                                                )
-                                                .when_some(
-                                                    show_parent
-                                                        .then(|| location.history_parent())
-                                                        .flatten(),
-                                                    |d, parent| {
-                                                        d.child(
-                                                            div()
-                                                                .truncate()
-                                                                .text_xs()
-                                                                .text_color(c(
-                                                                    color::TEXT_SECONDARY,
-                                                                ))
-                                                                .child(
-                                                                    crate::file_list::display_name(
-                                                                        parent,
-                                                                    )
-                                                                    .into_owned(),
-                                                                ),
-                                                        )
-                                                    },
+                                            Self::comparison_tree_branch(
+                                                format!(
+                                                    "compare-tree-date-{}",
+                                                    day.map_or_else(
+                                                        || "undated".into(),
+                                                        |day| day.to_string(),
+                                                    )
                                                 ),
+                                                1.,
+                                                expanded,
+                                                "folder",
+                                                label,
+                                            )
+                                            .debug_selector(move || {
+                                                format!("compare-tree-date-{i}")
+                                            })
+                                            .on_click(
+                                                cx.listener(move |ws, _, _, cx| {
+                                                    ws.comparison_page
+                                                        .expanded_days
+                                                        .insert(day, !expanded);
+                                                    cx.notify();
+                                                }),
+                                            ),
                                         )
-                                        .child(
-                                            div()
-                                                .debug_selector(move || {
-                                                    format!("compare-history-origin-{i}-{side}")
-                                                })
-                                                .max_w(gpui::relative(0.44))
-                                                .flex_none()
-                                                .truncate()
-                                                .px_1()
-                                                .rounded(px(size::R_MD))
-                                                .bg(c(color::APP))
-                                                .text_xs()
-                                                .text_color(c(color::TEXT_SECONDARY))
-                                                .child(origin),
-                                        )
-                                },
-                            ))
-                            .on_click(cx.listener(
-                                move |ws, _, window, cx| ws.reopen_comparison(&replay, window, cx),
-                            ))
-                        },
-                    )),
+                                        .when(expanded, |d| {
+                                            d.children(records.into_iter().map(|(i, record)| {
+                                                Self::comparison_history_row(i, record, cx)
+                                            }))
+                                        })
+                                }),
+                        )
+                    }),
             )
     }
 
@@ -1184,7 +1321,10 @@ mod tests {
             assert_eq!(history.bottom(), status.top());
             assert_eq!(status.left(), px(0.0));
             assert_eq!(status.right(), tabs.right());
-            assert!(history.size.width <= px(HISTORY_MAX_WIDTH));
+            let divider = cx.debug_bounds("compare-sidebar-resize").unwrap();
+            assert_eq!(divider.left(), history.right());
+            assert_eq!(divider.top(), history.top());
+            assert_eq!(divider.bottom(), history.bottom());
         };
         for open in [true, false] {
             ws.update_in(cx, |ws, _, cx| {
@@ -1194,7 +1334,54 @@ mod tests {
             cx.run_until_parked();
             assert_history_layout(cx);
         }
-        click(cx, "compare-home-text");
+        let drag_sidebar = |cx: &mut VisualTestContext, delta: f32| {
+            let from = cx.debug_bounds("compare-sidebar-resize").unwrap().center();
+            let to = gpui::point(from.x + px(delta), from.y);
+            let mouse = gpui::Modifiers::none();
+            cx.simulate_mouse_move(from, None, mouse);
+            cx.simulate_mouse_down(from, MouseButton::Left, mouse);
+            cx.simulate_mouse_move(
+                gpui::point(from.x + px(20. * delta.signum()), from.y),
+                MouseButton::Left,
+                mouse,
+            );
+            cx.run_until_parked();
+            cx.simulate_mouse_move(to, MouseButton::Left, mouse);
+            cx.run_until_parked();
+            cx.simulate_mouse_up(to, MouseButton::Left, mouse);
+            cx.run_until_parked();
+            assert!(!cx.update(|_, cx| cx.has_active_drag()));
+            assert_history_layout(cx);
+        };
+        let history_width =
+            |cx: &mut VisualTestContext| cx.debug_bounds("compare-history").unwrap().size.width;
+        let session_width = ws.read_with(cx, |ws, _| ws.sidebar_width);
+        assert_eq!(history_width(cx), px(HISTORY_DEFAULT_WIDTH));
+        drag_sidebar(cx, -80.);
+        assert_eq!(history_width(cx), px(SIDEBAR_MIN_W));
+        drag_sidebar(cx, 300.);
+        assert_eq!(history_width(cx), px(SIDEBAR_MAX_W));
+        assert_eq!(ws.read_with(cx, |ws, _| ws.sidebar_width), session_width);
+        let original_size = cx.update(|window, _| window.viewport_size());
+        cx.simulate_resize(gpui::size(px(720.), original_size.height));
+        cx.run_until_parked();
+        assert_eq!(history_width(cx), px(340.));
+        cx.simulate_resize(original_size);
+        cx.run_until_parked();
+        assert_eq!(history_width(cx), px(SIDEBAR_MAX_W));
+        let reopened = cx.update(|window, cx| cx.new(|cx| Workspace::new(window, cx)));
+        for (viewport, expected) in [(720., 340.), (1350., SIDEBAR_MAX_W)] {
+            cx.simulate_resize(gpui::size(px(viewport), original_size.height));
+            cx.run_until_parked();
+            assert_eq!(
+                reopened.read_with(cx, |ws, _| ws.comparison_sidebar_width(viewport)),
+                expected,
+            );
+        }
+        click(cx, "compare-tree-new");
+        assert!(cx.debug_bounds("compare-tree-text").is_none());
+        click(cx, "compare-tree-new");
+        click(cx, "compare-tree-text");
         let placeholders = |cx: &VisualTestContext| {
             ws.read_with(cx, |ws, cx| {
                 ws.comparison_page
@@ -1211,9 +1398,9 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(placeholders(cx), ["拖入文件或输入路径"; 2]);
-        click(cx, "compare-home-folder");
+        click(cx, "compare-tree-folder");
         assert_eq!(placeholders(cx), ["拖入文件夹或输入路径"; 2]);
-        click(cx, "compare-home-hex");
+        click(cx, "compare-tree-hex");
         assert_eq!(placeholders(cx), ["拖入文件或输入路径"; 2]);
         ws.update_in(cx, |_, _, cx| {
             crate::i18n::change_language_in_memory(crate::i18n::Language::English, cx);
@@ -1292,6 +1479,10 @@ mod tests {
         assert_eq!(form_paths(cx), strings(&paths));
         click(cx, "compare-start");
         let view = active_text(cx);
+        assert_eq!(history_width(cx), px(SIDEBAR_MAX_W));
+        drag_sidebar(cx, -155.);
+        assert!(history_width(cx) < px(SIDEBAR_MAX_W));
+        assert!(history_width(cx) > px(SIDEBAR_MIN_W));
         wait(cx, |cx| {
             view.read_with(cx, |view, _| view.test_position().is_some())
         });
@@ -1299,22 +1490,35 @@ mod tests {
             view.read_with(cx, |view, _| view.test_position()),
             Some((Some(0), 1))
         );
-        let assert_history_card = |cx: &mut VisualTestContext| {
+        let assert_history_row = |cx: &mut VisualTestContext| {
             let history = cx.debug_bounds("compare-history").unwrap();
-            let card = cx.debug_bounds("compare-history-row-0").unwrap();
-            assert!(card.left() >= history.left() && card.right() <= history.right());
-            for (row, origin) in [
-                ("compare-history-side-0-0", "compare-history-origin-0-0"),
-                ("compare-history-side-0-1", "compare-history-origin-0-1"),
-            ] {
-                let row = cx.debug_bounds(row).unwrap();
-                let origin = cx.debug_bounds(origin).unwrap();
-                assert!(card.contains(&origin.center()));
-                assert!(origin.right() <= row.right());
-            }
+            let row = cx.debug_bounds("compare-history-row-0").unwrap();
+            let name = cx.debug_bounds("compare-history-name-0").unwrap();
+            let group = cx.debug_bounds("compare-tree-date-0").unwrap();
+            assert!(row.left() >= history.left() && row.right() <= history.right());
+            assert!(row.top() >= group.bottom());
+            assert!(name.right() <= row.right());
+            assert_eq!(row.size.height, px(26.));
         };
         assert_history_layout(cx);
-        assert_history_card(cx);
+        assert_history_row(cx);
+        click(cx, "compare-tree-date-0");
+        assert!(cx.debug_bounds("compare-history-row-0").is_none());
+        click(cx, "compare-tree-date-0");
+        click(cx, "compare-tree-history");
+        assert!(cx.debug_bounds("compare-tree-date-0").is_none());
+        click(cx, "compare-tree-history");
+        assert_history_row(cx);
+        click(cx, "compare-tree-text");
+        assert_eq!(form_paths(cx), [String::new(), String::new()]);
+        ws.read_with(cx, |ws, _| {
+            assert!(matches!(ws.tabs[ws.active], Tab::CompareHome));
+            assert!(
+                ws.tabs
+                    .iter()
+                    .any(|tab| matches!(tab, Tab::FileComparison(_)))
+            );
+        });
         // Reload history from disk and compare the current file bytes.
         std::fs::write(&paths[1], "head\nleft\n").unwrap();
         ws.update_in(cx, |ws, window, cx| {
@@ -1390,7 +1594,7 @@ mod tests {
         cx.simulate_resize(gpui::size(px(720.), original_size.height));
         cx.run_until_parked();
         assert_history_layout(cx);
-        assert_history_card(cx);
+        assert_history_row(cx);
         cx.simulate_resize(original_size);
         cx.run_until_parked();
         ws.update_in(cx, |ws, _, cx| {
@@ -1652,9 +1856,10 @@ mod tests {
             session_id: "fixture-id".into(),
             label: "user@fixture.invalid".into(),
         };
-        let original = Record {
+        let mut original = Record {
             kind: Kind::Folder,
             ignore: ".git,*.log".into(),
+            opened_at: None,
             sides: [
                 Location {
                     path: temp.path().display().to_string(),
@@ -1669,15 +1874,50 @@ mod tests {
         let mut reversed = original.clone();
         reversed.sides.swap(0, 1);
         assert_eq!(write_history(&path, &original).unwrap(), [original.clone()]);
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("opened_at")
+        );
+        assert_eq!(read_history(&path).unwrap(), [original.clone()]);
+        reversed.opened_at = Some(60);
         assert_eq!(
             write_history(&path, &reversed).unwrap(),
             [reversed.clone(), original.clone()]
         );
+        original.opened_at = Some(86_400);
         assert_eq!(
             write_history(&path, &original).unwrap(),
             [original.clone(), reversed.clone()]
         );
-        assert_eq!(read_history(&path).unwrap(), [original, reversed]);
+        assert_eq!(
+            read_history(&path).unwrap(),
+            [original.clone(), reversed.clone()]
+        );
+
+        let mut legacy = original.clone();
+        legacy.opened_at = None;
+        let mut invalid_timestamp = original.clone();
+        invalid_timestamp.opened_at = Some(i64::MAX);
+        let records = [original, reversed, legacy, invalid_timestamp];
+        let groups = history_days(&records, &TimeZone::UTC);
+        assert_eq!(
+            groups
+                .iter()
+                .rev()
+                .map(|(day, rows)| {
+                    (
+                        day.map(|day| day.to_string()),
+                        rows.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            [
+                (Some("1970-01-02".into()), vec![0]),
+                (Some("1970-01-01".into()), vec![1]),
+                (None, vec![2, 3])
+            ]
+        );
 
         std::fs::write(&path, "broken").unwrap();
         assert!(read_history(&path).is_err());
@@ -1696,7 +1936,8 @@ mod tests {
                             host: None
                         }
                     ],
-                    ignore: String::new()
+                    ignore: String::new(),
+                    opened_at: None,
                 }
             )
             .is_err()

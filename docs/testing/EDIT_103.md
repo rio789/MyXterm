@@ -80,14 +80,39 @@ the remote path. The desktop suite passed with 857 tests passed and 48 ignored. 
 built and passed strict recursive signature verification. Native Finder drag and visual theme
 checks remain unverified. Windows and Linux acceptance remain deferred.
 
-## History cards
+## Comparison tree
 
-Compare two local files with the same name in different folders. The history card should
-show the comparison type, both names, their parent folders and a **Local** badge on each
-side. In Simplified Chinese the badge reads **本地**. Hover over the card to see both
-complete paths. Resize the window and confirm that long names stay within the sidebar.
-Click a card to reopen the comparison with the current file contents.
+- Expand **New** and select each of the three types. The home should show an empty form for that
+  type while keeping previously opened result tabs.
+- Run a comparison and find it under **Today**. Collapse and expand the date group and the
+  **Comparison history** section. Reopen the comparison and confirm it reads the current files.
+- Check a profile with records from earlier days and from a version without timestamps. Verify
+  that dated groups sort newest first and undated entries remain usable under **Unknown date**.
+- Compare two local files of the same name in different folders. The row should show the type
+  icon, both names and their parent directories. Hover to see full paths and localized source
+  names, including **本地** in Simplified Chinese. At narrow widths the row should remain
+  within the sidebar.
 
-The macOS GPUI regression checks localized source labels, name and parent extraction,
-card and badge bounds at normal and narrow window sizes, and replay from disk.
+The macOS arm64 GPUI regression covered all three New entries, empty path inputs, preservation of
+open results, section and date-group toggles, row bounds at normal and narrow widths, and replay
+from disk. The persistence test covered undated legacy records, date ordering and refreshing an
+existing record without duplicating it. The desktop suite passed 872 tests and ignored 48.
 Native light and dark theme visual checks remain pending.
+
+## Comparison sidebar width
+
+- Drag the right divider left and right on the comparison home and on a result tab.
+- Verify that resizing the comparison sidebar leaves the session sidebar unchanged.
+- Narrow the window to temporarily limit the chosen width, then widen it again to restore it.
+- Quit after resizing and reopen Compare. Verify that the last width is restored. If the new
+  window opens narrower, widen it again and verify that the saved width returns.
+
+The macOS arm64 GPUI tests verified dragging on the home and result tabs, the width limits,
+restoration after widening the window, and independence from the session sidebar. The desktop
+suite passed 872 tests and ignored 48. The Fast App passed strict recursive signature
+verification. Native pointer testing remains pending.
+
+The persistence follow-up verified a SQLite round trip with a profile that initially stored
+only the session sidebar width. The GPUI regression dragged the comparison divider and
+reopened a workspace from the same profile, checking the restored width at two window sizes.
+The macOS arm64 desktop suite passed 873 tests and ignored 48. A manual app restart was not tested.

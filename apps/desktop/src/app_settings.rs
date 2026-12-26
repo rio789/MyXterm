@@ -162,6 +162,9 @@ pub struct Settings {
     /// Preferred session tree width in logical pixels. Follow the window until the first drag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<u16>,
+    /// Preferred comparison sidebar width in logical pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compare_sidebar_width: Option<u16>,
     /// Whether the session sidebar is shown.
     #[serde(default = "yes")]
     pub session_sidebar_open: bool,
@@ -455,6 +458,7 @@ impl Default for Settings {
             command_bar_labels: true,
             navigation_labels: true,
             sidebar_width: None,
+            compare_sidebar_width: None,
             session_sidebar_open: true,
             files_auto_open: true,
             default_editor: FileEditor::default(),
@@ -970,6 +974,23 @@ mod tests {
         file.save(&hidden).expect("save hidden sidebar state");
         let (_, stored, _) = SettingsFile::open(path);
         assert!(!stored.session_sidebar_open);
+    }
+
+    #[test]
+    fn comparison_sidebar_width_round_trips_separately_from_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(profile_db::FILE_NAME);
+        write_record(&path, br#"{"sidebar_width":285}"#);
+        let (mut file, mut settings, notice) = SettingsFile::open(path.clone());
+        assert!(notice.is_none());
+        assert_eq!(settings.compare_sidebar_width, None);
+
+        settings.compare_sidebar_width = Some(380);
+        file.save(&settings).unwrap();
+        let (_, restored, notice) = SettingsFile::open(path);
+        assert!(notice.is_none());
+        assert_eq!(restored.compare_sidebar_width, Some(380));
+        assert_eq!(restored.sidebar_width, Some(285));
     }
 
     #[test]
