@@ -11030,7 +11030,7 @@ colour = "red"
         });
         let ids = [
             "nav-new",
-            "nav-connect",
+            "nav-search",
             "nav-local",
             "nav-tunnels",
             "nav-network",
@@ -11079,7 +11079,7 @@ colour = "red"
             }
         }
         assert!(cx.debug_bounds("cb-new").is_none());
-        assert!(cx.debug_bounds("cb-connect").is_none());
+        assert!(cx.debug_bounds("cb-search").is_none());
         assert!(cx.debug_bounds("cb-local").is_none());
         assert!(cx.debug_bounds("cb-tunnels").is_none());
         assert!(cx.debug_bounds("cb-network").is_none());
@@ -11088,7 +11088,7 @@ colour = "red"
         let navigation_labels = |expected: [&str; 10], app: &App| {
             for (key, fallback, expected) in [
                 ("navigation-new-session", "New session", expected[0]),
-                ("navigation-connect", "Connect", expected[1]),
+                ("navigation-search", "Search", expected[1]),
                 ("navigation-local-terminal", "Local terminal", expected[2]),
                 ("navigation-tunnels", "Tunnels", expected[3]),
                 ("navigation-network", "Network", expected[4]),
@@ -11136,7 +11136,7 @@ colour = "red"
             navigation_labels(
                 [
                     "New session",
-                    "Connect",
+                    "Search",
                     "Local terminal",
                     "Tunnels",
                     "Network",
@@ -11157,7 +11157,7 @@ colour = "red"
             navigation_labels(
                 [
                     "新建会话",
-                    "连接",
+                    "搜索",
                     "本地终端",
                     "隧道",
                     "网络",

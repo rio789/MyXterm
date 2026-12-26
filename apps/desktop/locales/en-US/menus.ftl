@@ -77,6 +77,7 @@ menus-command-a-run-on = Run command on hosts…
 
 navigation-new-session = New session
 navigation-connect = Connect
+navigation-search = Search
 navigation-local-terminal = Local terminal
 navigation-tunnels = Tunnels
 navigation-network = Network

@@ -77,6 +77,7 @@ menus-command-a-run-on = 在主机上运行命令…
 
 navigation-new-session = 新建会话
 navigation-connect = 连接
+navigation-search = 搜索
 navigation-local-terminal = 本地终端
 navigation-tunnels = 隧道
 navigation-network = 网络

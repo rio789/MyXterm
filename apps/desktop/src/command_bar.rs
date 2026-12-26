@@ -88,10 +88,10 @@ const NAV_BUTTONS: [Btn; 7] = [
         group: 0,
     },
     Btn {
-        cmd: "a-connect",
-        id: "nav-connect",
-        label: "Connect",
-        label_key: "navigation-connect",
+        cmd: "a-palette",
+        id: "nav-search",
+        label: "Search",
+        label_key: "navigation-search",
         group: 0,
     },
     Btn {
@@ -763,49 +763,6 @@ impl Workspace {
                 }),
         );
 
-        // Command search (opens the one box, ⌘K: R3 P4).
-        let palette = find("a-palette").map(|c| c.shortcut).unwrap_or("");
-        let search_tip = text(
-            cx,
-            "menus-bar-search-tip",
-            "Search tabs, hosts and commands, or type user@host to connect",
-        );
-        row = row.child(
-            focusable(div().id("cb-search"))
-                .h(px(26.0))
-                .px(px(7.0))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(LABEL_GAP))
-                .rounded(px(size::R_MD))
-                .cursor_pointer()
-                .bg(c(color::SURFACE))
-                .border_1()
-                .border_color(c(color::BORDER))
-                .text_color(c(color::TEXT_TERTIARY))
-                .hover(|s| s.bg(c(color::HOVER)))
-                .tooltip(crate::files_panel::tip(
-                    format!("{search_tip}  {palette}"),
-                    &[],
-                ))
-                .when(f.search_text, |d| d.w(px(search_field_w(search_w))))
-                .child(icon("search", 14.0, color::TEXT_TERTIARY))
-                .when(f.search_text, |d| {
-                    let mut caps = div().ml_auto().flex().items_center().gap(px(2.0));
-                    for k in crate::platform::keys(&["⌘", "K"], &["Ctrl", "⇧", "K"]) {
-                        caps = caps.child(keycap(k));
-                    }
-                    d.child(text(cx, SEARCH_LABEL_KEY, SEARCH_LABEL))
-                        .child(caps)
-                })
-                .on_click(cx.listener(|ws, _, window, cx| {
-                    ws.bar_peek = false;
-                    ws.refocus_active(window, cx);
-                    window.dispatch_action(Box::new(OpenPalette), cx);
-                })),
-        );
-
         // Pin / unpin.
         let pin_tip = if self.bar_pinned {
             text(
@@ -1403,7 +1360,7 @@ mod tests {
             NAV_BUTTONS.iter().map(|b| b.cmd).collect::<Vec<_>>(),
             [
                 "a-new",
-                "a-connect",
+                "a-palette",
                 "a-local",
                 "a-tunnels",
                 "a-nettools",
