@@ -68,6 +68,7 @@ pub(crate) type Outcome = Result<EditorFile, EditorError>;
 pub(crate) struct Job {
     path: String,
     save: Option<(Vec<u8>, EditorRevision)>,
+    require_canonical: bool,
     pub reply: mpsc::Sender<Outcome>,
 }
 
@@ -82,7 +83,7 @@ impl fmt::Debug for Job {
 impl Files {
     /// Receive off the UI thread. A disconnected receiver means no confirmed result.
     pub fn read_editor(&self, path: String) -> mpsc::Receiver<Outcome> {
-        self.queue_editor(path, None)
+        self.queue_editor(path, None, false)
     }
 
     /// Save against the last confirmed snapshot. Never retries an ambiguous commit.
@@ -92,13 +93,29 @@ impl Files {
         bytes: Vec<u8>,
         expected: EditorRevision,
     ) -> mpsc::Receiver<Outcome> {
-        self.queue_editor(path, Some((bytes, expected)))
+        self.queue_editor(path, Some((bytes, expected)), false)
+    }
+
+    /// Snapshot an existing regular file for a directory comparison copy.
+    pub fn read_folder_copy(&self, path: String) -> mpsc::Receiver<Outcome> {
+        self.queue_editor(path, None, true)
+    }
+
+    /// Replace only the reviewed destination on this SFTP session.
+    pub fn save_folder_copy(
+        &self,
+        path: String,
+        bytes: Vec<u8>,
+        expected: EditorRevision,
+    ) -> mpsc::Receiver<Outcome> {
+        self.queue_editor(path, Some((bytes, expected)), true)
     }
 
     fn queue_editor(
         &self,
         path: String,
         save: Option<(Vec<u8>, EditorRevision)>,
+        require_canonical: bool,
     ) -> mpsc::Receiver<Outcome> {
         let (reply, rx) = mpsc::channel();
         if save
@@ -107,7 +124,12 @@ impl Files {
         {
             let _ = reply.send(Err(EditorError::TooLarge));
         } else {
-            let _ = self.tx.send(Request::Editor(Job { path, save, reply }));
+            let _ = self.tx.send(Request::Editor(Job {
+                path,
+                save,
+                require_canonical,
+                reply,
+            }));
         }
         rx
     }
@@ -162,6 +184,14 @@ async fn snapshot(s: &SftpSession, path: &str) -> Outcome {
 }
 
 impl Job {
+    async fn check_canonical(&self, s: &SftpSession) -> Result<(), EditorError> {
+        if self.require_canonical && s.canonicalize(&self.path).await.map_err(remote)? != self.path
+        {
+            return Err(EditorError::UnsafePath);
+        }
+        Ok(())
+    }
+
     pub async fn run(&self, s: &SftpSession, atomic: bool, control: &crate::Control) -> Outcome {
         let path = self.path.as_str();
         if !path.starts_with('/')
@@ -170,8 +200,11 @@ impl Job {
         {
             return Err(EditorError::UnsafePath);
         }
+        self.check_canonical(s).await?;
         let Some((bytes, expected)) = &self.save else {
-            return snapshot(s, path).await;
+            let file = snapshot(s, path).await?;
+            self.check_canonical(s).await?;
+            return Ok(file);
         };
         if expected.path != path || stat(s, path).await? != expected.attrs {
             return Err(EditorError::Conflict);
@@ -232,6 +265,7 @@ impl Job {
             if stat(s, &tmp).await? != *new {
                 return Err(EditorError::Verification);
             }
+            self.check_canonical(s).await?;
             if control.closed.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(remote("The file session closed before saving."));
             }

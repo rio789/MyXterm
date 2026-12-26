@@ -1,0 +1,53 @@
+# EDIT-102 folder comparison
+
+macOS arm64. Directory comparison and confirmed single-file copying.
+
+## Using the comparison
+
+- In Commander, navigate to the folders on the left and right, then choose **Compare folders**.
+- To compare two SFTP sources, right-click the first folder or the open listing background and choose **Use as folder baseline**. On the second source, right-click the other folder or listing background and choose **Compare with folder**. The baseline appears on the left.
+- The comparison tab shows both hosts or the local computer and their absolute roots. Enter optional ignore globs such as `.git, *.log` and start the scan. Relative paths identify the differing entries. Hover a clipped path to see it in full.
+- On a **Contents differ** row, click **View differences** or double-click the row. The new read-only tab shows both sources and absolute paths in the original order. Return to the directory tab to continue reviewing the previous scan.
+- The file comparison reads the current contents when opened or reloaded. Each file must be UTF-8 text and 2 MiB or smaller. Binary files and unavailable sources display a reason for the affected side.
+
+- On a regular file difference, choose **Copy to left** or **Copy to right**. Check the source and destination in the warning and choose **Overwrite file**. Cancel leaves both files untouched. Only this comparison row is updated after the copy.
+
+## Verification
+
+| Area | Evidence |
+| --- | --- |
+| Commander and comparison tab | The macOS GPUI test opened the current local and remote folders through Commander and rendered both roots and the result rows. It verified content differences in a nested file, entries unique to each side, a file versus directory, an ignored log and unchanged source bytes. It then repeated the scan on two independent SFTP connections and got the same results. |
+| File differences from directory results | The macOS GPUI test clicked **查看差异** for a Commander local/SFTP result and double-clicked the same nested result in a comparison between independent SFTP connections. Both routes showed one changed block with the expected left and right contents, source labels, and absolute paths. The directory results persisted and both source files were unchanged. One-sided and type mismatch rows had no action. Reload identified a binary file, a removed file, and a disconnected SFTP source on the right. |
+| Copy from directory results | The macOS GPUI test covered both Commander directions and an overwrite between two independent SFTP connections. It checked the source and destination labels and full paths in the warning, cancellation, exact binary bytes, the removal of the matching row and retention of unrelated rows. It also rejected independent changes to either reviewed file and a replacement SFTP worker during confirmation. |
+| Copy path and size checks | The Files test replaced a destination directory with a symlink after review and verified that neither copy read nor overwrite used it. It also verified an over-limit file is refused. Directory scan tests distinguish changed links from copyable regular file pairs. |
+| Files context menu | The GPUI test selected a folder on one host and opened comparison from another host with the same displayed path. It checked both host identities, blocked comparison with the same root on the same connection and cleared the folder baseline when its source disconnected. |
+| Language | Bundled strings resolve in English and Simplified Chinese with the same interpolation markers. The open comparison tab and local source label update when switching languages. |
+| Scan limits and cancellation | The Files tests cover byte comparison, ignored subtrees, non-followed links, depth and entry limits, over-limit content, and cancellation while the remote subsystem is stalled. An incomplete inventory yields an unverified result for a path whose absence could not be established. |
+| System SSH | An isolated OpenSSH test exercised directory scans on the established control socket and confirmed a local versus remote difference. It also copied a binary fixture through the guarded replacement path, preserving the destination mode and leaving no staging file. |
+| Regression | 849 desktop tests passed and 46 were ignored by default. Files passed 119 unit tests and 24 integration tests in the default run. The isolated OpenSSH test passed separately. |
+| Packaging | The macOS Fast App rebuilt and passed strict signature verification. The packager retained debug information because `rust-objcopy` could not load `libLLVM.dylib`. The installed GUI was not manually checked against real hosts. |
+
+## Scope and limits
+
+Each side can scan up to 128 directories, 8,192 entries, 16 levels below the root, 16 MiB per file,
+128 MiB of content and 30 seconds of worker time. A directory scan reads live files in sequence.
+It does not provide a snapshot, and SFTP has no atomic no-follow open. Paths and attributes are
+checked around reads. An in-progress OS call can delay local cancellation.
+
+Copy supports pairs of existing regular files, including binary files, up to 2 MiB each. It does not
+create missing targets or directories. The destination must support the existing editor's staged
+replacement, including OpenSSH POSIX rename for SFTP. Local replacement is supported on macOS.
+Paths with symbolic-link components are rejected by the preflight and rechecks. SFTP v3 and macOS
+do not provide a compare-and-swap rename. Another process can still change a path or file between the
+last check and the rename. If the write or readback could not be confirmed, inspect both files
+before retrying. Bulk copy and deletion remain outside this slice. Windows and Linux desktop
+acceptance is deferred.
+
+```sh
+cargo fmt --all --check
+git diff --check
+cargo test --offline --locked -p jettyterm-desktop -p jettyterm-files
+cargo test --offline --locked -p jettyterm-files --test editor_loopback -- --ignored --nocapture
+cargo xtask bundle-macos --fast
+codesign --verify --deep --strict target/fast/JettyTerm.app
+```

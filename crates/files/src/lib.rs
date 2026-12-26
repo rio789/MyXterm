@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 mod editor;
+mod folder;
 mod ftp;
 pub mod ftp_signin;
 pub mod local;
@@ -26,6 +27,10 @@ mod scp;
 mod search;
 mod sftp;
 pub use editor::{EDITOR_MAX_BYTES, EditorError, EditorFile, EditorRevision};
+pub use folder::{
+    FolderComparison, FolderDifference, FolderDifferenceKind, FolderScanCancel, FolderScanJob,
+    FolderScanOptions, FolderSnapshot, compare_folders, scan_local_folder,
+};
 mod tree;
 
 pub use remote::{Caps, HashCap, NoclobberCommit};
@@ -33,7 +38,7 @@ use remote::{ErrorKind, FsError, Meta, NoHash, RemoteFs, Seal};
 use russh_sftp::client::SftpSession;
 pub use search::{
     TextSearchCancel, TextSearchEvent, TextSearchJob, TextSearchMatch, TextSearchQuery,
-    TextSearchSummary,
+    TextSearchSummary, search_local_text,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -537,6 +542,7 @@ impl FolderSummary {
 enum Request {
     Editor(editor::Job),
     Search(search::Job),
+    FolderScan(folder::RemoteJob),
     List {
         path: String,
         generation: u64,
@@ -1851,6 +1857,9 @@ async fn serve<F: RemoteFs>(
     let (answer_tx, answer_rx) = mpsc::channel::<Answer>(MAX_QUEUED_TRANSFERS);
     let (edit_tx, mut edit_rx) = mpsc::channel::<editor::Job>(4);
     let (search_tx, mut search_rx) = mpsc::channel::<search::Job>(1);
+    let (folder_tx, folder_rx) = mpsc::channel::<folder::RemoteJob>(2);
+    let folder_rx = tokio::sync::Mutex::new(folder_rx);
+    let (stop_folder, folder_stopped) = tokio::sync::oneshot::channel::<()>();
     let (stop_search, mut search_stopped) = tokio::sync::oneshot::channel::<()>();
     let ended = std::cell::Cell::new(false);
     let (stop_host, host_stopped) = tokio::sync::oneshot::channel::<()>();
@@ -1875,6 +1884,12 @@ async fn serve<F: RemoteFs>(
                     if let Err(err) = search_tx.try_send(job) {
                         err.into_inner()
                             .finish(Err("The search queue is full. Retry shortly.".into()));
+                    }
+                }
+                Request::FolderScan(job) => {
+                    if let Err(err) = folder_tx.try_send(job) {
+                        err.into_inner()
+                            .finish(Err("The folder scan queue is full. Retry shortly.".into()));
                     }
                 }
                 Request::List { path, generation } => {
@@ -1958,6 +1973,7 @@ async fn serve<F: RemoteFs>(
         drop(edit_tx);
         drop(search_tx);
         drop(stop_search);
+        drop(stop_folder);
         drop(stop_host);
         drop(queue_tx);
         drop(answer_tx);
@@ -2015,7 +2031,21 @@ async fn serve<F: RemoteFs>(
             }
         }
     };
-    tokio::join!(requests, transfers, host, probes, edits, searches);
+    let folder_worker = || async {
+        loop {
+            let job = folder_rx.lock().await.recv().await;
+            let Some(job) = job else { break };
+            fs.scan_folder(job).await;
+        }
+    };
+    let folders = async {
+        tokio::select! {
+            biased;
+            _ = folder_stopped => {}
+            _ = async { tokio::join!(folder_worker(), folder_worker()); } => {}
+        }
+    };
+    tokio::join!(requests, transfers, host, probes, edits, searches, folders);
 }
 
 /// What [`serve`] may run on the server besides file operations (helper commands on their own channels).
@@ -4314,6 +4344,8 @@ async fn upload_in_place<F: RemoteFs>(
 
 #[cfg(test)]
 mod tests {
+    #[path = "folder_scan.rs"]
+    mod folder_scan_tests;
     #[path = "remote_search.rs"]
     mod search_tests;
     use super::*;
@@ -4586,6 +4618,54 @@ mod tests {
         assert!(matches!(save(vec![]), Err(EditorError::UnsafePath)));
         assert_eq!(std::fs::read(&target).unwrap(), b"safe");
         assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_copy_rejects_a_replaced_parent_and_oversized_files() {
+        let Some(h) = Harness::start("folder-copy") else {
+            return;
+        };
+        let dir = std::path::Path::new(&h.remote()).join("nested");
+        let moved = dir.with_file_name("moved");
+        std::fs::create_dir(&dir).unwrap();
+        let target = dir.join("fixture");
+        let path = target.to_string_lossy().into_owned();
+        std::fs::write(&target, b"original").unwrap();
+        let read = || {
+            h.files
+                .read_folder_copy(path.clone())
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+        };
+        let expected = read().unwrap().revision;
+        std::fs::rename(&dir, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &dir).unwrap();
+        assert!(matches!(read(), Err(EditorError::UnsafePath)));
+        let save = h
+            .files
+            .save_folder_copy(path, b"overwrite".to_vec(), expected);
+        assert!(matches!(
+            save.recv_timeout(Duration::from_secs(10)).unwrap(),
+            Err(EditorError::UnsafePath)
+        ));
+        assert_eq!(std::fs::read(moved.join("fixture")).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 1);
+        std::fs::remove_file(&dir).unwrap();
+        std::fs::rename(&moved, &dir).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&target)
+            .unwrap()
+            .set_len(EDITOR_MAX_BYTES as u64 + 1)
+            .unwrap();
+        assert!(matches!(
+            h.files
+                .read_folder_copy(target.to_string_lossy().into_owned())
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap(),
+            Err(EditorError::TooLarge)
+        ));
     }
 
     #[test]

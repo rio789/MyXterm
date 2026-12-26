@@ -1,4 +1,7 @@
-//! EDIT-101. Bounded, read-only search through the panel's authenticated SSH connection.
+//! EDIT-101. Bounded, read-only search for local and SFTP folders.
+
+pub(crate) mod local;
+pub use local::search_local_text;
 
 use crate::{ChildIo, Files, Request, SftpIo, Transport, control_socket, join_remote, ssh};
 use regex::{Regex, RegexBuilder};
@@ -53,7 +56,7 @@ pub struct TextSearchSummary {
     pub bytes_read: usize,
     /// Matching lines sent to the receiver.
     pub matches: usize,
-    /// A scan limit was reached, or a subdirectory could not be read.
+    /// A scan limit was reached, or part of the tree could not be inspected.
     pub truncated: bool,
     /// The caller cancelled. Matches emitted before cancellation remain valid.
     pub cancelled: bool,
@@ -101,6 +104,82 @@ impl Drop for TextSearchJob {
     }
 }
 
+fn search_channel() -> (
+    mpsc::Sender<TextSearchEvent>,
+    watch::Receiver<bool>,
+    TextSearchJob,
+) {
+    let (cancel, cancelled) = watch::channel(false);
+    // The result cap also bounds this channel if the consumer is slow or stops polling.
+    let (reply, rx) = mpsc::channel();
+    let handle = TextSearchJob {
+        rx,
+        cancel: TextSearchCancel(cancel),
+    };
+    (reply, cancelled, handle)
+}
+
+fn validate_query(query: &TextSearchQuery) -> Result<(), String> {
+    if query.text.is_empty() || query.text.len() > QUERY_BYTES || query.filename.len() > QUERY_BYTES
+    {
+        return Err("The search text is empty or the query is too long.".into());
+    }
+    Ok(())
+}
+
+struct Matcher<'a> {
+    text: &'a str,
+    regex: Option<Regex>,
+    filename: Filename,
+}
+
+impl<'a> Matcher<'a> {
+    fn new(query: &'a TextSearchQuery) -> Result<Self, String> {
+        Ok(Self {
+            text: &query.text,
+            regex: query.regex.then(|| compile(&query.text)).transpose()?,
+            filename: Filename::new(&query.filename)?,
+        })
+    }
+
+    /// Return false when the scan should stop.
+    fn emit_line(
+        &self,
+        line: &str,
+        number: usize,
+        dir: &str,
+        name: &str,
+        reply: &mpsc::Sender<TextSearchEvent>,
+        summary: &mut TextSearchSummary,
+    ) -> bool {
+        let position = match &self.regex {
+            Some(regex) => regex.find(line).map(|hit| hit.start()),
+            None => line.find(self.text),
+        };
+        let Some(position) = position else {
+            return true;
+        };
+        if summary.matches == RESULTS {
+            summary.truncated = true;
+            return false;
+        }
+        if reply
+            .send(TextSearchEvent::Match(TextSearchMatch {
+                dir: dir.to_owned(),
+                name: name.to_owned(),
+                line: number,
+                preview: preview(line, position),
+            }))
+            .is_err()
+        {
+            summary.cancelled = true;
+            return false;
+        }
+        summary.matches += 1;
+        true
+    }
+}
+
 pub(crate) struct Job {
     root: String,
     query: TextSearchQuery,
@@ -140,13 +219,8 @@ impl Files {
             || job.root.split('/').any(|part| matches!(part, "." | ".."))
         {
             job.finish(Err("Search requires an absolute remote folder path.".into()));
-        } else if job.query.text.is_empty()
-            || job.query.text.len() > QUERY_BYTES
-            || job.query.filename.len() > QUERY_BYTES
-        {
-            job.finish(Err(
-                "The search text is empty or the query is too long.".into()
-            ));
+        } else if let Err(error) = validate_query(&job.query) {
+            job.finish(Err(error));
         } else {
             let _ = self.tx.send(Request::Search(job));
         }
@@ -156,9 +230,7 @@ impl Files {
 
 impl Job {
     pub(crate) fn new(root: String, query: TextSearchQuery) -> (Self, TextSearchJob) {
-        let (cancel, cancelled) = watch::channel(false);
-        // The result cap also bounds this channel if the consumer is slow or stops polling.
-        let (reply, rx) = mpsc::channel();
+        let (reply, cancelled, handle) = search_channel();
         (
             Self {
                 root,
@@ -166,10 +238,7 @@ impl Job {
                 cancel: cancelled,
                 reply: Some(reply),
             },
-            TextSearchJob {
-                rx,
-                cancel: TextSearchCancel(cancel),
-            },
+            handle,
         )
     }
 
@@ -200,7 +269,7 @@ impl Job {
     }
 }
 
-async fn open(transport: &Transport) -> Result<Box<dyn SftpIo>, String> {
+pub(crate) async fn open(transport: &Transport) -> Result<Box<dyn SftpIo>, String> {
     match transport {
         Transport::Channels(ch) => ch.open_sftp().await.map_err(|err| match err {
             crate::OpenError::NoSftp(reason) | crate::OpenError::Failed(reason) => reason,
@@ -289,8 +358,7 @@ async fn scan(
     reply: &mpsc::Sender<TextSearchEvent>,
     summary: &mut TextSearchSummary,
 ) -> Result<(), String> {
-    let regex = query.regex.then(|| compile(&query.text)).transpose()?;
-    let filename = Filename::new(&query.filename)?;
+    let matcher = Matcher::new(query)?;
     // High-level read_dir accumulates a whole listing. A dedicated subsystem on this same
     // authenticated connection permits bounded READDIR pages and closes all handles on cancellation.
     let sftp = RawSftpSession::new_with_config(open(transport).await?, Config::default());
@@ -370,7 +438,7 @@ async fn scan(
                         directories.push_back((path, depth + 1));
                         scheduled += 1;
                     }
-                } else if entry.attrs.is_regular() && filename.matches(name) {
+                } else if entry.attrs.is_regular() && matcher.filename.matches(name) {
                     if files == FILES {
                         summary.truncated = true;
                         return Ok(());
@@ -394,29 +462,9 @@ async fn scan(
                                 return Ok(());
                             }
                         }
-                        let position = if let Some(regex) = &regex {
-                            regex.find(line).map(|hit| hit.start())
-                        } else {
-                            line.find(&query.text)
-                        };
-                        let Some(position) = position else { continue };
-                        if summary.matches == RESULTS {
-                            summary.truncated = true;
+                        if !matcher.emit_line(line, index + 1, &dir, name, reply, summary) {
                             return Ok(());
                         }
-                        if reply
-                            .send(TextSearchEvent::Match(TextSearchMatch {
-                                dir: dir.clone(),
-                                name: name.to_owned(),
-                                line: index + 1,
-                                preview: preview(line, position),
-                            }))
-                            .is_err()
-                        {
-                            summary.cancelled = true;
-                            return Ok(());
-                        }
-                        summary.matches += 1;
                     }
                 }
             }
@@ -483,20 +531,32 @@ async fn read_text(
         {
             return Ok(None);
         }
-        // Validate the whole file before publishing matches, including invalid bytes after a hit.
-        if bytes
-            .iter()
-            .any(|&b| b.is_ascii_control() && !matches!(b, b'\n' | b'\r' | b'\t'))
-        {
-            return Ok(None);
-        }
-        Ok(String::from_utf8(bytes).ok())
+        Ok(decode_text(bytes))
     }
     .await;
     let closed = sftp.close(handle).await;
     let text = data?;
     closed?;
     Ok(text)
+}
+
+fn decode_text(bytes: Vec<u8>) -> Option<String> {
+    // Validate the whole file before publishing matches, including invalid bytes after a hit.
+    if bytes
+        .iter()
+        .any(|&b| b.is_ascii_control() && !matches!(b, b'\n' | b'\r' | b'\t'))
+    {
+        return None;
+    }
+    let mut text = String::from_utf8(bytes).ok()?;
+    if text.starts_with('\u{feff}') {
+        text.drain(..'\u{feff}'.len_utf8());
+    }
+    // Match editor line numbering for CRLF, bare CR, and mixed line endings.
+    if text.contains('\r') {
+        text = text.replace("\r\n", "\n").replace('\r', "\n");
+    }
+    Some(text)
 }
 
 fn preview(line: &str, position: usize) -> String {

@@ -1457,11 +1457,15 @@ acceptance = '''
 2. Return to the full contents without discarding the buffer. Limit diff work and fall back to the full files with an explanation. [all]
 3. Cancelled overwrite leaves both versions alone. A second remote change requires another review before overwrite. [all]
 4. Count contiguous changed rows as one change. Display the current change and total in English and Simplified Chinese. Previous and next scroll both columns to the selected change and stop at the ends. [all]
-5. Select two regular files in the same connected SFTP listing and choose Compare files. Open a separate read-only tab in list order using the saved versions, with the host and paths, the shared comparison controls and a full-file view. An existing dirty edit must stay intact. Reject binary and unsupported files without writing to the server. [all]
+5. Select two regular files in the same connected SFTP listing and choose Compare files. Open a separate comparison tab in list order using the saved versions, with the host and paths, the shared comparison controls and a full-file view. An existing dirty edit must stay intact. Reject binary and unsupported files without writing to the server. [all]
 6. Select a regular file as a comparison baseline, navigate to a different folder on the same SFTP connection and compare another regular file. The baseline opens on the left. Reuse or clear the baseline from Files. Disconnect clears it. Reject comparing a path with itself on the same connection. [all]
 7. Select a baseline on one connected host and compare from another connected host in the same workspace. Read each file through its originating SFTP connection, including when the paths are identical. Show each host and path in both comparison modes. Name an unavailable source without connecting or reconnecting it. [all]
+8. In the standalone file comparison, switch between all lines, differences only, matching lines and differences with three context rows on either side. Preserve original line numbers and navigate changes in display modes that include them. Present the controls and empty states in English and Simplified Chinese. [all]
+9. Swap sides in the standalone comparison. The host, path, diff and full-file snapshot must stay aligned. Reload each source in the swapped order, and keep both file views non-editable. [all]
+10. Apply a changed block in either direction, including a one-sided insertion or deletion. Verify that only the target draft changes, the comparison updates, and undo restores the previous draft. Confirm an exact host and path before saving either side. Reject stale revisions, retain unsaved drafts on failure, and guard reload and close. [all]
+11. Show a left-side difference overview in standalone text comparisons. Place left-only, right-only and replacement marks using full aligned row positions. Indicate the selected block and visible range. Click to jump both columns to the nearest block, switching from Matching lines to Context as needed. Keep the overview current during scrolling, filtering, merging, undo and swapping. Provide a tooltip in English and Simplified Chinese. [all]
 '''
-notes = "The conflict view and independent comparison of two saved SFTP files share change counts and navigation. Same-list, cross-folder and cross-host comparisons are implemented. Captured output and routing tables remain planned. Windows and Linux desktop acceptance is deferred. See docs/testing/EDIT_001_002.md."
+notes = "The conflict view and independent comparison of two saved SFTP files share change counts and navigation. Same-list, cross-folder and cross-host comparisons are implemented. The standalone view supports row filters, context and swapping sides. Block merging uses staged drafts and revision-checked saves. Comparison rules, captured output and routing tables remain outside this slice. Windows and Linux desktop acceptance is deferred. See docs/testing/EDIT_001_002.md."
 
 [[feature]]
 id = "AUTO-001"
@@ -2543,7 +2547,7 @@ notes = "MobaXterm MobaListPorts (docs §2.3); Customizer can disable it (24.3).
 
 [[feature]]
 id = "EDIT-101"
-name = "Find in folder (remote SFTP first)"
+name = "Find in folder (local and remote SFTP)"
 area = "editor"
 tier = "P1"
 status = "implemented"
@@ -2554,19 +2558,29 @@ acceptance = '''
 1. In connected remote Files, right-click a directory or the list background and choose Find in Folder. The search root is the selected directory or the current location, respectively. Verify literal matching, regular expressions and an optional filename filter. Invalid regular expressions show an error before scanning starts.
 2. Search the root and its descendants through the current SFTP connection using read-only operations. Verify that the scan stays within the selected tree, skips binary files and symbolic links, and respects the scan and result limits. The UI remains responsive, supports cancellation and distinguishes a complete result from a stopped or incomplete search.
 3. Each result shows the file path, line number and a matching text preview. Activating it opens the built-in editor or reuses the tab for the same remote identity and full path. Verify that it jumps to the reported line without reloading or discarding unsaved edits in an existing tab.
+4. In Commander's This computer pane, choose Find in folder. Scan the current local folder and its descendants with the same query, cancellation and scan limits. Verify that selecting a result opens the local editor at the matching line and reuses an existing buffer without discarding unsaved edits.
+5. On macOS, save a changed local buffer to its original file, preserving text format. If the file changed on disk, retain the unsaved edits and offer review or reload. Refuse unsafe replacement.
 '''
-notes = "Remote SFTP first slice implemented. macOS GPUI and two isolated OpenSSH loopback paths verified. See docs/testing/EDIT_101.md for evidence and UI_SPEC §2.21.1 for limits. Local folder search and general Find in Files remain planned. Batch replacement is out of scope. Windows and Linux desktop acceptance is deferred."
+notes = "Local folder search and remote SFTP folder search are implemented. See docs/testing/EDIT_101.md and UI_SPEC §2.21.1. Local saves are supported on macOS. Local search results open read-only on Windows and Linux pending safe-save support and desktop acceptance. General Find in Files and batch replacement are outside this slice."
 
 [[feature]]
 id = "EDIT-102"
 name = "Folder/tree compare (local⇄remote or remote⇄remote, recursive, ignore rules, copy/delete actions)"
 area = "editor"
 tier = "P2"
-status = "planned"
-test_status = "none"
+status = "partial"
+test_status = "partial"
 mobaxterm = "both"
 source = "https://mobaxterm.mobatek.net/documentation.html#2_4"
-notes = "MobaXterm MobaFoldersDiff and recursive MobaDiff (docs §2.4, 21.3, 22.0)."
+acceptance = '''
+1. Compare the current Commander directories, or select a remote baseline and compare a directory from another connected SFTP source. Show both roots and their sources. Never start another login.
+2. Report relative paths for one-sided entries, content or type differences, and unverified entries. Apply the same ignore rules to both sides. Scanning never writes files.
+3. Bound the scan and make incomplete coverage visible. Do not report absence if the missing side could not complete its traversal.
+4. Open a line comparison from a content difference by button or double-click. Preserve the left and right hosts, absolute paths, and directory results. Apply the existing text limits to the currently saved files and show an error if a source becomes unavailable.
+5. Copy an existing regular file over its counterpart from a content difference row. Confirm the direction and both complete file locations. Reject a changed reviewed revision or replaced file connection. Recompare only the copied row and retain all other results.
+6. Delete from the comparison view with explicit confirmation. Pending.
+'''
+notes = "Recursive scanning, file differences and confirmed single-file copying are implemented. See UI_SPEC §2.22.1 and docs/testing/EDIT_102.md. Creating missing targets, bulk copy and deletion are outside this slice. Windows and Linux desktop acceptance is deferred."
 
 [[feature]]
 id = "API-101"

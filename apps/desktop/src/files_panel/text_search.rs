@@ -4,7 +4,8 @@ use crate::i18n::text;
 use gpui::{Focusable, UniformListScrollHandle, uniform_list};
 use gpui_component::input::{Input, InputEvent, InputState};
 use jettyterm_files::{
-    TextSearchCancel, TextSearchEvent, TextSearchMatch, TextSearchQuery, TextSearchSummary,
+    TextSearchCancel, TextSearchEvent, TextSearchJob, TextSearchMatch, TextSearchQuery,
+    TextSearchSummary,
 };
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
@@ -18,8 +19,9 @@ enum Status {
     Failed(String),
 }
 
-pub(super) struct FolderSearch {
+pub(crate) struct FolderSearch {
     root: String,
+    local: bool,
     pattern: Entity<InputState>,
     filename: Entity<InputState>,
     regex: bool,
@@ -30,7 +32,19 @@ pub(super) struct FolderSearch {
     status: Status,
 }
 
+pub(crate) trait SearchHost: Sized + 'static {
+    fn folder_search(&self) -> &Option<FolderSearch>;
+    fn folder_search_mut(&mut self) -> &mut Option<FolderSearch>;
+    fn search_job(&self, root: &str, query: TextSearchQuery, cx: &App) -> Option<TextSearchJob>;
+    fn search_result(&mut self, hit: TextSearchMatch, window: &mut Window, cx: &mut Context<Self>);
+    fn search_closed(&mut self, window: &mut Window, cx: &mut Context<Self>);
+}
+
 impl FolderSearch {
+    pub(crate) fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.pattern.focus_handle(cx)
+    }
+
     fn stop(&mut self, status: Status) {
         if let Some(cancel) = self.cancel.take() {
             cancel.cancel();
@@ -39,11 +53,11 @@ impl FolderSearch {
         self.status = status;
     }
 
-    pub(super) fn render(
+    pub(crate) fn render<H: SearchHost>(
         &self,
         ready: bool,
         source: &str,
-        cx: &mut Context<FilesPanel>,
+        cx: &mut Context<H>,
     ) -> impl IntoElement {
         let running = matches!(self.status, Status::Running);
         let status = match &self.status {
@@ -92,7 +106,7 @@ impl FolderSearch {
             .min_w_0()
             .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    panel.close_text_search(window, cx);
+                    close(panel, window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -136,7 +150,7 @@ impl FolderSearch {
                                 self.regex,
                                 cx,
                                 |p, _, cx| {
-                                    if let Some(search) = &mut p.text_search {
+                                    if let Some(search) = p.folder_search_mut() {
                                         search.regex = !search.regex;
                                         cx.notify();
                                     }
@@ -148,7 +162,7 @@ impl FolderSearch {
                                 ready && !running && has_pattern,
                                 false,
                                 cx,
-                                |p, _, cx| p.start_text_search(cx),
+                                |p, _, cx| start(p, cx),
                             ))
                             .when(running, |d| {
                                 d.child(action(
@@ -158,21 +172,14 @@ impl FolderSearch {
                                     false,
                                     cx,
                                     |p, _, cx| {
-                                        if let Some(search) = &mut p.text_search {
+                                        if let Some(search) = p.folder_search_mut() {
                                             search.stop(Status::Cancelled);
                                             cx.notify();
                                         }
                                     },
                                 ))
                             })
-                            .child(action(
-                                "sftp-find-close",
-                                "Close",
-                                true,
-                                false,
-                                cx,
-                                FilesPanel::close_text_search,
-                            )),
+                            .child(action("sftp-find-close", "Close", true, false, cx, close)),
                     )
                     .child(div().text_color(c(color::TEXT_SECONDARY)).child(status))
                     .when(!matches!(self.status, Status::Idle), |d| {
@@ -185,7 +192,7 @@ impl FolderSearch {
                         "sftp-find-results",
                         self.results.len(),
                         cx.processor(move |panel, range: std::ops::Range<usize>, _, cx| {
-                            let Some(search) = &panel.text_search else {
+                            let Some(search) = panel.folder_search() else {
                                 return Vec::new();
                             };
                             range.map(|index| search.row(index, ready, cx)).collect()
@@ -197,17 +204,31 @@ impl FolderSearch {
             )
     }
 
-    fn row(&self, index: usize, ready: bool, cx: &Context<FilesPanel>) -> impl IntoElement + use<> {
+    fn row<H: SearchHost>(
+        &self,
+        index: usize,
+        ready: bool,
+        cx: &Context<H>,
+    ) -> impl IntoElement + use<H> {
         let hit = &self.results[index];
-        let dir = hit
-            .dir
-            .strip_prefix(&self.root)
-            .filter(|rest| rest.is_empty() || rest.starts_with('/') || self.root.ends_with('/'))
-            .unwrap_or(&hit.dir);
-        let path = if dir.trim_matches('/').is_empty() {
-            hit.name.clone()
+        let path = if self.local {
+            std::path::Path::new(&hit.dir)
+                .strip_prefix(&self.root)
+                .unwrap_or_else(|_| std::path::Path::new(&hit.dir))
+                .join(&hit.name)
+                .to_string_lossy()
+                .into_owned()
         } else {
-            format!("{}/{}", dir.trim_matches('/'), hit.name)
+            let dir = hit
+                .dir
+                .strip_prefix(&self.root)
+                .filter(|rest| rest.is_empty() || rest.starts_with('/') || self.root.ends_with('/'))
+                .unwrap_or(&hit.dir);
+            if dir.trim_matches('/').is_empty() {
+                hit.name.clone()
+            } else {
+                format!("{}/{}", dir.trim_matches('/'), hit.name)
+            }
         };
         let heading = safe_label(&path);
         div()
@@ -264,7 +285,16 @@ impl FolderSearch {
             .when(ready, |d| {
                 d.cursor_pointer()
                     .hover(|s| s.bg(c(color::HOVER)))
-                    .on_click(cx.listener(move |p, _, _, cx| p.open_text_search_hit(index, cx)))
+                    .on_click(cx.listener(move |host, _, window, cx| {
+                        if let Some(hit) = host
+                            .folder_search()
+                            .as_ref()
+                            .and_then(|search| search.results.get(index))
+                            .cloned()
+                        {
+                            host.search_result(hit, window, cx);
+                        }
+                    }))
             })
     }
 }
@@ -276,7 +306,51 @@ impl FilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(search) = &mut self.text_search {
+        FolderSearch::open(self, root, false, window, cx);
+    }
+
+    pub(super) fn interrupt_text_search(&mut self) {
+        if let Some(search) = &mut self.text_search
+            && matches!(search.status, Status::Running)
+        {
+            search.stop(Status::Disconnected);
+        }
+    }
+}
+
+impl SearchHost for FilesPanel {
+    fn folder_search(&self) -> &Option<FolderSearch> {
+        &self.text_search
+    }
+    fn folder_search_mut(&mut self) -> &mut Option<FolderSearch> {
+        &mut self.text_search
+    }
+    fn search_job(&self, root: &str, query: TextSearchQuery, cx: &App) -> Option<TextSearchJob> {
+        Some(self.editor_files(cx)?.search_text(root.into(), query))
+    }
+    fn search_result(&mut self, hit: TextSearchMatch, _: &mut Window, cx: &mut Context<Self>) {
+        if self.editor_files(cx).is_some() {
+            cx.emit(FilesEvent::OpenSearchHit {
+                dir: hit.dir,
+                name: hit.name,
+                line: hit.line,
+            });
+        }
+    }
+    fn search_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.list_focus, cx);
+    }
+}
+
+impl FolderSearch {
+    pub(crate) fn open<H: SearchHost>(
+        host: &mut H,
+        root: String,
+        local: bool,
+        window: &mut Window,
+        cx: &mut Context<H>,
+    ) {
+        if let Some(search) = host.folder_search_mut() {
             search.stop(Status::Cancelled);
         }
         let hint = text(cx, "sftp-find-pattern", "Search text");
@@ -289,15 +363,16 @@ impl FilesPanel {
         let filename = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         for input in [&pattern, &filename] {
             cx.subscribe_in(input, window, |panel, _, ev: &InputEvent, _, cx| match ev {
-                InputEvent::PressEnter { .. } => panel.start_text_search(cx),
+                InputEvent::PressEnter { .. } => start(panel, cx),
                 InputEvent::Change => cx.notify(),
                 _ => {}
             })
             .detach();
         }
         pattern.focus_handle(cx).focus(window, cx);
-        self.text_search = Some(FolderSearch {
+        *host.folder_search_mut() = Some(FolderSearch {
             root,
+            local,
             pattern,
             filename,
             regex: false,
@@ -309,130 +384,105 @@ impl FilesPanel {
         });
         cx.notify();
     }
-
-    fn close_text_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(mut search) = self.text_search.take() {
-            search.stop(Status::Cancelled);
-        }
-        window.focus(&self.list_focus, cx);
-        cx.notify();
-    }
-
-    pub(super) fn interrupt_text_search(&mut self) {
-        if let Some(search) = &mut self.text_search
-            && matches!(search.status, Status::Running)
-        {
-            search.stop(Status::Disconnected);
-        }
-    }
-
-    fn open_text_search_hit(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.editor_files(cx).is_none() {
-            return;
-        }
-        if let Some(hit) = self
-            .text_search
-            .as_ref()
-            .and_then(|search| search.results.get(index))
-        {
-            cx.emit(FilesEvent::OpenSearchHit {
-                dir: hit.dir.clone(),
-                name: hit.name.clone(),
-                line: hit.line,
-            });
-        }
-    }
-
-    fn start_text_search(&mut self, cx: &mut Context<Self>) {
-        let Some(search) = &self.text_search else {
-            return;
-        };
-        let Some(files) = self.editor_files(cx) else {
-            return;
-        };
-        let pattern = search.pattern.read(cx).value();
-        if matches!(search.status, Status::Running) || pattern.is_empty() {
-            return;
-        }
-        let mut job = files.search_text(
-            search.root.clone(),
-            TextSearchQuery {
-                text: pattern.to_string(),
-                regex: search.regex,
-                filename: search.filename.read(cx).value().to_string(),
-            },
-        );
-        let cancel = job.cancel_handle();
-        let task = cx.spawn(async move |this, cx| {
-            loop {
-                let (next_job, matches, done) = blocking::unblock(move || {
-                    let until = Instant::now() + Duration::from_millis(80);
-                    let mut matches = Vec::new();
-                    let mut done = None;
-                    while matches.len() < 32 {
-                        match job.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                            Ok(TextSearchEvent::Match(hit)) => matches.push(hit),
-                            Ok(TextSearchEvent::Finished(result)) => {
-                                done = Some(result);
-                                break;
-                            }
-                            Err(RecvTimeoutError::Timeout) => break,
-                            Err(RecvTimeoutError::Disconnected) => {
-                                done = Some(Err("SFTP search worker disconnected".into()));
-                                break;
-                            }
-                        }
-                    }
-                    (job, matches, done)
-                })
-                .await;
-                job = next_job;
-                if matches.is_empty() && done.is_none() {
-                    continue;
-                }
-                let terminal = done.is_some();
-                if this
-                    .update(cx, |panel, cx| {
-                        if let Some(search) = &mut panel.text_search {
-                            search.results.extend(matches);
-                            if let Some(done) = done {
-                                search.cancel = None;
-                                search.status = match done {
-                                    Ok(summary) if summary.cancelled => Status::Cancelled,
-                                    Ok(summary) => Status::Finished(summary),
-                                    Err(err) => Status::Failed(err),
-                                };
-                            }
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                    || terminal
-                {
-                    break;
-                }
-            }
-        });
-        let search = self
-            .text_search
-            .as_mut()
-            .expect("search exists during its action");
-        search.results.clear();
-        search.scroll = UniformListScrollHandle::new();
-        search.status = Status::Running;
-        search.cancel = Some(cancel);
-        search.task = Some(task);
-        cx.notify();
-    }
 }
 
-fn action(
+fn close<H: SearchHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) {
+    if let Some(mut search) = host.folder_search_mut().take() {
+        search.stop(Status::Cancelled);
+    }
+    host.search_closed(window, cx);
+    cx.notify();
+}
+
+fn start<H: SearchHost>(host: &mut H, cx: &mut Context<H>) {
+    let Some(search) = host.folder_search().as_ref() else {
+        return;
+    };
+    let pattern = search.pattern.read(cx).value();
+    if matches!(search.status, Status::Running) || pattern.is_empty() {
+        return;
+    }
+    let Some(mut job) = host.search_job(
+        &search.root,
+        TextSearchQuery {
+            text: pattern.to_string(),
+            regex: search.regex,
+            filename: search.filename.read(cx).value().to_string(),
+        },
+        cx,
+    ) else {
+        return;
+    };
+    let cancel = job.cancel_handle();
+    let task = cx.spawn(async move |this, cx| {
+        loop {
+            let (next_job, matches, done) = blocking::unblock(move || {
+                let until = Instant::now() + Duration::from_millis(80);
+                let mut matches = Vec::new();
+                let mut done = None;
+                while matches.len() < 32 {
+                    match job.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                        Ok(TextSearchEvent::Match(hit)) => matches.push(hit),
+                        Ok(TextSearchEvent::Finished(result)) => {
+                            done = Some(result);
+                            break;
+                        }
+                        Err(RecvTimeoutError::Timeout) => break,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            done = Some(Err("Search worker disconnected".into()));
+                            break;
+                        }
+                    }
+                }
+                (job, matches, done)
+            })
+            .await;
+            job = next_job;
+            if matches.is_empty() && done.is_none() {
+                continue;
+            }
+            let terminal = done.is_some();
+            if this
+                .update(cx, |panel, cx| {
+                    if let Some(search) = panel.folder_search_mut() {
+                        search.results.extend(matches);
+                        if let Some(done) = done {
+                            search.cancel = None;
+                            search.status = match done {
+                                Ok(summary) if summary.cancelled => Status::Cancelled,
+                                Ok(summary) => Status::Finished(summary),
+                                Err(err) => Status::Failed(err),
+                            };
+                        }
+                        cx.notify();
+                    }
+                })
+                .is_err()
+                || terminal
+            {
+                break;
+            }
+        }
+    });
+    let search = host
+        .folder_search_mut()
+        .as_mut()
+        .expect("search exists during its action");
+    search.results.clear();
+    search.scroll = UniformListScrollHandle::new();
+    search.status = Status::Running;
+    search.cancel = Some(cancel);
+    search.task = Some(task);
+    cx.notify();
+}
+
+fn action<H: SearchHost>(
     key: &'static str,
     fallback: &'static str,
     enabled: bool,
     selected: bool,
-    cx: &Context<FilesPanel>,
-    callback: impl Fn(&mut FilesPanel, &mut Window, &mut Context<FilesPanel>) + 'static,
+    cx: &Context<H>,
+    callback: impl Fn(&mut H, &mut Window, &mut Context<H>) + 'static,
 ) -> impl IntoElement {
     div()
         .id(key)

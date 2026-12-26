@@ -21,21 +21,28 @@ use crate::assets::icon;
 use crate::file_conn::{ConflictCard, Conn, ConnEvent, FileConn, Outcome, TransferModel};
 use crate::file_list::{
     Columns, DraggedFiles, FileList, ListHost, MONO_CHAR_PX, Side, crumbs, display_name,
-    fit_crumbs, human_size, local_crumbs, middle_ellipsis, now_secs,
+    fit_crumbs, human_size, item_count, local_crumbs, middle_ellipsis, now_secs,
 };
+use crate::files_panel::text_search::{FolderSearch, SearchHost};
 use crate::files_panel::{
     CONFLICT_ACTIONS, CardAction, Field, FieldKey, MERGE_ACTIONS, NavKey, PressOutcome, combo,
     conflict_choice, conflict_lines, conflict_target_line, folder_conflict_lines, keys,
     move_selection, nav_key, press_outcome, tip,
 };
+use crate::folder_compare::{CompareFolders, FolderRoot};
+use crate::i18n::text;
 use crate::terminal_view::TerminalView;
 use crate::theme::{self, c, color, size};
 use crate::workspace::{env_plate, keycap, plate};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, Modifiers, MouseButton,
-    MouseDownEvent, Subscription, WeakEntity, Window, canvas, div, prelude::*, px, relative,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    Modifiers, MouseButton, MouseDownEvent, Subscription, WeakEntity, Window, canvas, div,
+    prelude::*, px, relative,
 };
-use jettyterm_files::{FileEntry, Mode, Op, join_remote, local, parent_remote};
+use jettyterm_files::{
+    FileEntry, Mode, Op, TextSearchJob, TextSearchMatch, TextSearchQuery, join_remote, local,
+    parent_remote, search_local_text,
+};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -397,6 +404,11 @@ impl Edit {
     }
 }
 
+pub(crate) struct OpenLocalSearchHit {
+    pub path: PathBuf,
+    pub line: usize,
+}
+
 pub(crate) struct CommanderView {
     fc: Entity<FileConn>,
     /// The SSH pane whose connection this uses; gone = "the tab closed" (never reconnects elsewhere).
@@ -404,6 +416,7 @@ pub(crate) struct CommanderView {
     source_title: String,
     local: Panel,
     remote: Panel,
+    text_search: Option<FolderSearch>,
     /// The active panel: F5/F6 act from it to the other one. Only a user action changes it.
     active: Side,
     conn: Conn,
@@ -421,6 +434,32 @@ pub(crate) struct CommanderView {
     local_count: u64,
     width: Rc<Cell<f32>>,
     _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<OpenLocalSearchHit> for CommanderView {}
+impl EventEmitter<CompareFolders> for CommanderView {}
+
+impl SearchHost for CommanderView {
+    fn folder_search(&self) -> &Option<FolderSearch> {
+        &self.text_search
+    }
+    fn folder_search_mut(&mut self) -> &mut Option<FolderSearch> {
+        &mut self.text_search
+    }
+    fn search_job(&self, root: &str, query: TextSearchQuery, _: &App) -> Option<TextSearchJob> {
+        Some(search_local_text(PathBuf::from(root), query))
+    }
+    fn search_result(&mut self, hit: TextSearchMatch, _: &mut Window, cx: &mut Context<Self>) {
+        // The scanner supplies a basename from read_dir on this platform.
+        let path = Path::new(&hit.dir).join(hit.name);
+        cx.emit(OpenLocalSearchHit {
+            path,
+            line: hit.line,
+        });
+    }
+    fn search_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_active(Side::Local, window, cx);
+    }
 }
 
 impl ListHost for CommanderView {
@@ -473,7 +512,12 @@ impl ListHost for CommanderView {
 }
 
 impl Focusable for CommanderView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if self.active == Side::Local
+            && let Some(search) = &self.text_search
+        {
+            return search.focus_handle(cx);
+        }
         self.panel(self.active).focus.clone()
     }
 }
@@ -498,6 +542,7 @@ impl CommanderView {
             source_title,
             local: Panel::new(cx),
             remote: Panel::new(cx),
+            text_search: None,
             active: Side::Local,
             conn: Conn::Starting,
             label,
@@ -524,9 +569,9 @@ impl CommanderView {
         &self.fc
     }
 
-    /// The title of the tab: "Commander · user@host".
-    pub(crate) fn title(&self) -> String {
-        format!("Commander · {}", self.label)
+    /// The tab title follows the current application language.
+    pub(crate) fn title(&self, cx: &App) -> String {
+        text(cx, "commander-tab-title", "Commander · $host").replace("$host", &self.label)
     }
 
     pub(crate) fn environment(&self) -> Option<String> {
@@ -762,6 +807,11 @@ impl CommanderView {
             Side::Local => self.list_local(path, None, cx),
             Side::Remote => self.list_remote(path, None, cx),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_local_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.list_local(path.to_str().unwrap().into(), None, cx);
     }
 
     fn navigate(&mut self, side: Side, path: String, cx: &mut Context<Self>) {
@@ -1592,9 +1642,38 @@ impl CommanderView {
                         .text_size(px(size::UI_TEXT))
                         .text_color(c(text_col))
                         .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
-                        .child("This computer"),
+                        .child(text(cx, "sftp-find-local-source", "This computer")),
                 )
-                .child(plate("LOCAL".into(), color::LOCAL, false)),
+                .child(plate(
+                    text(cx, "commander-local-badge", "LOCAL"),
+                    color::LOCAL,
+                    false,
+                ))
+                .child(div().flex_1())
+                .when(
+                    !self.local.loading
+                        && !self.local.list.path.is_empty()
+                        && self.local.error.is_none()
+                        && self.text_search.is_none(),
+                    |d| {
+                        d.child(
+                            crate::workspace::Workspace::button_kind(
+                                "cmd-local-find",
+                                "search",
+                                text(cx, "sftp-find-title", "Find in folder"),
+                                crate::workspace::ButtonKind::Secondary,
+                            )
+                            .debug_selector(|| "cmd-local-find".into())
+                            .on_click(cx.listener(
+                                |v, _, window, cx| {
+                                    let root = v.local.list.path.clone();
+                                    v.set_active(Side::Local, window, cx);
+                                    FolderSearch::open(v, root, true, window, cx);
+                                },
+                            )),
+                        )
+                    },
+                ),
             Side::Remote => inner
                 .child(icon("server", 16.0, color::TEXT_SECONDARY))
                 .child(
@@ -1614,7 +1693,11 @@ impl CommanderView {
                 })
                 .child(plate("SFTP".into(), color::TEXT_TERTIARY, false))
                 .when(self.conn != Conn::Ready, |d| {
-                    d.child(plate("DISCONNECTED".into(), color::WARN, false))
+                    d.child(plate(
+                        text(cx, "commander-disconnected-badge", "DISCONNECTED"),
+                        color::WARN,
+                        false,
+                    ))
                 })
                 .child(div().flex_1().min_w_0())
                 .child(
@@ -1627,9 +1710,10 @@ impl CommanderView {
                         .text_size(px(size::CAPTION))
                         .text_color(c(color::TEXT_TERTIARY))
                         .child(if alive {
-                            format!("via tab {}", self.source_title)
+                            text(cx, "commander-via-tab", "via tab $name")
+                                .replace("$name", &self.source_title)
                         } else {
-                            "its tab was closed".to_string()
+                            text(cx, "commander-source-closed", "its tab was closed")
                         }),
                 ),
         };
@@ -1978,13 +2062,13 @@ impl CommanderView {
         if p.list.view.is_empty() && !p.list.path.is_empty() && !p.loading {
             let mut lines = Vec::new();
             if p.list.hidden_count > 0 && !p.list.show_hidden {
-                lines.push(format!(
-                    "{} hidden item{}",
-                    p.list.hidden_count,
-                    if p.list.hidden_count == 1 { "" } else { "s" }
-                ));
+                lines.push(crate::files_panel::hidden_count(cx, p.list.hidden_count));
             }
-            let m = message("folder", "This folder is empty".into(), lines);
+            let m = message(
+                "folder",
+                text(cx, "file-list-empty", "This folder is empty"),
+                lines,
+            );
             return p
                 .list
                 .empty_with_parent_row(id, side, focused, width, m, cx);
@@ -1992,28 +2076,31 @@ impl CommanderView {
         p.list.list_element(id, side, focused, width, cx)
     }
 
-    fn panel_footer(&self, side: Side) -> impl IntoElement + use<> {
+    fn panel_footer(&self, side: Side, cx: &App) -> impl IntoElement + use<> {
         let p = self.panel(side);
         let n = p.list.view.len();
         let marked = p.list.targets();
         let left = if !p.list.marked.is_empty() {
             let bytes: u64 = marked.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
-            format!(
-                "{} of {n} marked · {}",
-                p.list.marked.len(),
-                human_size(bytes)
+            text(
+                cx,
+                "commander-marked-count",
+                "$marked of $total marked · $size",
             )
+            .replace("$marked", &p.list.marked.len().to_string())
+            .replace("$total", &n.to_string())
+            .replace("$size", &human_size(bytes))
         } else if p.list.hidden_count > 0 && !p.list.show_hidden {
             format!(
-                "{n} item{} · {} hidden",
-                if n == 1 { "" } else { "s" },
-                p.list.hidden_count
+                "{} · {}",
+                item_count(cx, n),
+                crate::files_panel::hidden_count(cx, p.list.hidden_count)
             )
         } else {
-            format!("{n} item{}", if n == 1 { "" } else { "s" })
+            item_count(cx, n)
         };
         let right = if p.loading {
-            "Loading…".to_string()
+            text(cx, "file-list-loading", "Loading…")
         } else {
             p.note.clone().unwrap_or_default()
         };
@@ -2051,6 +2138,21 @@ impl CommanderView {
         let focused = p.focus.is_focused(window);
         let show_columns = !(side == Side::Remote && self.conn != Conn::Ready) && p.error.is_none();
         let path = p.list.path.clone();
+        if side == Side::Local
+            && let Some(search) = &self.text_search
+        {
+            let source = text(cx, "sftp-find-local-source", "This computer");
+            return div()
+                .id(("cmd-panel", side as usize))
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .bg(c(color::SURFACE))
+                .child(self.panel_header(side, cx))
+                .child(search.render(true, &source, cx));
+        }
         div()
             .id(("cmd-panel", side as usize))
             .flex_1()
@@ -2102,7 +2204,7 @@ impl CommanderView {
                     .when(p.loading, |d| d.opacity(0.6))
                     .child(self.panel_body(side, width, focused, cx)),
             )
-            .child(self.panel_footer(side))
+            .child(self.panel_footer(side, cx))
     }
 
     fn op_card(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -2551,12 +2653,31 @@ impl CommanderView {
         )
     }
 
+    fn folder_comparison_roots(&self, cx: &App) -> Option<[FolderRoot; 2]> {
+        if self.card.is_some()
+            || self.text_search.is_some()
+            || self.local.loading
+            || self.remote.loading
+            || self.local.error.is_some()
+            || self.remote.error.is_some()
+            || self.local.list.path.is_empty()
+            || self.remote.list.path.is_empty()
+            || !Path::new(&self.local.list.path).is_absolute()
+        {
+            return None;
+        }
+        let right = FolderRoot::remote(self.remote.list.path.clone(), &self.fc, cx);
+        right
+            .available(cx)
+            .then(|| [FolderRoot::local(self.local.list.path.clone()), right])
+    }
+
     /// The function bar: every F-key action as a button with its keycaps (the mouse and discoverability route).
     fn function_bar(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let enabled = self.card.is_none();
         let item = |i: usize,
                     key: &'static str,
-                    label: &'static str,
+                    label: String,
                     alias: &'static [&'static str],
                     cmd: Cmd,
                     cx: &mut Context<Self>| {
@@ -2575,7 +2696,7 @@ impl CommanderView {
                         .hover(|s| s.bg(c(color::HOVER)).text_color(c(color::TEXT)))
                 })
                 .when(!enabled, |d| d.opacity(0.45))
-                .tooltip(tip(label, alias))
+                .tooltip(tip(label.clone(), alias))
                 .child(keycap(key))
                 .child(label)
                 .when(enabled, |d| {
@@ -2616,12 +2737,26 @@ impl CommanderView {
             .border_t_1()
             .border_color(c(color::SEPARATOR))
             .bg(c(color::APP))
-            .child(item(0, "F5", "Copy", aliases::COPY_CAPS, Cmd::Copy, cx))
-            .child(item(1, "F6", "Move", aliases::MOVE_CAPS, Cmd::Move, cx))
+            .child(item(
+                0,
+                "F5",
+                text(cx, "commander-copy", "Copy"),
+                aliases::COPY_CAPS,
+                Cmd::Copy,
+                cx,
+            ))
+            .child(item(
+                1,
+                "F6",
+                text(cx, "commander-move", "Move"),
+                aliases::MOVE_CAPS,
+                Cmd::Move,
+                cx,
+            ))
             .child(item(
                 2,
                 "F7",
-                "New folder",
+                text(cx, "sftp-menu-folder", "New folder"),
                 aliases::NEW_FOLDER_CAPS,
                 Cmd::MakeDir,
                 cx,
@@ -2629,15 +2764,29 @@ impl CommanderView {
             .child(item(
                 3,
                 "F8",
-                "Delete",
+                text(cx, "sftp-menu-delete", "Delete"),
                 aliases::DELETE_CAPS,
                 Cmd::Delete,
                 cx,
             ))
             .when(!narrow, |d| {
                 d.child(div().flex_1())
-                    .child(item(4, "⇥", "Switch panel", &[], Cmd::SwitchPanel, cx))
-                    .child(item(5, "␣", "Mark", &["Ins"], Cmd::Mark, cx))
+                    .child(item(
+                        4,
+                        "⇥",
+                        text(cx, "commander-switch-panel", "Switch panel"),
+                        &[],
+                        Cmd::SwitchPanel,
+                        cx,
+                    ))
+                    .child(item(
+                        5,
+                        "␣",
+                        text(cx, "commander-mark", "Mark"),
+                        &["Ins"],
+                        Cmd::Mark,
+                        cx,
+                    ))
             })
     }
 
@@ -2652,7 +2801,7 @@ impl CommanderView {
             .bg(c(color::APP));
         for side in [Side::Local, Side::Remote] {
             let name = match side {
-                Side::Local => "This computer".to_string(),
+                Side::Local => text(cx, "sftp-find-local-source", "This computer"),
                 Side::Remote => self.label.clone(),
             };
             track = track.child(
@@ -2777,6 +2926,32 @@ impl Render for CommanderView {
                                     cx.notify();
                                 }))
                                 .child(icon("close", 12.0, color::TEXT_TERTIARY)),
+                        ),
+                )
+            })
+            .when_some(self.folder_comparison_roots(cx), |d, roots| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .px_2()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(c(color::SEPARATOR))
+                        .justify_end()
+                        .child(
+                            crate::workspace::Workspace::button_kind(
+                                "cmd-compare-folders",
+                                "columns",
+                                text(cx, "folder-compare-title", "Compare folders"),
+                                crate::workspace::ButtonKind::Secondary,
+                            )
+                            .debug_selector(|| "cmd-compare-folders".into())
+                            .on_click(cx.listener(
+                                move |_, _, _, cx| {
+                                    cx.emit(CompareFolders(roots.clone()));
+                                },
+                            )),
                         ),
                 )
             })

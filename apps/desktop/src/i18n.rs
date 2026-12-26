@@ -510,6 +510,69 @@ mod tests {
     }
 
     #[test]
+    fn file_comparison_filters_and_swap_resolve_in_both_languages() {
+        for (key, chinese) in [
+            ("remote-diff-filter-all", "全部"),
+            ("remote-diff-filter-changes", "仅差异"),
+            ("remote-diff-filter-equal", "仅相同"),
+            ("remote-diff-filter-context", "上下文（3 行）"),
+            ("remote-diff-no-matching-lines", "没有相同的行"),
+            ("remote-compare-swap", "交换左右"),
+            ("remote-compare-show-diff", "返回对比"),
+        ] {
+            let english = resolve(None, Language::English, key).expect(key);
+            assert_ne!(english, chinese, "{key}");
+            assert_eq!(
+                resolve(None, Language::SimplifiedChinese, key).as_deref(),
+                Some(chinese),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn difference_overview_tip_resolves_in_both_languages() {
+        let key = "remote-diff-overview-tip";
+        let en = resolve(None, Language::English, key).unwrap();
+        let zh = resolve(None, Language::SimplifiedChinese, key).unwrap();
+        assert!(en.contains("Difference overview"));
+        assert!(zh.contains("差异概览"));
+    }
+
+    #[test]
+    fn difference_merge_strings_resolve_in_both_languages() {
+        let mut count = 0;
+        for (key, _) in include_str!("../locales/en-US/file-comparison.ftl")
+            .lines()
+            .filter_map(|line| line.split_once(" = "))
+            .filter(|(key, _)| key.starts_with("remote-merge-"))
+        {
+            let en = resolve(None, Language::English, key).expect(key);
+            let zh = resolve(None, Language::SimplifiedChinese, key).expect(key);
+            assert_ne!(en, zh, "{key}");
+            for marker in ["$side", "$old", "$new"] {
+                assert_eq!(en.contains(marker), zh.contains(marker), "{key} {marker}");
+            }
+            count += 1;
+        }
+        assert_eq!(count, 20);
+    }
+
+    #[test]
+    fn folder_comparison_strings_resolve_in_both_languages() {
+        for marker in ["$path", "$source", "$count", "$reason"] {
+            check_file_strings("folder-compare-", marker, 41);
+        }
+    }
+
+    #[test]
+    fn commander_strings_resolve_in_both_languages() {
+        for marker in ["$host", "$name", "$marked", "$total", "$size"] {
+            check_file_strings("commander-", marker, 10);
+        }
+    }
+
+    #[test]
     fn ssh_password_card_strings_resolve_in_both_languages() {
         let settings = include_str!("../locales/en-US/settings.ftl");
         for (key, _) in settings

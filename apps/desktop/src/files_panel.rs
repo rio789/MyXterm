@@ -10,7 +10,7 @@
 
 mod context_menu;
 mod editors;
-mod text_search;
+pub(crate) mod text_search;
 use crate::assets::icon;
 use crate::connect::SshTarget;
 use crate::file_conn::{ConflictCard, Conn, ConnEvent, FileConn, Outcome};
@@ -720,7 +720,10 @@ impl ComparisonFile {
 
 /// The baseline is shared by the Files panels in one workspace.
 #[derive(Default)]
-pub(crate) struct ComparisonBaseline(Option<ComparisonFile>);
+pub(crate) struct ComparisonBaseline(
+    Option<ComparisonFile>,
+    Option<crate::folder_compare::FolderRoot>,
+);
 
 /// What the Files panel asks the workspace to do.
 pub enum FilesEvent {
@@ -734,6 +737,7 @@ pub enum FilesEvent {
         dir: String,
         name: String,
     },
+    CompareFolders([crate::folder_compare::FolderRoot; 2]),
     CompareFiles {
         files: [ComparisonFile; 2],
     },
@@ -1016,6 +1020,15 @@ impl FilesPanel {
             {
                 self.set_comparison_baseline(None, cx);
             }
+            if self
+                .comparison_baseline
+                .read(cx)
+                .1
+                .as_ref()
+                .is_some_and(|base| base.from_connection(&self.fc))
+            {
+                self.set_folder_baseline(None, cx);
+            }
             self.interrupt_text_search();
             self.interrupt_edits(cx);
         }
@@ -1189,6 +1202,17 @@ impl FilesPanel {
     fn set_comparison_baseline(&mut self, file: Option<ComparisonFile>, cx: &mut Context<Self>) {
         self.comparison_baseline.update(cx, |baseline, cx| {
             baseline.0 = file;
+            cx.notify();
+        });
+    }
+
+    fn set_folder_baseline(
+        &mut self,
+        root: Option<crate::folder_compare::FolderRoot>,
+        cx: &mut Context<Self>,
+    ) {
+        self.comparison_baseline.update(cx, |baseline, cx| {
+            baseline.1 = root;
             cx.notify();
         });
     }
@@ -2263,7 +2287,7 @@ fn text_button(
 
 // ---------- Rendering ----------
 
-fn hidden_count(cx: &App, n: usize) -> String {
+pub(crate) fn hidden_count(cx: &App, n: usize) -> String {
     crate::i18n::text(cx, "file-list-hidden", "$count hidden").replace("$count", &n.to_string())
 }
 
@@ -4495,6 +4519,7 @@ impl Render for FilesPanel {
             })
             .when(self.text_search.is_none(), |d| {
                 d.children(self.comparison_base_status(cx))
+                    .children(self.folder_base_status(cx))
                     .child(self.footer(cx))
             })
             .children(self.transfers(cx))

@@ -1,4 +1,4 @@
-# EDIT-101 remote folder search
+# EDIT-101 folder search
 
 December 25, 2026 · macOS arm64 · Rust 1.100.0
 
@@ -7,8 +7,8 @@ December 25, 2026 · macOS arm64 · Rust 1.100.0
 The Files context menu starts a read-only search from the selected remote folder or the current listing.
 Search can use literal text or regex, plus an optional basename substring or `*` / `?` glob filter.
 Results show the relative path, one-based line number and preview. The editor reuses a tab for the same
-connection and full path, keeping its unsaved buffer. Local folder search and batch replacement are outside
-this round. Windows and Linux desktop acceptance is deferred.
+connection and full path, keeping its unsaved buffer. This section describes the remote workflow and its original verification. The local workflow is documented below.
+Batch replacement is outside this round. Windows and Linux desktop acceptance is deferred.
 
 ## Results
 
@@ -38,3 +38,19 @@ codesign --verify --deep --strict target/fast/JettyTerm.app
 The explicit loopback tests require macOS OpenSSH and an unprivileged account. The tests use synthetic
 files and ephemeral servers on loopback. The automated GPUI tests exercise the context menu, inputs,
 results and editor state. SFTP cannot provide an atomic snapshot of paths being concurrently changed.
+
+## Commander local folder search
+
+macOS arm64 · Rust 1.100.0
+
+| Coverage | Result |
+| --- | --- |
+| Commander entry and result routing | The macOS GPUI regression opened **Find in folder** in Commander's local pane while its paired SSH connection was unavailable. It searched the listing recursively with a regex and a YAML filename filter, then opened the matching local file at the reported line. |
+| Retained editor buffer and save | Clicking the same result again reused the dirty buffer. The test saved a CRLF file and checked its exact bytes. After an external write, saving retained the buffer and left the newer disk version intact. Opening conflict review preserved the unsaved text. The local source label also updated from Chinese to English. |
+| Search engine | Local and SFTP tests covered literal and regex queries, filename filters, cancellation, scan limits, UTF-8 BOM and mixed line endings. Local tests also covered non-UTF-8 names, symlinks and special files. |
+| Local file safety | macOS tests passed for bounded reads and saves, repeated replacements, mode and ownership, stale contents, inode replacement, links, read-only files, ACLs and extended attributes. A writer can still race the last revision check and rename. |
+| Regression | The default macOS desktop suite reported 846 passed and 45 ignored. The Files suite reported 107 unit tests passed and no integration failures. The two isolated OpenSSH editor tests passed when run explicitly. The configured real-host case did not connect to a lab host. |
+| Fast App | Rebuilt on macOS. Strict signature verification and the bundled binary's version check passed. Debug information was retained because the local `rust-objcopy` could not load `libLLVM.dylib`. No manual packaged GUI check was performed. |
+
+Windows and Linux desktop acceptance is deferred. On those platforms the local editor opens search results
+read-only until safe local replacement is supported.

@@ -19,3 +19,16 @@ editor-status-error-busy = The editor queue is full. Retry shortly.
 editor-status-error-verification = File contents or permissions could not be verified.
 editor-status-unsupported-encoding = Unsupported text encoding
 editor-status-binary-file = Binary file
+
+editor-local-reading = Reading local file…
+editor-local-review-format = Encoding or line endings changed. Reload before editing.
+editor-local-review-ready = Compare the saved file with your unsaved edits
+editor-local-conflict-retained = File changed on disk. Your edits are retained.
+editor-local-unsupported = This file cannot be safely replaced.
+editor-local-conflict = File changed on disk
+editor-local-review = Compare with saved file
+editor-local-confirm-overwrite = Overwrite the reviewed file version?
+editor-local-reload-confirm = Discard unsaved edits and reload the file from disk?
+sftp-find-local-source = This computer
+editor-local-read-only = Local file · read only on this platform
+editor-local-saved-version = Saved version

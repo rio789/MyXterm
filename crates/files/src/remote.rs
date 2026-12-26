@@ -191,6 +191,10 @@ pub(crate) trait RemoteFs {
         job.finish(Err("Remote text search requires SFTP.".into()));
     }
 
+    async fn scan_folder(&self, job: crate::folder::RemoteJob) {
+        job.finish(Err("Remote folder comparison requires SFTP.".into()));
+    }
+
     /// The server's canonical form of `path` (SFTP realpath).
     async fn canonicalize(&self, path: &str) -> Result<String, FsError>;
     /// The entries of a folder (bounded by the back end's listing cap), names as the server sent them.

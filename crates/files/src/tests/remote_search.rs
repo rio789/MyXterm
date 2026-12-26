@@ -90,6 +90,26 @@ fn remote_search_filters_and_skips_non_text_in_an_sftp_tree() {
 }
 
 #[test]
+fn remote_search_matches_editor_lines_with_bom_and_mixed_endings() {
+    let Some(h) = Harness::start("remote-search-line-endings") else {
+        return;
+    };
+    let data = "\u{feff}needle\r\n\rneedle\nignore\rneedle\r\n";
+    std::fs::write(h.dir.join("remote/mixed.txt"), data).unwrap();
+    let (hits, done) = collect(
+        &h.files
+            .search_text(h.remote(), query("^needle$", true, "mixed.txt")),
+    );
+    assert_eq!(
+        hits.iter().map(|hit| hit.line).collect::<Vec<_>>(),
+        [1, 3, 5]
+    );
+    assert!(hits.iter().all(|hit| hit.preview == "needle"));
+    assert_eq!(done.bytes_read, data.len());
+    assert!(!done.truncated && !done.cancelled);
+}
+
+#[test]
 fn remote_search_limits_results_and_keeps_late_unicode_hits_in_preview() {
     let Some(h) = Harness::start("remote-search-limits") else {
         return;

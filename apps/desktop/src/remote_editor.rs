@@ -14,6 +14,8 @@ use gpui_component::input::{
 use jettyterm_files::{EditorError, EditorRevision, join_remote};
 
 mod comparison;
+pub(crate) mod folder_copy;
+mod local_file;
 mod regex_search;
 pub(crate) mod standalone;
 use comparison::{Comparison, ComparisonView, view_button as button};
@@ -116,6 +118,7 @@ enum EditorStatus {
     Reading,
     ReadInterrupted,
     Mixed,
+    LocalReadOnly,
     Ready,
     ReviewFormatChanged,
     ReviewLimit,
@@ -133,7 +136,39 @@ enum EditorStatus {
 }
 
 impl EditorStatus {
-    fn text(&self, cx: &App) -> String {
+    fn text(&self, cx: &App, local: bool) -> String {
+        if local {
+            let key = match self {
+                Self::Reading => Some(("editor-local-reading", "Reading local file…")),
+                Self::ReviewFormatChanged => Some((
+                    "editor-local-review-format",
+                    "Encoding or line endings changed. Reload before editing.",
+                )),
+                Self::ReviewReady => Some((
+                    "editor-local-review-ready",
+                    "Compare the saved file with your unsaved edits",
+                )),
+                Self::ConflictRetained | Self::FileError(EditorError::Conflict) => Some((
+                    "editor-local-conflict-retained",
+                    "File changed on disk. Your edits are retained.",
+                )),
+                Self::FileError(EditorError::Unsupported) => Some((
+                    "editor-local-unsupported",
+                    "This file cannot be safely replaced.",
+                )),
+                Self::DecodeError(Format::UNSUPPORTED_ENCODING) => Some((
+                    "editor-status-unsupported-encoding",
+                    Format::UNSUPPORTED_ENCODING,
+                )),
+                Self::DecodeError(Format::BINARY_FILE) => {
+                    Some(("editor-status-binary-file", Format::BINARY_FILE))
+                }
+                _ => None,
+            };
+            if let Some((key, fallback)) = key {
+                return tr(cx, key, fallback);
+            }
+        }
         match self {
             Self::Empty => String::new(),
             Self::Disconnected => tr(
@@ -151,6 +186,11 @@ impl EditorStatus {
                 cx,
                 "editor-status-mixed-read-only",
                 "Mixed line endings · read only",
+            ),
+            Self::LocalReadOnly => tr(
+                cx,
+                "editor-local-read-only",
+                "Local file · read only on this platform",
             ),
             Self::Ready => tr(cx, "editor-status-ready", "Ready"),
             Self::ReviewFormatChanged => tr(
@@ -242,8 +282,14 @@ impl EditorStatus {
     }
 }
 
+#[derive(Clone)]
+enum Revision {
+    Remote(EditorRevision),
+    Local(local_file::LocalRevision),
+}
+
 pub(crate) struct RemoteEditor {
-    panel: Entity<FilesPanel>,
+    panel: Option<Entity<FilesPanel>>,
     state: Entity<EditorState>,
     review: Entity<EditorState>,
     brackets: RangeDecorationCollection,
@@ -253,8 +299,8 @@ pub(crate) struct RemoteEditor {
     language: &'static str,
     format: Option<Format>,
     saved: Rope,
-    revision: Option<EditorRevision>,
-    reviewed: Option<EditorRevision>,
+    revision: Option<Revision>,
+    reviewed: Option<Revision>,
     show_review: bool,
     comparison: Option<ComparisonView>,
     conflict: bool,
@@ -330,6 +376,28 @@ impl RemoteEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let path = join_remote(&dir, &name).expect("validated SFTP path");
+        Self::open(Some(panel), dir, name, path, window, cx)
+    }
+
+    pub(crate) fn new_local(
+        dir: String,
+        name: String,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::open(None, dir, name, path, window, cx)
+    }
+
+    fn open(
+        panel: Option<Entity<FilesPanel>>,
+        dir: String,
+        name: String,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         if !cx.has_global::<gpui_component::Theme>() {
             init(cx);
         }
@@ -364,7 +432,6 @@ impl RemoteEditor {
             cx.notify();
         })
         .detach();
-        let path = join_remote(&dir, &name).expect("validated SFTP path");
         let mut editor = Self {
             panel,
             state,
@@ -396,8 +463,15 @@ impl RemoteEditor {
         editor
     }
 
-    pub(crate) fn panel(&self) -> &Entity<FilesPanel> {
-        &self.panel
+    pub(crate) fn panel(&self) -> Option<&Entity<FilesPanel>> {
+        self.panel.as_ref()
+    }
+
+    pub(crate) fn source_label(&self, cx: &App) -> String {
+        self.panel().map_or_else(
+            || tr(cx, "sftp-find-local-source", "This computer"),
+            |panel| panel.read(cx).host_label().to_owned(),
+        )
     }
     pub(crate) fn path(&self) -> &str {
         &self.path
@@ -433,11 +507,17 @@ impl RemoteEditor {
             self.continue_after(after, window, cx);
         } else {
             let conflict_reload = self.conflict && after == AfterSave::Reload;
-            let message = if conflict_reload {
+            let message = if conflict_reload && self.panel.is_some() {
                 tr(
                     cx,
                     "remote-conflict-reload-confirm",
                     "Discard local edits and reload from remote?",
+                )
+            } else if conflict_reload {
+                tr(
+                    cx,
+                    "editor-local-reload-confirm",
+                    "Discard unsaved edits and reload the file from disk?",
                 )
             } else {
                 tr(cx, "remote-unsaved", "Unsaved changes")
@@ -488,25 +568,40 @@ impl RemoteEditor {
     }
 
     fn identity(&self, cx: &App) -> String {
-        let panel = self.panel.read(cx);
         let prefix = if self.prod(cx) { "PROD · " } else { "" };
-        format!("{prefix}{} · {}", panel.host_label(), self.path)
+        format!("{prefix}{} · {}", self.source_label(cx), self.path)
+    }
+
+    fn review_label(&self, cx: &App) -> String {
+        if self.panel.is_some() {
+            tr(cx, "remote-server-version", "Remote version")
+        } else {
+            tr(cx, "editor-local-saved-version", "Saved version")
+        }
+    }
+
+    fn local_read_only(&self) -> bool {
+        self.panel.is_none() && !cfg!(target_os = "macos")
     }
 
     fn prod(&self, cx: &App) -> bool {
-        self.panel
-            .read(cx)
-            .environment()
+        self.panel()
+            .and_then(|panel| panel.read(cx).environment())
             .is_some_and(|env| jettyterm_sessions::is_prod_env(env))
     }
 
     fn read(&mut self, purpose: Read, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(files) = self.panel.read(cx).editor_files(cx) else {
-            self.status = EditorStatus::Disconnected;
-            cx.notify();
-            return;
+        let reply = if let Some(panel) = self.panel() {
+            let Some(files) = panel.read(cx).editor_files(cx) else {
+                self.status = EditorStatus::Disconnected;
+                cx.notify();
+                return;
+            };
+            Some(files.read_editor(self.path.clone()))
+        } else {
+            None
         };
-        let reply = files.read_editor(self.path.clone());
+        let path = self.path.clone();
         let local = matches!(purpose, Read::Review).then(|| self.buffer(cx));
         if local.is_some() {
             self.reviewed = None;
@@ -522,15 +617,21 @@ impl RemoteEditor {
         self.status = EditorStatus::Reading;
         cx.spawn_in(window, async move |this, cx| {
             let result = blocking::unblock(move || {
-                let file = reply
-                    .recv()
-                    .map_err(|_| EditorStatus::ReadInterrupted)?
-                    .map_err(EditorStatus::FileError)?;
-                let (text, format) =
-                    Format::decode(&file.bytes).map_err(EditorStatus::DecodeError)?;
+                let (bytes, revision) = if let Some(reply) = reply {
+                    let file = reply
+                        .recv()
+                        .map_err(|_| EditorStatus::ReadInterrupted)?
+                        .map_err(EditorStatus::FileError)?;
+                    (file.bytes, Revision::Remote(file.revision))
+                } else {
+                    let (bytes, revision) = local_file::read(std::path::Path::new(&path))
+                        .map_err(EditorStatus::FileError)?;
+                    (bytes, Revision::Local(revision))
+                };
+                let (text, format) = Format::decode(&bytes).map_err(EditorStatus::DecodeError)?;
                 let comparison =
                     local.and_then(|rope| Comparison::new(rope.to_string(), text.clone()));
-                Ok::<_, EditorStatus>((text, format, file.revision, comparison))
+                Ok::<_, EditorStatus>((text, format, revision, comparison))
             })
             .await;
             let _ = this.update_in(cx, |editor, window, cx| {
@@ -540,7 +641,8 @@ impl RemoteEditor {
                     Ok(loaded) => editor.loaded(purpose, loaded, window, cx),
                     Err(reason) => editor.status = reason,
                 }
-                let readonly = editor.format.is_none_or(|f| f.ending == Ending::Mixed);
+                let readonly = editor.local_read_only()
+                    || editor.format.is_none_or(|f| f.ending == Ending::Mixed);
                 editor
                     .state
                     .update(cx, |state, cx| state.set_readonly(readonly, cx));
@@ -559,7 +661,7 @@ impl RemoteEditor {
     fn loaded(
         &mut self,
         purpose: Read,
-        loaded: (String, Format, EditorRevision, Option<Comparison>),
+        loaded: (String, Format, Revision, Option<Comparison>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -577,6 +679,8 @@ impl RemoteEditor {
                     .update(cx, |state, cx| state.set_value(text, window, cx));
                 self.status = if format.ending == Ending::Mixed {
                     EditorStatus::Mixed
+                } else if self.local_read_only() {
+                    EditorStatus::LocalReadOnly
                 } else {
                     EditorStatus::Ready
                 };
@@ -617,8 +721,12 @@ impl RemoteEditor {
             let message = if overwrite {
                 tr(
                     cx,
-                    "remote-confirm-overwrite",
-                    "Overwrite the reviewed remote revision?",
+                    if self.panel.is_some() {
+                        "remote-confirm-overwrite"
+                    } else {
+                        "editor-local-confirm-overwrite"
+                    },
+                    "Overwrite the reviewed file version?",
                 )
             } else {
                 tr(cx, "remote-confirm-prod", "Save changes to production?")
@@ -669,32 +777,51 @@ impl RemoteEditor {
             self.cancel_close(after, cx);
             return;
         };
-        let Some(files) = self.panel.read(cx).editor_files(cx) else {
-            self.status = EditorStatus::Disconnected;
-            self.cancel_close(after, cx);
-            cx.notify();
-            return;
-        };
         let snapshot = self.buffer(cx);
         let bytes = format.encode(&snapshot.to_string());
-        let reply = files.save_editor(self.path.clone(), bytes, expected);
+        let path = self.path.clone();
+        let (reply, local_save) = match expected {
+            Revision::Remote(expected) => {
+                let Some(files) = self.panel().and_then(|p| p.read(cx).editor_files(cx)) else {
+                    self.status = EditorStatus::Disconnected;
+                    self.cancel_close(after, cx);
+                    cx.notify();
+                    return;
+                };
+                (Some(files.save_editor(path, bytes, expected)), None)
+            }
+            Revision::Local(expected) => (None, Some((path, bytes, expected))),
+        };
         self.busy = true;
         self.status = EditorStatus::Saving;
         cx.spawn_in(window, async move |this, cx| {
-            let result = blocking::unblock(move || reply.recv()).await;
+            let result = blocking::unblock(move || {
+                if let Some(reply) = reply {
+                    reply
+                        .recv()
+                        .map(|result| result.map(|file| Revision::Remote(file.revision)))
+                } else {
+                    let (path, bytes, expected) = local_save.expect("local save payload");
+                    Ok(
+                        local_file::save(std::path::Path::new(&path), &bytes, &expected)
+                            .map(Revision::Local),
+                    )
+                }
+            })
+            .await;
             let _ = this.update_in(cx, |editor, window, cx| {
                 editor.busy = false;
                 match result {
-                    Ok(Ok(file)) => {
-                        editor.revision = Some(file.revision);
+                    Ok(Ok(revision)) => {
+                        editor.revision = Some(revision);
                         editor.saved = snapshot;
                         editor.conflict = false;
                         editor.show_review = false;
                         editor.comparison = None;
                         editor.reviewed = None;
-                        editor
-                            .panel
-                            .update(cx, |panel, cx| panel.refresh_after_save(&editor.dir, cx));
+                        if let Some(panel) = editor.panel() {
+                            panel.update(cx, |panel, cx| panel.refresh_after_save(&editor.dir, cx));
+                        }
                         if editor.dirty(cx) {
                             editor.status = EditorStatus::SavedWithNewerEdits;
                             editor.cancel_close(after, cx);
@@ -816,7 +943,8 @@ impl Render for RemoteEditor {
         }
         sync_component_theme(window, cx);
         let ready = self.revision.is_some();
-        let can_edit = ready
+        let can_edit = !self.local_read_only()
+            && ready
             && self.comparison.is_none()
             && self.format.is_some_and(|f| f.ending != Ending::Mixed);
         let idle = !self.busy();
@@ -865,12 +993,12 @@ impl Render for RemoteEditor {
                         |e, w, cx| e.save(AfterSave::Stay, false, w, cx),
                     ))
                     .child(button(
-                        if self.conflict {
+                        if self.conflict && self.panel.is_some() {
                             "remote-conflict-reload"
                         } else {
                             "remote-reload"
                         },
-                        if self.conflict {
+                        if self.conflict && self.panel.is_some() {
                             "Reload remote"
                         } else {
                             "Reload"
@@ -879,16 +1007,21 @@ impl Render for RemoteEditor {
                         cx,
                         |e, w, cx| e.leave(AfterSave::Reload, w, cx),
                     ))
-                    .child(button(
-                        "remote-open-external",
-                        "Open externally",
-                        idle && !dirty,
-                        cx,
-                        |e, _, cx| {
-                            e.panel
-                                .update(cx, |p, cx| p.edit_external_default(&e.dir, &e.name, cx))
-                        },
-                    ))
+                    .when(self.panel.is_some(), |d| {
+                        d.child(button(
+                            "remote-open-external",
+                            "Open externally",
+                            idle && !dirty,
+                            cx,
+                            |e, _, cx| {
+                                if let Some(panel) = e.panel() {
+                                    panel.update(cx, |p, cx| {
+                                        p.edit_external_default(&e.dir, &e.name, cx)
+                                    });
+                                }
+                            },
+                        ))
+                    })
                     .child(button(
                         "remote-undo",
                         "Undo",
@@ -1003,10 +1136,22 @@ impl Render for RemoteEditor {
                         .gap_2()
                         .px_2()
                         .text_color(c(color::WARN))
-                        .child(tr(cx, "remote-conflict", "Remote file changed"))
+                        .child(tr(
+                            cx,
+                            if self.panel.is_some() {
+                                "remote-conflict"
+                            } else {
+                                "editor-local-conflict"
+                            },
+                            "File changed on disk",
+                        ))
                         .child(button(
-                            "remote-review",
-                            "Compare with remote",
+                            if self.panel.is_some() {
+                                "remote-review"
+                            } else {
+                                "editor-local-review"
+                            },
+                            "Compare with saved file",
                             idle,
                             cx,
                             |e, w, cx| e.read(Read::Review, w, cx),
@@ -1041,7 +1186,7 @@ impl Render for RemoteEditor {
                         self.font_size,
                         [
                             tr(cx, "remote-local-version", "Your edits"),
-                            tr(cx, "remote-server-version", "Remote version"),
+                            self.review_label(cx),
                         ],
                         cx,
                     )
@@ -1085,11 +1230,7 @@ impl Render for RemoteEditor {
                                 .min_h_0()
                                 .border_l_1()
                                 .border_color(c(color::BORDER))
-                                .child(div().px_3().child(tr(
-                                    cx,
-                                    "remote-server-version",
-                                    "Remote version",
-                                )))
+                                .child(div().px_3().child(self.review_label(cx)))
                                 .child(
                                     Editor::new(&self.review)
                                         .appearance(false)
@@ -1120,6 +1261,7 @@ impl Render for RemoteEditor {
                         self.language,
                         dirty,
                         prod,
+                        self.panel.is_none(),
                         cx,
                     )),
             )
@@ -1133,6 +1275,7 @@ fn editor_status_line(
     language: &str,
     dirty: bool,
     prod: bool,
+    local: bool,
     cx: &App,
 ) -> String {
     let format = format.map_or_else(String::new, |format| {
@@ -1152,7 +1295,7 @@ fn editor_status_line(
     format!(
         "{}{}{unsaved} · {line} {}, {column} {}{format} · {language}",
         if prod { "PROD · " } else { "" },
-        status.text(cx),
+        status.text(cx, local),
         cursor.line + 1,
         cursor.character + 1,
     )
@@ -1293,20 +1436,20 @@ mod tests {
             ] {
                 change_language_in_memory(language, cx);
                 assert_eq!(
-                    editor_status_line(&status, cursor, format, "yaml", true, true, cx),
+                    editor_status_line(&status, cursor, format, "yaml", true, true, false, cx),
                     expected
                 );
-                assert_eq!(EditorStatus::Disconnected.text(cx), offline);
+                assert_eq!(EditorStatus::Disconnected.text(cx, false), offline);
                 assert_eq!(
-                    EditorStatus::FileError(EditorError::Verification).text(cx),
+                    EditorStatus::FileError(EditorError::Verification).text(cx, false),
                     verification
                 );
                 assert_eq!(
-                    EditorStatus::DecodeError(Format::BINARY_FILE).text(cx),
+                    EditorStatus::DecodeError(Format::BINARY_FILE).text(cx, false),
                     rejected_binary
                 );
-                assert_eq!(remote.text(cx), "SSH_FX_FAILURE");
-                assert_eq!(diagnostic.text(cx), "invalid character class");
+                assert_eq!(remote.text(cx, false), "SSH_FX_FAILURE");
+                assert_eq!(diagnostic.text(cx, false), "invalid character class");
             }
         });
     }

@@ -81,6 +81,10 @@ impl RemoteFs for SftpFs<'_> {
         job.run(self.transport).await;
     }
 
+    async fn scan_folder(&self, job: crate::folder::RemoteJob) {
+        job.run(self.transport).await;
+    }
+
     fn caps(&self) -> Caps {
         Caps {
             exclusive_create: true,

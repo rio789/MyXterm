@@ -1,8 +1,11 @@
-//! Real OpenSSH coverage for EDIT-001 and EDIT-101 (macOS, no system SSH setup needed).
+//! Real OpenSSH coverage for EDIT-001, EDIT-101 and EDIT-102 (macOS, no system SSH setup needed).
 //! Run: cargo test --locked -p jettyterm-files --test editor_loopback -- --ignored --nocapture
 #![cfg(target_os = "macos")]
 
-use jettyterm_files::{EditorError, Event, Files, Remote, TextSearchEvent, TextSearchQuery};
+use jettyterm_files::{
+    EditorError, Event, Files, FolderDifference, FolderDifferenceKind, FolderScanOptions, Remote,
+    TextSearchEvent, TextSearchQuery, compare_folders, scan_local_folder,
+};
 use std::fs::{self, File, FileTimes, Permissions};
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
@@ -217,9 +220,54 @@ fn stale_save_after_reconnect_requires_reviewed_revision() {
     assert!(!search.truncated);
     assert_eq!(fs::read(&file).unwrap(), ORIGIN);
 
+    // System SSH uses the existing mux for both scans. Compare the same remote
+    // root concurrently and compare a changed local copy with the remote root.
+    let local = dir.join("local-compare");
+    fs::create_dir(&local).unwrap();
+    fs::write(local.join("settings.yaml"), CHANGED).unwrap();
+    fs::write(local.join("ignored.tmp"), b"ignore").unwrap();
+    let local = local.canonicalize().unwrap();
+    let remote_root = home.canonicalize().unwrap().to_str().unwrap().to_owned();
+    let opts = FolderScanOptions::new("*.tmp").unwrap();
+    let first = files.scan_folder(remote_root.clone(), opts.clone());
+    let second = files.scan_folder(remote_root.clone(), opts.clone());
+    let identical = compare_folders(
+        first.recv_timeout(WAIT).unwrap().unwrap(),
+        second.recv_timeout(WAIT).unwrap().unwrap(),
+    );
+    assert!(!identical.incomplete && identical.rows.is_empty());
+    let compared = compare_folders(
+        scan_local_folder(local, opts.clone())
+            .recv_timeout(WAIT)
+            .unwrap()
+            .unwrap(),
+        files
+            .scan_folder(remote_root.clone(), opts.clone())
+            .recv_timeout(WAIT)
+            .unwrap()
+            .unwrap(),
+    );
+    assert!(!compared.incomplete);
+    assert_eq!(
+        compared.rows,
+        [FolderDifference {
+            path: "settings.yaml".into(),
+            kind: FolderDifferenceKind::Content,
+            regular_file_pair: true,
+        }]
+    );
+    assert_eq!(fs::read(&file).unwrap(), ORIGIN);
+
     checked(ssh().args(["-O", "exit", "--", &remote.destination]));
     event(&events, |ev| matches!(ev, Event::Unavailable { .. }));
     drop(master);
+    assert!(
+        files
+            .scan_folder(remote_root.clone(), opts)
+            .recv_timeout(WAIT)
+            .unwrap()
+            .is_err()
+    );
     let offline = files
         .save_editor(path.into(), LOCAL.to_vec(), initial.revision.clone())
         .recv_timeout(WAIT);
@@ -280,6 +328,22 @@ fn stale_save_after_reconnect_requires_reviewed_revision() {
         1,
         "no staging file left behind"
     );
+    let compared_path = format!("{remote_root}/settings.yaml");
+    let reviewed_copy = files
+        .read_folder_copy(compared_path.clone())
+        .recv_timeout(WAIT)
+        .unwrap()
+        .unwrap();
+    assert_eq!(reviewed_copy.bytes, LOCAL);
+    let copy = b"raw\0bytes\r\n";
+    files
+        .save_folder_copy(compared_path, copy.to_vec(), reviewed_copy.revision)
+        .recv_timeout(WAIT)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(&file).unwrap(), copy);
+    assert_eq!(fs::metadata(&file).unwrap().mode(), before.mode());
+    assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
     eprintln!(
         "verified offline save rejection, stale revision conflict, and reviewed atomic replacement"
     );

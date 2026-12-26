@@ -105,7 +105,7 @@ retain edits and allow retry on the original identity after reconnect. Reload an
 offer **Save / Discard / Cancel**. Wait for successful saves before continuing. Cancel or failure leaves the buffer open.
 Folder search follows the separate EDIT-101 design below. Language-server completion is outside this slice.
 
-#### 2.21.1 Find in Folder (EDIT-101, remote first)
+#### 2.21.1 Find in Folder (EDIT-101)
 
 In a connected remote Files panel, right-click a directory or the list background and choose **Find in Folder**.
 Use the selected directory or the current location, respectively. Show the source connection and search root so
@@ -127,8 +127,24 @@ editor and move to the reported line. Reuse an existing tab only for the same re
 Jump within the current buffer when reusing a tab, preserving unsaved edits and the dirty state. Editing and
 saving continue through the existing editor and its conflict checks.
 
-Local folder search and the general Find in Files workflow are deferred. Batch replacement is outside this slice.
-Initial acceptance targets macOS. Windows and Linux desktop acceptance is deferred.
+The Commander tab title, pane identity labels, file counts, and function-bar labels and tooltips follow the
+application language. The title retains the remote host identity.
+
+In Commander's **This computer** pane, choose **Find in folder** to search the currently listed local folder.
+The local scan shares the query, preview and limits above and runs off the UI thread. It skips symbolic links
+and special files and reports an incomplete search when a path cannot be represented or a scan limit is reached.
+It does not change files. A filesystem call already blocked by the operating system may delay the worker
+after the search is cancelled.
+
+A result opens the local editor at the matching line and uses the absolute local path to reuse a tab.
+A local tab keeps its buffer when the Commander or the paired SSH connection closes. macOS can save a
+changed buffer back to the local file, with a revision check, a staged replacement, and mode and ownership
+verification. If replacement would drop metadata, saving stops and keeps the buffer. If the version changed,
+the editor can review the saved file before replacing it. Another writer can still change the file between
+the last check and the rename. Windows and Linux open local results read-only pending safe-save support
+and desktop acceptance.
+
+The general Find in Files workflow and batch replacement are outside this slice.
 
 ### 2.22 SFTP conflict comparison (EDIT-002, first slice)
 
@@ -149,9 +165,9 @@ Overwrite requires confirmation and a revision check against the reviewed snapsh
 remote change clears the review, preserves unsaved text and requires a new comparison.
 If the remote encoding or line endings changed, require reload before overwrite.
 In a connected Files list, select two files with Cmd/Ctrl-click or mark them with Space, then right-click
-one of them and choose **Compare files**. The files open side by side in list order in a separate read-only tab.
+one of them and choose **Compare files**. The files open side by side in list order in a separate tab.
 Read the saved versions over that Files panel's SFTP connection. The comparison has no access to unsaved
-editor buffers and offers no write action. Show the host and both paths. Reuse the conflict view's line numbers,
+editor buffers. Show the host and both paths. Reuse the conflict view's line numbers,
 aligned columns, synchronized scrolling, change count and navigation. **View full files** displays the
 read-only snapshots, including when alignment exceeds its line limit. **Reload files** explicitly reads both
 paths again. Reject symbolic links, special files, binary data, unsupported encodings and files over 2 MiB.
@@ -162,7 +178,73 @@ and path. Hover the label to read it in full. Each file is read through its own 
 comparison never connects or reconnects a host. If either source is unavailable, name it in the comparison error.
 The Files footer shows the baseline's host and path. The baseline survives folder and host-tab changes and can
 be reused, replaced, or removed with **Clear comparison baseline**. Disconnecting the baseline's source clears it.
-The two reads may observe different points in time. Captured output and routing tables remain outside this slice.
+The two reads may observe different points in time.
+
+The standalone comparison offers **All lines**, **Differences only**, **Matching lines**, and **Context
+(3 lines)**. Context includes up to three aligned rows before and after each changed block. Overlapping
+context is displayed once. Original line numbers remain visible when rows are omitted. Previous and
+next change work in all modes that show differences. Matching lines hides change navigation and
+keeps the selected change for when the user returns to a mode that shows it. A successful reload
+keeps the display mode and selects the first change if one exists.
+
+A narrow strip to the left of the standalone comparison shows the whole aligned document. Its left,
+center and right lanes mark left-only lines, replacements and right-only lines. The mark positions
+remain fixed across display filters. An outline spans the first through last visible aligned rows,
+and an accent highlights the selected change. Clicking the strip jumps both columns to the nearest
+change. Matching lines switches to Context before jumping. The strip follows scrolling and reflects
+new difference positions after merges, undo or reload. Swapping sides exchanges the outer lanes.
+The tooltip explains the lanes and outline in English and Simplified Chinese.
+
+**Swap sides** exchanges the sources, aligned columns and full-file snapshots without fetching the
+files again. The displayed host and path follow each column. Reload reads the sources in the displayed
+order.
+
+Each changed block has directional arrows for writable targets. The arrow on the left applies the
+left block to the right draft. The arrow on the right applies the right block to the left draft. Tooltips
+describe insertion, replacement or deletion and name the target side. Applying an empty block
+deletes the corresponding lines in the target draft. The comparison is recalculated without writing
+to disk. **View full files** includes the drafts and remains non-editable. **Undo merge** restores
+the previous draft, with up to 16 operations retained. Swapping sides also swaps drafts and the
+undo targets. Reloading or closing with unsaved drafts requires explicit discard confirmation.
+
+Save either modified side independently. Confirm the exact host and path, including the PROD
+label when applicable. Reuse the editor revision and replacement checks. A conflict, disconnect or
+unconfirmed save preserves the draft. SFTP writes require the original connection and a canonical destination path.
+Preserve the target BOM and line endings. Disable writes to mixed-line-ending targets and on
+platforms without a safe local save. Comparison rules, captured output and routing tables remain
+outside this slice.
+
+### 2.22.1 Folder comparison (EDIT-102)
+
+In Commander, choose **Compare folders** to compare the directories currently displayed in the local
+and remote panes. For two SFTP directories, right-click the first directory or the open listing background
+and choose **Use as folder baseline**. On the other host, right-click the second directory or its listing
+background and choose **Compare with folder**. The selected baseline stays on the left and is shown
+in the Files footer until cleared or its connection ends.
+
+The comparison tab labels both roots with the source and absolute path. Enter optional comma-separated
+ignore globs and start the comparison. Case-sensitive basename rules apply at any depth. Slash-separated
+rules match a relative path, and a matched directory prunes its descendants. Both sides use the same rules.
+Scan recursively on workers and report relative paths with left-only, right-only, different contents,
+different types, or unverified status. Compare file bytes including binary files. Do not follow links.
+Cancel or close to stop scanning. Show an incomplete state when the scan cannot verify an entry or
+reaches a limit. An incomplete scan cannot establish that an unobserved path is absent. Compare only on
+the original SFTP connection, without reconnecting. Each scan observes a live tree over time.
+
+For a regular file row marked **Contents differ**, click **View differences** or double-click the row. A separate
+file comparison tab preserves the directory comparison's left and right order and shows
+each source and absolute file path. Closing the file comparison leaves the prior scan results
+available. The file comparison reads current saved files and uses the existing UTF-8 and 2 MiB
+per-file limits. It reports an error for an unsupported or unavailable file and does not reconnect,
+write, or replace either file. One-sided, type mismatch, and unverified rows have no file comparison action.
+
+A **Contents differ** row for two existing regular files offers **Copy to left** and **Copy to right**.
+A warning names the source, destination, and their absolute paths. Copy starts only after **Overwrite file**.
+Use the original SFTP workers and the existing staged replacement path. If a reviewed file changes or
+the worker is replaced, the old confirmation cannot authorize an overwrite. After copying, reread the
+two files. Remove the row if they match, keep it if they still differ, or mark it unverified if a reread
+fails. Keep other results. Copy works on raw bytes up to 2 MiB per file. Symbolic links, directories,
+missing targets, bulk copy and deletion are outside this slice.
 
 ### SSH pane after disconnect (SSH-012)
 

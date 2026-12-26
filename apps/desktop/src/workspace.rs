@@ -3,11 +3,12 @@
 use crate::about::{self, AboutView};
 use crate::app_settings::{MouseAction, MousePaste};
 use crate::assets::icon;
-use crate::commander::CommanderView;
+use crate::commander::{CommanderView, OpenLocalSearchHit};
 use crate::connect::{self, SshTarget};
 use crate::credentials_view::CredentialsView;
 use crate::file_conn::FileConn;
 use crate::files_panel::{ComparisonBaseline, ComparisonFile, FilesEvent, FilesPanel};
+use crate::folder_compare::{CompareFolders, FolderCompareView, FolderRoot};
 use crate::i18n::text;
 use crate::keys_view::KeysView;
 use crate::nettools_view::NettoolsView;
@@ -262,6 +263,7 @@ enum Tab {
     Commander(Entity<CommanderView>),
     Editor(Entity<RemoteEditor>),
     FileComparison(Entity<RemoteComparison>),
+    FolderComparison(Entity<FolderCompareView>),
     /// A remote desktop in a tab (PROTO-003, experimental): one helper process per tab.
     Rdp(Entity<crate::rdp_view::RdpView>),
     /// VNC in a tab (PROTO-004): one helper process per tab, like RDP.
@@ -306,6 +308,7 @@ impl Tab {
             Tab::Commander(v) => v.entity_id().as_u64(),
             Tab::Editor(v) => v.entity_id().as_u64(),
             Tab::FileComparison(v) => v.entity_id().as_u64(),
+            Tab::FolderComparison(v) => v.entity_id().as_u64(),
             Tab::Rdp(v) => v.entity_id().as_u64(),
             Tab::Vnc(v) => v.entity_id().as_u64(),
         }
@@ -326,9 +329,10 @@ impl Tab {
             Tab::Updates => "Updates".into(),
             Tab::Workspaces => "Workspaces".into(),
             Tab::Cold(_) => "Not connected".into(),
-            Tab::Commander(v) => v.read(cx).title(),
+            Tab::Commander(v) => v.read(cx).title(cx),
             Tab::Editor(v) => v.read(cx).title(cx),
             Tab::FileComparison(v) => v.read(cx).title(cx),
+            Tab::FolderComparison(v) => v.read(cx).title(cx),
             Tab::Rdp(v) => v.read(cx).title(),
             Tab::Vnc(v) => v.read(cx).title(),
             Tab::Home => text(cx, "hosts-title", "Hosts"),
@@ -348,6 +352,7 @@ impl Tab {
             Tab::Commander(v) => Some(v.clone().into()),
             Tab::Editor(v) => Some(v.clone().into()),
             Tab::FileComparison(v) => Some(v.clone().into()),
+            Tab::FolderComparison(v) => Some(v.clone().into()),
             Tab::Rdp(v) => Some(v.clone().into()),
             Tab::Vnc(v) => Some(v.clone().into()),
             Tab::Terminal(_) | Tab::Home => None,
@@ -370,7 +375,7 @@ impl Tab {
             Tab::Cold(t) => t.icon,
             Tab::Commander(_) => "columns",
             Tab::Editor(_) => "file",
-            Tab::FileComparison(_) => "columns",
+            Tab::FileComparison(_) | Tab::FolderComparison(_) => "columns",
             Tab::Rdp(_) => kind_icon(Kind::Rdp),
             Tab::Vnc(_) => kind_icon(Kind::Vnc),
             Tab::Terminal(t) if t.panes.len() > 1 => "grid",
@@ -2157,9 +2162,9 @@ impl Workspace {
     }
 
     /// Whether the Files dock is shown for the active tab (files_auto::dock_open).
-    fn dock_visible(&self, _cx: &App) -> bool {
-        if matches!(self.tabs.get(self.active), Some(Tab::Editor(_))) {
-            return self.editor_dock;
+    fn dock_visible(&self, cx: &App) -> bool {
+        if let Some(Tab::Editor(editor)) = self.tabs.get(self.active) {
+            return self.editor_dock && editor.read(cx).panel().is_some();
         }
         crate::files_auto::dock_open(self.files_auto, self.files_open, self.dock_tab())
     }
@@ -2846,6 +2851,7 @@ impl Workspace {
             Some(Tab::RunOn(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::Editor(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::FileComparison(v)) => window.focus(&v.focus_handle(cx), cx),
+            Some(Tab::FolderComparison(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::Commander(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::Rdp(v)) => window.focus(&v.focus_handle(cx), cx),
             Some(Tab::Vnc(v)) => window.focus(&v.focus_handle(cx), cx),
@@ -2899,6 +2905,7 @@ impl Workspace {
             Tab::Commander(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::Editor(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::FileComparison(v) => window.focus(&v.focus_handle(cx), cx),
+            Tab::FolderComparison(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::Rdp(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::Vnc(v) => window.focus(&v.focus_handle(cx), cx),
             Tab::Updates => window.focus(&self.focus, cx),
@@ -3076,6 +3083,9 @@ impl Workspace {
                 FilesEvent::OpenEditor { dir, name } => {
                     ws.open_remote_editor(panel.clone(), dir, name, window, cx);
                 }
+                FilesEvent::CompareFolders(roots) => {
+                    ws.open_folder_comparison(roots.clone(), window, cx);
+                }
                 FilesEvent::CompareFiles { files } => {
                     ws.open_file_comparison(files.clone(), window, cx);
                 }
@@ -3140,7 +3150,7 @@ impl Workspace {
             return;
         }
         let weak = view.downgrade();
-        let commander = cx.new(|cx| CommanderView::new(fc, weak, title, cx));
+        let commander = self.make_commander(fc, weak, title, window, cx);
         // Right after its SSH tab, so the pair stays together in the tab bar.
         let at = (ti + 1).min(self.tabs.len());
         self.tabs.insert(at, Tab::Commander(commander));
@@ -3148,6 +3158,34 @@ impl Workspace {
             self.active += 1;
         }
         self.activate(at, window, cx);
+    }
+
+    fn make_commander(
+        &mut self,
+        fc: Entity<FileConn>,
+        source: gpui::WeakEntity<TerminalView>,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<CommanderView> {
+        let commander = cx.new(|cx| CommanderView::new(fc, source, title, cx));
+        cx.subscribe_in(
+            &commander,
+            window,
+            |ws, _, hit: &OpenLocalSearchHit, window, cx| {
+                ws.open_local_editor_at_line(&hit.path, hit.line, window, cx);
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &commander,
+            window,
+            |ws, _, roots: &CompareFolders, window, cx| {
+                ws.open_folder_comparison(roots.0.clone(), window, cx);
+            },
+        )
+        .detach();
+        commander
     }
 
     /// The palette / menu command: the active tab's focused SSH pane.
@@ -3170,7 +3208,10 @@ impl Workspace {
 
     fn files_dock(&self, cx: &App) -> gpui::AnyElement {
         match self.tabs.get(self.active) {
-            Some(Tab::Editor(v)) => v.read(cx).panel().clone().into_any_element(),
+            Some(Tab::Editor(v)) => v.read(cx).panel().map_or_else(
+                || div().into_any_element(),
+                |panel| panel.clone().into_any_element(),
+            ),
             Some(Tab::Terminal(t)) if t.pane().files.is_some() => t
                 .pane()
                 .files
@@ -3937,7 +3978,11 @@ impl Workspace {
                     .map(|p| self.session_env(p.session.as_deref())),
             ),
             Tab::Commander(v) => v.read(cx).environment(),
-            Tab::Editor(v) => v.read(cx).panel().read(cx).environment().map(str::to_owned),
+            Tab::Editor(v) => v
+                .read(cx)
+                .panel()
+                .and_then(|p| p.read(cx).environment())
+                .map(str::to_owned),
             Tab::FileComparison(v) => v.read(cx).environment().map(str::to_owned),
             Tab::Rdp(v) => v.read(cx).environment(),
             Tab::Vnc(v) => v.read(cx).environment(),
@@ -3973,6 +4018,7 @@ impl Workspace {
     fn tab_title(&self, tab: &Tab, cx: &App) -> String {
         match tab {
             Tab::Editor(v) if v.read(cx).dirty(cx) => format!("{} •", v.read(cx).title(cx)),
+            Tab::FileComparison(v) if v.read(cx).dirty() => format!("{} •", v.read(cx).title(cx)),
             Tab::Terminal(t) => self.pane_title(&t.panes[0], cx),
             Tab::Cold(t) => self.cold_title(t),
             // Two RDP tabs on one host at different ports: each title names its port.
@@ -4014,8 +4060,9 @@ impl Workspace {
                 .collect::<Vec<_>>()
                 .join(" "),
             Tab::Cold(t) => self.cold_hosts(t),
-            Tab::Editor(v) => v.read(cx).panel().read(cx).host_label().to_owned(),
-            Tab::FileComparison(v) => v.read(cx).host().to_owned(),
+            Tab::Editor(v) => v.read(cx).source_label(cx),
+            Tab::FileComparison(v) => v.read(cx).host(cx),
+            Tab::FolderComparison(v) => v.read(cx).hosts(cx),
             _ => String::new(),
         }
     }
@@ -4809,6 +4856,7 @@ impl Workspace {
                 | Tab::Workspaces
                 | Tab::Editor(_)
                 | Tab::FileComparison(_)
+                | Tab::FolderComparison(_)
                 | Tab::Commander(_)
                 | Tab::SshLogin(_),
             ) => {}
@@ -5314,7 +5362,12 @@ impl Render for Workspace {
                 match ws.tabs.get_mut(ws.active) {
                     // Auto mode: the choice belongs to this pane; other tabs keep following SFTP.
                     Some(Tab::Terminal(t)) if auto => t.pane_mut().dock = Some(open),
-                    Some(Tab::Editor(_)) => ws.editor_dock = open,
+                    Some(Tab::Editor(editor)) => {
+                        if editor.read(cx).panel().is_none() {
+                            return;
+                        }
+                        ws.editor_dock = open;
+                    }
                     _ => ws.files_open = open,
                 }
                 if open {
@@ -7567,7 +7620,12 @@ impl Workspace {
         let conns = self.tabs.iter().flat_map(|t| -> Vec<Entity<FileConn>> {
             match t {
                 Tab::Terminal(tt) => tt.panes.iter().filter_map(|p| p.conn.clone()).collect(),
-                Tab::Editor(v) => vec![v.read(cx).panel().read(cx).connection().clone()],
+                Tab::Editor(v) => v
+                    .read(cx)
+                    .panel()
+                    .map(|p| p.read(cx).connection().clone())
+                    .into_iter()
+                    .collect(),
                 Tab::Commander(v) => vec![v.read(cx).connection().clone()],
                 _ => Vec::new(),
             }
@@ -7768,7 +7826,7 @@ impl Workspace {
             "a-files"
                 if self.focused_ssh_target(cx).is_none()
                     && !self.dock_visible(cx)
-                    && !matches!(self.tabs.get(self.active), Some(Tab::Editor(_))) =>
+                    && !matches!(self.tabs.get(self.active), Some(Tab::Editor(e)) if e.read(cx).panel().is_some()) =>
             {
                 Some(command_bar::FILES_NEEDS_SSH)
             }

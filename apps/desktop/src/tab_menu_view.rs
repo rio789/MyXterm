@@ -624,7 +624,7 @@ impl Workspace {
                 if let Tab::Commander(v) = t
                     && v.read(cx).connection() == conn
                 {
-                    s.commanders.push(v.read(cx).title());
+                    s.commanders.push(v.read(cx).title(cx));
                 }
             }
             s.transfers += conn.read(cx).transfers.active.len();

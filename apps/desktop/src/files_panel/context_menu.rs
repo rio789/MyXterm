@@ -1,5 +1,6 @@
 use super::*;
 use crate::app_settings::FileEditor;
+use crate::folder_compare::FolderRoot;
 use crate::i18n::text;
 
 pub(super) struct Popup {
@@ -21,6 +22,9 @@ enum Action {
     SelectComparisonBase,
     CompareWithBase,
     ClearComparisonBase,
+    SelectFolderBase,
+    CompareWithFolderBase,
+    ClearFolderBase,
     Editor(FileEditor),
     Download,
     Upload,
@@ -38,6 +42,9 @@ const BACKGROUND: &[Action] = &[
     Copy,
     SearchFolder,
     ClearComparisonBase,
+    SelectFolderBase,
+    CompareWithFolderBase,
+    ClearFolderBase,
     Upload,
     Folder,
     File,
@@ -53,6 +60,9 @@ const ENTRY: &[Action] = &[
     SelectComparisonBase,
     CompareWithBase,
     ClearComparisonBase,
+    SelectFolderBase,
+    CompareWithFolderBase,
+    ClearFolderBase,
     Download,
     Upload,
     Folder,
@@ -82,6 +92,17 @@ impl Action {
             ClearComparisonBase => (
                 "sftp-compare-clear-base",
                 "Clear comparison baseline",
+                "close",
+            ),
+            SelectFolderBase => (
+                "folder-compare-select-base",
+                "Use as folder baseline",
+                "columns",
+            ),
+            CompareWithFolderBase => ("folder-compare-with-base", "Compare with folder", "columns"),
+            ClearFolderBase => (
+                "folder-compare-clear-base",
+                "Clear selected folder",
                 "close",
             ),
             Editor(editor) => editor.details(),
@@ -254,6 +275,56 @@ impl FilesPanel {
         cx.notify();
     }
 
+    fn folder_root(&self, menu: &Popup, cx: &App) -> Option<FolderRoot> {
+        if self.conn != Conn::Ready || menu.dir.is_empty() {
+            return None;
+        }
+        let path = match &menu.name {
+            Some(name) => {
+                let entry = self.list.selected_entry()?;
+                if &entry.name != name || !entry.is_dir || entry.is_symlink {
+                    return None;
+                }
+                join_remote(&menu.dir, name)?
+            }
+            None => menu.dir.clone(),
+        };
+        let root = FolderRoot::remote(path, &self.fc, cx);
+        root.available(cx).then_some(root)
+    }
+
+    fn active_folder_base<'a>(&self, cx: &'a App) -> Option<&'a FolderRoot> {
+        let root = self.comparison_baseline.read(cx).1.as_ref()?;
+        root.available(cx).then_some(root)
+    }
+
+    fn folder_pair(&self, menu: &Popup, cx: &App) -> Option<[FolderRoot; 2]> {
+        let left = self.active_folder_base(cx)?;
+        let right = self.folder_root(menu, cx)?;
+        (!left.same_location(&right)).then(|| [left.clone(), right])
+    }
+
+    pub(super) fn folder_base_status(&self, cx: &App) -> Option<impl IntoElement> {
+        let root = self.active_folder_base(cx)?;
+        let label = text(cx, "folder-compare-base-status", "Selected folder: $path")
+            .replace("$path", &root.label(cx));
+        Some(
+            div()
+                .id("folder-comparison-baseline")
+                .h(px(FOOTER_H))
+                .flex_none()
+                .px(px(10.))
+                .border_t_1()
+                .border_color(c(color::SEPARATOR))
+                .flex()
+                .items_center()
+                .text_size(px(11.))
+                .text_color(c(color::TEXT_SECONDARY))
+                .child(div().min_w_0().text_ellipsis().child(label.clone()))
+                .tooltip(tip(label, &[])),
+        )
+    }
+
     fn comparison_paths(&self) -> Option<[String; 2]> {
         if self.list.marked.len() != 2
             || !self
@@ -383,6 +454,17 @@ impl FilesPanel {
                 }
             }
             ClearComparisonBase => self.set_comparison_baseline(None, cx),
+            SelectFolderBase => {
+                if let Some(root) = self.folder_root(&menu, cx) {
+                    self.set_folder_baseline(Some(root), cx);
+                }
+            }
+            CompareWithFolderBase => {
+                if let Some(pair) = self.folder_pair(&menu, cx) {
+                    cx.emit(FilesEvent::CompareFolders(pair));
+                }
+            }
+            ClearFolderBase => self.set_folder_baseline(None, cx),
             Download => self.download_selected(cx),
             Upload => self.upload_dialog(cx),
             Folder | File => {
@@ -416,6 +498,9 @@ impl FilesPanel {
                 SelectComparisonBase => self.selected_comparison_path().is_some(),
                 CompareWithBase => self.comparison_with_base(cx).is_some(),
                 ClearComparisonBase => self.active_comparison_base(cx).is_some(),
+                SelectFolderBase => self.folder_root(menu, cx).is_some(),
+                CompareWithFolderBase => self.folder_pair(menu, cx).is_some(),
+                ClearFolderBase => self.active_folder_base(cx).is_some(),
                 _ => true,
             };
             if !available {
@@ -1052,11 +1137,16 @@ mod cascade_tests {
         let other_cx = &mut other_cx;
         let (panel, cx) = cx.add_window_view(|_, cx| make_panel("first.test", cx));
         let opened_other = Rc::new(std::cell::RefCell::new(None));
+        let opened_folders = Rc::new(std::cell::RefCell::new(None));
         other_panel.update(other_cx, |_, cx| {
             let opened = opened_other.clone();
+            let folders = opened_folders.clone();
             cx.subscribe(&cx.entity(), move |_, _, event: &FilesEvent, _| {
                 if let FilesEvent::CompareFiles { files } = event {
                     *opened.borrow_mut() = Some(files.clone());
+                }
+                if let FilesEvent::CompareFolders(roots) = event {
+                    *folders.borrow_mut() = Some(roots.clone());
                 }
             })
             .detach();
@@ -1141,6 +1231,25 @@ mod cascade_tests {
             cx.simulate_click(pos, Modifiers::none());
             cx.run_until_parked();
         };
+        popup(cx, folder);
+        choose(cx, "folder-compare-select-base");
+        popup(cx, folder);
+        assert!(cx.debug_bounds("folder-compare-with-base").is_none());
+        cx.simulate_keystrokes("escape");
+        other_cx.run_until_parked();
+        let other_folder = other_cx.debug_bounds("file-row-1").unwrap().center();
+        popup(other_cx, other_folder);
+        choose(other_cx, "folder-compare-with-base");
+        other_panel.read_with(other_cx, |_, cx| {
+            let roots = opened_folders.borrow();
+            let [left, right] = roots.as_ref().unwrap();
+            assert_eq!(left.label(cx), format!("first.test · {}", subdir.display()));
+            assert_eq!(
+                right.label(cx),
+                format!("second.test · {}", subdir.display())
+            );
+            assert!(!left.same_location(right));
+        });
         popup(cx, a);
         assert!(cx.debug_bounds("sftp-compare-with-base").is_none());
         choose(cx, "sftp-compare-select-base");
@@ -1189,7 +1298,10 @@ mod cascade_tests {
         let conn = panel.read_with(cx, |p, _| p.fc.clone());
         conn.update(cx, |conn, cx| conn.disconnect(cx));
         cx.run_until_parked();
-        assert!(panel.read_with(cx, |p, cx| p.comparison_baseline.read(cx).0.is_none()));
+        assert!(panel.read_with(cx, |p, cx| {
+            let baseline = p.comparison_baseline.read(cx);
+            baseline.0.is_none() && baseline.1.is_none()
+        }));
         assert!(cx.debug_bounds("sftp-comparison-baseline").is_none());
         other_cx.run_until_parked();
         assert!(other_cx.debug_bounds("sftp-comparison-baseline").is_none());

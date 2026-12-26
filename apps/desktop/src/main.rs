@@ -19,6 +19,7 @@ mod file_conn;
 mod file_list;
 mod files_auto;
 mod files_panel;
+mod folder_compare;
 mod host_index;
 #[cfg(test)]
 mod host_index_reference;

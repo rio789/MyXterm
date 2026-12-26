@@ -19,3 +19,16 @@ editor-status-error-busy = 编辑队列已满，请稍后重试。
 editor-status-error-verification = 无法校验文件内容或权限。
 editor-status-unsupported-encoding = 不支持此文本编码
 editor-status-binary-file = 二进制文件
+
+editor-local-reading = 正在读取本地文件…
+editor-local-review-format = 编码或换行符已更改，请重新加载后再编辑。
+editor-local-review-ready = 对比磁盘上的文件与未保存的编辑内容
+editor-local-conflict-retained = 磁盘上的文件已更改，未保存的编辑内容已保留。
+editor-local-unsupported = 无法安全替换此文件。
+editor-local-conflict = 磁盘上的文件已更改
+editor-local-review = 与磁盘上的文件对比
+editor-local-confirm-overwrite = 覆盖已核对的文件版本？
+editor-local-reload-confirm = 放弃未保存的编辑，并从磁盘重新加载文件？
+sftp-find-local-source = 这台计算机
+editor-local-read-only = 本地文件 · 在此平台上为只读
+editor-local-saved-version = 磁盘上已保存的版本

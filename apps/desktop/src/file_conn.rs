@@ -694,6 +694,13 @@ impl FileConn {
             .filter(|_| matches!(self.conn, Conn::Ready | Conn::Scp(_)))
     }
 
+    /// Bind a multi-step operation to the current SFTP worker without keeping it alive.
+    pub(crate) fn sftp_worker(&self) -> Option<std::rc::Weak<Files>> {
+        (self.conn == Conn::Ready)
+            .then(|| self.client.as_ref().map(Rc::downgrade))
+            .flatten()
+    }
+
     /// A generation number for a request; unique across all views of this connection.
     pub(crate) fn generation(&mut self) -> u64 {
         self.next_generation += 1;
