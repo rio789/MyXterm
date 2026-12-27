@@ -2069,6 +2069,20 @@ impl Workspace {
                 TerminalEvent::ReconnectRequested(req) => ws.reconnect_pane(view, req, cx),
                 TerminalEvent::DuplicateRequested => ws.duplicate_pane(view, window, cx),
                 TerminalEvent::Log(t) => ws.tell_log(t.clone(), cx),
+                TerminalEvent::HostKeySaved { host, path } => {
+                    let template = text(
+                        cx,
+                        "ssh-host-key-saved",
+                        "Saved the host key for %host% to %path%.",
+                    );
+                    ws.push_toast(
+                        crate::ssh_tab::fill_connection_line(
+                            &template,
+                            [("host", host), ("path", &path.to_string_lossy())],
+                        ),
+                        cx,
+                    );
+                }
                 TerminalEvent::AssignCredential {
                     session,
                     credential,

@@ -2,8 +2,8 @@
 //! The caller binds revisions to the same connection identity across reconnects.
 use crate::{Files, Request, join_remote, parent_remote, part_name};
 use russh_sftp::{
-    client::{SftpSession, fs::Metadata},
-    protocol::OpenFlags,
+    client::{SftpSession, error::Error as SftpError, fs::Metadata},
+    protocol::{OpenFlags, StatusCode},
 };
 use sha2::{Digest, Sha256};
 use std::{fmt, sync::mpsc};
@@ -77,15 +77,21 @@ fn remote(e: impl fmt::Display) -> EditorError {
 pub(crate) type Outcome = Result<EditorFile, EditorError>;
 pub(crate) struct Job {
     path: String,
-    save: Option<(Vec<u8>, EditorRevision)>,
+    operation: Operation,
     require_canonical: bool,
     pub reply: mpsc::Sender<Outcome>,
+}
+
+enum Operation {
+    Read,
+    Replace(Vec<u8>, EditorRevision),
+    Create(Vec<u8>),
 }
 
 impl fmt::Debug for Job {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EditorJob")
-            .field("save", &self.save.is_some())
+            .field("write", &!matches!(self.operation, Operation::Read))
             .finish_non_exhaustive()
     }
 }
@@ -93,7 +99,7 @@ impl fmt::Debug for Job {
 impl Files {
     /// Receive off the UI thread. A disconnected receiver means no confirmed result.
     pub fn read_editor(&self, path: String) -> mpsc::Receiver<Outcome> {
-        self.queue_editor(path, None, false)
+        self.queue_editor(path, Operation::Read, false)
     }
 
     /// Save against the last confirmed snapshot. Never retries an ambiguous commit.
@@ -103,12 +109,12 @@ impl Files {
         bytes: Vec<u8>,
         expected: EditorRevision,
     ) -> mpsc::Receiver<Outcome> {
-        self.queue_editor(path, Some((bytes, expected)), false)
+        self.queue_editor(path, Operation::Replace(bytes, expected), false)
     }
 
     /// Snapshot an existing regular file for a directory comparison copy.
     pub fn read_folder_copy(&self, path: String) -> mpsc::Receiver<Outcome> {
-        self.queue_editor(path, None, true)
+        self.queue_editor(path, Operation::Read, true)
     }
 
     /// Replace only the reviewed destination on this SFTP session.
@@ -118,25 +124,29 @@ impl Files {
         bytes: Vec<u8>,
         expected: EditorRevision,
     ) -> mpsc::Receiver<Outcome> {
-        self.queue_editor(path, Some((bytes, expected)), true)
+        self.queue_editor(path, Operation::Replace(bytes, expected), true)
+    }
+
+    /// Create a comparison destination without overwriting any existing entry.
+    pub fn create_folder_copy(&self, path: String, bytes: Vec<u8>) -> mpsc::Receiver<Outcome> {
+        self.queue_editor(path, Operation::Create(bytes), true)
     }
 
     fn queue_editor(
         &self,
         path: String,
-        save: Option<(Vec<u8>, EditorRevision)>,
+        operation: Operation,
         require_canonical: bool,
     ) -> mpsc::Receiver<Outcome> {
         let (reply, rx) = mpsc::channel();
-        if save
-            .as_ref()
-            .is_some_and(|(bytes, _)| bytes.len() > EDITOR_MAX_BYTES)
+        if matches!(&operation, Operation::Replace(bytes, _) | Operation::Create(bytes)
+            if bytes.len() > EDITOR_MAX_BYTES)
         {
             let _ = reply.send(Err(EditorError::TooLarge));
         } else {
             let _ = self.tx.send(Request::Editor(Job {
                 path,
-                save,
+                operation,
                 require_canonical,
                 reply,
             }));
@@ -210,8 +220,11 @@ impl Job {
         {
             return Err(EditorError::UnsafePath);
         }
+        if let Operation::Create(bytes) = &self.operation {
+            return create(s, path, bytes, control).await;
+        }
         self.check_canonical(s).await?;
-        let Some((bytes, expected)) = &self.save else {
+        let Operation::Replace(bytes, expected) = &self.operation else {
             let file = snapshot(s, path).await?;
             self.check_canonical(s).await?;
             return Ok(file);
@@ -291,4 +304,75 @@ impl Job {
         }
         result
     }
+}
+
+async fn check_missing(s: &SftpSession, path: &str) -> Result<(), EditorError> {
+    match s.symlink_metadata(path).await {
+        Ok(_) => Err(EditorError::Conflict),
+        Err(SftpError::Status(status)) if status.status_code == StatusCode::NoSuchFile => Ok(()),
+        Err(error) => Err(remote(error)),
+    }
+}
+
+async fn create(s: &SftpSession, path: &str, bytes: &[u8], control: &crate::Control) -> Outcome {
+    let parent = parent_remote(path);
+    if s.canonicalize(&parent).await.map_err(remote)? != parent {
+        return Err(EditorError::UnsafePath);
+    }
+    check_missing(s, path).await?;
+    let tmp = join_remote(&parent, &part_name("editor")).ok_or(EditorError::UnsafePath)?;
+    let mut private = Metadata::empty();
+    private.permissions = Some(0o600);
+    let mut file = s
+        .open_with_flags_and_attributes(
+            tmp.as_str(),
+            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE,
+            private,
+        )
+        .await
+        .map_err(remote)?;
+    let result = async {
+        let initial = attrs(file.metadata().await.map_err(remote)?)?;
+        if initial.size != 0 || initial.mode & !0o600 != 0 {
+            return Err(EditorError::Verification);
+        }
+        file.write_all(bytes).await.map_err(remote)?;
+        file.flush().await.map_err(remote)?;
+        file.sync_all().await.map_err(remote)?;
+        file.shutdown().await.map_err(remote)?;
+        let mut staged = snapshot(s, &tmp).await?;
+        if staged.bytes != bytes || staged.revision.attrs.mode != initial.mode {
+            return Err(EditorError::Verification);
+        }
+        if s.canonicalize(&parent).await.map_err(remote)? != parent {
+            return Err(EditorError::UnsafePath);
+        }
+        check_missing(s, path).await?;
+        if stat(s, &tmp).await? != staged.revision.attrs {
+            return Err(EditorError::Verification);
+        }
+        if control.closed.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(remote("The file session closed before copying."));
+        }
+        // A hard link can only publish to a free name. Never fall back to overwrite.
+        match s.hardlink(tmp.as_str(), path).await {
+            Ok(true) => {}
+            Ok(false) => return Err(EditorError::Unsupported),
+            Err(error @ SftpError::Status(_)) => {
+                check_missing(s, path).await?;
+                return Err(remote(error));
+            }
+            Err(_) => return Err(EditorError::Verification),
+        }
+        staged.revision.path = path.into();
+        Ok(staged)
+    }
+    .await;
+    drop(file);
+    let cleaned = matches!(s.canonicalize(&parent).await, Ok(current) if current == parent)
+        && s.remove_file(tmp.as_str()).await.is_ok();
+    if result.is_ok() && !cleaned {
+        return Err(EditorError::Verification);
+    }
+    result
 }

@@ -174,6 +174,10 @@ pub enum AuthEvent {
     },
     /// A note for the pane's note bar (terminal_view.rs).
     Note(Note),
+    HostKeySaved {
+        host: String,
+        path: std::path::PathBuf,
+    },
 }
 
 enum Field {
@@ -393,6 +397,7 @@ impl AuthPane {
             Request::Progress { hop, step } => self.step = Some((hop, step)),
             Request::Banner { text, .. } => self.banner = Some(text),
             Request::Note(n) => cx.emit(AuthEvent::Note(n)),
+            Request::HostKeySaved { host, path } => cx.emit(AuthEvent::HostKeySaved { host, path }),
             Request::Connected(c) => {
                 self.connected = Some(c);
                 self.step = None;
@@ -1061,7 +1066,19 @@ impl AuthPane {
     fn card_view(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let a = self.active.as_ref()?;
         let prod = self.prod;
-        let note = a.card.note.clone();
+        let mut note = a.card.note.clone();
+        if let Some(label) = &a.card.newly_trusted_credential {
+            let warning = tr(
+                cx,
+                "ssh-auth-newly-trusted-credential",
+                "This host key was just trusted, so the saved credential “$credential” was not sent. Enter the password this time.",
+            )
+            .replace("$credential", label);
+            note = Some(match note {
+                Some(other) => format!("{other} {warning}"),
+                None => warning,
+            });
+        }
         let mut fields = a.fields.iter();
         let field_el = |fields: &mut std::slice::Iter<'_, Field>| -> Option<gpui::AnyElement> {
             fields.next().map(|f| match f {
@@ -1578,7 +1595,13 @@ fn note_line(n: &str) -> gpui::Div {
         .text_size(px(size::UI_SECONDARY))
         .text_color(c(color::WARN))
         .child(icon("info", 12.0, color::WARN))
-        .child(n.to_string())
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .whitespace_normal()
+                .child(n.to_string()),
+        )
 }
 
 fn is_password(ask: &Ask) -> bool {

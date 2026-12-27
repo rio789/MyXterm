@@ -45,3 +45,8 @@ alignment and Windows/Linux desktop acceptance are outside this slice.
 
 The SFTP regression uses a local test server. External SSH hosts and Windows/Linux desktop
 environments were not tested.
+
+On 2026-12-27, the macOS 27.3.1 arm64 Fast bundle was exercised with a separate portable
+profile and two local binary fixtures. The native GUI highlighted the byte substitution at
+`0x00000001` and the missing left-side byte at `0x00000004`. Next Difference selected the
+second offset. After quitting and relaunching the app, the history entry reopened the comparison.

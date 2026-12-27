@@ -19,6 +19,7 @@ fn row(path: &str, kind: FolderDifferenceKind) -> FolderDifference {
         path: path.into(),
         kind,
         regular_file_pair: kind == FolderDifferenceKind::Content,
+        missing_file_target: None,
     }
 }
 
@@ -89,9 +90,15 @@ fn assert_complete(diff: FolderComparison) {
             regular_file_pair: false,
             ..row("changed-link", Content)
         },
-        row("left", LeftOnly),
+        FolderDifference {
+            missing_file_target: Some(1),
+            ..row("left", LeftOnly)
+        },
         row("nested/file", Content),
-        row("right", RightOnly),
+        FolderDifference {
+            missing_file_target: Some(0),
+            ..row("right", RightOnly)
+        },
         row("type", Type),
         #[cfg(unix)]
         row("type-link", Type),
@@ -99,6 +106,35 @@ fn assert_complete(diff: FolderComparison) {
     ];
     assert_eq!(diff.rows, expected);
     assert!(!diff.incomplete);
+}
+
+#[test]
+fn missing_file_copy_requires_a_verified_file_and_an_existing_destination_parent() {
+    let fixture = Fixture::new();
+    let left = fixture.0.join("left");
+    let right = fixture.0.join("right");
+    fs::create_dir_all(left.join("shared")).unwrap();
+    fs::create_dir_all(right.join("shared")).unwrap();
+    fs::create_dir(left.join("one-side")).unwrap();
+    fs::write(left.join("shared/eligible"), b"ok").unwrap();
+    fs::write(left.join("one-side/nested"), b"missing parent").unwrap();
+    fs::File::create(left.join("large"))
+        .unwrap()
+        .set_len(BIG)
+        .unwrap();
+    let diff = compare_folders(
+        result(&scan_local_folder(left, options(""))),
+        result(&scan_local_folder(right, options(""))),
+    );
+    assert_eq!(
+        diff.rows
+            .iter()
+            .filter_map(|row| row
+                .missing_file_target
+                .map(|side| (row.path.as_str(), side)))
+            .collect::<Vec<_>>(),
+        [("shared/eligible", 1)]
+    );
 }
 
 #[test]
@@ -143,7 +179,13 @@ fn folder_scan_ignore_rules_bound_and_anchor_patterns() {
         )),
     );
     assert!(!diff.incomplete);
-    assert_eq!(diff.rows[0], row("cache", FolderDifferenceKind::LeftOnly));
+    assert_eq!(
+        diff.rows[0],
+        FolderDifference {
+            missing_file_target: Some(1),
+            ..row("cache", FolderDifferenceKind::LeftOnly)
+        }
+    );
     assert!(
         !diff
             .rows

@@ -6,6 +6,8 @@
 
 下面的命令会在需要时先构建镜像，然后启动容器执行编译。可以直接单独执行。
 
+建议一次只执行一条命令。四个服务同时运行会同时占用大量 CPU、内存和磁盘空间。
+
 ```bash
 docker compose run --rm --build jettyterm-linux
 docker compose run --rm --build jettyterm-linux-arm64

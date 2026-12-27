@@ -548,6 +548,7 @@ impl Core {
         let card = Card {
             ask: Ask::SystemPassword { hop: hop.clone() },
             note,
+            newly_trusted_credential: None,
             remember: offer.clone(),
             reply,
         };
@@ -652,6 +653,7 @@ impl Core {
                 note: unfinished.then(|| {
                     "The last sign-in with it didn't finish (ssh ended before signing in), so it may be wrong.".to_string()
                 }),
+                newly_trusted_credential: None,
                 remember: RememberOffer::None,
                 reply,
             };

@@ -117,6 +117,43 @@ only the session sidebar width. The GPUI regression dragged the comparison divid
 reopened a workspace from the same profile, checking the restored width at two window sizes.
 The macOS arm64 desktop suite passed 873 tests and ignored 48. A manual app restart was not tested.
 
+On 2026-12-27, three focused macOS arm64 Compare regression tests and the separate sidebar
+settings round-trip test passed. The GPUI tests drove multi-event divider drags and simulated
+file drops on both sides of the form. The macOS UI automation drag did not change the width
+in the Fast app on the Compare home or hexadecimal result tab. A physical pointer check is
+still needed to distinguish an automation limitation from an application issue. Native width
+restoration after a drag and Finder-to-app drops remain unverified.
+
+A macOS 27.3.1 arm64 Fast bundle follow-up used a separate portable profile. The native
+directory result showed left-only, right-only, and changed files while excluding `exclude.log`
+with `*.log`. The changed file opened in both text and hexadecimal comparison, and the text
+view's Differences Only filter hid the unchanged line. The directory history entry reopened
+after relaunch and kept its ignore rule. The comparison pages were checked in Simplified
+Chinese with light and high-contrast themes and in English with the dark theme.
+
+On launch, the native app read a 365-point comparison width from the portable test database and
+used the independent 225-point session width. The widths were set in the fixture database before
+launch. This verifies startup restoration of stored values. Saving a width by native drag and
+reopening with that width still need a physical pointer check.
+
+The current worktree passed 873 macOS arm64 desktop tests with 48 ignored. The comparison core,
+CLI, shared UI and standalone app passed 22 tests combined, with no failures.
+
+The owner subsequently confirmed that both native macOS checks passed in JettyTerm: dragging
+the comparison sidebar and retaining its width after restart, and dropping items from Finder
+into the comparison form. This closes the two manual checks left open by the automation above.
+
+## Compare source picker
+
+The macOS GPUI regression checks that the source popup aligns under the trigger
+without moving either path field. It tests switching sides, outside click and Escape
+dismissal, a search with no matches, reopening with an empty query, and selecting a
+matching connected SFTP source with Enter. The local label is Local in English and
+本地 in Simplified Chinese. The macOS Fast app also showed the Chinese source popup
+in a portable profile. Typing an unmatched query showed the empty state, and Escape
+restored focus to the source button without moving the path fields. The owner
+subsequently accepted the source picker and direct remote save changes.
+
 ## Follow-up verification
 
 The shared comparison core and CLI suites passed, including the slow-link scale cases. The
@@ -127,9 +164,8 @@ acceptance on Windows or Linux.
 A live connected SFTP source was exercised from Compare against a local file. Read-only
 hexadecimal comparison displayed the remote `/root/.bashrc` and local fixture
 `/tmp/jettyterm-compare-check/left.txt` with differences. No save or merge operation ran.
-Finder drag-and-drop was prepared with a temporary fixture, but the cross-window drag was not
-completed and remains unverified. External SSH hosts, Windows/Linux desktop runtime, and
-Developer ID signing and notarization remain pending.
+External SSH host coverage beyond that connected SFTP case, Windows/Linux desktop runtime,
+and Developer ID signing and notarization remain pending.
 
 An attempted Windows desktop `cargo check --target x86_64-pc-windows-gnu` could not reach
 the desktop crate because the host has no `x86_64-w64-mingw32-gcc`; `aws-lc-sys` stopped

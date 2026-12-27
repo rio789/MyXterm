@@ -1,4 +1,4 @@
-//! Byte-preserving replacement of a reviewed regular file from a folder comparison.
+//! Byte-preserving copies of reviewed regular files from folder comparisons.
 
 use super::{local_file, standalone::ComparisonSource};
 use gpui::App;
@@ -54,6 +54,7 @@ pub(crate) struct Write(PendingWrite);
 
 enum PendingWrite {
     Local(PathBuf, Vec<u8>, local_file::LocalRevision),
+    CreateLocal(PathBuf, Vec<u8>),
     Sftp(mpsc::Receiver<Result<EditorFile, EditorError>>),
 }
 
@@ -64,6 +65,28 @@ fn canonical_file(path: &Path) -> Result<(), EditorError> {
     if canonical != path {
         return Err(EditorError::UnsafePath);
     }
+    Ok(())
+}
+
+fn create_local(path: &Path, bytes: &[u8]) -> Result<(), EditorError> {
+    use std::io::Write as _;
+    fn io_error(err: std::io::Error) -> EditorError {
+        if err.kind() == std::io::ErrorKind::AlreadyExists {
+            EditorError::Conflict
+        } else {
+            EditorError::Remote(err.to_string())
+        }
+    }
+
+    let parent = path.parent().ok_or(EditorError::UnsafePath)?;
+    canonical_file(parent)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(io_error)?;
+    staged.write_all(bytes).map_err(io_error)?;
+    staged.as_file().sync_all().map_err(io_error)?;
+    canonical_file(parent)?;
+    staged
+        .persist_noclobber(path)
+        .map_err(|err| io_error(err.error))?;
     Ok(())
 }
 
@@ -91,6 +114,18 @@ impl Endpoint {
                     .ok_or(CopyError::Disconnected)?
                     .read_folder_copy(path.clone()),
             )),
+        }
+    }
+
+    pub(crate) fn create(&self, bytes: Vec<u8>) -> Result<Write, CopyError> {
+        match self {
+            Self::Local(path) => Ok(Write(PendingWrite::CreateLocal(path.clone(), bytes))),
+            Self::Sftp { path, worker } => Ok(Write(PendingWrite::Sftp(
+                worker
+                    .upgrade()
+                    .ok_or(CopyError::Disconnected)?
+                    .create_folder_copy(path.clone(), bytes),
+            ))),
         }
     }
 
@@ -140,6 +175,7 @@ impl Write {
                 canonical_file(&path)?;
                 local_file::save(&path, &bytes, &revision)?;
             }
+            PendingWrite::CreateLocal(path, bytes) => create_local(&path, &bytes)?,
             PendingWrite::Sftp(reply) => {
                 reply.recv().map_err(|_| CopyError::Unconfirmed)??;
             }

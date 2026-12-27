@@ -1,5 +1,10 @@
+name: jettyterm-build
+
 services:
   jettyterm-linux-arm64:
+    container_name: jettyterm-linux-arm64
+    hostname: jettyterm-linux-arm64
+    restart: unless-stopped
     platform: linux/arm64
     build:
       context: .
@@ -10,6 +15,9 @@ services:
       - ./target/container-linux-arm64:/out
 
   jettyterm-linux:
+    container_name: jettyterm-linux
+    hostname: jettyterm-linux
+    restart: unless-stopped
     platform: linux/amd64
     build:
       context: .
@@ -20,6 +28,9 @@ services:
       - ./target/container-linux:/out
 
   jettyterm-windows:
+    container_name: jettyterm-windows
+    hostname: jettyterm-windows
+    restart: unless-stopped
     platform: linux/amd64
     build:
       context: .
@@ -30,6 +41,9 @@ services:
       - ./target/container-windows:/out
 
   jettyterm-windows-arm64:
+    container_name: jettyterm-windows-arm64
+    hostname: jettyterm-windows-arm64
+    restart: unless-stopped
     platform: linux/amd64
     build:
       context: .

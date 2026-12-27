@@ -114,6 +114,8 @@ pub struct FolderDifference {
     pub kind: FolderDifferenceKind,
     /// Both entries are verified regular files with different contents.
     pub regular_file_pair: bool,
+    /// Side where a verified regular file can be created under an existing directory.
+    pub missing_file_target: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,8 +163,8 @@ pub fn compare_folders(left: FolderSnapshot, right: FolderSnapshot) -> FolderCom
     let same_rules = left.options.rules == right.options.rules;
     let mut incomplete = !same_rules || left.traversal_incomplete || right.traversal_incomplete;
     let mut rows = Vec::new();
-    let mut left_entries = left.entries.into_iter().peekable();
-    let mut right_entries = right.entries.into_iter().peekable();
+    let mut left_entries = left.entries.iter().peekable();
+    let mut right_entries = right.entries.iter().peekable();
     loop {
         let (path, kind, regular_file_pair) = match (left_entries.peek(), right_entries.peek()) {
             (Some((a, _)), Some((b, _))) if a == b => {
@@ -227,13 +229,30 @@ pub fn compare_folders(left: FolderSnapshot, right: FolderSnapshot) -> FolderCom
             }
             (None, None) => break,
         };
+        let missing_file_target = match kind {
+            LeftOnly => missing_file_target(path, &left, &right).then_some(1),
+            RightOnly => missing_file_target(path, &right, &left).then_some(0),
+            _ => None,
+        };
         rows.push(FolderDifference {
-            path,
+            path: path.clone(),
             kind,
             regular_file_pair,
+            missing_file_target,
         });
     }
     FolderComparison { rows, incomplete }
+}
+
+fn missing_file_target(path: &str, from: &FolderSnapshot, to: &FolderSnapshot) -> bool {
+    from.entries
+        .get(path)
+        .is_some_and(|entry| entry.kind == Kind::File && entry.digest.is_some())
+        && path.rsplit_once('/').is_none_or(|(parent, _)| {
+            to.entries
+                .get(parent)
+                .is_some_and(|entry| entry.kind == Kind::Directory)
+        })
 }
 
 pub struct Scan {

@@ -614,7 +614,7 @@ mod tests {
                 panic!("folder comparison")
             };
             assert_eq!(ws.tab_title(&ws.tabs[ws.active], cx), "比较目录");
-            assert_eq!(view.read(cx).hosts(cx), "这台计算机 · folder.test");
+            assert_eq!(view.read(cx).hosts(cx), "本地 · folder.test");
             view.clone()
         });
         assert!(cx.debug_bounds("folder-compare-root-0").is_some());
@@ -698,7 +698,7 @@ mod tests {
                 .unwrap();
             ws.activate(index, window, cx);
             assert_eq!(ws.tab_title(&ws.tabs[ws.active], cx), "Compare folders");
-            assert_eq!(view.read(cx).hosts(cx), "This computer · folder.test");
+            assert_eq!(view.read(cx).hosts(cx), "Local · folder.test");
             assert_eq!(view.read(cx).test_result().unwrap().rows.len(), 4);
         });
         let second_conn = workspace.update_in(cx, |_, _, cx| {
@@ -831,7 +831,7 @@ mod tests {
                 "{detail}"
             );
         };
-        let local = || format!("This computer · {}", local_path.display());
+        let local = || format!("Local · {}", local_path.display());
         let second = || format!("second-folder.test · {}", local_path.display());
         let remote = || format!("folder.test · {}", path.display());
         let other_rows = paths(&view, cx)[1..].to_vec();
@@ -874,6 +874,96 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"local\0binary");
         assert_eq!(paths(&view, cx), other_rows);
 
+        let create_prompt = |cx: &mut VisualTestContext, button, from: String, to: String| {
+            click(cx, button);
+            wait(cx, |cx| cx.has_pending_prompt());
+            let (title, detail) = cx.pending_prompt().unwrap();
+            assert!(title.contains("missing destination"), "{title}");
+            assert!(
+                detail.find(&from).unwrap() < detail.find(&to).unwrap(),
+                "{detail}"
+            );
+        };
+        let only_local = left.join("only-local");
+        let missing_remote = right.join("only-local");
+        let only_remote = right.join("only-remote");
+        let missing_local = left.join("only-remote");
+        let copy_right = |cx: &mut VisualTestContext| {
+            create_prompt(
+                cx,
+                "folder-copy-0-1",
+                format!("Local · {}", only_local.display()),
+                format!("folder.test · {}", missing_remote.display()),
+            );
+        };
+        assert!(cx.debug_bounds("folder-copy-0-0").is_none());
+        assert!(cx.debug_bounds("folder-copy-1-1").is_none());
+        copy_right(cx);
+        cx.simulate_prompt_answer("Cancel");
+        expect_copy(cx, &view, "");
+        assert!(!missing_remote.exists());
+
+        copy_right(cx);
+        std::fs::write(&missing_remote, b"do not overwrite").unwrap();
+        cx.simulate_prompt_answer("Copy file");
+        expect_copy(cx, &view, "A file changed during review");
+        assert_eq!(std::fs::read(&missing_remote).unwrap(), b"do not overwrite");
+        assert_eq!(paths(&view, cx), other_rows);
+        std::fs::remove_file(&missing_remote).unwrap();
+
+        copy_right(cx);
+        std::os::unix::fs::symlink("absent-link-target", &missing_remote).unwrap();
+        cx.simulate_prompt_answer("Copy file");
+        expect_copy(cx, &view, "A file changed during review");
+        assert!(
+            std::fs::symlink_metadata(&missing_remote)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(!right.join("absent-link-target").exists());
+        std::fs::remove_file(&missing_remote).unwrap();
+
+        copy_right(cx);
+        std::fs::write(&only_local, b"changed source").unwrap();
+        cx.simulate_prompt_answer("Copy file");
+        expect_copy(cx, &view, "A file changed during review");
+        assert!(!missing_remote.exists());
+
+        std::fs::write(&only_local, b"local\0binary").unwrap();
+        copy_right(cx);
+        cx.simulate_prompt_answer("Copy file");
+        expect_copy(cx, &view, "Both files now match");
+        assert_eq!(std::fs::read(&missing_remote).unwrap(), b"local\0binary");
+        assert_eq!(paths(&view, cx), other_rows[1..]);
+
+        let copy_left = |cx: &mut VisualTestContext| {
+            create_prompt(
+                cx,
+                "folder-copy-0-0",
+                format!("folder.test · {}", only_remote.display()),
+                format!("Local · {}", missing_local.display()),
+            );
+        };
+        copy_left(cx);
+        std::fs::write(&missing_local, b"do not overwrite either").unwrap();
+        cx.simulate_prompt_answer("Copy file");
+        expect_copy(cx, &view, "A file changed during review");
+        assert_eq!(
+            std::fs::read(&missing_local).unwrap(),
+            b"do not overwrite either"
+        );
+        std::fs::remove_file(&missing_local).unwrap();
+
+        copy_left(cx);
+        cx.simulate_prompt_answer("Copy file");
+        expect_copy(cx, &view, "Both files now match");
+        assert_eq!(std::fs::read(&missing_local).unwrap(), b"remote");
+        assert_eq!(paths(&view, cx), other_rows[2..]);
+        // Restore the fixture for the independent remote-to-remote scan below.
+        std::fs::remove_file(&missing_remote).unwrap();
+        std::fs::remove_file(&missing_local).unwrap();
+
         std::fs::write(&local_path, b"port: 8000").unwrap();
         activate_folder(cx, &remote_view);
         workspace.update_in(cx, |_, _, cx| {
@@ -884,6 +974,18 @@ mod tests {
         expect_copy(cx, &remote_view, "两个文件现在一致");
         assert_eq!(std::fs::read(&path).unwrap(), b"port: 8000");
         assert_eq!(paths(&remote_view, cx), other_rows);
+
+        click(cx, "folder-copy-0-1");
+        wait(cx, |cx| cx.has_pending_prompt());
+        let (title, detail) = cx.pending_prompt().unwrap();
+        assert!(title.contains("缺失"));
+        assert!(detail.contains(&format!("second-folder.test · {}", only_local.display())));
+        assert!(detail.contains(&format!("folder.test · {}", missing_remote.display())));
+        cx.simulate_prompt_answer("复制文件");
+        expect_copy(cx, &remote_view, "两个文件现在一致");
+        assert_eq!(std::fs::read(&missing_remote).unwrap(), b"local\0binary");
+        assert_eq!(paths(&remote_view, cx), other_rows[1..]);
+        std::fs::remove_file(&missing_remote).unwrap();
 
         std::fs::write(&path, b"port: 9000").unwrap();
         click(cx, "folder-compare-start");
@@ -1263,11 +1365,7 @@ mod tests {
                 Some((Some(0), 1))
             );
             click(cx, "remote-merge-save-left");
-            click(cx, "compare-save-dialog-cancel");
-            cx.run_until_parked();
-            assert_eq!(std::fs::read_to_string(&other).unwrap(), other_text);
-            click(cx, "remote-merge-save-left");
-            click(cx, "compare-save-dialog-confirm");
+            assert!(cx.debug_bounds("compare-save-dialog").is_none());
             wait(cx, |cx| merging.read_with(cx, |view, _| !view.dirty()));
             let saved = std::fs::read_to_string(&other).unwrap();
             assert_eq!(saved.lines().next(), original.lines().next());
@@ -1277,8 +1375,8 @@ mod tests {
             click(cx, "remote-merge-block-0-0");
             wait(cx, |cx| merging.read_with(cx, |view, _| view.dirty()));
             std::fs::write(&other, "external edit\n").unwrap();
-            click(cx, "remote-merge-save-left");
-            click(cx, "compare-save-dialog-confirm");
+            cx.simulate_keystrokes("cmd-s");
+            assert!(cx.debug_bounds("compare-save-dialog").is_none());
             wait(cx, |cx| {
                 merging.read_with(cx, |view, _| view.test_merge_conflict())
             });

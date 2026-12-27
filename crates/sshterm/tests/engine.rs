@@ -123,7 +123,15 @@ fn card_line(card: &Card) -> String {
         RememberOffer::Unavailable(why) => format!(" | no-remember:{why}"),
         RememberOffer::Update { label, ticked, .. } => format!(" | update:{label}:{ticked}"),
     };
-    format!("{kind} | {}{remember}", card.note.as_deref().unwrap_or(""))
+    let withheld = card
+        .newly_trusted_credential
+        .as_ref()
+        .map(|label| format!(" | withheld:{label}"))
+        .unwrap_or_default();
+    format!(
+        "{kind} | {}{withheld}{remember}",
+        card.note.as_deref().unwrap_or("")
+    )
 }
 
 /// A pane on its own thread: records every request and answers cards with `answer`.
@@ -143,6 +151,11 @@ fn pane(
                     card.answer(reply);
                 }
                 Request::Note(n) => l.notes.lock().unwrap().push(n.text),
+                Request::HostKeySaved { host, path } => l
+                    .notes
+                    .lock()
+                    .unwrap()
+                    .push(format!("host key saved: {host} to {}", path.display())),
                 Request::Failed(f) => l.failures.lock().unwrap().push(f),
                 Request::Connected(_) => *l.connected.lock().unwrap() += 1,
                 Request::Remembered {
@@ -412,13 +425,13 @@ fn trust_and_save_appends_the_key_and_the_stored_password_waits_for_the_next_con
     assert_eq!(cards.len(), 2, "{cards:?}");
     assert!(cards[0].starts_with("hostkey hop0"));
     assert!(
-        cards[1].starts_with("password hop0 attempt1") && cards[1].contains("trusted just now"),
+        cards[1].starts_with("password hop0 attempt1") && cards[1].contains("withheld:lab-root"),
         "first use: no automatic release (VAULT_SESSION_EDITOR_R1 §3.4): {cards:?}"
     );
-    wait_for("saved note", || {
+    wait_for("host key saved event", || {
         log.notes()
             .iter()
-            .any(|n| n.starts_with("Saved the host key"))
+            .any(|n| n == &format!("host key saved: 127.0.0.1 to {}", kh.display()))
     });
     let saved = KnownHosts::load(&[kh]).unwrap();
     assert_eq!(

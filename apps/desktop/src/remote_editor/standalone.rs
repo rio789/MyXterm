@@ -51,7 +51,6 @@ pub(crate) enum ComparisonSource {
 enum ComparisonConfirmation {
     ExternalChange { dirty: bool },
     DiscardOnClose,
-    SaveDraft { prod: bool },
 }
 
 type ReadReply = std::sync::mpsc::Receiver<Result<jettyterm_files::EditorFile, EditorError>>;
@@ -358,7 +357,7 @@ impl WriteJob {
 impl ComparisonSource {
     fn host(&self, cx: &App) -> String {
         match self {
-            Self::Local(_) => tr(cx, "sftp-find-local-source", "This computer"),
+            Self::Local(_) => tr(cx, "remote-compare-local", "Local"),
             Self::Sftp(file) => crate::file_list::display_name(&file.host).into_owned(),
         }
     }
@@ -552,7 +551,7 @@ impl ReadProblem {
             Self::MergeEncoding => tr(
                 cx,
                 "remote-merge-encoding",
-                "The destination encoding cannot preserve this text. Your drafts were kept.",
+                "The destination encoding cannot preserve this text. Your edits were kept.",
             ),
             Self::Engine(EditorError::TooLarge) => tr(
                 cx,
@@ -869,14 +868,6 @@ impl RemoteComparison {
                     "compare-discard-dialog-cancel",
                     "compare-discard-dialog-confirm",
                 ),
-                ComparisonConfirmation::SaveDraft { .. } => (
-                    tr(cx, "remote-merge-confirm", "Save the draft to this file?"),
-                    tr(cx, "remote-goto-cancel", "Cancel"),
-                    tr(cx, "remote-save", "Save"),
-                    "compare-save-dialog",
-                    "compare-save-dialog-cancel",
-                    "compare-save-dialog-confirm",
-                ),
             };
             dialog
                 .centered()
@@ -940,7 +931,6 @@ impl RemoteComparison {
                                         if matches!(
                                             kind,
                                             ComparisonConfirmation::ExternalChange { dirty: false }
-                                                | ComparisonConfirmation::SaveDraft { prod: false }
                                         ) {
                                             button.primary()
                                         } else {
@@ -1371,41 +1361,9 @@ impl RemoteComparison {
         {
             return;
         }
-        let remote_prompt = match &self.files[target] {
-            source @ ComparisonSource::Sftp(file) => {
-                let prod = source
-                    .environment()
-                    .is_some_and(jettyterm_sessions::is_prod_env)
-                    || file
-                        .live_connection(cx)
-                        .is_some_and(|conn| conn.read(cx).is_prod());
-                let label = format!(
-                    "{}{}",
-                    if prod { "PROD · " } else { "" },
-                    Self::source_label(source, cx),
-                );
-                Some(Self::open_confirmation(
-                    vec![label],
-                    ComparisonConfirmation::SaveDraft { prod },
-                    window,
-                    cx,
-                ))
-            }
-            ComparisonSource::Local(_) => None,
-        };
         self.working = true;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            if let Some(prompt) = remote_prompt
-                && !prompt.await.unwrap_or(false)
-            {
-                let _ = this.update_in(cx, |view, _, cx| {
-                    view.working = false;
-                    cx.notify();
-                });
-                return;
-            }
-
             let job = this
                 .update_in(cx, |view, _, cx| {
                     view.drafts.as_ref().map(|drafts| {
@@ -1831,7 +1789,7 @@ impl RemoteComparison {
                 if matches!(self.files[*side], ComparisonSource::Local(_)) {
                     tr(cx, "local-compare-saved", "Saved")
                 } else {
-                    tr(cx, "remote-merge-saved", "Draft saved")
+                    tr(cx, "remote-merge-saved", "Saved")
                 }
             ),
             MergeNotice::Failed(side, error) => {
@@ -1865,17 +1823,17 @@ impl RemoteComparison {
                     ReadProblem::Engine(EditorError::Conflict) => tr(
                         cx,
                         "remote-merge-conflict",
-                        "The file changed outside this comparison. Your draft was kept.",
+                        "The file changed outside this comparison. Your edits were kept.",
                     ),
                     ReadProblem::Engine(EditorError::UnsafePath | EditorError::Unsupported) => tr(
                         cx,
                         "remote-merge-unsafe",
-                        "The destination cannot be replaced safely. Your draft was kept.",
+                        "The destination cannot be replaced safely. Your edits were kept.",
                     ),
                     ReadProblem::Engine(_) | ReadProblem::Interrupted => tr(
                         cx,
                         "remote-merge-unconfirmed",
-                        "Save was not confirmed. Your draft was kept. Check the destination before trying again.",
+                        "Save was not confirmed. Your edits were kept. Check the destination before trying again.",
                     ),
                     _ => error.label(cx),
                 };
@@ -1887,11 +1845,6 @@ impl RemoteComparison {
 
     fn draft_actions(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let dirty = self.dirty();
-        let local_dirty = self.drafts.as_ref().is_some_and(|drafts| {
-            (0..2).any(|side| {
-                matches!(self.files[side], ComparisonSource::Local(_)) && drafts[side].dirty()
-            })
-        });
         let local_only = self
             .files
             .iter()
@@ -1915,11 +1868,7 @@ impl RemoteComparison {
                             .debug_selector(|| "compare-draft-unsaved".into())
                             .px_2()
                             .text_color(c(color::TEXT_SECONDARY))
-                            .child(if local_dirty {
-                                tr(cx, "local-compare-unsaved", "Unsaved changes")
-                            } else {
-                                tr(cx, "remote-merge-unsaved", "Unsaved drafts")
-                            }),
+                            .child(tr(cx, "local-compare-unsaved", "Unsaved changes")),
                     )
                 })
                 .children(
@@ -1935,8 +1884,8 @@ impl RemoteComparison {
                                 (ComparisonSource::Local(_), _) => {
                                     ("local-compare-save-right", "Save right file")
                                 }
-                                (_, 0) => ("remote-merge-save-left", "Save left draft"),
-                                _ => ("remote-merge-save-right", "Save right draft"),
+                                (_, 0) => ("remote-merge-save-left", "Save left file"),
+                                _ => ("remote-merge-save-right", "Save right file"),
                             };
                             view_button(
                                 id,
@@ -1962,7 +1911,7 @@ impl RemoteComparison {
                     let (key, label) = if local_only {
                         ("local-compare-edit", "Edit files")
                     } else {
-                        ("remote-compare-edit", "Edit drafts")
+                        ("remote-compare-edit", "Edit files")
                     };
                     d.child(view_button(
                         key,

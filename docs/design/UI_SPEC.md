@@ -260,9 +260,9 @@ to preserve access metadata. Recheck the revision before writing and verify the 
 inode and supported metadata afterward. An interruption during an in-place write can leave
 partial contents. Keep unsaved edits and report any failed save in the bottom status bar.
 
-SFTP saves still ask for confirmation in a themed GPUI dialog with the exact source and
-path. For a PROD destination, show the PROD label and style Save as a danger action.
-SFTP writes require the original connection and a canonical destination path.
+An explicit SFTP save writes directly to the chosen file without a confirmation dialog.
+Keep the PROD indicator visible when applicable. SFTP writes require the original
+connection and a canonical destination path.
 All saves check the destination revision and preserve the target BOM and line endings.
 A conflict, disconnect or unconfirmed save preserves the unsaved edits. Disable writes
 to mixed-line-ending targets and on platforms without a safe local save.
@@ -344,8 +344,14 @@ A warning names the source, destination, and their absolute paths. Copy starts o
 Use the original SFTP workers and the existing staged replacement path. If a reviewed file changes or
 the worker is replaced, the old confirmation cannot authorize an overwrite. After copying, reread the
 two files. Remove the row if they match, keep it if they still differ, or mark it unverified if a reread
-fails. Keep other results. Copy works on raw bytes up to 2 MiB per file. Symbolic links, directories,
-missing targets, bulk copy and deletion are outside this slice.
+fails. Keep other results. Copy works on raw bytes up to 2 MiB per file. Copying symbolic links
+or directories, bulk copy and deletion remain outside this scope.
+
+For a verified regular file present on only one side, show only the copy action
+toward the missing side if its parent directory was found there. Confirm the full
+source and destination before copying. Recheck the source and publish the bytes
+only to an unused name. Do not create missing directories. On an SFTP destination,
+safe creation requires the server's hard-link extension.
 
 ### 2.22.2 Compare workspace (EDIT-103)
 
@@ -355,15 +361,17 @@ show folder, text and hexadecimal comparison. Each entry opens an empty form in 
 home and keeps existing results open. Let users drag the sidebar's right divider to resize it
 on the home page and in comparison results. Use the session sidebar's drag limits. Save the
 comparison width separately in the profile database when the drag ends and restore it on
-startup. A narrow window only limits the displayed width. Keep the main pane's comparison cards. Each side selects a
-local path or a path on an existing
-SFTP connection. Accept a single file or folder dropped onto either local side and fill only
+startup. A narrow window only limits the displayed width. Keep the main pane's comparison cards.
+Choose **Local** or an existing SFTP connection independently on each side. Show the choices
+in a searchable, scrollable popup under the trigger. Keep the path fields in place while
+the popup is open. Accept a single file or folder dropped onto either local side and fill only
 that side's path. Keep the selected comparison kind and wait for **Start comparison**. Remote
 sides ignore local drops. Empty local path fields invite a file or folder drop according to the
 comparison kind. Empty SFTP path fields prompt for an absolute path. Use the application theme
 for both path inputs and the folder ignore input, including their focus states. Show both
 origins and paths in the result. Open results in
-the existing comparison tabs. Preserve existing context menus, navigation and write confirmations.
+the existing comparison tabs. Preserve context menus, navigation and the confirmation for
+overwriting a file from directory results.
 
 Group **Comparison history** by local calendar date, newest first. Use **Today**, **Yesterday**
 and calendar dates. List existing records with no timestamp under **Unknown date**. Expand the

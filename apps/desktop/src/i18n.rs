@@ -530,6 +530,10 @@ mod tests {
             ("remote-compare-swap", "交换左右"),
             ("remote-compare-reload", "重载"),
             ("remote-compare-local", "本地"),
+            ("compare-home-source-search", "搜索来源"),
+            ("compare-home-source-no-match", "没有匹配的来源"),
+            ("remote-merge-save-left", "保存左侧"),
+            ("remote-merge-save-right", "保存右侧"),
             ("remote-merge-discard-close", "丢弃未保存的对比草稿？"),
             ("remote-compare-show-diff", "返回对比"),
         ] {
@@ -568,7 +572,7 @@ mod tests {
             }
             count += 1;
         }
-        assert_eq!(count, 20);
+        assert_eq!(count, 18);
         let key = "remote-compare-resize";
         assert!(
             resolve(None, Language::English, key)
@@ -604,7 +608,7 @@ mod tests {
     #[test]
     fn folder_comparison_strings_resolve_in_both_languages() {
         for marker in ["$path", "$source", "$count", "$reason"] {
-            check_file_strings("folder-compare-", marker, 41);
+            check_file_strings("folder-compare-", marker, 43);
         }
     }
 

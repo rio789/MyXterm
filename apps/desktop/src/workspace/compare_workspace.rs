@@ -6,9 +6,11 @@ use gpui_component::input::{Input, InputState};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     io,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 const HISTORY_LIMIT: usize = 32;
@@ -224,7 +226,16 @@ struct Form {
     paths: [Entity<InputState>; 2],
     ignore: Entity<InputState>,
     sources: [Option<gpui::EntityId>; 2],
-    choose_source: Option<usize>,
+    source_picker: SourcePicker,
+}
+
+struct SourcePicker {
+    open_side: Option<usize>,
+    query: Entity<TextInput>,
+    triggers: [FocusHandle; 2],
+    cursor: usize,
+    scroll: gpui::ScrollHandle,
+    _query_change: Subscription,
 }
 
 #[derive(Default)]
@@ -407,15 +418,34 @@ impl Workspace {
             .as_ref()
             .is_none_or(|form| form.kind != kind)
         {
+            let query = cx.new(|cx| TextInput::new("", "", cx).max_len(128));
+            let query_change = cx.subscribe(
+                &query,
+                |ws: &mut Self, _, _: &crate::text_input::InputEvent, cx| {
+                    if let Some(form) = &mut ws.comparison_page.form {
+                        form.source_picker.cursor = 0;
+                        form.source_picker.scroll.set_offset(Default::default());
+                        cx.notify();
+                    }
+                },
+            );
             self.comparison_page.form = Some(Form {
                 kind,
                 paths: std::array::from_fn(|_| cx.new(|cx| InputState::new(window, cx))),
                 ignore: cx.new(|cx| InputState::new(window, cx)),
                 sources: [None; 2],
-                choose_source: None,
+                source_picker: SourcePicker {
+                    open_side: None,
+                    query,
+                    triggers: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+                    cursor: 0,
+                    scroll: gpui::ScrollHandle::new(),
+                    _query_change: query_change,
+                },
             });
         }
-        if let Some(form) = &self.comparison_page.form {
+        if let Some(form) = &mut self.comparison_page.form {
+            form.source_picker.open_side = None;
             window.focus(&form.paths[0].focus_handle(cx), cx);
         }
         cx.notify();
@@ -1027,6 +1057,276 @@ impl Workspace {
         )
     }
 
+    fn toggle_comparison_source(
+        &mut self,
+        side: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(form) = &mut self.comparison_page.form else {
+            return;
+        };
+        let picker = &mut form.source_picker;
+        if picker.open_side == Some(side) {
+            picker.open_side = None;
+            window.focus(&picker.triggers[side], cx);
+        } else {
+            picker.open_side = Some(side);
+            let placeholder = text(cx, "compare-home-source-search", "Search sources");
+            picker.query.update(cx, |query, cx| {
+                query.set_placeholder(&placeholder);
+                query.set_text("", cx);
+            });
+            window.focus(&picker.query.focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    fn choose_comparison_source(
+        &mut self,
+        side: usize,
+        id: Option<gpui::EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(form) = &mut self.comparison_page.form {
+            form.source_picker.open_side = None;
+            if form.sources[side] != id {
+                form.sources[side] = id;
+                form.paths[side].update(cx, |input, cx| input.set_value("", window, cx));
+            }
+            window.focus(&form.source_picker.triggers[side], cx);
+            cx.notify();
+        }
+    }
+
+    fn comparison_source_picker(
+        &self,
+        form: &Form,
+        side: usize,
+        sources: &[Source],
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        const ROW: f32 = 28.;
+        const GAP: f32 = 2.;
+        const VISIBLE_ROWS: usize = 5;
+
+        let picker = &form.source_picker;
+        let selected = form.sources[side];
+        let local = text(cx, "remote-compare-local", "Local");
+        let (title, glyph) = match selected {
+            None => (local.clone(), "monitor"),
+            Some(id) => (
+                sources
+                    .iter()
+                    .find(|source| source.conn.entity_id() == id)
+                    .map(|source| source.title.clone())
+                    .unwrap_or_else(|| {
+                        text(cx, "compare-home-disconnected", "Disconnected source")
+                    }),
+                "server",
+            ),
+        };
+        let trigger = div()
+            .id(("compare-source", side))
+            .debug_selector(move || format!("compare-source-{side}"))
+            .role(gpui::Role::Button)
+            .track_focus(&picker.triggers[side])
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .px_2()
+            .h(px(30.))
+            .rounded(px(size::R_MD))
+            .border_1()
+            .border_color(c(color::CONTROL_BORDER))
+            .bg(c(crate::text_input::field_fill(theme::theme())))
+            .hover(|d| d.bg(c(color::HOVER)))
+            .focus_visible(|d| d.shadow(theme::focus_ring()))
+            .cursor_pointer()
+            .child(icon(glyph, 14., color::TEXT_SECONDARY))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(title),
+            )
+            .child(icon("chevron-down", 12., color::TEXT_SECONDARY))
+            .on_click(
+                cx.listener(move |ws, _, window, cx| ws.toggle_comparison_source(side, window, cx)),
+            )
+            .on_key_down(cx.listener(move |ws, event: &KeyDownEvent, window, cx| {
+                if !event.keystroke.modifiers.modified()
+                    && matches!(
+                        event.keystroke.key.as_str(),
+                        "enter" | "space" | "down" | "up"
+                    )
+                {
+                    ws.toggle_comparison_source(side, window, cx);
+                    cx.stop_propagation();
+                }
+            }));
+        if picker.open_side != Some(side) {
+            return div().relative().child(trigger);
+        }
+        let trigger_bounds = Rc::new(Cell::new(gpui::Bounds::default()));
+        let bounds = trigger_bounds.clone();
+        let trigger = trigger.relative().child(
+            gpui::canvas(
+                move |bounds_value, _, _| bounds.set(bounds_value),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
+
+        let query = picker.query.read(cx).text().to_lowercase();
+        let choices: Vec<_> = std::iter::once((None, local.as_str(), "monitor"))
+            .chain(sources.iter().map(|source| {
+                (
+                    Some(source.conn.entity_id()),
+                    source.title.as_str(),
+                    "server",
+                )
+            }))
+            .enumerate()
+            .filter(|(_, (_, label, _))| {
+                let label = label.to_lowercase();
+                query.split_whitespace().all(|word| label.contains(word))
+            })
+            .collect();
+        let cursor = picker.cursor.min(choices.len().saturating_sub(1));
+        let mut list = div()
+            .id(("compare-source-list", side))
+            .role(gpui::Role::Menu)
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .max_h(px((ROW + GAP) * VISIBLE_ROWS as f32 - GAP))
+            .overflow_y_scroll()
+            .track_scroll(&picker.scroll);
+        if choices.is_empty() {
+            list = list.child(
+                div()
+                    .p_2()
+                    .text_size(px(size::UI_SECONDARY))
+                    .text_color(c(color::TEXT_SECONDARY))
+                    .child(text(
+                        cx,
+                        "compare-home-source-no-match",
+                        "No matching sources",
+                    )),
+            );
+        }
+        for (position, &(i, (id, title, glyph))) in choices.iter().enumerate() {
+            list = list.child(
+                div()
+                    .id(("compare-source-choice", i))
+                    .debug_selector(move || format!("compare-source-{side}-choice-{i}"))
+                    .role(gpui::Role::MenuItem)
+                    .h(px(ROW))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .cursor_pointer()
+                    .rounded(px(size::R_SM))
+                    .when(position == cursor, |d| d.bg(c(color::SELECTED)))
+                    .hover(|d| d.bg(c(color::HOVER)))
+                    .text_size(px(size::UI_TEXT))
+                    .child(icon(
+                        if selected == id { "check" } else { glyph },
+                        14.,
+                        color::TEXT_SECONDARY,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(title.to_owned()),
+                    )
+                    .on_click(cx.listener(move |ws, _, window, cx| {
+                        ws.choose_comparison_source(side, id, window, cx)
+                    })),
+            );
+        }
+        let ids: Vec<_> = choices.into_iter().map(|(_, (id, _, _))| id).collect();
+        let popup = div()
+            .id(("compare-source-popup", side))
+            .debug_selector(move || format!("compare-source-popup-{side}"))
+            .absolute()
+            .top(px(34.))
+            .left_0()
+            .right_0()
+            .occlude()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded(px(size::R_MD))
+            .border_1()
+            .border_color(c(color::BORDER))
+            .bg(c(color::RAISED))
+            .shadow(theme::elevation(2))
+            .on_mouse_down_out(cx.listener(move |ws, event: &MouseDownEvent, _, cx| {
+                if !trigger_bounds.get().contains(&event.position)
+                    && let Some(form) = &mut ws.comparison_page.form
+                    && form.source_picker.open_side == Some(side)
+                {
+                    form.source_picker.open_side = None;
+                    cx.notify();
+                }
+            }))
+            .on_key_down(cx.listener(move |ws, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "escape" => ws.toggle_comparison_source(side, window, cx),
+                    "enter" => {
+                        if let Some(&id) = ids.get(cursor) {
+                            ws.choose_comparison_source(side, id, window, cx);
+                        }
+                    }
+                    "down" | "up" => {
+                        if !ids.is_empty()
+                            && let Some(form) = &mut ws.comparison_page.form
+                        {
+                            let picker = &mut form.source_picker;
+                            let next = if event.keystroke.key == "down" {
+                                (cursor + 1) % ids.len()
+                            } else {
+                                (cursor + ids.len() - 1) % ids.len()
+                            };
+                            picker.cursor = next;
+                            let step = ROW + GAP;
+                            let top = -f32::from(picker.scroll.offset().y);
+                            let y = top.clamp(
+                                next.saturating_sub(VISIBLE_ROWS - 1) as f32 * step,
+                                next as f32 * step,
+                            );
+                            picker.scroll.set_offset(gpui::point(px(0.), px(-y)));
+                            cx.notify();
+                        }
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(picker.query.clone())
+            .child(list);
+        div()
+            .relative()
+            .child(trigger)
+            .child(gpui::deferred(popup).priority(10))
+    }
+
     fn comparison_form(
         &self,
         form: &Form,
@@ -1061,12 +1361,6 @@ impl Workspace {
                 let active = sources
                     .iter()
                     .find(|source| Some(source.conn.entity_id()) == selected);
-                let local = text(cx, "sftp-find-local-source", "This computer");
-                let source_title = match (active, selected) {
-                    (Some(source), _) => source.title.clone(),
-                    (_, None) => local.clone(),
-                    _ => text(cx, "compare-home-disconnected", "Disconnected source"),
-                };
                 let side_title = if side == 0 {
                     text(cx, "remote-merge-left", "Left")
                 } else {
@@ -1096,69 +1390,7 @@ impl Workspace {
                         ))
                     })
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(side_title))
-                    .child(
-                        Self::button_kind(
-                            ("compare-source", side),
-                            "monitor",
-                            source_title,
-                            ButtonKind::Secondary,
-                        )
-                        .debug_selector(move || format!("compare-source-{side}"))
-                        .overflow_hidden()
-                        .on_click(cx.listener(move |ws, _, _, cx| {
-                            if let Some(form) = ws.comparison_page.form.as_mut() {
-                                form.choose_source =
-                                    (form.choose_source != Some(side)).then_some(side);
-                                cx.notify();
-                            }
-                        })),
-                    )
-                    .when(form.choose_source == Some(side), |d| {
-                        let choices = std::iter::once((None, local, "monitor")).chain(
-                            sources.iter().map(|source| {
-                                (
-                                    Some(source.conn.entity_id()),
-                                    source.title.clone(),
-                                    "server",
-                                )
-                            }),
-                        );
-                        d.child(
-                            div()
-                                .id(("compare-source-list", side))
-                                .max_h(px(160.))
-                                .overflow_y_scroll()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .children(choices.enumerate().map(|(i, (id, title, glyph))| {
-                                    Self::button_kind(
-                                        ("compare-source-choice", i),
-                                        glyph,
-                                        title,
-                                        ButtonKind::Ghost,
-                                    )
-                                    .debug_selector(move || {
-                                        format!("compare-source-{side}-choice-{i}")
-                                    })
-                                    .when(selected == id, |d| d.bg(c(color::SELECTED)))
-                                    .on_click(cx.listener(
-                                        move |ws, _, window, cx| {
-                                            if let Some(form) = ws.comparison_page.form.as_mut() {
-                                                form.choose_source = None;
-                                                if form.sources[side] != id {
-                                                    form.sources[side] = id;
-                                                    form.paths[side].update(cx, |input, cx| {
-                                                        input.set_value("", window, cx)
-                                                    });
-                                                }
-                                                cx.notify();
-                                            }
-                                        },
-                                    ))
-                                })),
-                        )
-                    })
+                    .child(self.comparison_source_picker(form, side, &sources, cx))
                     .child(
                         div()
                             .flex()
@@ -1408,8 +1640,65 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(placeholders(cx), ["Drop a file or enter its path"; 2]);
         click(cx, "compare-home-text");
+        let left_path = cx.debug_bounds("compare-left-path").unwrap();
+        let right_path = cx.debug_bounds("compare-right-path").unwrap();
         click(cx, "compare-source-0");
-        click(cx, "compare-source-0-choice-1");
+        let trigger = cx.debug_bounds("compare-source-0").unwrap();
+        let popup = cx.debug_bounds("compare-source-popup-0").unwrap();
+        assert_eq!(popup.left(), trigger.left());
+        assert_eq!(popup.size.width, trigger.size.width);
+        assert!(popup.top() > trigger.bottom());
+        assert_eq!(cx.debug_bounds("compare-left-path"), Some(left_path));
+        assert_eq!(cx.debug_bounds("compare-right-path"), Some(right_path));
+        click(cx, "compare-source-1");
+        assert!(cx.debug_bounds("compare-source-popup-0").is_none());
+        assert!(cx.debug_bounds("compare-source-popup-1").is_some());
+        click(cx, "compare-left-path");
+        assert!(cx.debug_bounds("compare-source-popup-1").is_none());
+
+        click(cx, "compare-source-0");
+        cx.simulate_input("no-matching-source");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("compare-source-popup-0").is_some());
+        assert!(cx.debug_bounds("compare-source-0-choice-0").is_none());
+        assert!(cx.debug_bounds("compare-source-0-choice-1").is_none());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("compare-source-popup-0").is_none());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("compare-source-0-choice-0").is_some());
+        click(cx, "compare-source-0");
+        assert!(cx.debug_bounds("compare-source-popup-0").is_none());
+
+        let (source_index, source_id) = ws.read_with(cx, |ws, cx| {
+            ws.comparison_sources(cx)
+                .iter()
+                .enumerate()
+                .find(|(_, source)| source.title.contains("imported-000"))
+                .map(|(i, source)| (i, source.conn.entity_id()))
+                .unwrap()
+        });
+        click(cx, "compare-source-0");
+        cx.simulate_input("IMPORTED-000");
+        cx.run_until_parked();
+        let matching = ["compare-source-0-choice-1", "compare-source-0-choice-2"];
+        assert!(cx.debug_bounds(matching[source_index]).is_some());
+        assert!(cx.debug_bounds(matching[1 - source_index]).is_none());
+        assert!(cx.debug_bounds("compare-source-0-choice-0").is_none());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("compare-source-popup-0").is_none());
+        assert_eq!(
+            ws.read_with(cx, |ws, _| ws
+                .comparison_page
+                .form
+                .as_ref()
+                .unwrap()
+                .sources),
+            [Some(source_id), None]
+        );
         assert_eq!(
             placeholders(cx),
             ["Enter an absolute path", "Drop a file or enter its path"]

@@ -260,6 +260,10 @@ pub enum TerminalEvent {
     Submitted,
     /// A sign-in card started or stopped waiting (tab badge), or the connection came up (identity strip).
     Attention,
+    HostKeySaved {
+        host: String,
+        path: std::path::PathBuf,
+    },
     /// Reconnect pressed on the reconnect bar (SSH-012): re-open the bound session into this pane, then call
     /// [`TerminalView::restart`] or [`TerminalView::reconnect_failed`].
     ReconnectRequested(Request),
@@ -832,6 +836,10 @@ impl TerminalView {
                 session: session.clone(),
                 credential: credential.clone(),
                 label: label.clone(),
+            }),
+            AuthEvent::HostKeySaved { host, path } => cx.emit(TerminalEvent::HostKeySaved {
+                host: host.clone(),
+                path: path.clone(),
             }),
             AuthEvent::Note(n) => {
                 push_note(&mut this.notes, n.clone());

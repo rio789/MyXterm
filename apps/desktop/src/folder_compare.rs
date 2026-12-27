@@ -92,7 +92,7 @@ impl FolderRoot {
 
     pub(crate) fn source_label(&self, cx: &App) -> String {
         match &self.source {
-            Source::Local => text(cx, "sftp-find-local-source", "This computer"),
+            Source::Local => text(cx, "remote-compare-local", "Local"),
             Source::Sftp { host, .. } => display_name(host).into_owned(),
         }
     }
@@ -255,7 +255,7 @@ impl CopyStatus {
                     CopyError::File(EditorError::Unsupported) => text(
                         cx,
                         "folder-compare-copy-unsupported",
-                        "Safe replacement is unavailable for this destination.",
+                        "The destination does not support a safe copy.",
                     ),
                     CopyError::File(EditorError::Busy) => text(
                         cx,
@@ -471,9 +471,13 @@ impl FolderCompareView {
         let State::Done(result) = &self.state else {
             return;
         };
-        let Some(row) = result.rows.get(index).filter(|row| row.regular_file_pair) else {
+        let Some(row) = result.rows.get(index) else {
             return;
         };
+        let create = row.missing_file_target == Some(target);
+        if !row.regular_file_pair && !create {
+            return;
+        }
         let [Some(left), Some(right)] = self
             .roots
             .each_ref()
@@ -505,12 +509,18 @@ impl FolderCompareView {
         cx.spawn_in(window, async move |this, cx| {
             let run = async {
                 let source_read = from.read()?;
-                let target_read = to.read()?;
+                let target_read = if create { None } else { Some(to.read()?) };
                 let (original, reviewed) = blocking::unblock(move || {
-                    Ok::<_, CopyError>((source_read.take()?, target_read.take()?))
+                    Ok::<_, CopyError>((
+                        source_read.take()?,
+                        target_read.map(|read| read.take()).transpose()?,
+                    ))
                 })
                 .await?;
-                if original.bytes == reviewed.bytes {
+                if reviewed
+                    .as_ref()
+                    .is_some_and(|file| original.bytes == file.bytes)
+                {
                     return Ok(CopyStatus::AlreadyEqual);
                 }
                 let prompt = this
@@ -529,19 +539,27 @@ impl FolderCompareView {
                         );
                         window.prompt(
                             PromptLevel::Warning,
-                            &text(
-                                cx,
-                                "folder-compare-copy-confirm",
-                                "Overwrite the destination file with the source file?",
-                            ),
+                            &if create {
+                                text(
+                                    cx,
+                                    "folder-compare-copy-create-confirm",
+                                    "Copy to the missing destination?",
+                                )
+                            } else {
+                                text(
+                                    cx,
+                                    "folder-compare-copy-confirm",
+                                    "Overwrite the destination file with the source file?",
+                                )
+                            },
                             Some(&detail),
                             &[
                                 PromptButton::cancel(text(cx, "folder-compare-cancel", "Cancel")),
-                                PromptButton::new(text(
-                                    cx,
-                                    "folder-compare-copy-overwrite",
-                                    "Overwrite file",
-                                )),
+                                PromptButton::new(if create {
+                                    text(cx, "folder-compare-copy-create", "Copy file")
+                                } else {
+                                    text(cx, "folder-compare-copy-overwrite", "Overwrite file")
+                                }),
                             ],
                             cx,
                         )
@@ -559,7 +577,10 @@ impl FolderCompareView {
                     .update_in(cx, |view, _, cx| {
                         view.copy = CopyStatus::Copying;
                         cx.notify();
-                        to.replace(original.bytes, reviewed)
+                        match reviewed {
+                            Some(expected) => to.replace(original.bytes, expected),
+                            None => to.create(original.bytes),
+                        }
                     })
                     .map_err(|_| CopyError::Unconfirmed)??;
                 blocking::unblock(move || write.finish()).await?;
@@ -586,9 +607,17 @@ impl FolderCompareView {
                         CopyStatus::Equal | CopyStatus::AlreadyEqual => {
                             result.rows.remove(index);
                         }
+                        CopyStatus::Different if create => {
+                            let row = &mut result.rows[index];
+                            row.kind = FolderDifferenceKind::Content;
+                            row.regular_file_pair = true;
+                            row.missing_file_target = None;
+                        }
                         CopyStatus::VerifyFailed(_) => {
-                            result.rows[index].kind = FolderDifferenceKind::Unverified;
-                            result.rows[index].regular_file_pair = false;
+                            let row = &mut result.rows[index];
+                            row.kind = FolderDifferenceKind::Unverified;
+                            row.regular_file_pair = false;
+                            row.missing_file_target = None;
                             result.incomplete = true;
                         }
                         _ => {}
@@ -687,7 +716,14 @@ impl FolderCompareView {
                             view.open_difference(index, true, cx);
                         })),
                     )
-                    .children((0..2).filter(|_| !self.copy.busy()).map(|target| {
+            })
+            .children(
+                (0..2)
+                    .filter(|&target| {
+                        !self.copy.busy()
+                            && (row.regular_file_pair || row.missing_file_target == Some(target))
+                    })
+                    .map(|target| {
                         let label = if target == 0 {
                             text(cx, "folder-compare-copy-left", "Copy to left")
                         } else {
@@ -706,8 +742,8 @@ impl FolderCompareView {
                                 view.copy_difference(index, target, window, cx);
                             },
                         ))
-                    }))
-            })
+                    }),
+            )
     }
 }
 

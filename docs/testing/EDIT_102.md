@@ -11,21 +11,26 @@ macOS arm64. Directory comparison and confirmed single-file copying.
 - The file comparison reads the current contents when opened or reloaded. Saved-file text comparison accepts UTF-8 and GB18030 files up to 2 MiB per side. Binary files and unavailable sources display a reason for the affected side.
 
 - On a regular file difference, choose **Copy to left** or **Copy to right**. Check the source and destination in the warning and choose **Overwrite file**. Cancel leaves both files untouched. Only this comparison row is updated after the copy.
+- On a verified regular file listed on one side only, choose the copy action toward
+  the missing side. Review both paths, then choose **Copy file**. The action requires
+  the destination parent directory to exist and never replaces an entry at the destination.
 
 ## Verification
 
 | Area | Evidence |
 | --- | --- |
 | Commander and comparison tab | The macOS GPUI test opened the current local and remote folders through Commander and rendered both roots and the result rows. It verified content differences in a nested file, entries unique to each side, a file versus directory, an ignored log and unchanged source bytes. It then repeated the scan on two independent SFTP connections and got the same results. |
-| File differences from directory results | The macOS GPUI test clicked **查看差异** for a Commander local/SFTP result and double-clicked the same nested result in a comparison between independent SFTP connections. Both routes showed one changed block with the expected left and right contents, source labels, and absolute paths. The directory results persisted and both source files were unchanged. One-sided and type mismatch rows had no action. Reload identified a binary file, a removed file, and a disconnected SFTP source on the right. |
+| File differences from directory results | The macOS GPUI test clicked **查看差异** for a Commander local/SFTP result and double-clicked the same nested result in a comparison between independent SFTP connections. Both routes showed one changed block with the expected left and right contents, source labels, and absolute paths. The directory results persisted and both source files were unchanged. One-sided and type mismatch rows cannot open a text comparison. Reload identified a binary file, a removed file, and a disconnected SFTP source on the right. |
 | Copy from directory results | The macOS GPUI test covered both Commander directions and an overwrite between two independent SFTP connections. It checked the source and destination labels and full paths in the warning, cancellation, exact binary bytes, the removal of the matching row and retention of unrelated rows. It also rejected independent changes to either reviewed file and a replacement SFTP worker during confirmation. |
+| Copy a file missing from one side | The macOS GPUI regression copied files in both directions between local storage and SFTP. It also copied a file between two independent SFTP connections. It checked cancellation, rejection after the source changed, rejection when the destination appeared, and retention of unrelated rows. |
+| Native copy to a missing destination | On macOS 27.3.1 arm64, the Fast app in a fresh portable profile showed the complete source and target paths for both directions. Cancel kept the result visible. Each successful copy removed only its own row. The two destination files matched their sources byte for byte and had mode `0600`. The pre-existing content difference remained and neither directory contained a staging file. |
 | Copy path and size checks | The Files test replaced a destination directory with a symlink after review and verified that neither copy read nor overwrite used it. It also verified an over-limit file is refused. Directory scan tests distinguish changed links from copyable regular file pairs. |
 | Files context menu | The GPUI test selected a folder on one host and opened comparison from another host with the same displayed path. It checked both host identities, blocked comparison with the same root on the same connection and cleared the folder baseline when its source disconnected. |
 | Language | Bundled strings resolve in English and Simplified Chinese with the same interpolation markers. The open comparison tab and local source label update when switching languages. |
 | Scan limits and cancellation | The Files tests cover byte comparison, ignored subtrees, non-followed links, depth and entry limits, over-limit content, and cancellation while the remote subsystem is stalled. An incomplete inventory yields an unverified result for a path whose absence could not be established. |
-| System SSH | An isolated OpenSSH test exercised directory scans on the established control socket and confirmed a local versus remote difference. It also copied a binary fixture through the guarded replacement path, preserving the destination mode and leaving no staging file. |
-| Regression | 849 desktop tests passed and 46 were ignored by default. Files passed 119 unit tests and 24 integration tests in the default run. The isolated OpenSSH test passed separately. |
-| Packaging | The macOS Fast App rebuilt and passed strict signature verification. The packager retained debug information because `rust-objcopy` could not load `libLLVM.dylib`. The installed GUI was not manually checked against real hosts. |
+| System SSH | An isolated macOS OpenSSH test exercised directory scans on the established control socket and confirmed a local versus remote difference. It tested replacement with the original mode and creation with mode `0600`. The newly created binary file contained the exact fixture bytes. A second creation attempt returned a conflict and left the file unchanged. Neither operation left a staging file. |
+| Regression | On macOS arm64, 873 desktop tests passed and 48 were ignored. Files passed 120 unit tests and 24 integration tests in the default run. The comparison core passed 12 tests and the comparison engine CLI passed 5. The isolated OpenSSH test passed separately. |
+| Packaging | The macOS Fast app rebuilt and passed strict ad-hoc signature verification. The packager retained debug information because `rust-objcopy` could not load `libLLVM.dylib`. This bundle was not notarized or checked in the native UI against external SFTP hosts. |
 
 ## Scope and limits
 
@@ -34,8 +39,10 @@ Each side can scan up to 128 directories, 8,192 entries, 16 levels below the roo
 It does not provide a snapshot, and SFTP has no atomic no-follow open. Paths and attributes are
 checked around reads. An in-progress OS call can delay local cancellation.
 
-Copy supports pairs of existing regular files, including binary files, up to 2 MiB each. It does not
-create missing targets or directories. The destination must support the existing editor's staged
+Copy supports regular files, including binary files, up to 2 MiB each. Copying to
+a missing destination uses a staged file with private permissions and a no-overwrite
+commit. SFTP creation requires `hardlink@openssh.com`. The operation does not copy
+permissions from the source or create parent directories. For existing files, the destination must support the existing editor's staged
 replacement, including OpenSSH POSIX rename for SFTP. Local replacement is supported on macOS.
 Paths with symbolic-link components are rejected by the preflight and rechecks. SFTP v3 and macOS
 do not provide a compare-and-swap rename. Another process can still change a path or file between the

@@ -721,7 +721,10 @@ fn connecting_line(cx: &App, label: &str) -> String {
 }
 
 // Substitute in a single pass so placeholders in a hostname or user name remain literal.
-fn fill_connection_line(template: &str, values: [(&str, &str); 5]) -> String {
+pub(crate) fn fill_connection_line<const N: usize>(
+    template: &str,
+    values: [(&str, &str); N],
+) -> String {
     template
         .split('%')
         .enumerate()

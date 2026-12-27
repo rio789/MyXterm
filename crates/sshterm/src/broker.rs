@@ -352,6 +352,11 @@ pub enum Reply {
     Confirm(bool),
 }
 
+enum ReleaseNote {
+    Plain(String),
+    NewlyTrusted(String),
+}
+
 /// A question waiting for the user. Dropping it answers Cancel.
 #[derive(Debug)]
 pub struct Card {
@@ -359,6 +364,8 @@ pub struct Card {
     /// Why this card is shown, when the reason matters ("the stored password was rejected", "host key trusted just
     /// now, so the stored password wasn't sent", ...). Ours, never server text.
     pub note: Option<String>,
+    /// Stored credential withheld on the first connection to a newly trusted host.
+    pub newly_trusted_credential: Option<String>,
     /// Whether the card offers "Remember this password".
     pub remember: RememberOffer,
     pub(crate) reply: oneshot::Sender<Reply>,
@@ -386,6 +393,7 @@ impl Card {
             Card {
                 ask,
                 note,
+                newly_trusted_credential: None,
                 remember,
                 reply,
             },
@@ -555,6 +563,10 @@ pub enum Request {
         text: Unverified,
     },
     Note(Note),
+    HostKeySaved {
+        host: String,
+        path: PathBuf,
+    },
     Connected(Connected),
     Failed(Failure),
     /// System OpenSSH: OpenSSH confirmed that the pane's connection is signed in (its ControlMaster is up). The
@@ -764,13 +776,20 @@ impl UiBroker {
         self.send(Request::Failed(Failure::from_error(e)));
     }
 
-    async fn ask(&self, ask: Ask, note: Option<String>, remember: RememberOffer) -> Reply {
+    async fn ask(
+        &self,
+        ask: Ask,
+        note: Option<String>,
+        newly_trusted_credential: Option<String>,
+        remember: RememberOffer,
+    ) -> Reply {
         let (reply, rx) = oneshot::channel();
         if self
             .tx
             .send(Request::Card(Card {
                 ask,
                 note,
+                newly_trusted_credential,
                 remember,
                 reply,
             }))
@@ -808,11 +827,16 @@ impl UiBroker {
     }
 
     /// The stored password for `p`, or why not (a note for the manual card; `None` = nothing worth saying).
-    async fn try_release(&self, p: &Prompt, kbd_first: bool) -> Result<Secret, Option<String>> {
+    async fn try_release(
+        &self,
+        p: &Prompt,
+        kbd_first: bool,
+    ) -> Result<Secret, Option<ReleaseNote>> {
+        let plain = |text| Some(ReleaseNote::Plain(text));
         let kbd = p.kind.tag() == PromptKindTag::KeyboardInteractive;
         let Some(planned) = self.planned(&p.hop) else {
             if !p.hop.is_target() && self.plan.target.is_some() && !kbd && p.attempt == 1 {
-                return Err(Some(format!(
+                return Err(plain(format!(
                     "The target's stored credential is never sent to a jump host. Type the password for {}@{}.",
                     p.hop.user, p.hop.host
                 )));
@@ -828,20 +852,18 @@ impl UiBroker {
             return Err(None);
         }
         if kbd && kbd_declined_set().contains(&plan.id) {
-            return Err(Some(format!(
+            return Err(plain(format!(
                 "\"{label}\" isn't used for keyboard-interactive questions again in this run: an earlier sign-in with it failed there. Type the answer."
             )));
         }
         if let Some(provider) = plan.external {
-            return Err(Some(format!(
+            return Err(plain(format!(
                 "\"{label}\" comes from {}; using it at sign-in is not enabled yet. Type the password.",
                 provider.name()
             )));
         }
         if p.host_key_first_use || p.host_key_status != Some(HostKeyStatus::Known) {
-            return Err(Some(format!(
-                "\"{label}\" wasn't sent automatically because this host's key was trusted just now. Type the password this time."
-            )));
+            return Err(Some(ReleaseNote::NewlyTrusted(label.clone())));
         }
         let engine_ok = if kbd {
             p.may_answer_with_stored_secret()
@@ -854,7 +876,7 @@ impl UiBroker {
             return Err(None);
         }
         if p.hop.host != s.host || p.hop.port != s.port || p.hop.user != s.user {
-            return Err(Some(format!(
+            return Err(plain(format!(
                 "\"{label}\" belongs to {}@{}; this prompt is for {}@{}.",
                 s.user, s.host, p.hop.user, p.hop.host
             )));
@@ -862,20 +884,20 @@ impl UiBroker {
         if let Some(u) = &plan.username
             && *u != p.hop.user
         {
-            return Err(Some(format!(
+            return Err(plain(format!(
                 "\"{label}\" is for user {u}; this sign-in is for {}.",
                 p.hop.user
             )));
         }
         let Some(vault) = self.vault.clone() else {
-            return Err(Some(format!(
+            return Err(plain(format!(
                 "The credential store isn't available, so \"{label}\" can't be used."
             )));
         };
         {
             let mut st = self.state();
             if !st.released.insert(p.hop.index) {
-                return Err(Some(format!(
+                return Err(plain(format!(
                     "\"{label}\" was already used on this connection."
                 )));
             }
@@ -885,7 +907,7 @@ impl UiBroker {
                 hop: p.hop.clone(),
                 credential: label.clone(),
             };
-            match self.ask(ask, None, RememberOffer::None).await {
+            match self.ask(ask, None, None, RememberOffer::None).await {
                 Reply::Confirm(true) => {}
                 _ => return Err(None),
             }
@@ -909,7 +931,7 @@ impl UiBroker {
             Ok(rt) => match rt.spawn_blocking(release).await {
                 Ok(r) => r,
                 Err(_) => {
-                    return Err(Some(format!(
+                    return Err(plain(format!(
                         "Reading \"{label}\" failed unexpectedly. Type the password."
                     )));
                 }
@@ -932,7 +954,7 @@ impl UiBroker {
                     });
                     Ok(secret)
                 }
-                Err(_) => Err(Some(format!(
+                Err(_) => Err(plain(format!(
                     "\"{label}\" isn't valid text, so it can't be sent as a password. Type the password."
                 ))),
             },
@@ -940,29 +962,29 @@ impl UiBroker {
                 let mut st = self.state();
                 refused(&mut st);
                 st.refused.insert(p.hop.index);
-                Err(Some(rejected_text(label)))
+                Err(plain(rejected_text(label)))
             }
             Err(jettyterm_vault::Error::HostNotAllowed { host, .. }) => {
                 refused(&mut self.state());
-                Err(Some(format!(
+                Err(plain(format!(
                     "\"{label}\" isn't allowed for {host} (its host list doesn't include it). Type the password or edit the credential."
                 )))
             }
             Err(jettyterm_vault::Error::AnyHostToProd(_)) => {
                 refused(&mut self.state());
-                Err(Some(format!(
+                Err(plain(format!(
                     "\"{label}\" allows any host, so it isn't sent to a PROD session. Type the password, or give the credential an explicit host list."
                 )))
             }
             Err(jettyterm_vault::Error::ScopeNotExact { host, .. }) => {
                 refused(&mut self.state());
-                Err(Some(format!(
+                Err(plain(format!(
                     "\"{label}\" matches {host} only through a wildcard; a jump host gets only a credential that lists it exactly. Type the password or edit the credential."
                 )))
             }
             Err(e) => {
                 refused(&mut self.state());
-                Err(Some(format!("\"{label}\" couldn't be used: {e}.")))
+                Err(plain(format!("\"{label}\" couldn't be used: {e}.")))
             }
         }
     }
@@ -1205,7 +1227,7 @@ impl UiBroker {
                         user,
                         credential: label.clone(),
                     };
-                    match me.ask(ask, None, RememberOffer::None).await {
+                    match me.ask(ask, None, None, RememberOffer::None).await {
                         Reply::Confirm(true) => {}
                         _ => return Err("proxy sign-in was not confirmed".into()),
                     }
@@ -1287,13 +1309,12 @@ impl UiBroker {
             let path = path.clone();
             let work = move || {
                 let r = save_key(&path, &hop, &key);
-                let text = match r {
-                    Ok(()) => Note {
-                        level: NoteLevel::Info,
-                        text: format!("Saved the host key of {} to {}.", hop.host, path.display()),
-                        action: None,
+                let request = match r {
+                    Ok(()) => Request::HostKeySaved {
+                        host: hop.host,
+                        path,
                     },
-                    Err(e) => Note {
+                    Err(e) => Request::Note(Note {
                         level: NoteLevel::Warn,
                         text: format!(
                             "Couldn't save the host key of {} to {}: {e}. It was trusted for this connection only.",
@@ -1301,9 +1322,9 @@ impl UiBroker {
                             path.display()
                         ),
                         action: None,
-                    },
+                    }),
                 };
-                let _ = tx.try_send(Request::Note(text));
+                let _ = tx.try_send(request);
             };
             match tokio::runtime::Handle::try_current() {
                 Ok(rt) => drop(rt.spawn_blocking(work)),
@@ -1435,7 +1456,7 @@ impl Broker for UiBroker {
                 credential: plan.label.clone(),
             };
             if !matches!(
-                self.ask(ask, None, RememberOffer::None).await,
+                self.ask(ask, None, None, RememberOffer::None).await,
                 Reply::Confirm(true)
             ) {
                 return Err("SSH key use cancelled".into());
@@ -1518,6 +1539,7 @@ impl Broker for UiBroker {
             false
         };
         let mut note = None;
+        let mut newly_trusted_credential = None;
         let secret_question = matches!(
             tag,
             PromptKindTag::Password | PromptKindTag::KeyboardInteractive
@@ -1544,7 +1566,11 @@ impl Broker for UiBroker {
                         Answer::Responses(vec![secret])
                     };
                 }
-                Err(n) => note = n,
+                Err(Some(ReleaseNote::Plain(text))) => note = Some(text),
+                Err(Some(ReleaseNote::NewlyTrusted(label))) => {
+                    newly_trusted_credential = Some(label)
+                }
+                Err(None) => {}
             }
         }
         if note.is_none() && p.attempt > 1 {
@@ -1563,6 +1589,7 @@ impl Broker for UiBroker {
         let saved_just_refused = p.attempt == 1
             || (p.attempt == 2 && self.state().stored_rejected.contains_key(&p.hop.index));
         if matches!(offer, RememberOffer::Update { .. }) && saved_just_refused {
+            newly_trusted_credential = None;
             note = Some(jettyterm_vault::remember::refused_text(&p.hop.user));
         }
         if let Some(k) = key_files {
@@ -1573,7 +1600,15 @@ impl Broker for UiBroker {
         }
         let save = (p.hop.clone(), p.host_key.clone());
         let prompt = p.clone();
-        match self.ask(Ask::Ssh(Box::new(p)), note, offer.clone()).await {
+        match self
+            .ask(
+                Ask::Ssh(Box::new(p)),
+                note,
+                newly_trusted_credential,
+                offer.clone(),
+            )
+            .await
+        {
             Reply::AnswerAndRemember(a) => {
                 match &a {
                     Answer::Secret(s) if tag == PromptKindTag::Password => {
