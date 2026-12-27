@@ -1,0 +1,40 @@
+services:
+  jettyterm-linux-arm64:
+    platform: linux/arm64
+    build:
+      context: .
+      dockerfile: docker/jettyterm-build/linux/Dockerfile
+    image: jettyterm-linux-arm64-build
+    volumes:
+      - .:/workspace
+      - ./target/container-linux-arm64:/out
+
+  jettyterm-linux:
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: docker/jettyterm-build/linux/Dockerfile
+    image: jettyterm-linux-build
+    volumes:
+      - .:/workspace
+      - ./target/container-linux:/out
+
+  jettyterm-windows:
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: docker/jettyterm-build/windows/Dockerfile
+    image: jettyterm-windows-build
+    volumes:
+      - .:/workspace
+      - ./target/container-windows:/out
+
+  jettyterm-windows-arm64:
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: docker/jettyterm-build/windows-arm64/Dockerfile
+    image: jettyterm-windows-arm64-build
+    volumes:
+      - .:/workspace
+      - ./target/container-windows-arm64:/out

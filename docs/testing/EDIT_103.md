@@ -116,3 +116,38 @@ The persistence follow-up verified a SQLite round trip with a profile that initi
 only the session sidebar width. The GPUI regression dragged the comparison divider and
 reopened a workspace from the same profile, checking the restored width at two window sizes.
 The macOS arm64 desktop suite passed 873 tests and ignored 48. A manual app restart was not tested.
+
+## Follow-up verification
+
+The shared comparison core and CLI suites passed, including the slow-link scale cases. The
+standalone comparison core and CLI also pass `cargo check --target x86_64-pc-windows-gnu` and
+`cargo check --target x86_64-unknown-linux-gnu`. These checks do not establish desktop runtime
+acceptance on Windows or Linux.
+
+A live connected SFTP source was exercised from Compare against a local file. Read-only
+hexadecimal comparison displayed the remote `/root/.bashrc` and local fixture
+`/tmp/jettyterm-compare-check/left.txt` with differences. No save or merge operation ran.
+Finder drag-and-drop was prepared with a temporary fixture, but the cross-window drag was not
+completed and remains unverified. External SSH hosts, Windows/Linux desktop runtime, and
+Developer ID signing and notarization remain pending.
+
+An attempted Windows desktop `cargo check --target x86_64-pc-windows-gnu` could not reach
+the desktop crate because the host has no `x86_64-w64-mingw32-gcc`; `aws-lc-sys` stopped
+while building jitterentropy. This is an environment blocker, not Windows desktop runtime
+evidence. A Windows build host or MinGW toolchain is required for that check.
+
+The corresponding Linux desktop check is also blocked by the missing `x86_64-linux-gnu-gcc`
+cross compiler while building `aws-lc-sys`. The existing Linux guest binary is evidence of a
+previous build, not a fresh runtime verification of the current worktree.
+
+The available Windows VM contains a previous JettyTerm executable, but launching it fails
+during GPUI DirectX initialization because the VM reports no DXGI adapter (`0x887A0002`). This
+does not verify the current worktree and does not establish Windows UI acceptance.
+
+Owner-provided screenshots from the actual application run verify the Chinese text comparison
+view and folder comparison view. They show side-by-side sources, difference navigation,
+comparison rules and display options, comparison history grouped under Today, and folder rows
+for content and one-sided differences. These screenshots count as manual acceptance evidence
+for the text and folder result views, comparison history, and the shown Chinese layout. They do
+not cover Finder drag-and-drop, sidebar restoration after an app restart, Windows/Linux desktop
+runtime, external SSH hosts, or signing and notarization.

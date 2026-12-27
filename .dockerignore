@@ -1,0 +1,6 @@
+.git
+.codegraph
+target
+node_modules
+website/node_modules
+**/.DS_Store
