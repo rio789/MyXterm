@@ -86,6 +86,7 @@ enum Operation {
     Read,
     Replace(Vec<u8>, EditorRevision),
     Create(Vec<u8>),
+    Delete(EditorRevision),
 }
 
 impl fmt::Debug for Job {
@@ -130,6 +131,15 @@ impl Files {
     /// Create a comparison destination without overwriting any existing entry.
     pub fn create_folder_copy(&self, path: String, bytes: Vec<u8>) -> mpsc::Receiver<Outcome> {
         self.queue_editor(path, Operation::Create(bytes), true)
+    }
+
+    /// Remove a reviewed regular file on its original file session.
+    pub fn delete_folder_file(
+        &self,
+        path: String,
+        expected: EditorRevision,
+    ) -> mpsc::Receiver<Outcome> {
+        self.queue_editor(path, Operation::Delete(expected), true)
     }
 
     fn queue_editor(
@@ -224,6 +234,28 @@ impl Job {
             return create(s, path, bytes, control).await;
         }
         self.check_canonical(s).await?;
+        if let Operation::Delete(expected) = &self.operation {
+            let file = snapshot(s, path).await?;
+            self.check_canonical(s).await?;
+            if file.revision != *expected || stat(s, path).await? != expected.attrs {
+                return Err(EditorError::Conflict);
+            }
+            if control.closed.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(remote("The file session closed before deletion."));
+            }
+            // SFTP REMOVE is path-based. The final stat and REMOVE are separate operations.
+            s.remove_file(path).await.map_err(|error| match error {
+                SftpError::Status(_) => remote(error),
+                _ => EditorError::Verification,
+            })?;
+            let parent = parent_remote(path);
+            if s.canonicalize(&parent).await.ok().as_deref() != Some(parent.as_str())
+                || check_missing(s, path).await.is_err()
+            {
+                return Err(EditorError::Verification);
+            }
+            return Ok(file);
+        }
         let Operation::Replace(bytes, expected) = &self.operation else {
             let file = snapshot(s, path).await?;
             self.check_canonical(s).await?;

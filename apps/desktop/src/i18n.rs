@@ -608,7 +608,7 @@ mod tests {
     #[test]
     fn folder_comparison_strings_resolve_in_both_languages() {
         for marker in ["$path", "$source", "$count", "$reason"] {
-            check_file_strings("folder-compare-", marker, 43);
+            check_file_strings("folder-compare-", marker, 53);
         }
     }
 

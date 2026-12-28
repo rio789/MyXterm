@@ -2588,9 +2588,9 @@ acceptance = '''
 4. Open a line comparison from a content difference by button or double-click. Preserve the left and right hosts, absolute paths, and directory results. Apply the existing text limits to the currently saved files and show an error if a source becomes unavailable.
 5. Copy an existing regular file over its counterpart from a content difference row. Confirm the direction and both complete file locations. Reject a changed reviewed revision or replaced file connection. Recompare only the copied row and retain all other results.
 6. Copy a verified one-sided regular file to the missing side when its parent already exists there. Confirm both paths and write only to a free destination. Refuse changed sources, a newly occupied destination or a replaced connection. Update only the affected row.
-7. Delete from the comparison view with explicit confirmation. Pending.
+7. Delete one verified regular file from a content difference or a one-sided row. Confirm permanent deletion with the side, source and full path. Reject revision changes during review and replaced file connections. After confirming removal, update only the affected row.
 '''
-notes = "Recursive scanning, file differences, confirmed single-file overwrite and copying to a missing destination are implemented. See UI_SPEC §2.22.1 and docs/testing/EDIT_102.md. Creating parent directories, bulk copy and deletion are outside this slice. Windows and Linux desktop acceptance is deferred."
+notes = "Recursive scanning, file differences, confirmed single-file overwrite, copying to a missing destination, and confirmed single-file deletion are implemented. See UI_SPEC §2.22.1 and docs/testing/EDIT_102.md. The macOS arm64 Fast app passed native non-loopback SFTP acceptance for copying to a missing destination in both directions, destination conflict rejection, and confirmed single-file deletion. Creating parent directories, bulk operations and directory deletion are outside this slice. Windows and Linux desktop acceptance is deferred."
 
 [[feature]]
 id = "API-101"

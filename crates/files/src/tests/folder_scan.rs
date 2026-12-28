@@ -20,6 +20,12 @@ fn row(path: &str, kind: FolderDifferenceKind) -> FolderDifference {
         kind,
         regular_file_pair: kind == FolderDifferenceKind::Content,
         missing_file_target: None,
+        deletable: match kind {
+            FolderDifferenceKind::Content => [true, true],
+            FolderDifferenceKind::LeftOnly => [true, false],
+            FolderDifferenceKind::RightOnly => [false, true],
+            _ => [false; 2],
+        },
     }
 }
 
@@ -88,6 +94,7 @@ fn assert_complete(diff: FolderComparison) {
         #[cfg(unix)]
         FolderDifference {
             regular_file_pair: false,
+            deletable: [false; 2],
             ..row("changed-link", Content)
         },
         FolderDifference {
@@ -135,6 +142,15 @@ fn missing_file_copy_requires_a_verified_file_and_an_existing_destination_parent
             .collect::<Vec<_>>(),
         [("shared/eligible", 1)]
     );
+    assert_eq!(
+        diff.rows
+            .iter()
+            .filter(|row| row.deletable[0])
+            .map(|row| row.path.as_str())
+            .collect::<Vec<_>>(),
+        ["one-side/nested", "shared/eligible"]
+    );
+    assert!(diff.rows.iter().all(|row| !row.deletable[1]));
 }
 
 #[test]
@@ -225,7 +241,10 @@ fn folder_scan_local_limits_keep_unverified_content_and_absence_visible() {
     assert!(diff.incomplete);
     assert!(diff.rows.contains(&row("large", Unverified)));
     assert!(diff.rows.contains(&row("missing", Unverified)));
-    assert!(diff.rows.contains(&row("deep", LeftOnly)));
+    assert!(diff.rows.contains(&FolderDifference {
+        deletable: [false; 2],
+        ..row("deep", LeftOnly)
+    }));
 }
 
 #[cfg(unix)]
@@ -279,7 +298,10 @@ fn folder_scan_sftp_limit_keeps_content_and_absence_unverified() {
     assert!(diff.incomplete);
     assert!(diff.rows.contains(&row("missing", Unverified)));
     assert!(diff.rows.contains(&row("large", Unverified)));
-    assert!(diff.rows.contains(&row("deep", LeftOnly)));
+    assert!(diff.rows.contains(&FolderDifference {
+        deletable: [false; 2],
+        ..row("deep", LeftOnly)
+    }));
 }
 
 #[test]

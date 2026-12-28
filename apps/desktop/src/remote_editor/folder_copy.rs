@@ -55,6 +55,7 @@ pub(crate) struct Write(PendingWrite);
 enum PendingWrite {
     Local(PathBuf, Vec<u8>, local_file::LocalRevision),
     CreateLocal(PathBuf, Vec<u8>),
+    DeleteLocal(PathBuf, local_file::LocalRevision),
     Sftp(mpsc::Receiver<Result<EditorFile, EditorError>>),
 }
 
@@ -117,6 +118,37 @@ impl Endpoint {
         }
     }
 
+    pub(crate) fn check_binding(&self, file: &ComparisonSource, cx: &App) -> Result<(), CopyError> {
+        match (self, Self::bind(file, cx)?) {
+            (Self::Local(path), Self::Local(current)) if *path == current => Ok(()),
+            (
+                Self::Sftp { path, worker },
+                Self::Sftp {
+                    path: current,
+                    worker: live,
+                },
+            ) if *path == current && worker.ptr_eq(&live) => Ok(()),
+            _ => Err(CopyError::Disconnected),
+        }
+    }
+
+    pub(crate) fn delete(&self, expected: Snapshot) -> Result<Write, CopyError> {
+        match (self, expected.revision) {
+            (Self::Local(path), Revision::Local(revision)) => {
+                Ok(Write(PendingWrite::DeleteLocal(path.clone(), revision)))
+            }
+            (Self::Sftp { path, worker }, Revision::Sftp(revision)) => {
+                Ok(Write(PendingWrite::Sftp(
+                    worker
+                        .upgrade()
+                        .ok_or(CopyError::Disconnected)?
+                        .delete_folder_file(path.clone(), revision),
+                )))
+            }
+            _ => Err(EditorError::Conflict.into()),
+        }
+    }
+
     pub(crate) fn create(&self, bytes: Vec<u8>) -> Result<Write, CopyError> {
         match self {
             Self::Local(path) => Ok(Write(PendingWrite::CreateLocal(path.clone(), bytes))),
@@ -176,6 +208,21 @@ impl Write {
                 local_file::save(&path, &bytes, &revision)?;
             }
             PendingWrite::CreateLocal(path, bytes) => create_local(&path, &bytes)?,
+            PendingWrite::DeleteLocal(path, expected) => {
+                canonical_file(&path)?;
+                let (_, current) = local_file::read(&path)?;
+                canonical_file(&path)?;
+                if current != expected {
+                    return Err(EditorError::Conflict.into());
+                }
+                std::fs::remove_file(&path).map_err(|err| EditorError::Remote(err.to_string()))?;
+                let parent = path.parent().ok_or(EditorError::Verification)?;
+                if canonical_file(parent).is_err()
+                    || !matches!(path.symlink_metadata(), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+                {
+                    return Err(EditorError::Verification.into());
+                }
+            }
             PendingWrite::Sftp(reply) => {
                 reply.recv().map_err(|_| CopyError::Unconfirmed)??;
             }

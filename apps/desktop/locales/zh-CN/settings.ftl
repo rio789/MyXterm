@@ -247,7 +247,7 @@ settings-row-vnc-client-help = 默认使用此电脑上的 VNC 应用，例如�
 settings-row-toolbar-seconds-label = 远程工具栏自动隐藏时间
 settings-row-toolbar-seconds-help = 鼠标移出后，未固定的 RDP 或 VNC 工具栏会在指定时间后收起。
 settings-row-rdp-clipboard-label = RDP 标签页剪贴板
-settings-row-rdp-clipboard-help = 可在此电脑与远程会话之间复制和粘贴文本。只有你正在操作该标签页且远程会话请求文本时，才会发送本地文本。只有刚操作过标签页时，远程复制的文本才会进入本地剪贴板，否则会显示“复制远程文本”。PROD 主机仅在你执行粘贴时接收文本，多行文本需要再次粘贴确认。在 macOS 上，⌘C、⌘X 和 ⌘V 会转为 Ctrl 组合键。非 PROD 主机支持文件传输：远程复制文件后会显示“保存 N 个远程文件…”，选择目录后才下载，且不会覆盖文件。可通过“发送文件…”，将文件拖到远程桌面，或粘贴在 Finder 或文件资源管理器中复制的文件。离开该标签页时，本地文件会从远程剪贴板移除。暂不支持文件夹。
+settings-row-rdp-clipboard-help = 可在此电脑与远程会话之间复制和粘贴文本。只有你正在操作该标签页且远程会话请求文本时，才会发送本地文本。只有刚操作过标签页时，远程复制的文本才会进入本地剪贴板，否则会显示“复制远程文本”。PROD 主机仅在你执行粘贴时接收文本，多行文本需要再次粘贴确认。在 macOS 上，⌘C、⌘X 和 ⌘V 会转为 Ctrl 组合键。非 PROD 主机支持文件传输：远程复制文件后会显示“保存 N 个远程文件…”，选择目录后才下载，且不会覆盖文件。可通过“发送文件…”，将文件拖到远程桌面，或粘贴在 Finder 或文件资源管理器中复制的文件。离开该标签页时，本地文件会从远程剪贴板移除。文件夹会连同其中的文件递归复制。
 
 settings-row-restore-last-session-label = 启动时恢复上次会话
 settings-row-restore-last-session-help = 重新打开上次的标签页，各标签页等待手动连接。打开的标签页（包括未保存的主机和文件夹）记录在 last-session.toml 中，关闭此设置会删除该文件。
@@ -830,3 +830,14 @@ folder-compare-copy-unconfirmed = 请检查文件后再试。
 folder-compare-copy-conflict = 确认期间文件发生变化。请重新比较后再复制。
 folder-compare-copy-unsupported = 此目标不支持安全复制。
 folder-compare-copy-disconnected = 文件连接已断开或已重新建立。
+
+folder-compare-delete-left = 删除左侧
+folder-compare-delete-right = 删除右侧
+folder-compare-delete-confirm = 永久删除此文件？
+folder-compare-delete-file = 删除文件
+folder-compare-delete-checking = 正在检查所选文件…
+folder-compare-delete-running = 正在删除并核验所选文件…
+folder-compare-delete-done = 文件已删除。
+folder-compare-delete-failed = 无法确认文件已删除。$reason
+folder-compare-delete-conflict = 所选文件在确认期间发生了变化。请重新比较后再删除。
+folder-compare-delete-unsupported = 无法获取验证删除所需的文件属性。

@@ -244,7 +244,12 @@ impl Shared {
         let descriptors = files
             .iter()
             .map(|f| {
-                let mut d = FileDescriptor::new(f.name.clone());
+                let (relative_path, name) = f
+                    .name
+                    .rsplit_once('\\')
+                    .map_or((None, f.name.as_str()), |(p, n)| (Some(p.to_string()), n));
+                let mut d = FileDescriptor::new(name);
+                d.relative_path = relative_path;
                 d.attributes = Some(ClipboardFileAttributes::NORMAL);
                 d.last_write_time = Some(
                     f.mtime
@@ -335,12 +340,11 @@ impl Shared {
 /// A name the crate's `initiate_file_copy` keeps unchanged (MS-RDPECLIP 2.2.5.2.3.1, FILECLIP_NO_FILE_PATHS): a
 /// non-empty base name of at most 259 UTF-16 units, no path separators or drive prefix.
 fn offerable(f: &LocalFile) -> bool {
+    let parts: Vec<&str> = f.name.split('\\').collect();
     !f.name.is_empty()
-        && f.name.len() <= MAX_FILE_NAME
+        && parts.iter().all(|p| !p.is_empty() && *p != "." && *p != ".." && !p.contains(':'))
+        && parts.last().is_some_and(|p| p.len() <= MAX_FILE_NAME)
         && f.name.encode_utf16().count() <= 259
-        && !f.name.contains(['/', '\\', ':'])
-        && f.name != "."
-        && f.name != ".."
 }
 
 fn text_formats() -> Vec<ClipboardFormat> {

@@ -176,6 +176,10 @@ enum CopyStatus {
     Idle,
     Preparing,
     Copying,
+    ReviewingDelete,
+    Deleting,
+    Deleted,
+    DeleteFailed(CopyError),
     Equal,
     AlreadyEqual,
     Different,
@@ -185,13 +189,27 @@ enum CopyStatus {
 
 impl CopyStatus {
     fn busy(&self) -> bool {
-        matches!(self, Self::Preparing | Self::Copying)
+        matches!(
+            self,
+            Self::Preparing | Self::Copying | Self::ReviewingDelete | Self::Deleting
+        )
     }
 
     fn message(&self, cx: &App) -> String {
         match self {
             Self::Idle => String::new(),
             Self::Preparing => text(cx, "folder-compare-copy-preparing", "Checking both files…"),
+            Self::ReviewingDelete => text(
+                cx,
+                "folder-compare-delete-checking",
+                "Checking the selected file…",
+            ),
+            Self::Deleting => text(
+                cx,
+                "folder-compare-delete-running",
+                "Deleting and checking the selected file…",
+            ),
+            Self::Deleted => text(cx, "folder-compare-delete-done", "File deleted."),
             Self::Copying => text(
                 cx,
                 "folder-compare-copy-running",
@@ -212,8 +230,15 @@ impl CopyStatus {
                 "folder-compare-copy-different",
                 "Copied, but the files still differ.",
             ),
-            Self::Failed(error) | Self::VerifyFailed(error) => {
-                let message = if matches!(self, Self::VerifyFailed(_)) {
+            Self::Failed(error) | Self::VerifyFailed(error) | Self::DeleteFailed(error) => {
+                let deleting = matches!(self, Self::DeleteFailed(_));
+                let message = if deleting {
+                    text(
+                        cx,
+                        "folder-compare-delete-failed",
+                        "Deletion could not be confirmed. $reason",
+                    )
+                } else if matches!(self, Self::VerifyFailed(_)) {
                     text(
                         cx,
                         "folder-compare-copy-verify-failed",
@@ -237,6 +262,11 @@ impl CopyStatus {
                         "folder-compare-copy-unconfirmed",
                         "Check the files before retrying.",
                     ),
+                    CopyError::File(EditorError::Conflict) if deleting => text(
+                        cx,
+                        "folder-compare-delete-conflict",
+                        "The selected file changed during review. Compare again before deleting.",
+                    ),
                     CopyError::File(EditorError::Conflict) => text(
                         cx,
                         "folder-compare-copy-conflict",
@@ -251,6 +281,11 @@ impl CopyStatus {
                         cx,
                         "remote-compare-unsafe",
                         "Comparison requires regular files. Symbolic links are not followed.",
+                    ),
+                    CopyError::File(EditorError::Unsupported) if deleting => text(
+                        cx,
+                        "folder-compare-delete-unsupported",
+                        "The file attributes needed to verify deletion are unavailable.",
                     ),
                     CopyError::File(EditorError::Unsupported) => text(
                         cx,
@@ -612,12 +647,129 @@ impl FolderCompareView {
                             row.kind = FolderDifferenceKind::Content;
                             row.regular_file_pair = true;
                             row.missing_file_target = None;
+                            row.deletable = [true; 2];
                         }
                         CopyStatus::VerifyFailed(_) => {
                             let row = &mut result.rows[index];
                             row.kind = FolderDifferenceKind::Unverified;
                             row.regular_file_pair = false;
                             row.missing_file_target = None;
+                            row.deletable = [false; 2];
+                            result.incomplete = true;
+                        }
+                        _ => {}
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn delete_difference(
+        &mut self,
+        index: usize,
+        side: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.copy.busy() {
+            return;
+        }
+        let State::Done(result) = &self.state else {
+            return;
+        };
+        let Some(row) = result.rows.get(index).filter(|row| row.deletable[side]) else {
+            return;
+        };
+        let Some(source) = self.roots[side].comparison_source(&row.path) else {
+            return;
+        };
+        let endpoint = match Endpoint::bind(&source, cx) {
+            Ok(endpoint) => endpoint,
+            Err(error) => {
+                self.copy = CopyStatus::DeleteFailed(error);
+                cx.notify();
+                return;
+            }
+        };
+        self.copy = CopyStatus::ReviewingDelete;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let run = async {
+                let read = endpoint.read()?;
+                let reviewed = blocking::unblock(move || read.take()).await?;
+                let prompt = this
+                    .update_in(cx, |_, window, cx| {
+                        let prod = source
+                            .environment()
+                            .is_some_and(jettyterm_sessions::is_prod_env);
+                        let detail = format!(
+                            "{}\n{}{}",
+                            Self::side(side, cx),
+                            if prod { "PROD · " } else { "" },
+                            source.label(cx),
+                        );
+                        window.prompt(
+                            PromptLevel::Warning,
+                            &text(
+                                cx,
+                                "folder-compare-delete-confirm",
+                                "Permanently delete this file?",
+                            ),
+                            Some(&detail),
+                            &[
+                                PromptButton::cancel(text(cx, "folder-compare-cancel", "Cancel")),
+                                PromptButton::new(text(
+                                    cx,
+                                    "folder-compare-delete-file",
+                                    "Delete file",
+                                )),
+                            ],
+                            cx,
+                        )
+                    })
+                    .map_err(|_| CopyError::Unconfirmed)?;
+                if prompt.await.ok() != Some(1) {
+                    return Ok(CopyStatus::Idle);
+                }
+                let write = this
+                    .update_in(cx, |view, _, cx| {
+                        endpoint.check_binding(&source, cx)?;
+                        view.copy = CopyStatus::Deleting;
+                        cx.notify();
+                        endpoint.delete(reviewed)
+                    })
+                    .map_err(|_| CopyError::Unconfirmed)??;
+                blocking::unblock(move || write.finish()).await?;
+                Ok(CopyStatus::Deleted)
+            }
+            .await;
+            let _ = this.update_in(cx, |view, _, cx| {
+                view.copy = run.unwrap_or_else(CopyStatus::DeleteFailed);
+                if let State::Done(result) = &mut view.state {
+                    let row = &mut result.rows[index];
+                    match view.copy {
+                        CopyStatus::Deleted if row.regular_file_pair => {
+                            row.kind = if side == 0 {
+                                FolderDifferenceKind::RightOnly
+                            } else {
+                                FolderDifferenceKind::LeftOnly
+                            };
+                            row.regular_file_pair = false;
+                            row.missing_file_target = Some(side);
+                            row.deletable[side] = false;
+                        }
+                        CopyStatus::Deleted => {
+                            result.rows.remove(index);
+                        }
+                        CopyStatus::DeleteFailed(
+                            CopyError::Unconfirmed | CopyError::File(EditorError::Verification),
+                        ) => {
+                            row.kind = FolderDifferenceKind::Unverified;
+                            row.regular_file_pair = false;
+                            row.missing_file_target = None;
+                            row.deletable = [false; 2];
                             result.incomplete = true;
                         }
                         _ => {}
@@ -740,6 +892,30 @@ impl FolderCompareView {
                             move |view, _, window, cx| {
                                 cx.stop_propagation();
                                 view.copy_difference(index, target, window, cx);
+                            },
+                        ))
+                    }),
+            )
+            .children(
+                (0..2)
+                    .filter(|&side| !self.copy.busy() && row.deletable[side])
+                    .map(|side| {
+                        let label = if side == 0 {
+                            text(cx, "folder-compare-delete-left", "Delete left")
+                        } else {
+                            text(cx, "folder-compare-delete-right", "Delete right")
+                        };
+                        Workspace::button_kind(
+                            ("folder-delete", index * 2 + side),
+                            "",
+                            label,
+                            ButtonKind::Danger,
+                        )
+                        .debug_selector(move || format!("folder-delete-{index}-{side}"))
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                cx.stop_propagation();
+                                view.delete_difference(index, side, window, cx);
                             },
                         ))
                     }),

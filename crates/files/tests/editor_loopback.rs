@@ -255,6 +255,7 @@ fn stale_save_after_reconnect_requires_reviewed_revision() {
             kind: FolderDifferenceKind::Content,
             regular_file_pair: true,
             missing_file_target: None,
+            deletable: [true, true],
         }]
     );
     assert_eq!(fs::read(&file).unwrap(), ORIGIN);
@@ -356,12 +357,53 @@ fn stale_save_after_reconnect_requires_reviewed_revision() {
     let new_file = home.join("new.bin");
     assert_eq!(fs::read(&new_file).unwrap(), copy);
     assert_eq!(fs::metadata(&new_file).unwrap().mode() & 0o777, 0o600);
+    let downloaded = files
+        .read_folder_copy(new_path.clone())
+        .recv_timeout(WAIT)
+        .unwrap()
+        .unwrap();
+    let downloaded_path = dir.join("downloaded.bin");
+    fs::write(&downloaded_path, downloaded.bytes).unwrap();
+    assert_eq!(fs::read(&downloaded_path).unwrap(), copy);
+    let raced = home.join("raced.bin");
+    let upload_after_review = copy.to_vec();
+    fs::write(&raced, b"independent writer").unwrap();
+    let conflict = files
+        .create_folder_copy(format!("{remote_root}/raced.bin"), upload_after_review)
+        .recv_timeout(WAIT)
+        .unwrap();
+    assert_eq!(conflict.err(), Some(EditorError::Conflict));
+    assert_eq!(fs::read(&raced).unwrap(), b"independent writer");
     let conflict = files
         .create_folder_copy(new_path, b"overwrite attempt".to_vec())
         .recv_timeout(WAIT)
         .unwrap();
     assert_eq!(conflict.err(), Some(EditorError::Conflict));
     assert_eq!(fs::read(&new_file).unwrap(), copy);
+    assert_eq!(fs::read_dir(&home).unwrap().count(), 3);
+    let mut changed = copy.to_vec();
+    changed[0] = b'R';
+    fs::write(&new_file, &changed).unwrap();
+    let stale_delete = files
+        .delete_folder_file(format!("{remote_root}/new.bin"), created.revision)
+        .recv_timeout(WAIT)
+        .unwrap();
+    assert_eq!(stale_delete.err(), Some(EditorError::Conflict));
+    assert_eq!(fs::read(&new_file).unwrap(), changed);
+    let new_path = format!("{remote_root}/new.bin");
+    let reviewed = files
+        .read_folder_copy(new_path.clone())
+        .recv_timeout(WAIT)
+        .unwrap()
+        .unwrap();
+    files
+        .delete_folder_file(new_path, reviewed.revision)
+        .recv_timeout(WAIT)
+        .unwrap()
+        .unwrap();
+    assert!(!new_file.exists());
+    assert_eq!(fs::read(&file).unwrap(), copy);
+    assert_eq!(fs::read(&raced).unwrap(), b"independent writer");
     assert_eq!(fs::read_dir(&home).unwrap().count(), 2);
     eprintln!(
         "verified offline save rejection, stale revision conflict, replacement, and exclusive creation"

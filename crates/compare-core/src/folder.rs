@@ -116,6 +116,8 @@ pub struct FolderDifference {
     pub regular_file_pair: bool,
     /// Side where a verified regular file can be created under an existing directory.
     pub missing_file_target: Option<usize>,
+    /// Only verified ordinary files in content differences or one-sided rows qualify for deletion.
+    pub deletable: [bool; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,15 +241,26 @@ pub fn compare_folders(left: FolderSnapshot, right: FolderSnapshot) -> FolderCom
             kind,
             regular_file_pair,
             missing_file_target,
+            deletable: match kind {
+                Content => [regular_file_pair; 2],
+                LeftOnly => [verified_file(path, &left), false],
+                RightOnly => [false, verified_file(path, &right)],
+                _ => [false; 2],
+            },
         });
     }
     FolderComparison { rows, incomplete }
 }
 
-fn missing_file_target(path: &str, from: &FolderSnapshot, to: &FolderSnapshot) -> bool {
-    from.entries
+fn verified_file(path: &str, snapshot: &FolderSnapshot) -> bool {
+    snapshot
+        .entries
         .get(path)
         .is_some_and(|entry| entry.kind == Kind::File && entry.digest.is_some())
+}
+
+fn missing_file_target(path: &str, from: &FolderSnapshot, to: &FolderSnapshot) -> bool {
+    verified_file(path, from)
         && path.rsplit_once('/').is_none_or(|(parent, _)| {
             to.entries
                 .get(parent)

@@ -345,13 +345,22 @@ Use the original SFTP workers and the existing staged replacement path. If a rev
 the worker is replaced, the old confirmation cannot authorize an overwrite. After copying, reread the
 two files. Remove the row if they match, keep it if they still differ, or mark it unverified if a reread
 fails. Keep other results. Copy works on raw bytes up to 2 MiB per file. Copying symbolic links
-or directories, bulk copy and deletion remain outside this scope.
+or directories and bulk operations remain outside this scope.
 
 For a verified regular file present on only one side, show only the copy action
 toward the missing side if its parent directory was found there. Confirm the full
 source and destination before copying. Recheck the source and publish the bytes
 only to an unused name. Do not create missing directories. On an SFTP destination,
 safe creation requires the server's hard-link extension.
+
+For verified regular files on content-difference and one-sided rows, offer **Delete left**
+or **Delete right** only on the sides that contain a file. A permanent deletion confirmation
+shows the selected side and full file location, including the production label when applicable.
+Read the selected file before confirmation and check its revision again before deletion. A stale
+file or replaced SFTP worker invalidates the confirmation. After verifying that the selected path
+is absent, remove a one-sided row or convert a pair to a one-sided row. Keep other rows unchanged.
+Deletion supports files up to 2 MiB and does not act on directories, links, type mismatches or
+unverified entries.
 
 ### 2.22.2 Compare workspace (EDIT-103)
 

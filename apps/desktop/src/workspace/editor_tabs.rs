@@ -1011,6 +1011,89 @@ mod tests {
         expect_copy(cx, &remote_view, "无法确认复制成功");
         assert_eq!(std::fs::read(&path).unwrap(), b"port: 9000");
 
+        let delete_prompt = |cx: &mut VisualTestContext, button, side, label: String| {
+            click(cx, button);
+            wait(cx, |cx| cx.has_pending_prompt());
+            let (title, detail) = cx.pending_prompt().unwrap();
+            assert!(title.contains("永久删除"));
+            assert_eq!(detail, format!("{side}\n{label}"));
+        };
+        delete_prompt(cx, "folder-delete-0-1", "右侧", remote());
+        right_conn.update(cx, |conn, cx| {
+            conn.disconnect(cx);
+            conn.attach_test_channels(
+                Arc::new(LocalSftp {
+                    program: "/usr/libexec/sftp-server".into(),
+                    root: right.clone(),
+                }),
+                cx,
+            );
+        });
+        wait(cx, |cx| {
+            right_conn.read_with(cx, |conn, _| conn.files().is_some())
+        });
+        cx.simulate_prompt_answer("删除文件");
+        expect_copy(cx, &remote_view, "文件连接已断开或已重新建立");
+        assert_eq!(std::fs::read(&path).unwrap(), b"port: 9000");
+
+        delete_prompt(cx, "folder-delete-0-1", "右侧", remote());
+        cx.simulate_prompt_answer("取消");
+        expect_copy(cx, &remote_view, "");
+        assert_eq!(std::fs::read(&path).unwrap(), b"port: 9000");
+        delete_prompt(cx, "folder-delete-0-1", "右侧", remote());
+        std::fs::write(&path, b"port: 9001").unwrap();
+        cx.simulate_prompt_answer("删除文件");
+        expect_copy(cx, &remote_view, "所选文件在确认期间发生了变化");
+        assert_eq!(std::fs::read(&path).unwrap(), b"port: 9001");
+        delete_prompt(cx, "folder-delete-0-1", "右侧", remote());
+        let mut before_delete = paths(&remote_view, cx);
+        before_delete[0].1 = jettyterm_files::FolderDifferenceKind::LeftOnly;
+        cx.simulate_prompt_answer("删除文件");
+        expect_copy(cx, &remote_view, "文件已删除");
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(&local_path).unwrap(), b"port: 8000");
+        assert_eq!(paths(&remote_view, cx), before_delete);
+        remote_view.read_with(cx, |view, _| {
+            let row = &view.test_result().unwrap().rows[0];
+            assert_eq!(row.kind, jettyterm_files::FolderDifferenceKind::LeftOnly);
+            assert_eq!(row.missing_file_target, Some(1));
+            assert_eq!(row.deletable, [true, false]);
+        });
+
+        activate_folder(cx, &view);
+        click(cx, "folder-compare-start");
+        wait(cx, |cx| {
+            view.read_with(cx, |view, _| view.test_result().is_some())
+        });
+        let before_delete = paths(&view, cx);
+        let row = before_delete
+            .iter()
+            .position(|(path, _)| path == "only-local")
+            .unwrap();
+        let button = [
+            "folder-delete-0-0",
+            "folder-delete-1-0",
+            "folder-delete-2-0",
+            "folder-delete-3-0",
+            "folder-delete-4-0",
+        ][row];
+        delete_prompt(
+            cx,
+            button,
+            "左侧",
+            format!("本地 · {}", only_local.display()),
+        );
+        cx.simulate_prompt_answer("删除文件");
+        expect_copy(cx, &view, "文件已删除");
+        assert!(!only_local.exists());
+        assert_eq!(
+            paths(&view, cx),
+            before_delete
+                .into_iter()
+                .filter(|(path, _)| path != "only-local")
+                .collect::<Vec<_>>()
+        );
+
         right_conn.update(cx, |conn, cx| conn.disconnect(cx));
         workspace.update_in(cx, |ws, window, cx| {
             let index = ws
