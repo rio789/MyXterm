@@ -14,7 +14,7 @@ use jettyterm_tlstrust::CertInfo;
 use zeroize::Zeroizing;
 
 /// Pipe version both sides must agree on. Version 5 carries bounded clipboard text as Latin-1.
-pub const VERSION: u16 = 5;
+pub const VERSION: u16 = 6;
 /// "VNC1": tells a VNC hello from an RDP one (RDP's hello has no magic).
 pub const MAGIC: u32 = 0x564E_4331;
 /// Largest desktop side the helper accepts (the app's framebuffer cap).
@@ -53,6 +53,7 @@ pub mod tag {
     pub const CONNECT: u8 = 0x02;
     pub const GO: u8 = 0x03;
     pub const CREDENTIALS: u8 = 0x04;
+    pub const APPLE_SESSION: u8 = 0x05;
     pub const KEY: u8 = 0x10;
     pub const POINTER: u8 = 0x11;
     pub const RELEASE_ALL: u8 = 0x12;
@@ -80,6 +81,8 @@ pub mod tag {
     pub const CLOSED: u8 = 0x90;
     pub const FAILED: u8 = 0x91;
     pub const REMOTE_TEXT: u8 = 0x92;
+    pub const APPLE_SESSION_CHOICE: u8 = 0x93;
+    pub const APPLE_SESSION_WAITING: u8 = 0x94;
 }
 
 /// Maximum server clipboard text relayed by the helper, matching RFB's `MAX_CUT_TEXT`.
@@ -208,6 +211,10 @@ pub enum Command {
         nonce: u64,
         user: Option<Secret>,
         password: Secret,
+    },
+    AppleSession {
+        nonce: u64,
+        separate: bool,
     },
     Key {
         keysym: u32,
@@ -564,6 +571,12 @@ pub enum Event {
         nonce: u64,
         kind: CredentialKind,
     },
+    AppleSessionChoice {
+        nonce: u64,
+        share: bool,
+        separate: bool,
+    },
+    AppleSessionWaiting,
     Connected {
         width: u16,
         height: u16,
@@ -803,6 +816,11 @@ impl Command {
                 w.u64(*nonce);
                 w.finish()
             }
+            Command::AppleSession { nonce, separate } => {
+                let mut w = Writer::new(APPLE_SESSION);
+                w.u64(*nonce).bool(*separate);
+                w.finish()
+            }
             Command::Credentials {
                 nonce,
                 user,
@@ -890,6 +908,10 @@ impl Command {
                 Command::Connect(Box::new(req))
             }
             tag::GO => Command::Go { nonce: r.u64()? },
+            tag::APPLE_SESSION => Command::AppleSession {
+                nonce: r.u64()?,
+                separate: r.bool()?,
+            },
             tag::CREDENTIALS => {
                 let nonce = r.u64()?;
                 let user = if r.bool()? {
@@ -1010,6 +1032,16 @@ impl Event {
                 w.bytes(sha256);
                 w.finish()
             }
+            Event::AppleSessionChoice {
+                nonce,
+                share,
+                separate,
+            } => {
+                let mut w = Writer::new(APPLE_SESSION_CHOICE);
+                w.u64(*nonce).bool(*share).bool(*separate);
+                w.finish()
+            }
+            Event::AppleSessionWaiting => Writer::new(APPLE_SESSION_WAITING).finish(),
             Event::NeedPassword { nonce, kind } => {
                 let mut w = Writer::new(NEED_PASSWORD);
                 w.u64(*nonce).u8(match kind {
@@ -1099,6 +1131,12 @@ impl Event {
                 }
             }
             tag::TLS_VERIFIED => Event::TlsVerified { sha256: r.fp()? },
+            tag::APPLE_SESSION_CHOICE => Event::AppleSessionChoice {
+                nonce: r.u64()?,
+                share: r.bool()?,
+                separate: r.bool()?,
+            },
+            tag::APPLE_SESSION_WAITING => Event::AppleSessionWaiting,
             tag::NEED_PASSWORD => Event::NeedPassword {
                 nonce: r.u64()?,
                 kind: match r.u8()? {
@@ -1202,6 +1240,10 @@ pub(crate) mod tests {
                 ..request()
             })),
             Command::Go { nonce: u64::MAX },
+            Command::AppleSession {
+                nonce: 7,
+                separate: true,
+            },
             Command::Credentials {
                 nonce: 3,
                 user: None,
@@ -1313,6 +1355,12 @@ pub(crate) mod tests {
                 bytes: 1 << 40,
             },
             Event::RemoteText(vec![b'r', 0xe9]),
+            Event::AppleSessionChoice {
+                nonce: 7,
+                share: true,
+                separate: false,
+            },
+            Event::AppleSessionWaiting,
             Event::Refreshed { epoch: 2 },
             Event::Closed {
                 reason: CloseReason::Server,
@@ -1354,10 +1402,10 @@ pub(crate) mod tests {
 
     #[test]
     fn byte_fixtures() {
-        // Hello: version 4 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
+        // Hello: version 6 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
         assert_eq!(
             &Command::Hello.encode()[..],
-            &[7, 0, 0, 0, 0x01, 5, 0, 0x31, 0x43, 0x4E, 0x56]
+            &[7, 0, 0, 0, 0x01, 6, 0, 0x31, 0x43, 0x4E, 0x56]
         );
         assert!(Command::decode(0x01, &[9, 0]).is_err(), "an RDP hello");
         assert!(Event::decode(0x81, &[9, 0]).is_err(), "an RDP hello ack");

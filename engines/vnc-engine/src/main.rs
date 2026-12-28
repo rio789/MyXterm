@@ -471,6 +471,7 @@ async fn read_hs(
 enum Wait {
     Go(u64),
     Password(u64),
+    AppleSession(u64),
 }
 
 /// Waits for the app's `Go` or credentials (with the nonce the helper sent), reading the socket meanwhile: a server
@@ -487,6 +488,7 @@ async fn wait_app(
     let (phase, code) = match want {
         Wait::Go(_) => (FailPhase::Negotiate, timeout_at::GO_WAIT),
         Wait::Password(_) => (FailPhase::Auth, timeout_at::PASSWORD_WAIT),
+        Wait::AppleSession(_) => (FailPhase::Init, timeout_at::INIT),
     };
     let deadline = Instant::now() + WAIT_TIMEOUT;
     loop {
@@ -511,6 +513,13 @@ async fn wait_app(
                         Err(engine(phase, engine_error::NONCE))
                     };
                 }
+                Some(c @ Command::AppleSession { nonce, .. }) if matches!(want, Wait::AppleSession(_)) => {
+                    return if matches!(want, Wait::AppleSession(n) if n == nonce) {
+                        Ok(c)
+                    } else {
+                        Err(engine(phase, engine_error::NONCE))
+                    };
+                }
                 // Input, an early answer, a stray Go: dropped (credentials are wiped on drop).
                 Some(_) => {}
             },
@@ -528,6 +537,89 @@ async fn wait_app(
             _ = tokio::time::sleep_until(deadline) => {
                 return Err(Fail::new(phase, FailKind::Timeout, &[code]).into());
             }
+        }
+    }
+}
+
+/// Completes the Apple session selection before the record-layer prelude.
+async fn choose_apple_session(
+    conn: &mut Conn,
+    rest: &mut &[u8],
+    hs: &mut Handshake,
+    rx: &mut mpsc::Receiver<Command>,
+    out: &mut Out,
+    pace: &mut Pace,
+    reported: &Reported,
+    flags: u8,
+) -> Result<(), End> {
+    let timeout = |_| Fail::new(FailPhase::Init, FailKind::Timeout, &[timeout_at::INIT]);
+    let choices = guarded(
+        async {
+            tokio::time::timeout(
+                STAGE_TIMEOUT,
+                apple::SessionChoices::read(conn, rest, flags),
+            )
+            .await
+            .map_err(timeout)?
+        },
+        rx,
+        pace,
+    )
+    .await?;
+    let nonce = new_nonce(FailPhase::Init)?;
+    out.event(&Event::AppleSessionChoice {
+        nonce,
+        share: choices.share(),
+        separate: choices.separate(),
+    });
+    out.flush();
+    let Command::AppleSession { separate, .. } = wait_app(
+        conn,
+        &mut [0; 1],
+        hs,
+        rx,
+        pace,
+        Wait::AppleSession(nonce),
+        reported,
+    )
+    .await?
+    else {
+        return Err(engine(FailPhase::Init, engine_error::OTHER));
+    };
+    let mut waiting = guarded(
+        async {
+            tokio::time::timeout(STAGE_TIMEOUT, choices.answer(conn, separate))
+                .await
+                .map_err(timeout)?
+        },
+        rx,
+        pace,
+    )
+    .await?;
+    if waiting {
+        out.event(&Event::AppleSessionWaiting);
+        out.flush();
+    }
+    let mut deadline = Instant::now() + if waiting { WAIT_TIMEOUT } else { STAGE_TIMEOUT };
+    loop {
+        let pending = guarded(
+            async {
+                tokio::time::timeout_at(deadline, apple::session_pending(conn, rest))
+                    .await
+                    .map_err(timeout)?
+            },
+            rx,
+            pace,
+        )
+        .await?;
+        if !pending {
+            return Ok(());
+        }
+        if !waiting {
+            waiting = true;
+            deadline = Instant::now() + WAIT_TIMEOUT;
+            out.event(&Event::AppleSessionWaiting);
+            out.flush();
         }
     }
 }
@@ -835,7 +927,17 @@ async fn connect(
                 )
                 .ok_or_else(|| engine(FailPhase::Init, engine_error::OTHER))?;
                 let records = if let Some(key) = key.take() {
-                    let rest = buf.get(pos..len).ok_or_else(apple::invalid)?;
+                    let mut rest = buf.get(pos..len).ok_or_else(apple::invalid)?;
+                    if let Some(flags) = hs
+                        .apple_889()
+                        .then(|| apple::session_flags(hs.desktop_name()))
+                        .flatten()
+                    {
+                        choose_apple_session(
+                            &mut conn, &mut rest, &mut hs, rx, out, pace, &reported, flags,
+                        )
+                        .await?;
+                    }
                     let layer = guarded(
                         async {
                             tokio::time::timeout(
@@ -1042,7 +1144,8 @@ impl Sess {
             Command::Hello
             | Command::Connect(_)
             | Command::Go { .. }
-            | Command::Credentials { .. } => {}
+            | Command::Credentials { .. }
+            | Command::AppleSession { .. } => {}
         }
         None
     }

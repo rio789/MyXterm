@@ -2324,9 +2324,6 @@ impl FilesPanel {
             .flex()
             .items_center()
             .gap(px(if compact { 0.0 } else { 2.0 }))
-            .when_some(self.environment.as_deref(), |d, env| {
-                d.child(band(env).absolute().left_0().top_0())
-            })
             .border_b_1()
             .border_color(c(color::SEPARATOR))
             .child(
@@ -2463,9 +2460,6 @@ impl FilesPanel {
                 })),
             )
             .child(div().flex_1())
-            .when_some(self.environment.as_deref(), |d, env| {
-                d.child(plate(env_label(env), env_style(env).0, true))
-            })
             .when(!compact, |d| d.child(plate("SFTP".into(), color::TEXT_TERTIARY, false)))
             .child(
                 button("files-commander", "columns", ready, false)

@@ -199,6 +199,106 @@ where
     Ok(key)
 }
 
+const SESSION_SELECT: u8 = 0x04;
+const NO_VIRTUAL_DISPLAY: u8 = 0x08;
+const SESSION_EMPTY_CONSOLE: u8 = 0;
+const SESSION_SHARE_CONSOLE: u8 = 1;
+const SESSION_SEPARATE: u8 = 2;
+const SESSION_VERSION: u16 = 1;
+const SESSION_NAME_LEN: usize = 64;
+
+pub fn session_flags(name: &[u8]) -> Option<u8> {
+    (name.len() >= 22 && name[0] == 0 && name[5] & SESSION_SELECT != 0).then(|| name[5])
+}
+
+fn session_error() -> End {
+    Fail::new(FailPhase::Init, FailKind::Protocol, &[1104]).into()
+}
+
+fn session_io(error: std::io::Error) -> End {
+    Fail::new(FailPhase::Init, FailKind::Network, &[net_code(&error)]).into()
+}
+
+async fn session_body(c: &mut Conn, rest: &mut &[u8], min: usize) -> Result<Vec<u8>, End> {
+    let mut reader = rest.chain(c);
+    let len = usize::from(reader.read_u16().await.map_err(session_io)?);
+    if !(min..=4096).contains(&len) {
+        return Err(session_error());
+    }
+    let mut body = vec![0; len];
+    reader.read_exact(&mut body).await.map_err(session_io)?;
+    Ok(body)
+}
+
+pub struct SessionChoices {
+    console: Option<u8>,
+    separate: bool,
+    console_name: Zeroizing<Vec<u8>>,
+}
+
+impl SessionChoices {
+    pub async fn read(c: &mut Conn, rest: &mut &[u8], flags: u8) -> Result<Self, End> {
+        let body = Zeroizing::new(session_body(c, rest, 10).await?);
+        if u16::from_be_bytes([body[0], body[1]]) != SESSION_VERSION {
+            return Err(session_error());
+        }
+        let allowed = u32::from_be_bytes([body[2], body[3], body[4], body[5]]);
+        let allows = |command| allowed & (1u32 << command) != 0;
+        let console_name: Vec<_> = body[10..].iter().copied().take_while(|&b| b != 0).collect();
+        let console = if allows(SESSION_SHARE_CONSOLE) {
+            Some(SESSION_SHARE_CONSOLE)
+        } else if console_name.is_empty() && allows(SESSION_EMPTY_CONSOLE) {
+            Some(SESSION_EMPTY_CONSOLE)
+        } else {
+            None
+        };
+        let separate = flags & NO_VIRTUAL_DISPLAY == 0 && allows(SESSION_SEPARATE);
+        if console.is_none() && !separate {
+            return Err(session_error());
+        }
+        Ok(Self {
+            console,
+            separate,
+            console_name: Zeroizing::new(console_name),
+        })
+    }
+
+    pub fn share(&self) -> bool {
+        self.console.is_some()
+    }
+
+    pub fn separate(&self) -> bool {
+        self.separate
+    }
+
+    pub async fn answer(&self, c: &mut Conn, separate: bool) -> Result<bool, End> {
+        let command = match separate {
+            true if self.separate => SESSION_SEPARATE,
+            false => self.console.ok_or_else(session_error)?,
+            true => return Err(session_error()),
+        };
+        let mut packet = Zeroizing::new([0; 10 + SESSION_NAME_LEN]);
+        packet[..2].copy_from_slice(&72u16.to_be_bytes());
+        packet[2..4].copy_from_slice(&SESSION_VERSION.to_be_bytes());
+        packet[8] = command;
+        let name_len = self.console_name.len().min(SESSION_NAME_LEN - 1);
+        packet[10..10 + name_len].copy_from_slice(&self.console_name[..name_len]);
+        c.write_all(packet.as_slice()).await.map_err(session_io)?;
+        Ok(command == SESSION_SHARE_CONSOLE && !self.console_name.is_empty())
+    }
+}
+
+/// True when the Mac still awaits approval from the person at its screen.
+pub async fn session_pending(c: &mut Conn, rest: &mut &[u8]) -> Result<bool, End> {
+    let body = session_body(c, rest, 6).await?;
+    let status = u32::from_be_bytes([body[2], body[3], body[4], body[5]]);
+    match status {
+        0 | 4 => Ok(false),
+        2 | 3 => Ok(true),
+        _ => Err(session_error()),
+    }
+}
+
 pub struct Records {
     tx: RecordCipher,
     rx: RecordCipher,

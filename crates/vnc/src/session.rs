@@ -140,6 +140,12 @@ impl<P: Pipe> Session<P> {
         Ok(())
     }
 
+    pub fn choose_apple_session(&mut self, separate: bool) -> Result<(), Violation> {
+        let command = self.sequence.choose_apple_session(separate)?;
+        self.queue(command.encode());
+        Ok(())
+    }
+
     /// The tab was shown or hidden. Hiding also releases everything held.
     pub fn visible(&mut self, shown: bool) {
         if !shown {

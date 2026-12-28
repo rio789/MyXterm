@@ -3614,8 +3614,6 @@ fn when(ts: Option<i64>) -> String {
 impl RdpView {
     pub(crate) fn status_strip(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let focused = self.focus.contains_focused(window, cx);
-        let (environment, _) =
-            crate::terminal_view::strip_spec_remote(self.entry.environment.as_deref());
         let user = self.user.read(cx).text();
         let label = if user.trim().is_empty() {
             self.address()
@@ -3656,9 +3654,6 @@ impl RdpView {
             .gap_2()
             .text_size(px(size::UI_SECONDARY))
             .text_color(c(color::TEXT_SECONDARY))
-            .when_some(environment, |d, env| {
-                d.child(crate::workspace::env_plate(&env, true))
-            })
             .child(
                 div()
                     .min_w(px(80.0)).truncate().font_family(theme::MONO_FONT)
@@ -4549,10 +4544,6 @@ impl Render for RdpView {
             .size_full()
             .flex()
             .flex_col()
-            .children(crate::workspace::band(
-                self.entry.environment.as_deref(),
-                false,
-            ))
             .child(
                 div()
                     .id("rdp-desktop")

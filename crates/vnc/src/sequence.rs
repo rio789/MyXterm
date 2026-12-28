@@ -67,6 +67,9 @@ pub struct Sequence {
     untrusted: Option<[u8; 32]>,
     password_nonce: Option<u64>,
     credentials_sent: bool,
+    apple_session: Option<(u64, bool, bool)>,
+    apple_session_sent: bool,
+    apple_session_waiting: bool,
     size: (u16, u16),
     /// The newest epoch sent with `Visible { shown: true }` and whether its `Refreshed` came.
     epoch: u32,
@@ -91,6 +94,9 @@ impl Sequence {
             untrusted: None,
             password_nonce: None,
             credentials_sent: false,
+            apple_session: None,
+            apple_session_sent: false,
+            apple_session_waiting: false,
             size: (0, 0),
             // A tab starts shown, epoch 0, with nothing to refresh (the first full update is the connection's).
             epoch: 0,
@@ -211,6 +217,34 @@ impl Sequence {
                 self.verified = Some(*sha256);
                 Ok(())
             }
+            (
+                Handshaking,
+                Event::AppleSessionChoice {
+                    nonce,
+                    share,
+                    separate,
+                },
+            ) if self.stage == Some(Stage::Initializing)
+                && matches!(
+                    self.auth,
+                    Some(Auth::AppleRsaSrp | Auth::AppleSrp | Auth::AppleGss)
+                )
+                && self
+                    .auth
+                    .and_then(Auth::credentials)
+                    .is_none_or(|_| self.credentials_sent)
+                && self.apple_session.is_none()
+                && (*share || *separate) =>
+            {
+                self.apple_session = Some((*nonce, *share, *separate));
+                Ok(())
+            }
+            (Handshaking, Event::AppleSessionWaiting)
+                if self.apple_session_sent && !self.apple_session_waiting =>
+            {
+                self.apple_session_waiting = true;
+                Ok(())
+            }
             (Handshaking, Event::NeedPassword { nonce, kind }) => {
                 let auth = self
                     .auth
@@ -252,6 +286,9 @@ impl Sequence {
                     return Err(Violation(
                         "connected without the credentials the server asked for",
                     ));
+                }
+                if self.apple_session.is_some() && !self.apple_session_sent {
+                    return Err(Violation("connected before the Apple session was chosen"));
                 }
                 self.size_fits(*width, *height)?;
                 self.size = (*width, *height);
@@ -396,6 +433,20 @@ impl Sequence {
             user,
             password,
         })
+    }
+
+    pub fn choose_apple_session(&mut self, separate: bool) -> Result<Command, Violation> {
+        let Some((nonce, share, can_separate)) = self.apple_session else {
+            return Err(Violation("no Apple session choice was offered"));
+        };
+        if self.state != State::Handshaking
+            || self.apple_session_sent
+            || !(if separate { can_separate } else { share })
+        {
+            return Err(Violation("Apple session choice is unavailable"));
+        }
+        self.apple_session_sent = true;
+        Ok(Command::AppleSession { nonce, separate })
     }
 
     /// The tab was shown or hidden. Showing starts a new epoch; input stays off until its `Refreshed`.

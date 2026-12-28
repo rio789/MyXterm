@@ -3159,7 +3159,6 @@ impl TerminalView {
             },
         };
         if matches!(self.identity, Identity::Ssh(_))
-            && spec.env.is_none()
             && state.is_none()
             && log.is_none()
             && note.is_none()
@@ -3203,9 +3202,6 @@ impl TerminalView {
                     }))
                     // R3 T1: the environment leads the strip, filled (the safety surface, UI_SPEC §5). Local panes
                     // get a quiet LOCAL tint; the connection kind is plain text, not a plate.
-                    .when_some(spec.env.clone(), |d, env| {
-                        d.child(crate::workspace::env_plate(&env, true))
-                    })
                     .when(kind == "LOCAL", |d| {
                         d.child(crate::workspace::plate("LOCAL".into(), color::LOCAL, false))
                     })
@@ -3437,15 +3433,7 @@ impl TerminalView {
                         d.child(Self::close_button(focused, cx))
                     }),
             )
-            .child(match spec.band {
-                StripBand::Env => crate::workspace::band(self.environment.as_deref(), false)
-                    .unwrap_or_else(|| div().h(px(size::BAND)).into_any_element()),
-                StripBand::Plain(col) => div()
-                    .h(px(size::BAND))
-                    .flex_none()
-                    .bg(c(col))
-                    .into_any_element(),
-            }))
+        )
     }
 
     fn uses_floating_close(&self) -> bool {
@@ -4906,16 +4894,6 @@ pub(crate) fn strip_spec(identity: &Identity, environment: Option<&str>) -> Stri
             Some(e) => StripBand::Env.into_spec(Some(e.to_string())),
             None => StripBand::Plain(color::SEPARATOR_STRONG).into_spec(None),
         },
-    }
-}
-
-/// The same rule for a remote pane that isn't a terminal (an RDP tab): `(environment plate, plain band colour)`;
-/// a `None` band colour means the environment's own band.
-pub(crate) fn strip_spec_remote(environment: Option<&str>) -> (Option<String>, Option<u32>) {
-    let classified = environment.filter(|e| crate::workspace::env_style(Some(e)).is_some());
-    match classified {
-        Some(e) => (Some(e.to_string()), None),
-        None => (None, Some(color::SEPARATOR_STRONG)),
     }
 }
 

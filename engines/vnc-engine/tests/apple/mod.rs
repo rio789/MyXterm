@@ -118,10 +118,7 @@ fn record(s: &mut TcpStream, rx: &mut RecordCipher) -> Vec<u8> {
     rx.open(&bytes, &mut plain).unwrap();
     plain
 }
-fn protected(s: &mut TcpStream, t: u8) {
-    let wrap = proof(s, t, false);
-    assert_eq!(read_n(s, 1), [193]);
-    s.write_all(&server_init(32, 32, b"apple")).unwrap();
+fn first_rekey(s: &mut TcpStream) -> Vec<u8> {
     assert_eq!(
         read_n(s, 24),
         [
@@ -131,6 +128,13 @@ fn protected(s: &mut TcpStream, t: u8) {
     let mut update = vec![0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 79, 0, 0, 0, 1];
     update.extend([7; 32]);
     s.write_all(&update).unwrap();
+    update
+}
+fn protected(s: &mut TcpStream, t: u8) {
+    let wrap = proof(s, t, false);
+    assert_eq!(read_n(s, 1), [193]);
+    s.write_all(&server_init(32, 32, b"apple")).unwrap();
+    let mut update = first_rekey(s);
     let (mut tx, mut rx) = RecordCipher::from_rekey(wrap, &[7; 16], &[7; 16]).unwrap();
     assert_eq!(
         [record(s, &mut rx), record(s, &mut rx)].concat(),
@@ -205,6 +209,72 @@ fn protected_frame_input_rotation_and_corruption() {
         srv.join().unwrap();
     }
 }
+#[test]
+fn selects_the_apple_session_before_starting_encryption() {
+    for separate in [false, true] {
+        let (port, srv) = server(move |mut s| {
+            let wrap = proof(&mut s, 33, false);
+            assert_eq!(read_n(&mut s, 1), [0xc1]);
+            let name = [&[0, 0, 0, 0, 0, 4][..], &[0; 16], b"apple"].concat();
+            let mut init = server_init(32, 32, &name);
+            // A version-1 SessionInfo offering console sharing and a separate session.
+            let mut info = [0; 76];
+            info[..12].copy_from_slice(&[0, 74, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0]);
+            info[12..17].copy_from_slice(b"owner");
+            init.extend_from_slice(&info);
+            s.write_all(&init).unwrap();
+            let mut expected = [0; 74];
+            expected[..10].copy_from_slice(&[
+                0,
+                72,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                if separate { 2 } else { 1 },
+                0,
+            ]);
+            expected[10..15].copy_from_slice(b"owner");
+            assert_eq!(read_n(&mut s, 74), expected);
+            if !separate {
+                s.write_all(&[0, 6, 0, 1, 0, 0, 0, 2]).unwrap();
+            }
+            let granted = if separate { 0 } else { 4 };
+            s.write_all(&[0, 6, 0, 1, 0, 0, 0, granted]).unwrap();
+            first_rekey(&mut s);
+            let (_, mut rx) = RecordCipher::from_rekey(wrap, &[7; 16], &[7; 16]).unwrap();
+            assert_eq!(
+                [record(&mut s, &mut rx), record(&mut s, &mut rx)].concat(),
+                after_init()
+            );
+        });
+        let mut app = login(port, 33, "test-password");
+        let Event::AppleSessionChoice {
+            nonce,
+            share: true,
+            separate: true,
+        } = app.event("Apple session choice", |e| {
+            matches!(e, Event::AppleSessionChoice { .. })
+        })
+        else {
+            panic!("both Apple session choices should be available");
+        };
+        let nonce = *nonce;
+        app.send(Command::AppleSession { nonce, separate });
+        if !separate {
+            app.event("waiting for console approval", |e| {
+                matches!(e, Event::AppleSessionWaiting)
+            });
+        }
+        app.event("connected after session selection", |e| {
+            matches!(e, Event::Connected { .. })
+        });
+        srv.join().unwrap();
+    }
+}
+
 #[test]
 fn wrong_password_cannot_pass_m2_even_with_success_status() {
     let (port, srv) = server(|mut s| {

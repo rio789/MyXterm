@@ -4536,9 +4536,9 @@ impl Workspace {
                     color::TEXT_SECONDARY
                 }))
                 .when(active, |d| {
-                    d.bg(c(color::RAISED))
+                    d.bg(c(color::SELECTED))
                         .border_1()
-                        .border_color(c(color::BORDER))
+                        .border_color(c(color::ACCENT))
                         // R3 T5: the shadow is invisible on dark planes; Light keeps it.
                         .when(!dark, |d| d.shadow(theme::elevation(1)))
                 })
@@ -4863,9 +4863,6 @@ impl Workspace {
                         left = left.child(mono_fact(shell.clone()));
                     }
                     Identity::Ssh(t) => {
-                        if let Some(env) = focused_env.clone() {
-                            left = left.child(env_plate(&env, true));
-                        }
                         let detail = v.ssh_status(t, cx);
                         left = left
                             .flex_1()
@@ -5149,26 +5146,6 @@ impl Workspace {
                     .occlude()
                     .cursor(gpui::CursorStyle::ResizeLeftRight)
                     .group("files-dock-resize")
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(px(FILES_RESIZE_W / 2.0))
-                            .w(px(1.0))
-                            .bg(c(color::SEPARATOR)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(px(((FILES_RESIZE_W - SIDEBAR_RESIZE_W) / 2.0).ceil()))
-                            .w(px(SIDEBAR_RESIZE_W))
-                            .group_hover("files-dock-resize", |style| {
-                                style.bg(c(color::SEPARATOR_STRONG))
-                            }),
-                    )
                     .on_drag(FilesResize, |_, _, _, cx| cx.new(|_| gpui::Empty)),
             )
     }
@@ -5249,6 +5226,19 @@ impl Render for Workspace {
         let peek = (!self.bar_pinned && self.bar_peek)
             .then(|| self.command_bar(true, window, cx).into_any_element());
         let show_comparison_history = self.show_comparison_history();
+        // Split and broadcast panes already draw their own focus and input rings.
+        let session_border_role = match self.tabs.get(self.active) {
+            Some(Tab::Rdp(_)) => Some(color::ENV_ORANGE),
+            Some(Tab::Vnc(_)) => Some(color::ENV_GREEN),
+            Some(Tab::Terminal(t))
+                if t.panes.len() == 1
+                    && !t.broadcast
+                    && self.ssh_status_active(cx) =>
+            {
+                Some(color::ENV_BLUE)
+            }
+            _ => None,
+        };
         let full_width_status = show_comparison_history
             || matches!(
                 self.tabs.get(self.active),
@@ -5579,7 +5569,15 @@ impl Render for Workspace {
                                             SidebarResize::Compare.handle("compare-sidebar-resize"),
                                         )
                                     })
-                                    .child(div().flex_1().min_w_0().children(content))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .when_some(session_border_role, |d, role| {
+                                                d.border_2().border_color(c(role))
+                                            })
+                                            .children(content),
+                                    )
                                     .when(self.dock_visible(cx), |d| {
                                         d.child(self.files_column(window, cx))
                                     }),

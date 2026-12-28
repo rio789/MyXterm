@@ -45,10 +45,12 @@ use jettyterm_vnc::records::{Records, Word, pin_scope, via_host};
 use jettyterm_vnc::sequence::{Route, Sequence};
 use jettyterm_vnc::session::{Pipe, Session};
 use std::cell::Cell;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use crate::remote_view::capture::RELEASE_CHORD;
 
@@ -60,6 +62,27 @@ const DETAILS: usize = 7;
 const BELL: Duration = Duration::from_millis(1500);
 /// The line on a card whose restarted attempt asked a different question (review VNC-VIEW-R1 M2).
 const ASKS_ELSE: &str = "The server now asks for something else.";
+const LOGIN_LOG_LIMIT: u64 = 1024 * 1024;
+
+fn append_login_log(line: std::fmt::Arguments<'_>, cx: &Context<VncView>) -> io::Result<()> {
+    let Some(dir) = jettyterm_paths::logs_dir() else {
+        return Ok(());
+    };
+    fs::create_dir_all(&dir)?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("vnc-login.log"))?;
+    if file.metadata()?.len() >= LOGIN_LOG_LIMIT {
+        file.set_len(0)?;
+    }
+    let time_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let tab = cx.entity_id();
+    file.write_all(format!("unix_ms={time_ms} tab={tab:?} {line}\n").as_bytes())
+}
 
 /// The per-host record of which identities used TLS, next to the pins. None in demo mode (nothing is written).
 pub(crate) fn records_path() -> Option<PathBuf> {
@@ -237,6 +260,13 @@ enum Phase {
     /// No TLS on a direct route and no `plain-ok` record: nothing is sent until the user answers.
     Unencrypted,
     Password(CredentialKind),
+    AppleSessionChoice {
+        nonce: u64,
+        share: bool,
+        separate: bool,
+    },
+    AppleSessionSubmitted,
+    AppleSessionWaiting,
     Trust(Box<CertInfo>),
     Changed {
         pinned: [u8; 32],
@@ -1059,6 +1089,7 @@ impl VncView {
             path: self.path,
         };
         let sequence = Sequence::new(request.clone(), route);
+        self.login_log(format_args!("start"), cx);
         match self.spawn(&request) {
             Ok(pipe) => {
                 self.session = Some(Session::new(pipe, sequence));
@@ -1069,7 +1100,10 @@ impl VncView {
                 self.focus_card = true;
                 window.focus(&self.focus, cx);
             }
-            Err(card) => self.end(card, None, cx),
+            Err(card) => {
+                self.login_log(format_args!("engine_start_failed"), cx);
+                self.end(card, None, cx);
+            }
         }
         cx.notify();
     }
@@ -1141,6 +1175,10 @@ impl VncView {
     }
 
     fn exited(&mut self, why: Option<String>, cx: &mut Context<Self>) {
+        self.login_log(
+            format_args!("engine_exited has_error={}", why.is_some()),
+            cx,
+        );
         match &self.phase {
             // These cards stay: the helper ended under them, the answer starts a new attempt.
             Phase::Trust(_) | Phase::Changed { .. } | Phase::Ended { .. } => {
@@ -1164,7 +1202,71 @@ impl VncView {
         }
     }
 
+    fn login_log(&self, line: std::fmt::Arguments<'_>, cx: &Context<Self>) {
+        if matches!(self.dial, Dial::Engine) && std::env::var_os("MYXTERM_DEMO").is_none() {
+            let _ = append_login_log(line, cx);
+        }
+    }
+
+    fn log_login_event(&self, event: &Event, cx: &Context<Self>) {
+        // Only log protocol metadata. Server text, certificate data, and credentials stay out of the file.
+        match event {
+            Event::Stage(stage) => self.login_log(format_args!("stage={stage:?}"), cx),
+            Event::Security {
+                minor,
+                offered,
+                chosen,
+                ..
+            } => self.login_log(
+                format_args!("security rfb_minor={minor} offered={offered:?} chosen={chosen}"),
+                cx,
+            ),
+            Event::TlsSubtype { subtype } => {
+                self.login_log(format_args!("tls_subtype={subtype}"), cx)
+            }
+            Event::TlsVerified { .. } => self.login_log(format_args!("tls_verified"), cx),
+            Event::CertUntrusted(_) => self.login_log(format_args!("certificate_untrusted"), cx),
+            Event::CertChanged { .. } => self.login_log(format_args!("certificate_changed"), cx),
+            Event::NeedPassword { kind, .. } => {
+                self.login_log(format_args!("credentials_requested kind={kind:?}"), cx);
+            }
+            Event::AppleSessionChoice {
+                share, separate, ..
+            } => self.login_log(
+                format_args!("apple_session_choice_requested share={share} separate={separate}"),
+                cx,
+            ),
+            Event::AppleSessionWaiting => {
+                self.login_log(format_args!("apple_session_waiting"), cx);
+            }
+            Event::Connected {
+                width,
+                height,
+                tls,
+                auth,
+                ..
+            } => self.login_log(
+                format_args!("connected size={width}x{height} tls={tls} auth={auth:?}"),
+                cx,
+            ),
+            Event::Failed {
+                phase,
+                kind,
+                numbers,
+                ..
+            } => self.login_log(
+                format_args!("failed phase={phase:?} kind={kind:?} numbers={numbers:?}"),
+                cx,
+            ),
+            Event::Closed { reason } => {
+                self.login_log(format_args!("closed reason={reason:?}"), cx)
+            }
+            _ => {}
+        }
+    }
+
     fn event(&mut self, e: Event, cx: &mut Context<Self>) {
+        self.log_login_event(&e, cx);
         self.note_facts();
         match e {
             Event::HelloAck { .. } | Event::TlsSubtype { .. } | Event::FrameEnd => {}
@@ -1214,6 +1316,26 @@ impl VncView {
                     None => {}
                 }
                 self.focus_card = true;
+            }
+            Event::AppleSessionChoice {
+                nonce,
+                share,
+                separate,
+            } => {
+                if matches!(self.phase, Phase::Connecting(_)) {
+                    self.phase = Phase::AppleSessionChoice {
+                        nonce,
+                        share,
+                        separate,
+                    };
+                    self.focus_card = true;
+                }
+            }
+            Event::AppleSessionWaiting => {
+                if matches!(self.phase, Phase::AppleSessionSubmitted) {
+                    self.phase = Phase::AppleSessionWaiting;
+                    self.focus_card = true;
+                }
             }
             Event::Connected {
                 width, height, tls, ..
@@ -1620,6 +1742,7 @@ impl VncView {
         let Some(s) = &mut self.session else { return };
         match s.credentials(user, secret) {
             Ok(()) => {
+                self.login_log(format_args!("credentials_submitted kind={kind:?}"), cx);
                 self.submitted_password = Some(kind);
                 self.card_error = None;
                 self.card_note = None;
@@ -1636,6 +1759,56 @@ impl VncView {
                 None,
                 cx,
             ),
+        }
+        cx.notify();
+    }
+
+    fn choose_apple_session(&mut self, nonce: u64, separate: bool, cx: &mut Context<Self>) {
+        let Phase::AppleSessionChoice {
+            nonce: current,
+            share,
+            separate: can_separate,
+        } = self.phase
+        else {
+            return;
+        };
+        if nonce != current || !(if separate { can_separate } else { share }) {
+            return;
+        }
+        let Some(s) = &mut self.session else { return };
+        match s.choose_apple_session(separate) {
+            Ok(()) => {
+                self.login_log(
+                    format_args!("apple_session_choice_submitted separate={separate}"),
+                    cx,
+                );
+                self.phase = Phase::AppleSessionSubmitted;
+                self.focus_card = true;
+                let _ = self.drain.unbounded_send(());
+            }
+            Err(v) => {
+                self.login_log(
+                    format_args!("apple_session_choice_failed reason={}", v.0),
+                    cx,
+                );
+                self.end(
+                    ended_card(
+                        &tr(
+                            cx,
+                            "vnc-apple-session-error-title",
+                            "Could not choose a session",
+                        ),
+                        tr(
+                            cx,
+                            "vnc-apple-session-error-body",
+                            "Reconnect and choose a screen sharing session again.",
+                        ),
+                        &[Button::Reconnect, Button::Close],
+                    ),
+                    None,
+                    cx,
+                );
+            }
         }
         cx.notify();
     }
@@ -2309,6 +2482,9 @@ impl VncView {
             Phase::Connecting(_)
             | Phase::Unencrypted
             | Phase::Password(_)
+            | Phase::AppleSessionChoice { .. }
+            | Phase::AppleSessionSubmitted
+            | Phase::AppleSessionWaiting
             | Phase::Trust(_)
             | Phase::Changed { .. } => true,
             Phase::Ended { card, .. } => card.kind == CardKind::Downgrade,
@@ -2448,7 +2624,12 @@ impl VncView {
     }
 
     fn tab_action(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.card_shown() && !matches!(self.phase, Phase::Connecting(_)) {
+        if self.card_shown()
+            && !matches!(
+                self.phase,
+                Phase::Connecting(_) | Phase::AppleSessionSubmitted
+            )
+        {
             self.tab_card(back, window, cx);
         } else {
             cx.propagate();
@@ -2477,7 +2658,7 @@ impl VncView {
                     self.password.read(cx).focus_handle(cx)
                 })
             }
-            Phase::Connecting(_) | Phase::Connected => None,
+            Phase::Connecting(_) | Phase::AppleSessionSubmitted | Phase::Connected => None,
             _ => (self.stop_count.get() > 0).then(|| self.stops[0].clone()),
         };
         match first {
@@ -2942,6 +3123,72 @@ impl VncView {
         })
     }
 
+    fn apple_session_card(
+        &self,
+        choices: Option<(u64, bool, bool)>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut buttons = vec![self.card_button(
+            0,
+            tr(cx, "vnc-button-cancel", "Cancel"),
+            ButtonKind::Secondary,
+            |this, _, cx| this.disconnect(cx),
+            cx,
+        )];
+        let (title, note) = if let Some((nonce, share, separate)) = choices {
+            if share {
+                buttons.push(self.card_button(
+                    buttons.len(),
+                    tr(cx, "vnc-apple-session-share", "Share screen"),
+                    ButtonKind::Secondary,
+                    move |this, _, cx| this.choose_apple_session(nonce, false, cx),
+                    cx,
+                ));
+            }
+            if separate {
+                buttons.push(self.card_button(
+                    buttons.len(),
+                    tr(cx, "vnc-apple-session-separate", "Separate session"),
+                    ButtonKind::Secondary,
+                    move |this, _, cx| this.choose_apple_session(nonce, true, cx),
+                    cx,
+                ));
+            }
+            (
+                tr(
+                    cx,
+                    "vnc-apple-session-title",
+                    "Choose a screen sharing session",
+                ),
+                tr(
+                    cx,
+                    "vnc-apple-session-body",
+                    "Share the screen in use or start a separate desktop session, if available.",
+                ),
+            )
+        } else {
+            (
+                tr(
+                    cx,
+                    "vnc-apple-session-waiting-title",
+                    "Waiting for approval",
+                ),
+                tr(
+                    cx,
+                    "vnc-apple-session-waiting-body",
+                    "Someone at the remote Mac needs to approve your screen sharing request.",
+                ),
+            )
+        };
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(chrome::note(note, color::TEXT_SECONDARY))
+            .child(self.buttons_row(buttons));
+        chrome::card_frame(self.prod, title, body)
+    }
+
     fn note_line(&self) -> Option<gpui::Div> {
         self.card_note.map(|n| chrome::note(n, color::WARN))
     }
@@ -3316,8 +3563,6 @@ impl VncView {
 
     pub(crate) fn status_strip(&self, window: &Window, cx: &App) -> gpui::AnyElement {
         let focused = self.focus.contains_focused(window, cx);
-        let (environment, _) =
-            crate::terminal_view::strip_spec_remote(self.entry.environment.as_deref());
         let (sec_text, sec_col, sec_warn) = self.security_plate(cx);
         let full = f32::from(window.viewport_size().width) >= 820.0;
         let mono_char = 0.62 * size::UI_SECONDARY;
@@ -3352,9 +3597,6 @@ impl VncView {
             .items_center()
             .gap_2()
             .text_size(px(size::UI_SECONDARY))
-            .when_some(environment, |d, env| {
-                d.child(crate::workspace::env_plate(&env, true))
-            })
             // The host gives way last: elided in the middle, never under 12 characters (review VNC-VIEW-R1 M6).
             .child(
                 div()
@@ -3495,6 +3737,13 @@ impl Render for VncView {
                 Some(self.connecting_card(Stage::Authenticating, cx))
             }
             Phase::Password(k) => Some(self.password_card(*k, cx)),
+            Phase::AppleSessionChoice {
+                nonce,
+                share,
+                separate,
+            } => Some(self.apple_session_card(Some((*nonce, *share, *separate)), cx)),
+            Phase::AppleSessionSubmitted => Some(self.connecting_card(Stage::Initializing, cx)),
+            Phase::AppleSessionWaiting => Some(self.apple_session_card(None, cx)),
             Phase::Trust(info) => Some(self.trust_card(info, cx)),
             Phase::Changed { pinned, presented } => Some(self.changed_card(pinned, presented, cx)),
             Phase::Ended { card, detail } => Some(self.policy_card(card, detail.as_deref(), cx)),
