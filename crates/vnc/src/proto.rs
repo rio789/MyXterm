@@ -13,8 +13,8 @@ use jettyterm_remote_display::pipe::{DecodeError, MAX_STRING, Reader, Writer};
 use jettyterm_tlstrust::CertInfo;
 use zeroize::Zeroizing;
 
-/// Pipe version both sides must agree on. Version 5 carries bounded clipboard text as Latin-1.
-pub const VERSION: u16 = 6;
+/// Pipe version both sides must agree on. Version 7 adds negotiated UTF-8 clipboard messages.
+pub const VERSION: u16 = 7;
 /// "VNC1": tells a VNC hello from an RDP one (RDP's hello has no magic).
 pub const MAGIC: u32 = 0x564E_4331;
 /// Largest desktop side the helper accepts (the app's framebuffer cap).
@@ -62,6 +62,7 @@ pub mod tag {
     pub const QUALITY: u8 = 0x22;
     pub const DISCONNECT: u8 = 0x30;
     pub const CUT_TEXT: u8 = 0x31;
+    pub const CUT_UTF8: u8 = 0x32;
 
     pub const HELLO_ACK: u8 = 0x81;
     pub const STAGE: u8 = 0x82;
@@ -83,12 +84,23 @@ pub mod tag {
     pub const REMOTE_TEXT: u8 = 0x92;
     pub const APPLE_SESSION_CHOICE: u8 = 0x93;
     pub const APPLE_SESSION_WAITING: u8 = 0x94;
+    pub const CLIPBOARD_UTF8: u8 = 0x95;
+    pub const REMOTE_UTF8: u8 = 0x96;
 }
 
 /// Maximum server clipboard text relayed by the helper, matching RFB's `MAX_CUT_TEXT`.
 pub const MAX_CLIPBOARD_TEXT: usize = 1 << 20;
 /// Maximum text accepted from the app per command, keeping the helper's bounded command queue within its memory cap.
 pub const MAX_CLIENT_CLIPBOARD_TEXT: usize = 64 << 10;
+
+fn read_clipboard_utf8(r: &mut Reader<'_>, limit: usize) -> Result<String, DecodeError> {
+    let len = usize::try_from(r.u32()?).map_err(|_| DecodeError("clipboard text"))?;
+    if len > limit {
+        return Err(DecodeError("clipboard text"));
+    }
+    let text = std::str::from_utf8(r.take(len)?).map_err(|_| DecodeError("clipboard UTF-8"))?;
+    Ok(text.to_owned())
+}
 
 /// RFB security type numbers the app reasons about.
 pub mod security {
@@ -238,6 +250,7 @@ pub enum Command {
     Quality(Quality),
     /// Bounded Latin-1 clipboard text.
     CutText(Vec<u8>),
+    CutUtf8(String),
     Disconnect,
 }
 
@@ -597,6 +610,11 @@ pub enum Event {
     },
     /// Bounded Latin-1 clipboard text.
     RemoteText(Vec<u8>),
+    ClipboardUtf8 {
+        send: bool,
+    },
+    /// A new text value, or invalidation while the helper fetches it.
+    RemoteUtf8(Option<String>),
     /// The first server byte after the full update for this epoch's `Visible` was asked for.
     Refreshed {
         epoch: u32,
@@ -862,6 +880,10 @@ impl Command {
                 v.extend_from_slice(&(text.len() as u32).to_le_bytes());
                 v.extend_from_slice(text);
             }),
+            Command::CutUtf8(text) => exact(CUT_UTF8, 4 + text.len(), |v| {
+                v.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                v.extend_from_slice(text.as_bytes());
+            }),
             Command::Disconnect => Writer::new(DISCONNECT).finish(),
         }
     }
@@ -951,6 +973,9 @@ impl Command {
                 }
                 let text = r.take(len)?;
                 Command::CutText(text.to_vec())
+            }
+            tag::CUT_UTF8 => {
+                Command::CutUtf8(read_clipboard_utf8(&mut r, MAX_CLIENT_CLIPBOARD_TEXT)?)
             }
             tag::DISCONNECT => Command::Disconnect,
             _ => return Err(DecodeError("unknown command")),
@@ -1078,6 +1103,22 @@ impl Event {
                 v.extend_from_slice(&(text.len() as u32).to_le_bytes());
                 v.extend_from_slice(text);
             }),
+            Event::ClipboardUtf8 { send } => {
+                let mut w = Writer::new(CLIPBOARD_UTF8);
+                w.bool(*send);
+                w.finish()
+            }
+            Event::RemoteUtf8(text) => exact(
+                REMOTE_UTF8,
+                1 + text.as_ref().map_or(0, |text| 4 + text.len()),
+                |v| {
+                    v.push(u8::from(text.is_some()));
+                    if let Some(text) = text {
+                        v.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                        v.extend_from_slice(text.as_bytes());
+                    }
+                },
+            ),
             Event::Refreshed { epoch } => {
                 let mut w = Writer::new(REFRESHED);
                 w.u32(*epoch);
@@ -1170,6 +1211,12 @@ impl Event {
                 let text = r.take(len)?;
                 Event::RemoteText(text.to_vec())
             }
+            tag::CLIPBOARD_UTF8 => Event::ClipboardUtf8 { send: r.bool()? },
+            tag::REMOTE_UTF8 => Event::RemoteUtf8(if r.bool()? {
+                Some(read_clipboard_utf8(&mut r, MAX_CLIPBOARD_TEXT)?)
+            } else {
+                None
+            }),
             tag::REFRESHED => Event::Refreshed { epoch: r.u32()? },
             tag::CLOSED => Event::Closed {
                 reason: match r.u8()? {
@@ -1271,6 +1318,7 @@ pub(crate) mod tests {
             Command::Refresh,
             Command::Quality(Quality::Smooth),
             Command::CutText(vec![b'c', 0xe9]),
+            Command::CutUtf8("复制 🌉".into()),
             Command::Disconnect,
         ]
     }
@@ -1355,6 +1403,9 @@ pub(crate) mod tests {
                 bytes: 1 << 40,
             },
             Event::RemoteText(vec![b'r', 0xe9]),
+            Event::ClipboardUtf8 { send: true },
+            Event::RemoteUtf8(Some("你好".into())),
+            Event::RemoteUtf8(None),
             Event::AppleSessionChoice {
                 nonce: 7,
                 share: true,
@@ -1402,10 +1453,10 @@ pub(crate) mod tests {
 
     #[test]
     fn byte_fixtures() {
-        // Hello: version 6 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
+        // Hello: version 7 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
         assert_eq!(
             &Command::Hello.encode()[..],
-            &[7, 0, 0, 0, 0x01, 6, 0, 0x31, 0x43, 0x4E, 0x56]
+            &[7, 0, 0, 0, 0x01, 7, 0, 0x31, 0x43, 0x4E, 0x56]
         );
         assert!(Command::decode(0x01, &[9, 0]).is_err(), "an RDP hello");
         assert!(Event::decode(0x81, &[9, 0]).is_err(), "an RDP hello ack");
@@ -1447,6 +1498,9 @@ pub(crate) mod tests {
         let mut event = (MAX_CLIPBOARD_TEXT as u32 + 1).to_le_bytes().to_vec();
         event.extend(vec![b'a'; MAX_CLIPBOARD_TEXT + 1]);
         assert!(Event::decode(tag::REMOTE_TEXT, &event).is_err());
+        assert!(Command::decode(tag::CUT_UTF8, &command).is_err());
+        assert!(Command::decode(tag::CUT_UTF8, &[1, 0, 0, 0, 0xff]).is_err());
+        assert!(Event::decode(tag::REMOTE_UTF8, &[1, 1, 0, 0, 0, 0xff]).is_err());
     }
 
     #[test]

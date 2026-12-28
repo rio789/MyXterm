@@ -302,7 +302,12 @@ impl Sequence {
             }
             (
                 Connected,
-                Event::FrameEnd | Event::Bell | Event::CutTextDropped { .. } | Event::RemoteText(_),
+                Event::FrameEnd
+                | Event::Bell
+                | Event::CutTextDropped { .. }
+                | Event::RemoteText(_)
+                | Event::ClipboardUtf8 { .. }
+                | Event::RemoteUtf8(_),
             ) => Ok(()),
             (Connected, Event::Refreshed { epoch }) => {
                 if *epoch > self.epoch || (*epoch == self.epoch && self.refreshed) {

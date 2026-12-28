@@ -8,6 +8,7 @@
 #![allow(clippy::arithmetic_side_effects)]
 
 use flate2::{Compress, Compression, FlushCompress};
+use jettyterm_rfb::clipboard::{self, Message};
 use jettyterm_rfb::messages::{ENCODINGS, encoding};
 use jettyterm_rfb::update::{Canvas, DecodeError, Decoder, Event, Limits, MAX_CUT_TEXT, Rect};
 
@@ -724,6 +725,79 @@ fn server_cut_text_preserves_latin1_across_splits() {
     }
 }
 
+#[test]
+fn extended_clipboard_and_legacy_cut_text_share_the_stream() {
+    // Caps offers UTF-8 and HTML. Bit 29 is a future action.
+    let stream = [
+        &[
+            3, 0, 0, 0, 255, 255, 255, 244, 0x39, 0, 0, 5, 0, 0, 0, 42, 0, 0, 1, 0,
+        ][..],
+        // Fresh zlib stream ended with Z_SYNC_FLUSH, as in TigerVNC's Provide.
+        &[
+            3, 0, 0, 0, 255, 255, 255, 223, 0x10, 0, 0, 1, 0x78, 0x9c, 0x62, 0x60, 0x60, 0x10,
+            0x78, 0xb6, 0x67, 0xd1, 0xd3, 0xb5, 0xd3, 0x3f, 0xcc, 0x9f, 0xd1, 0xc0, 0xcb, 0x95,
+            0x96, 0x99, 0xc7, 0, 0, 0, 0, 0xff, 0xff,
+        ],
+        &[3, 0, 0, 0, 0, 0, 0, 1, 0xe9],
+        &[3, 0, 0, 0, 0, 0, 0, 0],
+        &[2],
+    ]
+    .concat();
+    let out = run(4, 4, &stream);
+    assert_eq!(out.error, None);
+    assert_eq!(
+        out.events,
+        [
+            Event::ExtendedClipboard(Message::Caps {
+                actions: 0x3900_0000,
+                text_limit: Some(42),
+            }),
+            Event::ExtendedClipboard(Message::Provide(Some("漢字😀\nfin".into()))),
+            Event::CutText(vec![0xe9]),
+            Event::CutText(Vec::new()),
+            Event::Bell,
+        ]
+    );
+}
+
+#[test]
+fn malformed_extended_clipboard_frames_preserve_alignment() {
+    let stream = [
+        // Negative length shorter than the flags field.
+        &[3, 0, 0, 0, 255, 255, 255, 255, 0xff][..],
+        // Notify plus an invalid trailing byte.
+        &[3, 0, 0, 0, 255, 255, 255, 251, 8, 0, 0, 1, 2],
+        // Valid text notification.
+        &[3, 0, 0, 0, 255, 255, 255, 252, 8, 0, 0, 1],
+        &[2],
+    ]
+    .concat();
+    let out = run(4, 4, &stream);
+    assert_eq!(out.error, None);
+    assert_eq!(
+        out.events,
+        [
+            Event::ExtendedClipboard(Message::Other),
+            Event::ExtendedClipboard(Message::Other),
+            Event::ExtendedClipboard(Message::Notify { text: true }),
+            Event::Bell,
+        ]
+    );
+}
+
+#[test]
+fn extended_clipboard_transport_truncation_is_reported_at_eof() {
+    let mut frame = clipboard::encode(&Message::Provide(Some("漢字".into()))).unwrap();
+    frame[0] = 3;
+    let mut dec = Decoder::new(4, 4, LIMITS, &ENCODINGS).unwrap();
+    let mut pixels = [0; 64];
+    let mut canvas = Canvas::new(4, 4, &mut pixels).unwrap();
+    let fed = dec.feed(&frame[..frame.len() - 1], &mut canvas).unwrap();
+    assert_eq!(fed.consumed, frame.len() - 1);
+    assert_eq!(fed.event, None);
+    assert_eq!(dec.finish(), Err(DecodeError::Truncated));
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Pseudo-encodings
 
@@ -920,11 +994,14 @@ fn unrequested_encodings_and_messages() {
         Some(DecodeError::CutTextTooLong(MAX_CUT_TEXT + 1))
     );
     let mut cut = vec![3, 0, 0, 0];
-    cut.extend_from_slice(&u32::MAX.to_be_bytes());
-    assert_eq!(
-        error_of(4, 4, &cut),
-        Some(DecodeError::CutTextTooLong(u32::MAX))
-    );
+    for len in [i32::MIN, -2_000_000_i32] {
+        cut.truncate(4);
+        cut.extend_from_slice(&len.to_be_bytes());
+        assert_eq!(
+            error_of(4, 4, &cut),
+            Some(DecodeError::CutTextTooLong(len.unsigned_abs()))
+        );
+    }
 }
 
 #[test]

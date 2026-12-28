@@ -5,7 +5,7 @@
 use jettyterm_remote_display::framebuffer::Framebuffer;
 use jettyterm_remote_display::supervisor::Update;
 use jettyterm_rfb::PixelFormat;
-use jettyterm_rfb::messages::{self, ENCODINGS};
+use jettyterm_rfb::{clipboard, messages};
 use jettyterm_vnc::Client;
 use jettyterm_vnc::proto::{
     Auth, CloseReason, Command, CredentialKind, Event, FailKind, FailPhase, MAX_PIXELS, MAX_SIDE,
@@ -242,7 +242,9 @@ fn server_init(w: u16, h: u16, name: &[u8]) -> Vec<u8> {
 /// What the client sends right after ServerInit: SetPixelFormat, SetEncodings, then (shown) a full request.
 fn after_init() -> Vec<u8> {
     let mut v = messages::set_pixel_format(&PixelFormat::BGRX32).to_vec();
-    let (e, n) = messages::set_encodings(&ENCODINGS).unwrap();
+    let mut encodings = messages::ENCODINGS.to_vec();
+    encodings.push(clipboard::ENCODING);
+    let (e, n) = messages::set_encodings(&encodings).unwrap();
     v.extend_from_slice(&e[..n]);
     v
 }
@@ -269,7 +271,7 @@ fn none_38(s: &mut TcpStream, w: u16, h: u16) {
     s.write_all(&[0, 0, 0, 0]).unwrap();
     assert_eq!(read_n(s, 1), [1], "ClientInit shared = 1");
     s.write_all(&server_init(w, h, b"desk")).unwrap();
-    assert_eq!(read_n(s, 52), after_init());
+    assert_eq!(read_n(s, after_init().len()), after_init());
 }
 
 /// The app's side of [`none_38`] up to `Connected`.
@@ -343,6 +345,66 @@ fn none_38_sends_exactly_the_expected_bytes_and_draws_the_first_picture() {
 }
 
 #[test]
+fn negotiated_clipboard_transfers_utf8_both_ways_and_keeps_latin1() {
+    use clipboard::{
+        ACTION_CAPS, ACTION_NOTIFY, ACTION_PEEK, ACTION_PROVIDE, ACTION_REQUEST, Message,
+    };
+
+    let caps = Message::Caps {
+        actions: ACTION_CAPS | ACTION_NOTIFY | ACTION_PEEK | ACTION_PROVIDE | ACTION_REQUEST,
+        text_limit: Some(0),
+    };
+    let notify = Message::Notify { text: true };
+    let request_text = Message::Request { text: true };
+    let send = |socket: &mut TcpStream, message: &Message| {
+        let mut frame = clipboard::encode(message).unwrap();
+        frame[0] = 3; // ServerCutText
+        socket.write_all(&frame).unwrap();
+    };
+    let expect = |socket: &mut TcpStream, message: &Message| {
+        let frame = clipboard::encode(message).unwrap();
+        assert_eq!(read_n(socket, frame.len()), frame);
+    };
+
+    let (port, srv) = server(move |mut s| {
+        none_38(&mut s, 64, 32);
+        assert_eq!(
+            read_n(&mut s, 10),
+            messages::update_request(false, 0, 0, 64, 32)
+        );
+        s.write_all(b"\x03\x00\x00\x00\x00\x00\x00\x04caf\xe9")
+            .unwrap();
+        send(&mut s, &caps);
+        expect(&mut s, &caps);
+        expect(&mut s, &Message::Peek);
+
+        send(&mut s, &notify);
+        expect(&mut s, &request_text);
+        send(&mut s, &Message::Provide(Some("远端 🌉".into())));
+
+        expect(&mut s, &notify);
+        send(&mut s, &request_text);
+        expect(&mut s, &Message::Provide(Some("本地 🌁".into())));
+    });
+
+    let mut app = App::start(request(port, allowed::ALL, None));
+    connect_none(&mut app);
+    app.event(
+        "legacy text",
+        |e| matches!(e, Event::RemoteText(text) if text == b"caf\xe9"),
+    );
+    app.event("Unicode capability", |e| {
+        matches!(e, Event::ClipboardUtf8 { send: true })
+    });
+    app.event(
+        "Unicode text",
+        |e| matches!(e, Event::RemoteUtf8(Some(text)) if text == "远端 🌉"),
+    );
+    app.send(Command::CutUtf8("本地 🌁".into()));
+    srv.join().unwrap();
+}
+
+#[test]
 fn changing_quality_updates_server_encodings_during_a_live_session() {
     let (to_test, from_server) = channel::<()>();
     let (to_server, from_test) = channel::<()>();
@@ -371,6 +433,7 @@ fn changing_quality_updates_server_encodings_during_a_live_session() {
                     messages::encoding::RAW,
                     messages::encoding::DESKTOP_SIZE,
                     messages::encoding::LAST_RECT,
+                    clipboard::ENCODING,
                 ],
             ),
             (
@@ -383,6 +446,7 @@ fn changing_quality_updates_server_encodings_during_a_live_session() {
                     messages::encoding::RAW,
                     messages::encoding::DESKTOP_SIZE,
                     messages::encoding::LAST_RECT,
+                    clipboard::ENCODING,
                 ],
             ),
             (
@@ -395,6 +459,7 @@ fn changing_quality_updates_server_encodings_during_a_live_session() {
                     messages::encoding::RAW,
                     messages::encoding::DESKTOP_SIZE,
                     messages::encoding::LAST_RECT,
+                    clipboard::ENCODING,
                 ],
             ),
         ];
@@ -450,7 +515,7 @@ fn vnc_auth_33_answers_the_challenge_and_sends_nothing_before_go() {
         s.write_all(&[0, 0, 0, 0]).unwrap();
         assert_eq!(read_n(&mut s, 1), [1]);
         s.write_all(&server_init(800, 600, b"lab")).unwrap();
-        assert_eq!(read_n(&mut s, 52), after_init());
+        assert_eq!(read_n(&mut s, after_init().len()), after_init());
     });
     let mut app = App::start(request(port, allowed::VNC_AUTH, None));
     let nonce = match app.event("Security", |e| matches!(e, Event::Security { .. })) {
@@ -782,7 +847,7 @@ fn x509vnc_with_the_pinned_certificate_runs_the_challenge_inside_tls() {
         t.write_all(&[0, 0, 0, 0]).unwrap();
         assert_eq!(read_n(&mut t, 1), [1]);
         t.write_all(&server_init(1024, 768, b"tls desk")).unwrap();
-        assert_eq!(read_n(&mut t, 52), after_init());
+        assert_eq!(read_n(&mut t, after_init().len()), after_init());
         assert_eq!(
             read_n(&mut t, 10),
             messages::update_request(false, 0, 0, 1024, 768)

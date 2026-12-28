@@ -108,6 +108,7 @@ mod tab_menu_view;
 pub(crate) mod toasts;
 #[path = "update_view.rs"]
 mod update_view;
+mod vnc_sftp;
 #[path = "workspaces_view.rs"]
 mod workspaces_view;
 
@@ -126,6 +127,8 @@ struct PaletteState {
     selected: Option<usize>,
     /// The open-tab list (the tab bar's "N open" button, APP_REVIEW_R1 #6): only tabs, all of them, in bar order.
     tabs_only: bool,
+    /// A VNC Files picker selects only a saved SSH session, for this exact tab.
+    vnc_sftp: Option<vnc_sftp::Picker>,
     /// The session selected when the palette opened: "Edit selected session…" acts on it, the same selection the
     /// menu bar item uses (owner review 2026-11-30: the palette entry did nothing after a sidebar selection).
     session: Option<String>,
@@ -554,6 +557,7 @@ pub struct Workspace {
     rdp_ids: std::collections::HashMap<gpui::EntityId, String>,
     /// The saved session each VNC tab shows.
     vnc_ids: std::collections::HashMap<gpui::EntityId, String>,
+    vnc_sftp: std::collections::HashMap<gpui::EntityId, vnc_sftp::Dock>,
     /// The pending close is a quit (⌘Q / Ctrl+Shift+Q with live sessions).
     pending_quit: bool,
     /// The close sheet went away by itself (every tab it was about closed): the next frame gives the keyboard back
@@ -965,6 +969,7 @@ impl Workspace {
             },
             rdp_ids: std::collections::HashMap::new(),
             vnc_ids: std::collections::HashMap::new(),
+            vnc_sftp: std::collections::HashMap::new(),
             palette: None,
             home_list: None,
             home_order: Default::default(),
@@ -2240,6 +2245,9 @@ impl Workspace {
 
     /// Whether the Files dock is shown for the active tab (files_auto::dock_open).
     fn dock_visible(&self, cx: &App) -> bool {
+        if let Some(id) = self.active_vnc() {
+            return self.vnc_sftp.get(&id).is_some_and(|dock| dock.open);
+        }
         if let Some(Tab::Editor(editor)) = self.tabs.get(self.active) {
             return self.editor_dock && editor.read(cx).panel().is_some();
         }
@@ -3031,6 +3039,8 @@ impl Workspace {
         if let Some(Tab::Terminal(t)) = self.tabs.get(self.active) {
             let view = t.pane().view.clone();
             self.ensure_files_for(&view, window, cx);
+        } else if let Some(id) = self.active_vnc() {
+            self.ensure_vnc_files(id, window, cx);
         }
     }
 
@@ -3285,8 +3295,9 @@ impl Workspace {
         }
     }
 
-    fn files_dock(&self, cx: &App) -> gpui::AnyElement {
+    fn files_dock(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         match self.tabs.get(self.active) {
+            Some(Tab::Vnc(v)) => self.vnc_files_dock(v.entity_id(), cx),
             Some(Tab::Editor(v)) => v.read(cx).panel().map_or_else(
                 || div().into_any_element(),
                 |panel| panel.clone().into_any_element(),
@@ -3469,8 +3480,9 @@ impl Workspace {
                     self.clear_upload(view.entity_id(), cx);
                     self.clear_rdp_toast(toasts::RdpToast::Paste(view.entity_id()), cx);
                 }
-                #[cfg(target_os = "macos")]
                 if let Tab::Vnc(view) = &gone {
+                    self.vnc_sftp.remove(&view.entity_id());
+                    #[cfg(target_os = "macos")]
                     self.vnc_file_progress(view.entity_id(), None, cx);
                 }
                 self.forget_tab(gone.key());
@@ -4995,6 +5007,7 @@ impl Workspace {
             .text_color(c(color::TEXT_TERTIARY))
             .gap_3()
             .child(left)
+            .children(self.active_vnc().map(|id| self.vnc_files_button(id, cx)))
             .when(!remote_active && !self.ssh_status_active(cx), |d| {
                 d.child(div().flex_1())
             })
@@ -5126,7 +5139,7 @@ impl Workspace {
         }
     }
 
-    fn files_column(&self, window: &Window, cx: &App) -> impl IntoElement {
+    fn files_column(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("files-dock")
             .debug_selector(|| "files-dock".into())
@@ -5452,6 +5465,10 @@ impl Render for Workspace {
                 cx.notify();
             }))
             .on_action(cx.listener(|ws, _: &ToggleFiles, window, cx| {
+                if let Some(id) = ws.active_vnc() {
+                    ws.toggle_vnc_files(id, window, cx);
+                    return;
+                }
                 let open = !ws.dock_visible(cx);
                 let auto = ws.files_auto;
                 match ws.tabs.get_mut(ws.active) {
@@ -7923,6 +7940,7 @@ impl Workspace {
             // APP_REVIEW_R1 #11: Files needs a focused SSH pane; an open panel can still be closed.
             "a-files"
                 if self.focused_ssh_target(cx).is_none()
+                    && self.active_vnc().is_none()
                     && !self.dock_visible(cx)
                     && !matches!(self.tabs.get(self.active), Some(Tab::Editor(e)) if e.read(cx).panel().is_some()) =>
             {
@@ -8897,6 +8915,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.menu = None;
+        self.palette = None;
         // Saved workspaces are listed when typed (WS-001); a small file, read once, never while typing. An error
         // shows on the Workspaces page, not here.
         let _ = self.saved_workspaces();
@@ -8924,6 +8943,7 @@ impl Workspace {
             input,
             selected,
             tabs_only: false,
+            vnc_sftp: None,
             session: self.selected.clone(),
         });
         cx.notify();
@@ -8931,6 +8951,9 @@ impl Workspace {
 
     /// The row Enter acts on for `query` (`palette::preselect`): a lone saved host only when it is not PROD.
     fn palette_preselect(&self, query: &str, cx: &App) -> Option<usize> {
+        if self.palette.as_ref().is_some_and(|p| p.vnc_sftp.is_some()) {
+            return None;
+        }
         let prod = |id: &str| {
             self.entry_by_id(id).is_some_and(|e| {
                 env_style(e.primary_environment()).is_some_and(|(col, _)| col == color::PROD)
@@ -8941,6 +8964,9 @@ impl Workspace {
 
     /// Ranked palette rows for `query` and the number that matched (see `palette::items`).
     fn palette_items(&self, query: &str, cx: &App) -> (Vec<PaletteItem>, usize) {
+        if let Some(picker) = self.palette.as_ref().and_then(|p| p.vnc_sftp.as_ref()) {
+            return picker.rows(self.store.as_ref(), query);
+        }
         if self.palette.as_ref().is_some_and(|p| p.tabs_only) {
             return crate::palette::tab_inventory(query, &self.tab_list_rows(cx));
         }
@@ -8983,6 +9009,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(picker) = self.palette.as_ref().and_then(|p| p.vnc_sftp.as_ref()) {
+            if let PaletteItem::Host(session) = item {
+                self.bind_vnc_files(picker.tab, &session, window, cx);
+            }
+            return;
+        }
         let at_open = self.palette.as_ref().and_then(|p| p.session.clone());
         self.palette = None;
         if let PaletteItem::Tab(i) = item {
@@ -9082,6 +9114,7 @@ impl Workspace {
 
     fn palette_box(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let p = self.palette.as_ref()?;
+        let vnc_sftp = p.vnc_sftp.is_some();
         let query = p.input.read(cx).text();
         let empty_query = query.trim().is_empty();
         let (items, total) = self.palette_items(&query, cx);
@@ -9104,7 +9137,8 @@ impl Workspace {
             .max_h(px(440.0))
             .overflow_hidden();
         // A typed destination that doesn't parse says why, where the connect row would be.
-        if !p.tabs_only
+        if !vnc_sftp
+            && !p.tabs_only
             && crate::palette::looks_like_connect(&query)
             && let Err(e) = connect::parse(&query)
         {
@@ -9130,7 +9164,7 @@ impl Workspace {
         for (row, item) in items.iter().enumerate().skip(first).take(VISIBLE) {
             let on = p.selected == Some(row);
             // Captions where the kind of result changes.
-            let group = item.group(empty_query);
+            let group = (!vnc_sftp).then(|| item.group(empty_query)).flatten();
             if group.is_some() && group != last_group {
                 last_group = group;
                 list = list.child(
@@ -9207,6 +9241,7 @@ impl Workspace {
             };
             shown += 1;
             let caps = shortcut_caps(keys);
+            let binding = vnc_sftp.then(|| item.clone());
             list = list.child(
                 div()
                     .id(("pal", row))
@@ -9222,6 +9257,10 @@ impl Workspace {
                     .when(on, |d| d.bg(c(color::HOVER)))
                     .when(!on, |d| d.hover(|s| s.bg(c(color::HOVER))))
                     .on_click(cx.listener(move |ws, ev: &gpui::ClickEvent, window, cx| {
+                        if let Some(item) = &binding {
+                            ws.run_palette_item(item.clone(), false, false, window, cx);
+                            return;
+                        }
                         let q = ws
                             .palette
                             .as_ref()
@@ -9291,7 +9330,9 @@ impl Workspace {
                     .px(px(14.0))
                     .py_2()
                     .text_color(c(color::TEXT_TERTIARY))
-                    .child(if p.tabs_only {
+                    .child(if vnc_sftp {
+                        text(cx, "vnc-sftp-no-matches", "No saved SSH sessions match.")
+                    } else if p.tabs_only {
                         text(cx, "palette-no-open-tab-matches", "No open tab matches.")
                     } else {
                         text(
@@ -9310,6 +9351,9 @@ impl Workspace {
                 hints = hints.child(hint(&["↑", "↓"], &text(cx, "palette-choose", "Choose")));
                 hints = match it {
                     // DES-007 §5.13: say it when Enter would connect to production.
+                    PaletteItem::Host(_) if vnc_sftp => {
+                        hints.child(hint(&["↩"], text(cx, "vnc-sftp-bind", "Use for Files")))
+                    }
                     PaletteItem::Host(_) if prod_highlighted => hints.child(
                         div()
                             .flex()
@@ -9332,15 +9376,13 @@ impl Workspace {
                     PaletteItem::Connect(_) => {
                         hints.child(hint(&["↩"], &text(cx, "palette-connect", "Connect")))
                     }
-                    PaletteItem::Workspace(_) | PaletteItem::Template(_) => {
-                        hints.child(hint(
-                            &["↩"],
-                            &text(cx, "palette-add-tabs", "Add its tabs, not connected"),
-                        ))
-                    }
+                    PaletteItem::Workspace(_) | PaletteItem::Template(_) => hints.child(hint(
+                        &["↩"],
+                        &text(cx, "palette-add-tabs", "Add its tabs, not connected"),
+                    )),
                 };
                 hints = match it {
-                    PaletteItem::Host(_) => hints.child(hint(&["⇧", "↩"], "New tab")),
+                    PaletteItem::Host(_) if !vnc_sftp => hints.child(hint(&["⇧", "↩"], "New tab")),
                     PaletteItem::Connect(_) => hints.child(hint(
                         crate::platform::keys(&["⌘", "↩"], &["Ctrl", "↩"]),
                         &text(cx, "palette-save-connect", "Save and connect"),
@@ -9600,6 +9642,7 @@ impl Workspace {
         for (view, entry) in vnc_desktops {
             view.update(cx, |v, cx| v.set_entry(&entry, cx));
         }
+        self.revalidate_vnc_files();
     }
 
     /// Re-opens the pane's bound session into the same pane: resolved from the stored session id (an unsaved tab:

@@ -9,9 +9,9 @@
 //! encodings are accepted; inflated ZRLE data never exceeds what the rectangle's tiles need; and the pixels one
 //! update may write are capped (a few bytes of RRE or Hextile can each fill a whole rectangle). Raw rectangles stream
 //! straight into the canvas, so no framebuffer message is buffered whole. ServerCutText is buffered separately up to
-//! [`MAX_CUT_TEXT`] because its validated UTF-8 bytes must cross the helper pipe.
+//! [`MAX_CUT_TEXT`] for Latin-1 text or the Extended Clipboard wire limit.
 
-use crate::messages::encoding;
+use crate::{clipboard, messages::encoding};
 use miniz_oxide::inflate::stream::{InflateState, inflate};
 use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
 use zeroize::Zeroize;
@@ -160,6 +160,8 @@ pub enum Event {
     Bell,
     /// Latin-1 clipboard text from ServerCutText, bounded by [`MAX_CUT_TEXT`].
     CutText(Vec<u8>),
+    /// Extended Clipboard payload from a negative-length ServerCutText.
+    ExtendedClipboard(clipboard::Message),
     /// Apple 33/35/36 rekey material. Generation is opaque protocol data, not a trust verdict.
     AppleRekey(AppleRekey),
 }
@@ -310,10 +312,13 @@ enum State {
     },
     CutHeader,
     ColourMapHeader,
-    /// Bytes read and dropped (clipboard text, colour-map entries); `cut` is the clipboard length to report.
+    CutBody {
+        rest: usize,
+        extended: bool,
+    },
+    /// Unused colour-map entries.
     Skip {
-        rest: u32,
-        cut: Option<u32>,
+        rest: usize,
     },
     Failed(DecodeError),
 }
@@ -565,32 +570,36 @@ impl Decoder {
                 tx,
                 ty,
             } => self.zrle(data, c, canvas, r, left, rest, tx, ty),
-            State::Skip { rest, cut } => {
-                let avail = data.len().saturating_sub(*c);
-                let take = u32::try_from(avail).unwrap_or(u32::MAX).min(rest);
-                if cut.is_some() && take > 0 {
-                    let start = *c;
-                    let end = start
-                        .checked_add(usize::try_from(take).map_err(|_| DecodeError::Internal)?)
-                        .ok_or(DecodeError::Internal)?;
-                    let bytes = data.get(start..end).ok_or(DecodeError::Internal)?;
-                    self.cut_text.extend_from_slice(bytes);
-                }
-                *c = c
-                    .checked_add(usize::try_from(take).map_err(|_| DecodeError::Internal)?)
-                    .ok_or(DecodeError::Internal)?;
+            State::CutBody { rest, extended } => {
+                let unread = data.get(*c..).ok_or(DecodeError::Internal)?;
+                let take = rest.min(unread.len());
+                self.cut_text.extend_from_slice(&unread[..take]);
+                *c = c.saturating_add(take);
                 let rest = rest.saturating_sub(take);
-                if rest == 0 {
-                    self.expect(State::MsgType, 1);
-                    return Ok(match cut {
-                        Some(_) => {
-                            Progress::Event(Event::CutText(std::mem::take(&mut self.cut_text)))
-                        }
-                        None => Progress::More,
-                    });
+                if rest != 0 {
+                    self.state = State::CutBody { rest, extended };
+                    return Ok(Progress::Wait);
                 }
-                self.state = State::Skip { rest, cut };
-                Ok(Progress::Wait)
+                self.expect(State::MsgType, 1);
+                let event = if extended {
+                    let message = clipboard::decode(&self.cut_text);
+                    self.cut_text.clear();
+                    Event::ExtendedClipboard(message)
+                } else {
+                    Event::CutText(std::mem::take(&mut self.cut_text))
+                };
+                Ok(Progress::Event(event))
+            }
+            State::Skip { rest } => {
+                let take = rest.min(data.len().saturating_sub(*c));
+                *c = c.saturating_add(take);
+                let rest = rest.saturating_sub(take);
+                if rest != 0 {
+                    self.state = State::Skip { rest };
+                    return Ok(Progress::Wait);
+                }
+                self.expect(State::MsgType, 1);
+                Ok(Progress::More)
             }
             _ => {
                 if !self.fill(data, c)? {
@@ -638,30 +647,36 @@ impl Decoder {
                 Ok(Progress::More)
             }
             State::CutHeader => {
-                let len = be32(m, 3);
-                if len > MAX_CUT_TEXT {
+                let signed_len =
+                    i32::from_be_bytes(m[3..7].try_into().map_err(|_| DecodeError::Internal)?);
+                let extended = signed_len.is_negative();
+                let len = signed_len.unsigned_abs();
+                let limit = if extended {
+                    clipboard::MAX_WIRE_BYTES
+                } else {
+                    MAX_CUT_TEXT
+                };
+                if len > limit {
                     return Err(DecodeError::CutTextTooLong(len));
                 }
                 if len == 0 {
                     self.expect(State::MsgType, 1);
                     return Ok(Progress::Event(Event::CutText(Vec::new())));
                 }
+                let rest = usize::try_from(len).map_err(|_| DecodeError::Internal)?;
                 self.cut_text.clear();
                 self.cut_text
-                    .try_reserve_exact(usize::try_from(len).map_err(|_| DecodeError::Internal)?)
+                    .try_reserve_exact(rest)
                     .map_err(|_| DecodeError::Internal)?;
-                self.state = State::Skip {
-                    rest: len,
-                    cut: Some(len),
-                };
+                self.state = State::CutBody { rest, extended };
                 Ok(Progress::More)
             }
             State::ColourMapHeader => {
-                let n = u32::from(be16(m, 3)).saturating_mul(6);
+                let n = usize::from(be16(m, 3)).saturating_mul(6);
                 if n == 0 {
                     self.expect(State::MsgType, 1);
                 } else {
-                    self.state = State::Skip { rest: n, cut: None };
+                    self.state = State::Skip { rest: n };
                 }
                 Ok(Progress::More)
             }

@@ -23,6 +23,20 @@ macOS arm64 的 GPUI 测试覆盖两种窗口尺寸与语言、表单对齐和�
 
 GPUI 交互测试通过鼠标按下和释放选择画质，确认菜单按下时保持打开，释放后更新界面并向 helper 发送所选档位。VNC 引擎测试覆盖三档编码优先级和帧率节奏；loopback RFB 集成测试逐档验证实时连接中发送的 `SetEncodings`。桌面测试 753 项通过、34 项跳过；RFB 测试 60 项通过；VNC 测试 60 项通过；VNC 引擎测试 56 项通过。`cargo xtask bundle-macos --fast` 成功，`codesign --verify --deep --strict` 通过。构建时 `rust-objcopy` 因工具链缺少 `libLLVM.dylib` 未剥离调试信息，不影响产物。未在真实远端主机上人工比较三档画面和操作延迟。
 
+## 内置 VNC 的文本剪贴板
+
+画面获得焦点后，macOS 用 `⌘⇧V` 发送本地文本到远端剪贴板，`⌘⇧C` 把已收到的远端文本复制到本机。Linux 用 `Ctrl+Shift+V` 和 `Ctrl+Shift+C`。用远端应用自己的粘贴命令插入已发送的文本。浮动工具栏也提供这两个操作。
+
+JettyTerm 会向服务器声明 RFB Extended Clipboard 支持，按对方公布的能力使用 UTF-8，保留标准 RFB Latin-1 文本兼容。发送上限为 64 KiB，接收上限为 1 MiB。远端剪贴板更新先留在当前 VNC 会话内，用户复制后才写入本机系统剪贴板。
+
+## 内置 VNC 的 SSH 文件面板
+
+在内置 VNC 标签页底部打开「SSH 文件」，选择用于文件传输的已保存 SSH 会话。如果该会话尚未打开，点击「打开 SSH 标签页」完成登录，再回到 VNC。保持 SSH 标签页打开，即可在 VNC 侧栏浏览目录、上传和下载文件。侧栏显示实际的 SSH 目标和环境。
+
+绑定只用于当前 VNC 标签页。可随时更换或解除绑定。SSH 会话删除或连接配置改变后，需重新选择。下文的 macOS 配套助手继续处理远端 Finder 的文件拖放和剪贴板。
+
+验收覆盖 Linux TigerVNC 1.12.0 与 macOS VNC helper 之间的中文、emoji 和多行文本双向传输，macOS GPUI 快捷键和 VNC 面板绑定，以及 OpenSSH SFTP 列表、上传、下载。Apple 内置「屏幕共享」的 UTF-8 协商与 Linux 客户端的图形界面操作仍需实机复测。
+
 ## macOS 文件传输配套助手
 
 本机和远端均需使用支持此功能的 macOS 版 JettyTerm。内置 VNC 负责画面和键盘，文件经 SSH 传输。助手在远端登录用户的图形会话中运行，SSH 使用同一个远端账户。SSH 账户需要已配置公钥认证，且本机已验证并信任该主机的 SSH 主机密钥。

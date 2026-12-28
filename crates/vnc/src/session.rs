@@ -195,6 +195,19 @@ impl<P: Pipe> Session<P> {
         true
     }
 
+    /// Queues text for a server that advertised Extended Clipboard support.
+    pub fn cut_utf8(&mut self, text: &str) -> bool {
+        if !self.sequence.input_allowed()
+            || text.len() > crate::proto::MAX_CLIENT_CLIPBOARD_TEXT
+            || text.contains('\0')
+        {
+            return false;
+        }
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        self.queue(Command::CutUtf8(text).encode());
+        true
+    }
+
     /// A key press or release (an X11 keysym). Dropped while input is not allowed; a key-down is refused when the
     /// backlog is full, a key-up never.
     pub fn key(&mut self, keysym: u32, down: bool) -> bool {

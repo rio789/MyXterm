@@ -1666,6 +1666,7 @@ acceptance = '''
 4. Apple AES-CBC plus an unkeyed SHA-1 trailer is legacy confidentiality and corruption detection only. It never satisfies Require TLS or direct PROD. The engine and parent reject any event or helper claim that treats it as VeNCrypt TLS. [all]
 5. Fake-server tests cover success, wrong credentials, unsupported type mixtures, malformed input, cancellation and process cleanup. Apple Screen Sharing interop is recorded separately and stays unverified until tested against an isolated macOS server. [all]
 6. The VNC editor stores a typed password in Credentials on request, with an optional username and exact host scope. It selects the saved credential and persists its ID in the session. The built-in VNC tab reads an eligible credential off the UI thread after the server requests a password. A missing, refused or restricted credential opens the sign-in form. Verified TLS follows the vault's host policy. Without verified TLS the VNC editor offers an explicit action to enable the selected stored password credential's unencrypted-use permission and add the current exact host to its scope. The permission applies to all exact hosts on that credential, wildcard-only matches do not authorize release, and PROD remains TLS-only. [all]
+7. A built-in VNC tab can explicitly bind a saved SSH session and reuse its SFTP Files panel for browsing, uploads and downloads. The panel shows the SSH destination and account. [macOS, Linux]
 '''
 
 [[feature]]
@@ -1682,7 +1683,7 @@ acceptance = '''
 2. Fit, native-size and zoom controls, plus window fullscreen, work without changing remote desktop resolution; overflowing axes have draggable scrollbars, and pointer mapping remains correct after zooming and scrolling. [all]
 3. Explicit special-key actions reach the remote through the protocol input layer; local OS shortcuts do not consume them first, and PROD/input-lock policy still applies. [all]
 4. Screenshots exclude the toolbar and use a user-selected save path. Refresh, reconnect and disconnect leave the pane and helper in the correct state. [all]
-5. RDP uses existing clipboard support and policy. VNC supports bounded RFB text clipboard actions with explicit user action before local clipboard writes. [all]
+5. RDP uses existing clipboard support and policy. VNC supports bounded RFB text clipboard actions and shortcuts with explicit user action before local clipboard writes. A server with a compatible Extended Clipboard capability can exchange UTF-8 text. Legacy servers keep the Latin-1 path. [all]
 6. Controls work with keyboard and screen readers in dark, light and high-contrast themes, narrow windows, high-DPI displays and fullscreen. [all]
 '''
 notes = "Requirement and acceptance criteria: docs/design/REMOTE_DESKTOP_TOOLBAR.md. Auto-hide delay is a profile preference (default 5 seconds), position and pin state are session-local; no system-wide overlay, no toolbar-triggered remote resize, and no VNC file clipboard in the first release."

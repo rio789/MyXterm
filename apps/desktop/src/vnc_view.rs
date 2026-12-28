@@ -438,6 +438,7 @@ pub struct VncView {
     files: files::Files,
     /// Remote clipboard text stays in the session until the user explicitly copies it locally.
     remote_clipboard_text: Option<String>,
+    clipboard_utf8: bool,
     bell: Option<Instant>,
     wake: futures::channel::mpsc::UnboundedSender<()>,
     drain: futures::channel::mpsc::UnboundedSender<()>,
@@ -446,6 +447,16 @@ pub struct VncView {
     _subs: Vec<Subscription>,
     #[cfg(test)]
     pub(crate) sent_for_test: Vec<String>,
+}
+
+fn shift_primary(key: &Keystroke) -> bool {
+    let modifiers = mods(&key.modifiers);
+    let primary_only = if cfg!(target_os = "macos") {
+        modifiers.platform && !modifiers.control
+    } else {
+        modifiers.control && !modifiers.platform
+    };
+    primary_only && modifiers.shift && !modifiers.alt
 }
 
 impl EventEmitter<VncEvent> for VncView {}
@@ -645,6 +656,7 @@ impl VncView {
             #[cfg(target_os = "macos")]
             files: files::Files::default(),
             remote_clipboard_text: None,
+            clipboard_utf8: false,
             bell: None,
             wake: tx,
             drain: drain_tx,
@@ -800,6 +812,7 @@ impl VncView {
         }
         self.session = None;
         self.remote_clipboard_text = None;
+        self.clipboard_utf8 = false;
         self.vault_task = None;
         self.submitted_password = None;
         self.captured = false;
@@ -1341,6 +1354,7 @@ impl VncView {
                 width, height, tls, ..
             } => {
                 self.remote_clipboard_text = None;
+                self.clipboard_utf8 = false;
                 self.editor_password = None;
                 self.submitted_password = None;
                 self.connected(width, height, tls);
@@ -1376,6 +1390,11 @@ impl VncView {
                     self.remote_clipboard_text = Some(text.into_iter().map(char::from).collect());
                     cx.notify();
                 }
+            }
+            Event::ClipboardUtf8 { send } => self.clipboard_utf8 = send,
+            Event::RemoteUtf8(text) => {
+                self.remote_clipboard_text = text;
+                cx.notify();
             }
             // Input waits for the picture: `refreshing()` and `input_on()` read the sequence.
             Event::Refreshed { .. } => cx.emit(VncEvent::StatusChanged),
@@ -2069,24 +2088,7 @@ impl VncView {
                     .then_some(toolbar::Menu::Quality);
             }
             ToolbarAction::SetQuality(q) => self.set_quality(q, cx),
-            ToolbarAction::Clipboard => {
-                if self.input_on()
-                    && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
-                {
-                    let accepted = self
-                        .session
-                        .as_mut()
-                        .is_some_and(|session| session.cut_text(&text));
-                    if accepted {
-                        let _ = self.drain.unbounded_send(());
-                    } else {
-                        self.notice = Some((
-                            "VNC clipboard supports up to 64 KiB of Latin-1 text.".into(),
-                            false,
-                        ));
-                    }
-                }
-            }
+            ToolbarAction::Clipboard => self.send_local_clipboard(cx),
             ToolbarAction::CopyRemoteClipboard => self.copy_remote_clipboard(cx),
             ToolbarAction::SetZoom(zoom) => {
                 self.toolbar_zoom = zoom;
@@ -2141,6 +2143,41 @@ impl VncView {
             session.quality(quality);
         }
         self.toolbar_menu = None;
+        cx.notify();
+    }
+
+    fn send_local_clipboard(&mut self, cx: &mut Context<Self>) {
+        if !self.input_on() {
+            return;
+        }
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let accepted = self.session.as_mut().is_some_and(|session| {
+            if self.clipboard_utf8 {
+                session.cut_utf8(&text)
+            } else {
+                session.cut_text(&text)
+            }
+        });
+        if accepted {
+            let _ = self.drain.unbounded_send(());
+            return;
+        }
+        let notice = if self.clipboard_utf8 {
+            tr(
+                cx,
+                "vnc-clipboard-utf8-limit",
+                "VNC clipboard supports up to 64 KiB of UTF-8 text.",
+            )
+        } else {
+            tr(
+                cx,
+                "vnc-clipboard-latin1-limit",
+                "This VNC server supports up to 64 KiB of Latin-1 clipboard text.",
+            )
+        };
+        self.notice = Some((notice, false));
         cx.notify();
     }
 
@@ -2247,10 +2284,25 @@ impl VncView {
     }
 
     fn intercept(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.captured || !self.input_on() || !self.focus.is_focused(window) {
+        if !self.focus.is_focused(window) || self.marked.is_some() {
             return false;
         }
-        if self.marked.is_some() {
+        if shift_primary(k) {
+            match k.key.as_str() {
+                // Let the workspace handle its Files shortcut even during remote input capture.
+                "l" => return false,
+                "c" if self.visible && matches!(self.phase, Phase::Connected) => {
+                    self.copy_remote_clipboard(cx);
+                    return true;
+                }
+                "v" if self.input_on() => {
+                    self.send_local_clipboard(cx);
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if !self.captured || !self.input_on() {
             return false;
         }
         if k.key == "f6" && !k.modifiers.modified() {
@@ -4623,6 +4675,48 @@ mod tests {
         assert!(cx.debug_bounds("remote-toolbar-exit").is_some());
         click_on("remote-toolbar-copy-clipboard", cx);
         assert_eq!(clipboard(cx).as_deref(), Some("café"));
+    }
+
+    #[gpui::test]
+    fn vnc_clipboard_shortcuts_transfer_unicode_only_on_explicit_action(cx: &mut TestAppContext) {
+        let lab = Lab::new("clipboard-shortcuts");
+        let (vnc, cx) = connected(cx, &lab, false);
+        let helper = lab.helper(0);
+        cx.update(|window, cx| {
+            window.focus(&vnc.focus_handle(cx), cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("本地 🌁".into()));
+        });
+        let clipboard = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        };
+        feed(
+            &helper,
+            &vnc,
+            cx,
+            [
+                Event::ClipboardUtf8 { send: true },
+                Event::RemoteUtf8(Some("远端 🌉".into())),
+            ],
+        );
+        assert_eq!(clipboard(cx).as_deref(), Some("本地 🌁"));
+        assert_eq!(helper.sent(|cmd| matches!(cmd, Command::CutUtf8(_))), 0);
+
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-shift-v"
+        } else {
+            "ctrl-shift-v"
+        });
+        assert_eq!(
+            helper.sent(|cmd| matches!(cmd, Command::CutUtf8(text) if text == "本地 🌁")),
+            1
+        );
+
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-shift-c"
+        } else {
+            "ctrl-shift-c"
+        });
+        assert_eq!(clipboard(cx).as_deref(), Some("远端 🌉"));
     }
 
     #[gpui::test]

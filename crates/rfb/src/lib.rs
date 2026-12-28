@@ -9,6 +9,7 @@
 //!   authentication, VeNCrypt X.509 negotiation up to the TLS switch, SecurityResult, ClientInit and ServerInit.
 //! - [`vncauth`]: the DES challenge response.
 //! - [`messages`]: client messages (SetPixelFormat, SetEncodings, update requests, keys, pointer).
+//! - [`clipboard`]: bounded Extended Clipboard messages for UTF-8 text.
 //! - [`update`]: server messages after the handshake, decoded into a caller-owned canvas (Raw, CopyRect, RRE,
 //!   Hextile, ZRLE, DesktopSize, LastRect).
 //!
@@ -19,6 +20,7 @@
 #![deny(clippy::arithmetic_side_effects)]
 
 pub mod apple_record;
+pub mod clipboard;
 pub mod handshake;
 pub mod messages;
 pub mod update;

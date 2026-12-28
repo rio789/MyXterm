@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 mod apple;
+mod clipboard;
 mod glue;
 
 use std::io::{self, BufWriter, Write};
@@ -995,14 +996,43 @@ struct Sess {
     resizes: Resizes,
     bell: bool,
     pending_quality: Option<Quality>,
+    clipboard: clipboard::Clipboard,
 }
 
-fn encoding_preferences(quality: Quality) -> [i32; 7] {
+fn encoding_preferences(quality: Quality) -> [i32; 8] {
+    use jettyterm_rfb::clipboard::ENCODING as EXTENDED_CLIPBOARD;
     use messages::encoding::{COPY_RECT, DESKTOP_SIZE, HEXTILE, LAST_RECT, RAW, RRE, ZRLE};
     match quality {
-        Quality::Auto => [COPY_RECT, ZRLE, HEXTILE, RRE, RAW, DESKTOP_SIZE, LAST_RECT],
-        Quality::Smooth => [COPY_RECT, HEXTILE, RRE, ZRLE, RAW, DESKTOP_SIZE, LAST_RECT],
-        Quality::High => [COPY_RECT, ZRLE, RRE, HEXTILE, RAW, DESKTOP_SIZE, LAST_RECT],
+        Quality::Auto => [
+            COPY_RECT,
+            ZRLE,
+            HEXTILE,
+            RRE,
+            RAW,
+            DESKTOP_SIZE,
+            LAST_RECT,
+            EXTENDED_CLIPBOARD,
+        ],
+        Quality::Smooth => [
+            COPY_RECT,
+            HEXTILE,
+            RRE,
+            ZRLE,
+            RAW,
+            DESKTOP_SIZE,
+            LAST_RECT,
+            EXTENDED_CLIPBOARD,
+        ],
+        Quality::High => [
+            COPY_RECT,
+            ZRLE,
+            RRE,
+            HEXTILE,
+            RAW,
+            DESKTOP_SIZE,
+            LAST_RECT,
+            EXTENDED_CLIPBOARD,
+        ],
     }
 }
 
@@ -1112,6 +1142,7 @@ impl Sess {
             Command::ReleaseAll => self.release(),
             Command::Visible { shown, epoch } => {
                 if !shown {
+                    self.clipboard.clear_local();
                     self.release();
                 }
                 if let Some(a) = pace.set_visible(shown, epoch, now) {
@@ -1135,6 +1166,11 @@ impl Sess {
                     && let Some(message) = messages::cut_text(&text)
                 {
                     self.push(&message);
+                }
+            }
+            Command::CutUtf8(text) => {
+                if input_ok(pace) {
+                    self.offer_clipboard(text);
                 }
             }
             Command::Disconnect => {
@@ -1258,7 +1294,13 @@ impl Sess {
                     self.held.y = self.held.y.min(height.saturating_sub(1));
                 }
                 update::Event::Bell => self.bell = true,
-                update::Event::CutText(text) => out.event(&Event::RemoteText(text)),
+                update::Event::CutText(text) => {
+                    self.clipboard.clear_local();
+                    out.event(&Event::RemoteText(text));
+                }
+                update::Event::ExtendedClipboard(message) => {
+                    self.server_clipboard(message, pace.visible(), out);
+                }
                 update::Event::AppleRekey(r) => {
                     self.records
                         .as_mut()
@@ -1335,6 +1377,7 @@ async fn session(
         resizes: Resizes::default(),
         bell: false,
         pending_quality: None,
+        clipboard: clipboard::Clipboard::default(),
     };
     s.push(&messages::set_pixel_format(&PixelFormat::BGRX32));
     let initial_encodings = encoding_preferences(Quality::Auto);
@@ -1360,6 +1403,12 @@ async fn session(
         }
         s.notices(out);
         out.flush();
+        if s.seal_failed {
+            return apple::invalid();
+        }
+        if let Err(e) = write_session(&mut conn, &mut s.wbuf, WRITE_TIMEOUT).await {
+            return e;
+        }
     }
     loop {
         let wake = pace.wake().map(Instant::from_std);
@@ -1442,7 +1491,7 @@ mod quality_tests {
         for profile in [auto, smooth, high] {
             assert!(profile.contains(&messages::encoding::RAW));
             assert!(profile.contains(&messages::encoding::DESKTOP_SIZE));
-            assert_eq!(profile.len(), 7);
+            assert!(profile.contains(&jettyterm_rfb::clipboard::ENCODING));
         }
         assert_ne!(auto, smooth);
         assert_ne!(smooth, high);

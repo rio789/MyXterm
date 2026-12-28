@@ -849,3 +849,6 @@ folder-compare-delete-done = 文件已删除。
 folder-compare-delete-failed = 无法确认文件已删除。$reason
 folder-compare-delete-conflict = 所选文件在确认期间发生了变化。请重新比较后再删除。
 folder-compare-delete-unsupported = 无法获取验证删除所需的文件属性。
+
+vnc-clipboard-utf8-limit = VNC 剪贴板支持最多 64 KiB 的 UTF-8 文本。
+vnc-clipboard-latin1-limit = 此 VNC 服务器支持最多 64 KiB 的 Latin-1 剪贴板文本。

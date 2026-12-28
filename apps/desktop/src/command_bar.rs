@@ -840,6 +840,10 @@ impl Workspace {
             let blocked = self.command_blocked(b.cmd, cx);
             let dock_open = b.cmd == "a-files" && self.dock_visible(cx);
             let files = (b.cmd == "a-files").then(|| {
+                if self.active_vnc().is_some() {
+                    let label = text(cx, "vnc-sftp-files", "SSH Files");
+                    return (true, format!("{label}  {}", cmd.shortcut));
+                }
                 let target = self.focused_ssh_target(cx);
                 files_button(
                     target.as_ref().map(|(label, prod)| (label.as_str(), *prod)),

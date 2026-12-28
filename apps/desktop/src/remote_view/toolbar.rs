@@ -332,6 +332,19 @@ where
     let on_pointer_down_listener = on_pointer_down.clone();
     let button = |menu: bool, id: &'static str, label: String, action: ToolbarAction| {
         let on_action = on_action.clone();
+        let clipboard_keys = if vnc.is_some() {
+            match action {
+                ToolbarAction::Clipboard => {
+                    crate::platform::keys(&["⌘", "⇧", "V"], &["Ctrl", "Shift", "V"])
+                }
+                ToolbarAction::CopyRemoteClipboard => {
+                    crate::platform::keys(&["⌘", "⇧", "C"], &["Ctrl", "Shift", "C"])
+                }
+                _ => &[],
+            }
+        } else {
+            &[]
+        };
         crate::workspace::focusable(
             div()
                 .id(id)
@@ -361,6 +374,9 @@ where
                                         == Some(action),
                                 |b| b.bg(c(color::SELECTED)).text_color(c(color::ACCENT)),
                             )
+                            .when(show_tips && !clipboard_keys.is_empty(), |d| {
+                                d.tooltip(crate::files_panel::tip(label.clone(), clipboard_keys))
+                            })
                             .child(label);
                     }
                     let (icon, active) = match action {
@@ -398,7 +414,7 @@ where
                     };
                     button
                         .when(show_tips, |d| {
-                            d.tooltip(crate::files_panel::tip(label, &[]))
+                            d.tooltip(crate::files_panel::tip(label, clipboard_keys))
                         })
                         .when(action == ToolbarAction::Quality, |d| {
                             d.child(hit_areas.track(Menu::Quality.anchor()))

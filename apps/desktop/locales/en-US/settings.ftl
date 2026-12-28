@@ -848,3 +848,6 @@ folder-compare-delete-done = File deleted.
 folder-compare-delete-failed = Deletion could not be confirmed. $reason
 folder-compare-delete-conflict = The selected file changed during review. Compare again before deleting.
 folder-compare-delete-unsupported = The file attributes needed to verify deletion are unavailable.
+
+vnc-clipboard-utf8-limit = VNC clipboard supports up to 64 KiB of UTF-8 text.
+vnc-clipboard-latin1-limit = This VNC server supports up to 64 KiB of Latin-1 clipboard text.
