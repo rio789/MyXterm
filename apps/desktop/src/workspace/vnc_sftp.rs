@@ -1,14 +1,22 @@
-//! The Files dock of a VNC tab borrows the Files panel of an explicitly selected saved SSH session.
-//! The VNC route and the macOS companion file bridge are independent of this binding.
+//! The VNC Files dock connects directly by default or borrows the Files panel of a selected SSH session.
+
+mod direct;
 
 use super::*;
 use gpui::{AnyElement, EntityId, Role};
 use std::cell::RefCell;
 
+pub(super) fn saved_credential<'a>(entry: &'a Entry, host: &str) -> Option<&'a str> {
+    (entry.kind == Kind::Vnc && entry.host.trim().eq_ignore_ascii_case(host))
+        .then_some(entry.desktop.vnc_sftp_credential.as_deref())
+        .flatten()
+}
+
 #[derive(Default)]
 pub(super) struct Dock {
     pub(super) open: bool,
     binding: Option<Binding>,
+    direct: Option<direct::Direct>,
 }
 
 struct Binding {
@@ -173,6 +181,7 @@ impl Workspace {
         let credential = entry.credential.clone();
         self.palette = None;
         if let Some(dock) = self.vnc_sftp.get_mut(&id) {
+            dock.direct = None;
             dock.binding = Some(Binding {
                 session: session.to_owned(),
                 target,
@@ -238,6 +247,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.refresh_vnc_direct(id, window, cx);
         let Some(bound) = self
             .vnc_sftp
             .get(&id)
@@ -337,7 +347,22 @@ impl Workspace {
             },
             false,
         )
+        .debug_selector(|| "vnc-sftp-choose".into())
         .on_click(cx.listener(move |ws, _, window, cx| ws.pick_vnc_ssh(id, window, cx)));
+        if let Some(direct) = self.vnc_sftp.get(&id).and_then(|dock| dock.direct.as_ref()) {
+            let connected = self
+                .direct_vnc_file_connection(id, cx)
+                .is_some_and(|conn| conn.read(cx).conn == crate::file_conn::Conn::Ready);
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(c(color::SURFACE))
+                .text_size(px(size::UI_SECONDARY))
+                .child(self.direct_vnc_files(id, direct, cx))
+                .when(!connected, |dock| dock.child(div().p_2().child(choose)))
+                .into_any_element();
+        }
         let ssh_tab = text(cx, "vnc-sftp-open-ssh", "Open SSH tab");
         let unbind = text(cx, "vnc-sftp-unbind", "Remove SSH binding");
         let mut dock = div()
@@ -382,6 +407,7 @@ impl Workspace {
                                 .on_click(cx.listener(move |ws, _, window, cx| {
                                     if let Some(dock) = ws.vnc_sftp.get_mut(&id) {
                                         dock.binding = None;
+                                        ws.ensure_vnc_files(id, window, cx);
                                         ws.refocus_active(window, cx);
                                         cx.notify();
                                     }
@@ -482,57 +508,95 @@ mod tests {
         in_profile("workspace::vnc_sftp::tests::vnc_sftp_workspace");
     }
 
+    #[test]
+    fn vnc_sftp_credential_round_trips_independently_of_vnc_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(jettyterm_sessions::PROFILE_DB_FILE);
+        let mut store = Store::load(&path).unwrap();
+        let mut entry = jettyterm_sessions::entry("Debian", "files.example.test", None, None);
+        entry.kind = Kind::Vnc;
+        entry.credential = Some("vnc-password-reference".into());
+        entry.desktop.vnc_sftp_credential = Some("ssh-password-reference".into());
+        let id = store.add(entry).unwrap();
+        let reloaded = Store::load(&path).unwrap();
+        let entry = reloaded.get(&id).unwrap();
+        assert_eq!(entry.credential.as_deref(), Some("vnc-password-reference"));
+        assert_eq!(
+            saved_credential(entry, "FILES.example.test"),
+            Some("ssh-password-reference")
+        );
+        assert_eq!(saved_credential(entry, "other.example.test"), None);
+    }
+
     #[gpui::test]
     #[ignore = "runs in a throw-away profile via vnc_sftp_uses_only_the_selected_ssh_panel"]
     fn vnc_sftp_workspace(cx: &mut TestAppContext) {
         let (workspace, cx) = open(cx, 0);
         let dir = tempfile::tempdir().unwrap();
-        let (id, ssh_tab, vnc_tab, session, panel) = workspace.update_in(cx, |ws, window, cx| {
-            let host = "server.example.test";
-            let mut ssh = jettyterm_sessions::entry("Saved SSH", host, Some("alice"), None);
-            ssh.ssh.engine = jettyterm_sessions::Engine::Builtin;
-            let session = ws.store.as_mut().unwrap().add(ssh.clone()).unwrap();
-            let target = ws.saved_target(&ssh).unwrap();
-            // A synthetic pane supplies the normal workspace identity without an external SSH server.
-            let spec = StreamSpec {
-                connecting: None,
-                connect: Box::new(|| {
-                    loop {
-                        std::thread::park()
-                    }
-                }),
-            };
-            let terminal = TerminalView::open_stream(spec, Identity::Ssh(target), cx).unwrap();
-            let pane = ws.wire_pane(terminal.clone(), Some(session.clone()), window, cx);
-            ws.tabs.push(Tab::Terminal(TermTab::single(pane, cx)));
-            let ssh_tab = ws.tabs.len() - 1;
-            let entry = Entry {
-                name: "VNC".into(),
-                host: host.into(),
-                kind: Kind::Vnc,
-                ..Entry::default()
-            };
-            let view = cx.new(|cx| {
-                crate::vnc_view::VncView::new_for_test(
-                    &entry,
-                    std::rc::Rc::new(|_| None),
-                    dir.path().join("records"),
-                    dir.path().join("pins"),
-                    window,
-                    cx,
-                )
+        let (id, ssh_tab, vnc_tab, session, terminal) =
+            workspace.update_in(cx, |ws, window, cx| {
+                let host = "server.example.test";
+                let mut ssh = jettyterm_sessions::entry("Saved SSH", host, Some("alice"), None);
+                ssh.ssh.engine = jettyterm_sessions::Engine::Builtin;
+                let session = ws.store.as_mut().unwrap().add(ssh.clone()).unwrap();
+                let target = ws.saved_target(&ssh).unwrap();
+                // A synthetic pane supplies the normal workspace identity without an external SSH server.
+                let spec = StreamSpec {
+                    connecting: None,
+                    connect: Box::new(|| {
+                        loop {
+                            std::thread::park()
+                        }
+                    }),
+                };
+                let terminal = TerminalView::open_stream(spec, Identity::Ssh(target), cx).unwrap();
+                let pane = ws.wire_pane(terminal.clone(), Some(session.clone()), window, cx);
+                ws.tabs.push(Tab::Terminal(TermTab::single(pane, cx)));
+                let ssh_tab = ws.tabs.len() - 1;
+                let entry = Entry {
+                    name: "VNC".into(),
+                    host: host.into(),
+                    kind: Kind::Vnc,
+                    ..Entry::default()
+                };
+                let view = cx.new(|cx| {
+                    crate::vnc_view::VncView::new_for_test(
+                        &entry,
+                        std::rc::Rc::new(|_| None),
+                        dir.path().join("records"),
+                        dir.path().join("pins"),
+                        window,
+                        cx,
+                    )
+                });
+                let id = view.entity_id();
+                view.update(cx, |view, _| view.mark_connected_for_sftp_test());
+                ws.tabs.push(Tab::Vnc(view));
+                let vnc_tab = ws.tabs.len() - 1;
+                ws.activate(vnc_tab, window, cx);
+
+                assert!(!ws.dock_visible(cx));
+                ws.toggle_vnc_files(id, window, cx);
+                assert!(ws.dock_visible(cx));
+                assert!(ws.vnc_sftp[&id].binding.is_none());
+                assert!(ws.vnc_sftp[&id].direct.is_some());
+                assert!(matches!(&ws.tabs[ssh_tab], Tab::Terminal(t) if t.pane().files.is_none()));
+
+                (id, ssh_tab, vnc_tab, session, terminal)
             });
-            let id = view.entity_id();
-            ws.tabs.push(Tab::Vnc(view));
-            let vnc_tab = ws.tabs.len() - 1;
-            ws.activate(vnc_tab, window, cx);
+        cx.run_until_parked();
+        let trigger = cx.debug_bounds("vnc-sftp-choose-credential").unwrap();
+        let saved_ssh = cx.debug_bounds("vnc-sftp-choose").unwrap();
+        cx.simulate_click(trigger.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        let popup = cx.debug_bounds("vnc-sftp-credential-popup").unwrap();
+        assert!(popup.origin.y >= trigger.bottom());
+        assert_eq!(cx.debug_bounds("vnc-sftp-choose"), Some(saved_ssh));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("vnc-sftp-credential-popup").is_none());
 
-            assert!(!ws.dock_visible(cx));
-            ws.toggle_vnc_files(id, window, cx);
-            assert!(ws.dock_visible(cx));
-            assert!(ws.vnc_sftp[&id].binding.is_none());
-            assert!(matches!(&ws.tabs[ssh_tab], Tab::Terminal(t) if t.pane().files.is_none()));
-
+        let panel = workspace.update_in(cx, |ws, window, cx| {
             ws.pick_vnc_ssh(id, window, cx);
             assert!(ws.palette_items("other@example.test", cx).0.is_empty());
             let item = ws.palette_items("saved", cx).0.pop().unwrap();
@@ -541,7 +605,7 @@ mod tests {
             let (_, _, pane) = ws.vnc_source_pane(binding, cx).unwrap();
             assert_eq!(binding.session, session);
             assert_eq!(pane.view, terminal);
-            (id, ssh_tab, vnc_tab, session, pane.files.clone().unwrap())
+            pane.files.clone().unwrap()
         });
         cx.run_until_parked();
         assert!(cx.debug_bounds("vnc-sftp-toggle").is_none());

@@ -243,6 +243,7 @@ terminal-ssh-via = 经由 $host
 terminal-ssh-line-connecting = 正在连接到 %target%（内置 SSH）…
 terminal-ssh-line-connected = 已连接到 %target%%via%（%key%，%trust%），登录方式：%method%。
 terminal-ssh-line-connected-short = 已连接。
+terminal-ssh-compression-ignored = 此会话已启用压缩，内置 SSH 引擎会忽略此设置。
 terminal-ssh-line-jumps = （经由 %count% 台跳板主机）
 terminal-ssh-line-known = 已知主机
 terminal-ssh-line-trusted = 本次连接已信任

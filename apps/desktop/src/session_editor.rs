@@ -1676,6 +1676,10 @@ impl SessionEditor {
                     legacy_graphics: rdp && self.legacy_graphics,
                     // The user's own tick only: a lock derived from PROD or the TLS record is never written here.
                     require_tls: !rdp && self.require_tls,
+                    vnc_sftp_credential: (!rdp
+                        && e.host.eq_ignore_ascii_case(self.base.host.trim()))
+                    .then(|| self.base.desktop.vnc_sftp_credential.clone())
+                    .flatten(),
                 };
                 let t = crate::remote_desktop::target(&e).map_err(|_| {
                     let (stop, key) = if e.host.is_empty() || !connect::valid_host(&e.host) {

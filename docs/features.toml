@@ -1667,6 +1667,7 @@ acceptance = '''
 5. Fake-server tests cover success, wrong credentials, unsupported type mixtures, malformed input, cancellation and process cleanup. Apple Screen Sharing interop is recorded separately and stays unverified until tested against an isolated macOS server. [all]
 6. The VNC editor stores a typed password in Credentials on request, with an optional username and exact host scope. It selects the saved credential and persists its ID in the session. The built-in VNC tab reads an eligible credential off the UI thread after the server requests a password. A missing, refused or restricted credential opens the sign-in form. Verified TLS follows the vault's host policy. Without verified TLS the VNC editor offers an explicit action to enable the selected stored password credential's unencrypted-use permission and add the current exact host to its scope. The permission applies to all exact hosts on that credential, wildcard-only matches do not authorize release, and PROD remains TLS-only. [all]
 7. A built-in VNC tab can explicitly bind a saved SSH session and reuse its SFTP Files panel for browsing, uploads and downloads. The panel shows the SSH destination and account. [macOS, Linux]
+8. The built-in VNC Files panel can sign in to the same host over SFTP with a local password credential. Once SFTP is ready, a saved VNC session remembers the credential ID and tries it on the next connection. SSH host-key verification, vault host scope and presence rules still apply. [macOS, Linux]
 '''
 
 [[feature]]

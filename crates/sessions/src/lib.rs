@@ -442,6 +442,9 @@ pub struct DesktopOptions {
     /// becomes unreadable for an older build when the user really set it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub require_tls: bool,
+    /// Password credential for the VNC tab's separate SFTP connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vnc_sftp_credential: Option<String>,
 }
 
 /// What the file may hold: [`DesktopOptions`] plus keys only read for older files.
@@ -462,6 +465,8 @@ struct DesktopOptionsFile {
     legacy_graphics: bool,
     #[serde(default)]
     require_tls: bool,
+    #[serde(default)]
+    vnc_sftp_credential: Option<String>,
     /// Before RDP_TLS_GFX: "allow TLS without NLA". It maps to `prefer`, which is the default now; an explicit `nla`
     /// beside it wins (both present: the stricter one, since `tls_without_nla` can only loosen).
     #[serde(default)]
@@ -483,6 +488,7 @@ impl From<DesktopOptionsFile> for DesktopOptions {
             nla,
             legacy_graphics: f.legacy_graphics,
             require_tls: f.require_tls,
+            vnc_sftp_credential: f.vnc_sftp_credential,
         }
     }
 }

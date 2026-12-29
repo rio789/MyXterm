@@ -787,7 +787,7 @@ pub(crate) fn kind_icon(k: Kind) -> &'static str {
 }
 
 /// Saved sessions per credential id, every kind (SSH, Telnet, serial, RDP, …): a session counts once for each
-/// credential it names, as its sign-in or as its proxy's password.
+/// credential it names for sign-in, its proxy, or its VNC Files panel.
 pub(crate) fn credential_usage_of<'a>(
     entries: impl IntoIterator<Item = &'a Entry>,
 ) -> std::collections::HashMap<String, usize> {
@@ -795,9 +795,16 @@ pub(crate) fn credential_usage_of<'a>(
     for e in entries {
         let sign_in = e.credential.as_deref();
         let proxy = e.ssh.proxy.as_ref().and_then(|p| p.credential.as_deref());
-        for id in [sign_in, proxy.filter(|p| Some(*p) != sign_in)]
-            .into_iter()
-            .flatten()
+        let sftp = (e.kind == Kind::Vnc)
+            .then_some(e.desktop.vnc_sftp_credential.as_deref())
+            .flatten();
+        for id in [
+            sign_in,
+            proxy.filter(|p| Some(*p) != sign_in),
+            sftp.filter(|s| Some(*s) != sign_in && Some(*s) != proxy),
+        ]
+        .into_iter()
+        .flatten()
         {
             *m.entry(id.to_string()).or_insert(0) += 1;
         }
@@ -1590,7 +1597,28 @@ impl Workspace {
         let mut pane = self.wire_pane(view, session, window, cx);
         pane.link = Some(link.clone());
         self.auto_files(&pane.view, Some(link), window, cx);
+        self.notify_ignored_ssh_compression(&pane.view, cx);
         Ok(pane)
+    }
+
+    fn notify_ignored_ssh_compression(
+        &mut self,
+        view: &Entity<TerminalView>,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(view.read(cx).identity(), Identity::Ssh(target)
+            if target.is_builtin() && target.options.compression)
+        {
+            self.notify_user(
+                toasts::ToastLevel::Info,
+                text(
+                    cx,
+                    "terminal-ssh-compression-ignored",
+                    "Compression is enabled for this session. The built-in SSH engine ignores this setting.",
+                ),
+                cx,
+            );
+        }
     }
 
     /// Whether an RDP session opens in a MyXterm tab (see [`rdp_opens_in_tab`]).
@@ -1749,7 +1777,10 @@ impl Workspace {
             &view,
             window,
             |ws, v, ev: &crate::vnc_view::VncEvent, window, cx| match ev {
-                crate::vnc_view::VncEvent::StatusChanged => cx.notify(),
+                crate::vnc_view::VncEvent::StatusChanged => {
+                    ws.refresh_vnc_direct(v.entity_id(), window, cx);
+                    cx.notify();
+                }
                 #[cfg(target_os = "macos")]
                 crate::vnc_view::VncEvent::FileProgress(text) => {
                     ws.vnc_file_progress(v.entity_id(), text.as_deref(), cx);
@@ -4936,12 +4967,7 @@ impl Workspace {
             }
             Some(Tab::Vnc(view)) => {
                 let strip = view.read(cx).status_strip(window, cx);
-                left = left
-                    .pl(px(NAV_RAIL_W))
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(strip);
+                left = left.flex_1().min_w_0().h_full().child(strip);
             }
             // DES-007 R2 D17: tool pages don't repeat the tab's name down here.
             Some(
@@ -7454,10 +7480,18 @@ impl Workspace {
                     connect,
                     password,
                 } => {
-                    let entry = (**entry).clone();
+                    let mut entry = (**entry).clone();
                     let Some(store) = ws.store.as_mut() else {
                         return;
                     };
+                    if let Some(current) = store.get(&entry.id) {
+                        entry.desktop.vnc_sftp_credential = vnc_sftp::saved_credential(
+                            current,
+                            entry.host.trim(),
+                        )
+                        .filter(|_| entry.kind == Kind::Vnc)
+                        .map(str::to_owned);
+                    }
                     let result = if entry.id.is_empty() {
                         store.add(entry.clone())
                     } else {
@@ -7739,6 +7773,10 @@ impl Workspace {
                     .into_iter()
                     .collect(),
                 Tab::Commander(v) => vec![v.read(cx).connection().clone()],
+                Tab::Vnc(v) => self
+                    .direct_vnc_file_connection(v.entity_id(), cx)
+                    .into_iter()
+                    .collect(),
                 _ => Vec::new(),
             }
         });
@@ -9697,7 +9735,10 @@ impl Workspace {
             }
         });
         match restarted {
-            Some(Some(link)) => self.rebind_files(view, link, cx),
+            Some(Some(link)) => {
+                self.rebind_files(view, link, cx);
+                self.notify_ignored_ssh_compression(view, cx);
+            }
             Some(None) => self.rebind_system_files(view, cx),
             None => {}
         }
@@ -10926,8 +10967,9 @@ colour = "red"
             cx.simulate_resize(gpui::size(px(width), px(700.0)));
             cx.run_until_parked();
             let bar = cx.debug_bounds("vnc-status").unwrap();
-            let rail = cx.debug_bounds("navigation-rail").unwrap();
-            assert_eq!(bar.left(), rail.right() + px(8.0));
+            let left = cx.debug_bounds("status-left").unwrap();
+            assert_eq!(left.left(), px(8.0));
+            assert_eq!(bar.left(), left.left());
             assert!(bar.top() >= px(700.0 - size::STATUS_BAR));
         }
         ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));

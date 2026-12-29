@@ -473,6 +473,7 @@ pub struct FilesPanel {
     bound_hosts: Vec<String>,
     /// The host as the session names it (alias, name or IP).
     target_host: String,
+    terminal_controls: bool,
     /// Follow the terminal's folder (OSC 7) while the terminal is on the bound host. Off by default.
     follow: bool,
     /// The pane's last OSC 7 report, or what the server's `/proc` said (see [`Self::probe_soon`]).
@@ -965,6 +966,7 @@ impl FilesPanel {
             scp_field: None,
             bound_hosts: vec![target.host.clone()],
             target_host: target.host.clone(),
+            terminal_controls: true,
             follow: prefs.follow,
             osc7_seen: cwd.is_some(),
             term_cwd: cwd,
@@ -1236,6 +1238,10 @@ impl FilesPanel {
 
     pub(crate) fn connection(&self) -> &Entity<FileConn> {
         &self.fc
+    }
+
+    pub(crate) fn detach_terminal_controls(&mut self) {
+        self.terminal_controls = false;
     }
 
     /// Resolve the live SFTP handle for each request, including after reconnect. SCP cannot edit.
@@ -2378,7 +2384,7 @@ impl FilesPanel {
                     }),
             )
             .when(!compact, |d| d.child(separator()))
-            .child(
+            .when(self.terminal_controls, |d| d.child(
                 button("files-follow", "link", true, self.follow)
                     .tooltip(tip(
                         if self.follow && self.probe_unknown {
@@ -2394,8 +2400,8 @@ impl FilesPanel {
                         p.toggle_follow(cx);
                         cx.notify();
                     })),
-            )
-            .child({
+            ))
+            .when(self.terminal_controls, |d| {
                 // Without OSC 7 the button asks the server, so it works before any folder is known.
                 let here = ready
                     && match term_folder(self.term_cwd.as_ref(), &self.bound_hosts) {
@@ -2403,7 +2409,7 @@ impl FilesPanel {
                         TermFolder::Unknown => !self.osc7_seen,
                         TermFolder::Elsewhere(_) => false,
                     };
-                button("files-goto-term", "terminal", here, false)
+                d.child(button("files-goto-term", "terminal", here, false)
                     .tooltip(tip(
                         match term_folder(self.term_cwd.as_ref(), &self.bound_hosts) {
                             TermFolder::Here(p) => crate::i18n::text(cx, "sftp-toolbar-here", "Go to terminal folder: $path").replace("$path", &p),
@@ -2422,7 +2428,7 @@ impl FilesPanel {
                             p.go_to_terminal_click(cx);
                             cx.notify();
                         }))
-                    })
+                    }))
             })
             .child(
                 button("files-checksum", "check", true, checksum)
@@ -2461,7 +2467,7 @@ impl FilesPanel {
             )
             .child(div().flex_1())
             .when(!compact, |d| d.child(plate("SFTP".into(), color::TEXT_TERTIARY, false)))
-            .child(
+            .when(self.terminal_controls, |d| d.child(
                 button("files-commander", "columns", ready, false)
                     .tooltip(tip(
                         crate::i18n::text(cx, "sftp-toolbar-commander", "Open in Commander: this computer and this host side by side, on this connection"),
@@ -2470,7 +2476,7 @@ impl FilesPanel {
                     .when(ready, |d| {
                         d.on_click(cx.listener(|_, _, _, cx| cx.emit(FilesEvent::OpenCommander)))
                     }),
-            )
+            ))
     }
 
     fn path_row(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {

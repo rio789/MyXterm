@@ -7,7 +7,7 @@ use crate::terminal_view::{Identity, TerminalView};
 use gpui::{App, Entity};
 use jettyterm_sessions::{Entry, Kind};
 use jettyterm_sshterm::{
-    CredentialPlan, EngineLink, JumpCredential, NoteLevel, RememberSlot, SignIn, UiBroker, Vault,
+    CredentialPlan, EngineLink, JumpCredential, RememberSlot, SignIn, UiBroker, Vault,
 };
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -627,12 +627,6 @@ fn prepare_with_password(
         let cred = proxy_credential(id).ok_or("the proxy's credential no longer exists")?;
         let auth = broker.proxy_auth(cred, p.username.as_deref(), server)?;
         server.auth = Some(auth);
-    }
-    if target.options.compression {
-        broker.note(
-            NoteLevel::Info,
-            "Compression is set for this session; the built-in SSH engine doesn't use it.",
-        );
     }
     let spec = stream_with_connection_messages(&t, broker, size, link, cx);
     Ok((target, spec, requests))

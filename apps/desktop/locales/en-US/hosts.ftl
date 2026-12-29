@@ -243,6 +243,7 @@ terminal-ssh-via = via $host
 terminal-ssh-line-connecting = Connecting to %target% (built-in SSH)…
 terminal-ssh-line-connected = Connected to %target%%via% (%key%, %trust%); signed in with %method%.
 terminal-ssh-line-connected-short = Connected.
+terminal-ssh-compression-ignored = Compression is enabled for this session. The built-in SSH engine ignores this setting.
 terminal-ssh-line-jumps = {" through %count% jump host(s)"}
 terminal-ssh-line-known = known host
 terminal-ssh-line-trusted = trusted on this connection

@@ -391,6 +391,8 @@ pub struct VncView {
     editor_password: Option<jettyterm_ssh::Secret>,
     vault_task: Option<gpui::Task<()>>,
     submitted_password: Option<CredentialKind>,
+    /// A username/password pair offered to this VNC connection. SFTP can use it only after VNC connects.
+    sftp_login: Option<(Secret, Secret)>,
     #[cfg(test)]
     test_vault: Option<crate::credentials_view::Store>,
     password: gpui::Entity<SecureInput>,
@@ -633,6 +635,7 @@ impl VncView {
             editor_password: None,
             vault_task: None,
             submitted_password: None,
+            sftp_login: None,
             #[cfg(test)]
             test_vault: None,
             password,
@@ -719,6 +722,22 @@ impl VncView {
     /// Whether a helper runs for this tab (every state that holds one: closing asks first).
     pub fn is_live(&self) -> bool {
         self.session.is_some() && !matches!(self.phase, Phase::Start | Phase::Ended { .. })
+    }
+
+    pub(crate) fn sftp_host(&self) -> Option<&str> {
+        matches!(self.phase, Phase::Connected).then_some(self.host.as_str())
+    }
+
+    pub(crate) fn sftp_login(&self) -> Option<(&str, &str)> {
+        self.sftp_host()?;
+        self.sftp_login
+            .as_ref()
+            .map(|(user, password)| (user.expose(), password.expose()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_connected_for_sftp_test(&mut self) {
+        self.phase = Phase::Connected;
     }
 
     /// The saved session was edited (review VNC-VIEW-R1 minor 8). The next attempt (Reconnect) uses its host, port
@@ -846,6 +865,7 @@ impl VncView {
         self.standard_copy_pending = None;
         self.vault_task = None;
         self.submitted_password = None;
+        self.sftp_login = None;
         self.captured = false;
         self.marked = None;
         self.keyboard.release_all();
@@ -990,6 +1010,7 @@ impl VncView {
         self.cancel_files(cx);
         self.vault_task = None;
         self.submitted_password = None;
+        self.sftp_login = None;
         // A new attempt takes the edited session's identity; a retry keeps the one it retries.
         if matches!(how, Attempt::New { .. }) {
             self.host = self.entry.host.trim().to_string();
@@ -1408,7 +1429,7 @@ impl VncView {
                 self.submitted_password = None;
                 self.connected(width, height, tls);
                 cx.emit(VncEvent::StatusChanged);
-                // Nothing typed for a card outlives the connection (round 2, N2); the pane takes the focus (N3).
+                // The field is wiped. Only the successful login pair can be reused by this tab's SFTP connection.
                 self.password.update(cx, |p, cx| p.clear(cx));
                 self.focus_card = true;
             }
@@ -1607,6 +1628,7 @@ impl VncView {
                 session.disconnect();
             }
             self.stopped_waiting = Some(question);
+            self.sftp_login = None;
             self.phase = Phase::Password(credential_kind);
             self.card_error = Some(tr(
                 cx,
@@ -1831,8 +1853,14 @@ impl VncView {
             return;
         };
         let Some(s) = &mut self.session else { return };
+        let sftp_login = user.as_ref().and_then(|user| {
+            let user = Secret::new(zeroize::Zeroizing::new(user.expose().to_owned()))?;
+            let password = Secret::new(zeroize::Zeroizing::new(secret.expose().to_owned()))?;
+            Some((user, password))
+        });
         match s.credentials(user, secret) {
             Ok(()) => {
+                self.sftp_login = sftp_login;
                 self.login_log(format_args!("credentials_submitted kind={kind:?}"), cx);
                 self.submitted_password = Some(kind);
                 self.card_error = None;
@@ -5503,6 +5531,9 @@ mod tests {
         assert_eq!(h.sent(|c|matches!(c,Command::Credentials{user:Some(user),password,..} if user.expose()=="alice" && password.expose()=="test-only")),1);
         assert!(password_empty(&vnc, cx));
         assert!(cx.update(|_, cx| vnc.read(cx).editor_password.is_none()));
+        assert!(cx.update(|_, cx| vnc.read(cx).sftp_login().is_none()));
+        feed(&h, &vnc, cx, [up(Auth::AppleSrp)]);
+        assert!(cx.update(|_, cx| vnc.read(cx).sftp_login() == Some(("alice", "test-only"))));
     }
 
     #[gpui::test]
