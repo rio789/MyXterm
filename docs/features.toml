@@ -31,6 +31,7 @@ acceptance = '''
 2. High-DPI: at scale 1.0, 1.5 and 2.0 (macOS Retina, Windows 100/150/200 %, Linux Wayland fractional 1.25/1.5 and X11 Xft.dpi) a mouse click at the centre of grid cell (c, r) hit-tests to exactly (c, r) and no UI text renders below 11 logical px (REG-021). [all]
 3. Every tab, pane, dock and tool tab can be detached into its own window by a keyboard/command route and by drag; a detached pane keeps its PTY/channel (no reconnect; a 10 MB output stream's SHA-256 before and after detaching is identical). [all]
 4. After removing the monitor that held the main or a detached window, or with negative monitor coordinates, every window reopens fully on a visible monitor (REG-049); keyboard and mouse focus stay on the moved pane after detach/reattach and fullscreen (REG-011). [all; monitor removal simulated with virtual displays where the runner allows, else manual and recorded]
+5. The navigation rail's Show labels and Hide labels menu items update both the rail and tab-bar command labels and save the selection in the profile. Below 1200 logical pixels the tab-bar commands show icons only. [all]
 Regression requirements: REG-011, REG-020, REG-021, REG-049
 '''
 wave = 1

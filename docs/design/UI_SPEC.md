@@ -19,6 +19,8 @@ Regions (**one command bar row**, amended by DES-006 / MENUBAR_R1: 36 px (DES-00
 **work area** (tab bar → split tree of panes; each pane has an identity strip) · **docks** (right: Files; bottom: Transfers/Diagnostics/Search; closed by default) ·
 **status bar** 22 px.
 
+The navigation rail's **Show labels** and **Hide labels** menu items set label visibility for both the rail and the tab-bar commands. The selection is saved in the profile. Tab-bar commands use icons only below 1200 logical pixels.
+
 | Chrome level | When | What changes |
 |---|---|---|
 | Full | default: width ≥ 1280 **and** height ≥ 800 | everything shown, sidebar pinned |

@@ -23,6 +23,7 @@ New entries go under `## [Unreleased]`. Before a release is tagged, rename that 
 - **VNC engine in the packages (PROTO-004)**: the macOS app, the Windows zip, MSI and MSIX, and the Linux tar.gz, .deb, .rpm and AppImage carry MyXterm's VNC helper (`myxterm-vnc-engine`) next to the app, like the RDP helper, so Settings > Remote desktop > VNC client can offer the built-in tab. Checked by the release workflow's package-content checks; not yet run in a release.
 
 ### Changed
+- **Navigation labels (APP-001).** The left navigation rail's Show labels and Hide labels menu items also control the tab-bar command labels.
 - **Environment labels (SESS-122).** JettyTerm imports `environments.toml` once into the profile database and keeps the original file. Manual import and export still use TOML.
 - **Saved credentials (VAULT-105).** JettyTerm now encrypts local credentials in SQLite with one key held by the OS. The new list starts empty. Existing sessions remain, but you need to re-enter credentials and select them again. JettyTerm leaves old keychain entries untouched.
 - The desktop app is now named JettyTerm. Cargo builds the `jettyterm` executable. Local macOS bundles are named `JettyTerm.app`. The app keeps its existing data paths and bundle identifier.

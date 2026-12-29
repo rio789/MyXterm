@@ -8243,12 +8243,18 @@ impl Workspace {
                     .child(
                         Self::menu_item(
                             "nav-labels-show",
-                            if self.navigation_labels { "check" } else { "" },
+                            if self.navigation_labels && self.bar_labels {
+                                "check"
+                            } else {
+                                ""
+                            },
                             text(cx, "navigation-show-labels", "Show labels"),
                             false,
                         )
+                        .debug_selector(|| "nav-labels-show".into())
                         .on_click(cx.listener(|ws, _, _, cx| {
                             ws.navigation_labels = true;
+                            ws.bar_labels = true;
                             ws.menu = None;
                             ws.save_settings();
                             cx.notify();
@@ -8257,12 +8263,18 @@ impl Workspace {
                     .child(
                         Self::menu_item(
                             "nav-labels-hide",
-                            if !self.navigation_labels { "check" } else { "" },
+                            if !self.navigation_labels && !self.bar_labels {
+                                "check"
+                            } else {
+                                ""
+                            },
                             text(cx, "navigation-hide-labels", "Hide labels"),
                             false,
                         )
+                        .debug_selector(|| "nav-labels-hide".into())
                         .on_click(cx.listener(|ws, _, _, cx| {
                             ws.navigation_labels = false;
+                            ws.bar_labels = false;
                             ws.menu = None;
                             ws.save_settings();
                             cx.notify();
@@ -11064,19 +11076,42 @@ colour = "red"
     #[ignore = "runs in a throw-away profile, started by navigation_rail_context_menu_opens"]
     fn navigation_rail_labels_menu(cx: &mut TestAppContext) {
         let (ws, cx) = open(cx, 0);
-        let nav = cx.debug_bounds("nav-new").expect("navigation button");
-        let at = nav.center();
-        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_resize(gpui::size(px(1440.0), px(700.0)));
         cx.run_until_parked();
-        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
-        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
-        cx.run_until_parked();
-        ws.read_with(cx, |ws, _| {
-            assert!(matches!(
-                ws.menu.as_ref().map(|menu| &menu.target),
-                Some(MenuTarget::Navigation)
-            ));
-        });
+        let labelled_width = cx.debug_bounds("cb-split").unwrap().size.width;
+        assert!(labelled_width > px(40.0));
+
+        for (item, visible) in [("nav-labels-hide", false), ("nav-labels-show", true)] {
+            let at = cx
+                .debug_bounds("nav-new")
+                .expect("navigation button")
+                .center();
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            cx.run_until_parked();
+            cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+            cx.run_until_parked();
+            ws.read_with(cx, |ws, _| {
+                assert!(matches!(
+                    ws.menu.as_ref().map(|menu| &menu.target),
+                    Some(MenuTarget::Navigation)
+                ));
+            });
+            let at = cx.debug_bounds(item).expect(item).center();
+            cx.simulate_click(at, Modifiers::none());
+            cx.run_until_parked();
+
+            let width = cx.debug_bounds("cb-split").unwrap().size.width;
+            if visible {
+                assert_eq!(width, labelled_width);
+            } else {
+                assert!(width < px(40.0));
+            }
+            let (saved, warning) = crate::app_settings::load();
+            assert!(warning.is_none(), "{warning:?}");
+            assert_eq!(saved.navigation_labels, visible);
+            assert_eq!(saved.command_bar_labels, visible);
+        }
     }
 
     #[gpui::test]
