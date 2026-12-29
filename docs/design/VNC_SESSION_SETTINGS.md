@@ -67,3 +67,34 @@ Apple 内置「屏幕共享」公布相应能力时，JettyTerm 使用 Apple 的
 - 在两台 Mac 之间拖入多个文件，核对远端「下载」目录的文件名和内容。用相同名称重复发送，核对原文件和编号副本。
 - 用带 Option 的文件快捷键在远端 Finder 复制并粘贴到本机，以及从本机 Finder 复制并粘贴到选定的远端目录。在远端备忘录按普通 `⌘C` 或 `⌘V`，确认由备忘录处理。切换应用语言后核对全局提示。
 - 用大文件检查传输进度。断开 VNC 或停止助手，检查失败提示和已存在文件。粘贴传输中切换标签页，确认后台不会向已失去焦点的远端桌面发送粘贴键。
+
+## Debian 13 XFCE/Thunar 文件复制
+
+本机使用 macOS 版 JettyTerm，远端使用 Debian 13 的 XFCE X11 桌面和 Thunar。Linux 助手使用 Thunar 的文件剪贴板格式。文件通过原有 SSH 文件流传输，VNC 发送 Thunar 的复制和粘贴按键。文件快捷键和 SSH 文件面板可同时使用。
+
+1. 在 Debian 安装依赖。Python 3 运行助手，PyGObject 和 GTK 3 绑定读写 X11 剪贴板，`xprop` 检查前台窗口。
+
+   ```sh
+   sudo apt install python3 python3-gi gir1.2-gtk-3.0 x11-utils
+   ```
+
+2. 将 Fast App 的 `Contents/Resources/jettyterm-vnc-file-helper` 复制到 Debian。可以用已有的「SSH 文件」面板上传到图形会话用户的家目录。由该用户在 XFCE 桌面终端执行以下命令，并保持终端运行。
+
+   ```sh
+   install -Dm755 ~/jettyterm-vnc-file-helper ~/.local/bin/jettyterm-vnc-file-helper
+   ~/.local/bin/jettyterm-vnc-file-helper listen
+   ```
+
+3. 在 Mac 的 `~/Library/Application Support/JettyTerm/vnc-file-companions.json` 中添加这台 VNC 主机的映射。保留已有条目。`ssh` 可填 `用户名@主机` 或本机 `~/.ssh/config` 中的别名。该 SSH 身份须与 Debian 图形会话用户一致，并已配置公钥认证及已验证的 SSH 主机密钥。
+
+   ```json
+   {
+     "10.211.55.22:5900": { "ssh": "debian-vnc", "desktop": "linux" }
+   }
+   ```
+
+4. 重连 VNC 并点击桌面开始控制。Mac 到 Debian 时，在本机 Finder 复制文件，在远端 Thunar 打开目标目录，按 `⌘⌥V`。Debian 到 Mac 时，在前台 Thunar 选中文件，按 `⌘⌥C`，收到文件复制提示后在本机 Finder 按 `⌘V`。也可以用 `⌃⌥C` 和 `⌃⌥V`。用中英文文件名和二进制内容分别核对两边结果。
+
+单批最多 200 个普通文件，合计最多 2 GiB。Linux 助手监听当前账户私有 Unix 套接字。拖放和「发送文件」将文件保存到远端 `~/Downloads`。剪贴板粘贴的源文件暂存在远端 `~/.jettyterm-vnc/paste-*`，确认文件已粘贴且本次剪贴板内容不再使用后，可以清理这些临时目录。Wayland 和其他 Linux 文件管理器待验证。
+
+Debian 13 arm64 容器使用 Thunar 4.20.2 和 Xvfb，在两个方向核对了带中文的文件名和二进制内容。测试环境使用 Debian trixie 仓库的 Python 3.13.5（PSF）、PyGObject 3.50.0（LGPL-2.1+）、GTK 3.24.49（LGPL-2.1+）和 x11-utils 7.7+7（xprop 为 X.Org 许可）。这些依赖由远端系统提供，Fast App 随附助手脚本。Mac Finder 与实际 Debian 虚拟机之间的 VNC 实机验收待完成。

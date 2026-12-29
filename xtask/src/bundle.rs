@@ -71,6 +71,11 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
         macos.join("jettyterm-compare-engine"),
     )
     .map_err(|e| format!("copy compare engine: {e}"))?;
+    std::fs::copy(
+        root.join("scripts/vnc/jettyterm-vnc-file-helper"),
+        resources.join("jettyterm-vnc-file-helper"),
+    )
+    .map_err(|e| format!("copy Linux VNC file helper: {e}"))?;
     // The app icon (docs/design/APP_ICON.md): macOS 26 draws the layered icon from Assets.car (CFBundleIconName);
     // older systems read AppIcon.icns (CFBundleIconFile). With only the .icns, macOS 26 puts it on a grey plate at
     // 16 and 32 px, so both are required.

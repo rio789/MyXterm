@@ -1,12 +1,12 @@
 use super::*;
-use crate::vnc_files::{self, Operation, Transfer, TransferEvent};
+use crate::vnc_files::{self, Companion, Desktop, Operation, Transfer, TransferEvent};
 use crate::workspace::toasts::ToastLevel;
 use futures::StreamExt;
 use jettyterm_vnc::input::Mods;
 
 #[derive(Default)]
 pub(super) struct Files {
-    companion: Option<String>,
+    companion: Option<Companion>,
     running: Option<Transfer>,
     generation: u64,
     input_revision: u64,
@@ -85,10 +85,10 @@ impl VncView {
         }
     }
 
-    /// Send a complete Command chord to the remote Finder.
-    fn mac_clipboard_key(&mut self, key: &str) {
+    fn remote_file_clipboard_key(&mut self, key: &str, desktop: Desktop) {
         let modifiers = Mods {
-            platform: true,
+            platform: desktop == Desktop::Macos,
+            control: desktop == Desktop::Linux,
             ..Mods::default()
         };
         let mut commands = self.keyboard.key_down(key, None, modifiers);
@@ -166,6 +166,7 @@ impl VncView {
         let Some(destination) = self.files.companion.clone() else {
             return;
         };
+        let desktop = destination.desktop();
         if self.files.running.is_some() {
             self.file_notice(
                 ToastLevel::Info,
@@ -205,7 +206,7 @@ impl VncView {
                     match event {
                         TransferEvent::CopyReady(ready) => {
                             if can_send_key && !ready.is_canceled() {
-                                view.mac_clipboard_key("c");
+                                view.remote_file_clipboard_key("c", desktop);
                                 let _ = ready.send(());
                             }
                             return true;
@@ -221,14 +222,14 @@ impl VncView {
                             return true;
                         }
                         TransferEvent::Uploaded { paste: true } if can_send_key => {
-                            view.mac_clipboard_key("v");
-                            view.file_notice(ToastLevel::Success, "vnc-files-pasted", "Files sent. The paste shortcut was sent to the remote Mac.", cx);
+                            view.remote_file_clipboard_key("v", desktop);
+                            view.file_notice(ToastLevel::Success, "vnc-files-pasted", "Files sent. The paste shortcut was sent to the remote desktop.", cx);
                         }
                         TransferEvent::Uploaded { paste: true } => view.file_notice(
-                            ToastLevel::Info, "vnc-files-paste-ready", "Files are on the remote clipboard. Paste them in Finder.", cx,
+                            ToastLevel::Info, "vnc-files-paste-ready", "Files are on the remote clipboard. Paste them in the remote file manager.", cx,
                         ),
                         TransferEvent::Uploaded { paste: false } => view.file_notice(
-                            ToastLevel::Success, "vnc-files-sent", "Files saved to Downloads on the remote Mac.", cx,
+                            ToastLevel::Success, "vnc-files-sent", "Files saved to Downloads on the remote desktop.", cx,
                         ),
                         TransferEvent::Copied(mut staged) => {
                             if cx.read_from_clipboard() != clipboard {
@@ -243,7 +244,11 @@ impl VncView {
                         TransferEvent::Failed => {
                             view.file_notice(ToastLevel::Error, "vnc-files-failed", "VNC file transfer failed. Check the companion, SSH connection and file permissions.", cx);
                         }
-                        TransferEvent::Empty | TransferEvent::CopyOutsideFinder => {}
+                        TransferEvent::Empty | TransferEvent::CopyOutsideFileManager => {
+                            if desktop == Desktop::Linux {
+                                view.file_notice(ToastLevel::Warning, "vnc-files-no-thunar-selection", "Select regular files in the active Thunar window and try again.", cx);
+                            }
+                        }
                     }
                     view.cancel_files(cx);
                     false

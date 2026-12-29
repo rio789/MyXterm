@@ -4,9 +4,7 @@
 use gpui::Keystroke;
 use jettyterm_remote_display::input::Mods;
 
-/// Releases a captured keyboard (shown in the strip). Not Ctrl+Alt+key (AltGr, UI_SPEC §6).
-pub const RELEASE_CHORD: &str = crate::platform::key("⌘;", "Ctrl+Shift+Space");
-
+/// Matches the keyboard release shortcut (⌘; on macOS, Ctrl+Shift+Space elsewhere).
 pub fn is_release_chord(k: &Keystroke) -> bool {
     let m = &k.modifiers;
     if cfg!(target_os = "macos") {

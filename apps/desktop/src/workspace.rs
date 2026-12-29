@@ -5006,7 +5006,6 @@ impl Workspace {
             .text_color(c(color::TEXT_TERTIARY))
             .gap_3()
             .child(left)
-            .children(self.active_vnc().map(|id| self.vnc_files_button(id, cx)))
             .when(!remote_active && !self.ssh_status_active(cx), |d| {
                 d.child(div().flex_1())
             })

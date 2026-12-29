@@ -318,26 +318,6 @@ impl Workspace {
         }
     }
 
-    pub(super) fn vnc_files_button(
-        &self,
-        id: EntityId,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let open = self.vnc_sftp.get(&id).is_some_and(|dock| dock.open);
-        Self::button_kind(
-            "vnc-sftp-toggle",
-            "folder",
-            text(cx, "vnc-sftp-files", "SSH Files"),
-            ButtonKind::Ghost,
-        )
-        .debug_selector(|| "vnc-sftp-toggle".into())
-        .role(Role::Button)
-        .h_full()
-        .px_1()
-        .when(open, |d| d.bg(c(color::HOVER)))
-        .on_click(cx.listener(move |ws, _, window, cx| ws.toggle_vnc_files(id, window, cx)))
-    }
-
     pub(super) fn vnc_files_dock(&self, id: EntityId, cx: &mut Context<Self>) -> AnyElement {
         let bound = self
             .vnc_sftp
@@ -564,12 +544,8 @@ mod tests {
             (id, ssh_tab, vnc_tab, session, pane.files.clone().unwrap())
         });
         cx.run_until_parked();
-        for id in [
-            "vnc-sftp-toggle",
-            "files-dock",
-            "files-upload",
-            "files-download",
-        ] {
+        assert!(cx.debug_bounds("vnc-sftp-toggle").is_none());
+        for id in ["files-dock", "files-upload", "files-download"] {
             assert!(
                 cx.debug_bounds(id).is_some(),
                 "{id} must render in the VNC tab"

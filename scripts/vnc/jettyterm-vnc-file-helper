@@ -1,0 +1,382 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: Apache-2.0
+"""Bridge the JettyTerm SSH file stream to Thunar's X11 clipboard."""
+import concurrent.futures
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+from urllib.parse import unquote, urlsplit
+
+MAX_HEADER = 128 * 1024
+MAX_FILES = 200
+MAX_BYTES = 2 << 30
+CHUNK = 64 * 1024
+IO_TIMEOUT = 60
+COPY_TIMEOUT = 2
+FILE_TARGET = "x-special/gnome-copied-files"
+STATE_DIR = ".jettyterm-vnc"
+SOCKET_NAME = "files.sock"
+
+
+def read_header(source):
+    line = source.readline(MAX_HEADER)
+    if not line.endswith(b"\n"):
+        raise ValueError("missing or oversized header")
+    return json.loads(line)
+
+
+def reply(output, value):
+    data = json.dumps(value, ensure_ascii=False).encode() + b"\n"
+    if len(data) > MAX_HEADER:
+        raise ValueError("oversized header")
+    output.write(data)
+    output.flush()
+
+
+def checked_name(name):
+    if (not isinstance(name, str) or not name or name.startswith(".")
+            or name != name.lstrip().rstrip(" .") or len(name.encode()) > 255
+            or re.search(r'[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]', name)
+            or re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", name.split(".")[0].rstrip(), re.I)):
+        raise ValueError("unsupported file name")
+    return name
+
+
+def copy_exact(source, target, size):
+    while size:
+        data = source.read(min(CHUNK, size))
+        if not data:
+            raise EOFError("truncated file")
+        target.write(data)
+        size -= len(data)
+
+
+def receive_files(source, directory):
+    headers = read_header(source)
+    if not isinstance(headers, list) or not 0 < len(headers) <= MAX_FILES:
+        raise ValueError("unsupported number of files")
+    files = []
+    total = 0
+    for header in headers:
+        if not isinstance(header, dict):
+            raise ValueError("invalid file header")
+        name, size = checked_name(header.get("name")), header.get("size")
+        if type(size) is not int or not 0 <= size <= MAX_BYTES - total:
+            raise ValueError("unsupported file size")
+        total += size
+        files.append((name, size))
+
+    with tempfile.TemporaryDirectory(dir=directory) as pending:
+        for index, (_, size) in enumerate(files):
+            with (Path(pending) / str(index)).open("xb") as output:
+                copy_exact(source, output, size)
+        saved = []
+        try:
+            for index, (name, _) in enumerate(files):
+                path = directory / name
+                # Publish via a hard link so an existing file is never overwritten.
+                for suffix in range(1, MAX_FILES + 1):
+                    try:
+                        os.link(Path(pending) / str(index), path)
+                    except FileExistsError:
+                        stem, extension = os.path.splitext(name)
+                        path = directory / f"{stem} ({suffix}){extension}"
+                    else:
+                        saved.append(path)
+                        break
+                else:
+                    raise ValueError("too many files with the same name")
+        except (OSError, ValueError):
+            for path in saved:
+                path.unlink(missing_ok=True)
+            raise
+    return saved
+
+
+def send_files(output, paths):
+    with contextlib.ExitStack() as stack:
+        files, headers = [], []
+        total = 0
+        for path in paths:
+            name = checked_name(path.name)
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            file = stack.enter_context(os.fdopen(fd, "rb"))
+            info = os.fstat(file.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES - total:
+                raise ValueError("only readable regular files within the size limit can be sent")
+            total += info.st_size
+            files.append(file)
+            headers.append({"name": name, "size": info.st_size})
+        reply(output, "Done")
+        reply(output, headers)
+        for file, header in zip(files, headers):
+            copy_exact(file, output, header["size"])
+        output.flush()
+
+
+def decode_selection(data):
+    if not data or len(data) > MAX_HEADER:
+        return []
+    operation, *uris = data.rstrip(b"\x00").decode().splitlines()
+    if operation != "copy" or not 0 < len(uris) <= MAX_FILES:
+        return []
+    files = []
+    for uri in uris:
+        url = urlsplit(uri)
+        path = unquote(url.path, errors="strict")
+        if (url.scheme != "file" or url.netloc not in ("", "localhost")
+                or url.query or url.fragment or not path.startswith("/") or "\x00" in path):
+            return []
+        files.append(Path(path))
+    return files
+
+
+class Clipboard:
+    def __init__(self):
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
+        gi.require_version("GdkX11", "3.0")
+        from gi.repository import Gdk, GdkX11, GLib, Gtk
+
+        self.gdk, self.gdk_x11, self.glib, self.gtk = Gdk, GdkX11, GLib, Gtk
+        self.loop = GLib.MainLoop()
+        self.selection = Gdk.Atom.intern("CLIPBOARD", False)
+        self.file_target = Gdk.Atom.intern(FILE_TARGET, False)
+        self.uri_target = Gdk.Atom.intern("text/uri-list", False)
+        self.clipboard = Gtk.Clipboard.get(self.selection)
+        self.widget = Gtk.Invisible.new()
+        self.widget.realize()
+        Gtk.selection_add_target(self.widget, self.selection, self.file_target, 0)
+        Gtk.selection_add_target(self.widget, self.selection, self.uri_target, 1)
+        self.widget.connect("selection-get", self.selection_get)
+        self.payload = b""
+
+    def gui(self, action, *args):
+        result = concurrent.futures.Future()
+
+        def run():
+            if result.set_running_or_notify_cancel():
+                try:
+                    result.set_result(action(*args))
+                except Exception as error:
+                    result.set_exception(error)
+            return False
+
+        self.glib.idle_add(run)
+        try:
+            return result.result(timeout=5)
+        except TimeoutError:
+            result.cancel()
+            raise
+
+    def active_thunar(self):
+        window = self.gdk.Screen.get_default().get_active_window()
+        if not isinstance(window, self.gdk_x11.X11Window):
+            return None
+        xid = window.get_xid()
+        info = subprocess.run(
+            ["/usr/bin/xprop", "-id", hex(xid), "WM_CLASS"],
+            capture_output=True, check=False, timeout=1,
+        )
+        classes = info.stdout.rstrip().partition(b" = ")[2].split(b", ")
+        if info.returncode == 0 and b'"Thunar"' in classes:
+            return xid
+        return None
+
+    def watch_copy(self):
+        window = self.active_thunar()
+        if window is None:
+            return None
+        copied = concurrent.futures.Future()
+
+        def received(_clipboard, selection, _data):
+            if copied.done():
+                return
+            try:
+                if self.active_thunar() == window:
+                    paths = decode_selection(selection.get_data())
+                    if paths:
+                        copied.set_result(paths)
+            except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+                copied.set_exception(error)
+
+        def changed(clipboard, _event):
+            if not copied.done():
+                clipboard.request_contents(self.file_target, received, None)
+
+        handler = self.clipboard.connect("owner-change", changed)
+        return handler, copied
+
+    def copy(self, source, output):
+        watch = self.gui(self.watch_copy)
+        if watch is None:
+            return []
+        handler, copied = watch
+        try:
+            reply(output, "Ready")
+            if read_header(source) != "Ready":
+                raise ValueError("missing confirmation of Thunar copy")
+            try:
+                return copied.result(timeout=COPY_TIMEOUT)
+            except TimeoutError:
+                return []
+        finally:
+            self.gui(self.clipboard.disconnect, handler)
+
+    def selection_get(self, _widget, selection, target, _time):
+        if target == 0:
+            selection.set(self.file_target, 8, b"copy\n" + self.payload)
+        else:
+            selection.set(self.uri_target, 8, self.payload.replace(b"\n", b"\r\n") + b"\r\n")
+
+    def offer(self, paths, window):
+        if window is None or self.active_thunar() != window:
+            raise ValueError("keep the destination Thunar window active while sending files")
+        payload = "\n".join(path.as_uri() for path in paths).encode()
+        if not self.gtk.selection_owner_set(self.widget, self.selection, self.gdk.CURRENT_TIME):
+            raise OSError("could not set the X11 file clipboard")
+        self.payload = payload
+        self.gdk.Display.get_default().flush()
+
+
+def private_directory(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise PermissionError(f"unsafe helper directory: {path}")
+
+
+def receive(source, home, state, clipboard, paste):
+    if paste:
+        window = clipboard.gui(clipboard.active_thunar)
+        staging = Path(tempfile.mkdtemp(prefix="paste-", dir=state))
+        try:
+            clipboard.gui(clipboard.offer, receive_files(source, staging), window)
+        except Exception:
+            shutil.rmtree(staging)
+            raise
+    else:
+        downloads = home / "Downloads"
+        downloads.mkdir(mode=0o700, exist_ok=True)
+        info = downloads.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise PermissionError("unsafe Downloads directory")
+        receive_files(source, downloads)
+
+
+def handle(connection, home, state, clipboard):
+    connection.settimeout(IO_TIMEOUT)
+    with connection.makefile("rb") as source, connection.makefile("wb") as output:
+        paths = []
+        try:
+            request = read_header(source)
+            if request == "Copy":
+                paths = clipboard.copy(source, output)
+                if paths:
+                    send_files(output, paths)
+                else:
+                    reply(output, "Empty")
+            elif (isinstance(request, dict) and isinstance(request.get("Receive"), dict)
+                    and type(request["Receive"].get("paste")) is bool):
+                receive(source, home, state, clipboard, request["Receive"]["paste"])
+                reply(output, "Done")
+            else:
+                raise ValueError("unsupported file request")
+        except (OSError, ValueError, EOFError) as error:
+            print(f"VNC file helper: {error}", file=sys.stderr)
+            # On a copy, disconnect the stream after any file error so the client
+            # cannot mistake an error header for the unfinished file's bytes.
+            if not paths:
+                with contextlib.suppress(OSError):
+                    reply(output, "Error")
+
+
+def listen(home, state, path):
+    if not os.environ.get("DISPLAY"):
+        raise RuntimeError("start listen from a terminal in the XFCE X11 desktop")
+    os.environ["GDK_BACKEND"] = "x11"
+    clipboard = Clipboard()
+    private_directory(state)
+    with contextlib.ExitStack() as stack:
+        directory = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        stack.callback(os.close, directory)
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if path.exists():
+            check_socket(path)
+            path.unlink()
+        server = stack.enter_context(socket.socket(socket.AF_UNIX))
+        server.bind(str(path))
+        stack.callback(path.unlink, missing_ok=True)
+        path.chmod(0o600)
+        server.listen(1)
+
+        def serve():
+            while True:
+                try:
+                    connection, _ = server.accept()
+                except OSError:
+                    break
+                with connection:
+                    handle(connection, home, state, clipboard)
+
+        threading.Thread(target=serve, daemon=True).start()
+        print("JettyTerm VNC file helper is ready for Thunar.", flush=True)
+        clipboard.loop.run()
+
+
+def check_socket(path):
+    info = path.lstat()
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
+        raise PermissionError("unsafe helper socket")
+
+
+def proxy(path):
+    check_socket(path)
+    with socket.socket(socket.AF_UNIX) as stream:
+        stream.connect(str(path))
+
+        def forward():
+            with contextlib.suppress(OSError):
+                while data := os.read(sys.stdin.fileno(), CHUNK):
+                    stream.sendall(data)
+                stream.shutdown(socket.SHUT_WR)
+
+        threading.Thread(target=forward, daemon=True).start()
+        while data := stream.recv(CHUNK):
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+
+
+def main():
+    os.umask(0o077)
+    home = Path.home()
+    state = home / STATE_DIR
+    path = state / SOCKET_NAME
+    if sys.argv[1:] == ["listen"]:
+        listen(home, state, path)
+    elif sys.argv[1:] == ["proxy"]:
+        private_directory(state)
+        proxy(path)
+    else:
+        raise ValueError("expected listen or proxy")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except (ImportError, OSError, ValueError, RuntimeError) as error:
+        sys.exit(f"VNC file helper: {error}")

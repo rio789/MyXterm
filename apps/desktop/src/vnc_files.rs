@@ -1,4 +1,4 @@
-//! File transfers between a VNC tab and the explicitly configured macOS companion.
+//! File transfers between a VNC tab and its explicitly configured SSH companion.
 use crate::rdp_files::{self, Offer};
 use futures::channel::{mpsc, oneshot};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -15,7 +15,38 @@ const MAX_BYTES: u64 = 2 << 30;
 const MAX_HEADER: usize = 128 * 1024;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
-const PROXY: &str = "/Applications/JettyTerm.app/Contents/MacOS/JettyTerm --vnc-file-helper proxy";
+const MAC_PROXY: &str =
+    "/Applications/JettyTerm.app/Contents/MacOS/JettyTerm --vnc-file-helper proxy";
+const LINUX_PROXY: &str = "~/.local/bin/jettyterm-vnc-file-helper proxy";
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Desktop {
+    Macos,
+    Linux,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Companion {
+    Mac(String),
+    Desktop { ssh: String, desktop: Desktop },
+}
+
+impl Companion {
+    fn destination(&self) -> &str {
+        match self {
+            Self::Mac(ssh) | Self::Desktop { ssh, .. } => ssh,
+        }
+    }
+
+    pub(crate) fn desktop(&self) -> Desktop {
+        match self {
+            Self::Mac(_) => Desktop::Macos,
+            Self::Desktop { desktop, .. } => *desktop,
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Request {
@@ -170,7 +201,7 @@ fn receive_files_with_progress(
 }
 
 /// Explicit mapping from the VNC endpoint to the user's SSH destination. Demo mode cannot use it.
-pub(crate) fn companion(endpoint: &str) -> Option<String> {
+pub(crate) fn companion(endpoint: &str) -> Option<Companion> {
     if std::env::var_os("MYXTERM_DEMO").is_some() {
         return None;
     }
@@ -181,11 +212,12 @@ pub(crate) fn companion(endpoint: &str) -> Option<String> {
         .take(MAX_HEADER as u64)
         .read_to_end(&mut bytes)
         .ok()?;
-    let entries: std::collections::HashMap<String, String> = serde_json::from_slice(&bytes).ok()?;
+    let entries: std::collections::HashMap<String, serde_json::Value> =
+        serde_json::from_slice(&bytes).ok()?;
     entries
         .get(endpoint)
-        .filter(|destination| valid_destination(destination))
-        .cloned()
+        .and_then(|value| serde_json::from_value::<Companion>(value.clone()).ok())
+        .filter(|companion| valid_destination(companion.destination()))
 }
 
 fn valid_destination(value: &str) -> bool {
@@ -211,7 +243,7 @@ pub(crate) enum TransferEvent {
     Uploaded { paste: bool },
     Copied(Staged),
     Empty,
-    CopyOutsideFinder,
+    CopyOutsideFileManager,
     Failed,
 }
 
@@ -246,10 +278,10 @@ impl Drop for Transfer {
 }
 
 pub(crate) fn start(
-    destination: String,
+    companion: Companion,
     operation: Operation,
 ) -> io::Result<(Transfer, mpsc::UnboundedReceiver<TransferEvent>)> {
-    if !valid_destination(&destination) {
+    if !valid_destination(companion.destination()) {
         return Err(invalid("invalid SSH destination"));
     }
     let (events, rx) = mpsc::unbounded();
@@ -257,13 +289,13 @@ pub(crate) fn start(
     thread::Builder::new()
         .name("vnc-files".into())
         .spawn(move || {
-            let result = exchange(&destination, operation, cancelled, &events);
+            let result = exchange(&companion, operation, cancelled, &events);
             let _ = events.unbounded_send(result.unwrap_or(TransferEvent::Failed));
         })?;
     Ok((Transfer(cancel), rx))
 }
 
-fn ssh(destination: &str) -> io::Result<Child> {
+fn ssh(companion: &Companion) -> io::Result<Child> {
     Command::new("/usr/bin/ssh")
         .args([
             "-T",
@@ -288,8 +320,11 @@ fn ssh(destination: &str) -> io::Result<Child> {
             "-o",
             "ServerAliveCountMax=2",
             "--",
-            destination,
-            PROXY,
+            companion.destination(),
+            match companion.desktop() {
+                Desktop::Macos => MAC_PROXY,
+                Desktop::Linux => LINUX_PROXY,
+            },
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -298,12 +333,12 @@ fn ssh(destination: &str) -> io::Result<Child> {
 }
 
 fn exchange(
-    destination: &str,
+    companion: &Companion,
     operation: Operation,
     cancelled: sync::Receiver<()>,
     events: &mpsc::UnboundedSender<TransferEvent>,
 ) -> io::Result<TransferEvent> {
-    let mut child = ssh(destination)?;
+    let mut child = ssh(companion)?;
     let mut input = child.stdin.take().expect("piped SSH stdin");
     let mut output = BufReader::new(child.stdout.take().expect("piped SSH stdout"));
     let child = Arc::new(Mutex::new(child));
@@ -353,7 +388,7 @@ fn exchange(
             write_header(&mut input, &Request::Copy)?;
             match read_header::<Reply>(&mut output)? {
                 Reply::Ready => {}
-                Reply::Empty => return Ok(TransferEvent::CopyOutsideFinder),
+                Reply::Empty => return Ok(TransferEvent::CopyOutsideFileManager),
                 _ => return Err(invalid("VNC file helper not ready")),
             }
             let (respond, response) = oneshot::channel();
@@ -390,6 +425,17 @@ fn exchange(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn linux_companion_and_existing_mac_mapping_select_their_desktops() {
+        let mac: Companion = serde_json::from_str(r#""user@mac""#).unwrap();
+        let linux: Companion =
+            serde_json::from_str(r#"{"ssh":"debian-vnc","desktop":"linux"}"#).unwrap();
+        assert_eq!(mac.destination(), "user@mac");
+        assert_eq!(mac.desktop(), Desktop::Macos);
+        assert_eq!(linux.destination(), "debian-vnc");
+        assert_eq!(linux.desktop(), Desktop::Linux);
+    }
 
     #[test]
     fn file_batches_round_trip_and_do_not_overwrite() {

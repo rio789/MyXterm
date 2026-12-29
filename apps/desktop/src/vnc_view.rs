@@ -54,8 +54,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub use crate::remote_view::capture::RELEASE_CHORD;
-
 /// How long the first press of a PROD confirmation stays armed.
 const ARM: Duration = Duration::from_secs(5);
 /// The slot of a card's Details toggle (the last Tab stop when the card has a detail).
@@ -3853,22 +3851,6 @@ impl VncView {
         let mono_char = 0.62 * size::UI_SECONDARY;
         let connected = matches!(self.phase, Phase::Connected);
         let view_only_plate = connected && self.view_only;
-        let hint = if !connected || view_only_plate {
-            None
-        } else if self.refreshing() {
-            Some(tr(cx, "vnc-refreshing", "Refreshing…"))
-        } else if self.captured {
-            Some(
-                tr(cx, "vnc-captured", "keyboard captured · $key releases")
-                    .replace("$key", RELEASE_CHORD),
-            )
-        } else {
-            Some(tr(
-                cx,
-                "vnc-enter-control",
-                "click or press Enter to control",
-            ))
-        };
         let bell = self.bell.is_some_and(|b| b.elapsed() < BELL);
         div()
             .id("vnc-status")
@@ -3904,7 +3886,7 @@ impl VncView {
                         .flex_none()
                         .text_size(px(12.0))
                         .text_color(c(color::TEXT_TERTIARY))
-                        .child(tr(cx, "vnc-builtin", "VNC · built-in (experimental)")),
+                        .child(tr(cx, "vnc-builtin", "VNC · built-in")),
                 )
             })
             .child(crate::workspace::plate(sec_text, sec_col, sec_warn))
@@ -3925,7 +3907,7 @@ impl VncView {
                     false,
                 ))
             })
-            .when_some(hint, |d, t| {
+            .when(connected && !self.view_only && self.refreshing(), |d| {
                 d.child(
                     div()
                         .flex_shrink(1.0)
@@ -3936,7 +3918,7 @@ impl VncView {
                         } else {
                             color::TEXT_TERTIARY
                         }))
-                        .child(t),
+                        .child(tr(cx, "vnc-refreshing", "Refreshing…")),
                 )
             })
             .into_any_element()

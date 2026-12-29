@@ -12,7 +12,7 @@
 //!   security (NLA / TLS only), keyboard state. The environment band stays above the desktop. PROD: Connect needs a second press; closing asks.
 //! - **Keyboard** (Q4): *released* until a click in the desktop or Enter; *captured* then: every key goes to the
 //!   remote (an app-level keystroke interceptor runs before the keymap) except the release chord
-//!   ([`RELEASE_CHORD`](crate::remote_view::capture::RELEASE_CHORD)) and the OS's own (⌘Q, ⌘Tab, ⌘H, ⌘M on macOS). Focus loss releases every key. Text keys
+//!   ([`is_release_chord`](crate::remote_view::capture::is_release_chord)) and the OS's own (⌘Q, ⌘Tab, ⌘H, ⌘M on macOS). Focus loss releases every key. Text keys
 //!   are left to the OS text-input system and what it commits is sent as Unicode (the pane is an
 //!   [`EntityInputHandler`]), so synthetic typing, IME, dead keys, dictation and the character viewer type the
 //!   right characters; key-ups recover a named key's press the platform dropped (`jettyterm_rdp::input`).
