@@ -1,15 +1,21 @@
 //! Extended Clipboard negotiation and the local offer for a single VNC connection.
+use std::time::{Duration, Instant};
+
 use jettyterm_rfb::clipboard::{
     self, ACTION_CAPS, ACTION_NOTIFY, ACTION_PEEK, ACTION_PROVIDE, ACTION_REQUEST, Message,
 };
+use jettyterm_vnc::input::keysym;
 use jettyterm_vnc::proto::Event;
 
 use crate::{Out, Sess};
+
+const PASTE_WINDOW: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(crate) struct Clipboard {
     peer: Option<u32>,
     local: Option<String>,
+    paste_started: Option<Instant>,
 }
 
 impl Clipboard {
@@ -19,6 +25,11 @@ impl Clipboard {
 
     pub(crate) fn clear_local(&mut self) {
         self.local = None;
+        self.cancel_paste();
+    }
+
+    pub(crate) fn cancel_paste(&mut self) {
+        self.paste_started = None;
     }
 }
 
@@ -29,9 +40,10 @@ impl Sess {
         }
     }
 
-    pub(crate) fn offer_clipboard(&mut self, text: String) {
+    pub(crate) fn offer_clipboard(&mut self, text: String, paste: bool) {
         if self.clipboard.peer_accepts(ACTION_NOTIFY | ACTION_PROVIDE) {
             self.clipboard.local = Some(text);
+            self.clipboard.paste_started = paste.then(Instant::now);
             self.send_clipboard(Message::Notify { text: true });
         }
     }
@@ -78,6 +90,22 @@ impl Sess {
             {
                 if let Some(text) = self.clipboard.local.clone() {
                     self.send_clipboard(Message::Provide(Some(text)));
+                    if self
+                        .clipboard
+                        .paste_started
+                        .take()
+                        .is_some_and(|at| at.elapsed() <= PASTE_WINDOW)
+                    {
+                        self.flush_move();
+                        for (key, down) in [
+                            (keysym::CONTROL_L, true),
+                            (u32::from(b'v'), true),
+                            (u32::from(b'v'), false),
+                            (keysym::CONTROL_L, false),
+                        ] {
+                            self.push(&jettyterm_rfb::messages::key_event(down, key));
+                        }
+                    }
                 }
             }
             Message::Peek if self.clipboard.peer_accepts(ACTION_NOTIFY) => {

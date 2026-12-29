@@ -1148,6 +1148,9 @@ impl Sess {
         match c {
             Command::Key { keysym, down } => {
                 if (!down || input_ok(pace)) && self.held.key(keysym, down) {
+                    if down {
+                        self.clipboard.cancel_paste();
+                    }
                     self.flush_move();
                     self.push(&messages::key_event(down, keysym));
                 }
@@ -1157,6 +1160,9 @@ impl Sess {
                     return None;
                 }
                 let buttons = wire_pointer_buttons(buttons, self.apple_889);
+                if buttons != self.held.buttons {
+                    self.clipboard.cancel_paste();
+                }
                 let (w, h) = self.size();
                 let (x, y) = (x.min(w.saturating_sub(1)), y.min(h.saturating_sub(1)));
                 if buttons == self.held.buttons {
@@ -1169,7 +1175,10 @@ impl Sess {
                 self.held.x = x;
                 self.held.y = y;
             }
-            Command::ReleaseAll => self.release(),
+            Command::ReleaseAll => {
+                self.clipboard.cancel_paste();
+                self.release();
+            }
             Command::Visible { shown, epoch } => {
                 if !shown {
                     self.clipboard.clear_local();
@@ -1208,8 +1217,13 @@ impl Sess {
                             }
                         }
                     } else {
-                        self.offer_clipboard(text);
+                        self.offer_clipboard(text, false);
                     }
+                }
+            }
+            Command::PasteUtf8(text) => {
+                if input_ok(pace) {
+                    self.offer_clipboard(text, true);
                 }
             }
             Command::FetchClipboard => {

@@ -64,6 +64,7 @@ pub mod tag {
     pub const CUT_TEXT: u8 = 0x31;
     pub const CUT_UTF8: u8 = 0x32;
     pub const FETCH_CLIPBOARD: u8 = 0x33;
+    pub const PASTE_UTF8: u8 = 0x34;
 
     pub const HELLO_ACK: u8 = 0x81;
     pub const STAGE: u8 = 0x82;
@@ -254,6 +255,8 @@ pub enum Command {
     /// Bounded Latin-1 clipboard text.
     CutText(Vec<u8>),
     CutUtf8(String),
+    /// Offer Extended Clipboard text and send Ctrl+V once the server requests it.
+    PasteUtf8(String),
     FetchClipboard,
     Disconnect,
 }
@@ -890,6 +893,10 @@ impl Command {
                 v.extend_from_slice(&(text.len() as u32).to_le_bytes());
                 v.extend_from_slice(text.as_bytes());
             }),
+            Command::PasteUtf8(text) => exact(PASTE_UTF8, 4 + text.len(), |v| {
+                v.extend_from_slice(&(text.len() as u32).to_le_bytes());
+                v.extend_from_slice(text.as_bytes());
+            }),
             Command::FetchClipboard => Writer::new(FETCH_CLIPBOARD).finish(),
             Command::Disconnect => Writer::new(DISCONNECT).finish(),
         }
@@ -983,6 +990,9 @@ impl Command {
             }
             tag::CUT_UTF8 => {
                 Command::CutUtf8(read_clipboard_utf8(&mut r, MAX_CLIENT_CLIPBOARD_TEXT)?)
+            }
+            tag::PASTE_UTF8 => {
+                Command::PasteUtf8(read_clipboard_utf8(&mut r, MAX_CLIENT_CLIPBOARD_TEXT)?)
             }
             tag::FETCH_CLIPBOARD => Command::FetchClipboard,
             tag::DISCONNECT => Command::Disconnect,
@@ -1340,6 +1350,7 @@ pub(crate) mod tests {
             Command::Quality(Quality::Smooth),
             Command::CutText(vec![b'c', 0xe9]),
             Command::CutUtf8("复制 🌉".into()),
+            Command::PasteUtf8("粘贴 🌉".into()),
             Command::FetchClipboard,
             Command::Disconnect,
         ]

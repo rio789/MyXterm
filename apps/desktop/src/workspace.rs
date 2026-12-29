@@ -1754,8 +1754,7 @@ impl Workspace {
                 crate::vnc_view::VncEvent::FileProgress(text) => {
                     ws.vnc_file_progress(v.entity_id(), text.as_deref(), cx);
                 }
-                #[cfg(target_os = "macos")]
-                crate::vnc_view::VncEvent::FileNotice(level, text) => {
+                crate::vnc_view::VncEvent::Notice(level, text) => {
                     ws.notify_user(*level, text.clone(), cx);
                 }
                 crate::vnc_view::VncEvent::OpenInSystemClient(e) => {

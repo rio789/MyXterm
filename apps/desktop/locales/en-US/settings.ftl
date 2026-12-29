@@ -849,5 +849,7 @@ folder-compare-delete-failed = Deletion could not be confirmed. $reason
 folder-compare-delete-conflict = The selected file changed during review. Compare again before deleting.
 folder-compare-delete-unsupported = The file attributes needed to verify deletion are unavailable.
 
-vnc-clipboard-utf8-limit = VNC clipboard supports up to 64 KiB of UTF-8 text.
-vnc-clipboard-latin1-limit = This VNC server supports up to 64 KiB of Latin-1 clipboard text.
+vnc-clipboard-latin1-unsupported = Text not pasted. This VNC connection uses Latin-1 and cannot send characters such as Chinese or emoji.
+vnc-clipboard-null-character = Text not pasted. The clipboard contains a null character.
+vnc-clipboard-size-limit = Text not pasted. JettyTerm can send up to 64 KiB of VNC clipboard text.
+vnc-clipboard-no-remote-text = No new clipboard text arrived from the remote desktop. Select text in the remote app and copy it again.

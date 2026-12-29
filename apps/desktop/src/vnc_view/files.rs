@@ -153,7 +153,7 @@ impl VncView {
     }
 
     fn file_notice(&self, level: ToastLevel, key: &str, fallback: &str, cx: &mut Context<Self>) {
-        cx.emit(VncEvent::FileNotice(level, tr(cx, key, fallback)));
+        cx.emit(VncEvent::Notice(level, tr(cx, key, fallback)));
     }
 
     fn transfer_files(

@@ -850,5 +850,7 @@ folder-compare-delete-failed = 无法确认文件已删除。$reason
 folder-compare-delete-conflict = 所选文件在确认期间发生了变化。请重新比较后再删除。
 folder-compare-delete-unsupported = 无法获取验证删除所需的文件属性。
 
-vnc-clipboard-utf8-limit = VNC 剪贴板支持最多 64 KiB 的 UTF-8 文本。
-vnc-clipboard-latin1-limit = 此 VNC 服务器支持最多 64 KiB 的 Latin-1 剪贴板文本。
+vnc-clipboard-latin1-unsupported = 无法粘贴。此 VNC 连接使用 Latin-1，无法发送中文或表情符号等字符。
+vnc-clipboard-null-character = 无法粘贴。剪贴板文本含有空字符。
+vnc-clipboard-size-limit = 无法粘贴。JettyTerm 最多可发送 64 KiB 的 VNC 剪贴板文本。
+vnc-clipboard-no-remote-text = 未收到远端发来的新剪贴板文本。请在远端应用中选中文字后再复制一次。

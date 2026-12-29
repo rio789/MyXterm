@@ -365,6 +365,7 @@ fn negotiated_clipboard_transfers_utf8_both_ways_and_keeps_latin1() {
         let frame = clipboard::encode(message).unwrap();
         assert_eq!(read_n(socket, frame.len()), frame);
     };
+    let (sent, first_transfer) = channel();
 
     let (port, srv) = server(move |mut s| {
         none_38(&mut s, 64, 32);
@@ -385,6 +386,14 @@ fn negotiated_clipboard_transfers_utf8_both_ways_and_keeps_latin1() {
         expect(&mut s, &notify);
         send(&mut s, &request_text);
         expect(&mut s, &Message::Provide(Some("本地 🌁".into())));
+        sent.send(()).unwrap();
+
+        expect(&mut s, &notify);
+        send(&mut s, &request_text);
+        expect(&mut s, &Message::Provide(Some("粘贴 🌁".into())));
+        for (down, keysym) in [(true, 0xffe3), (true, 0x76), (false, 0x76), (false, 0xffe3)] {
+            assert_eq!(read_n(&mut s, 8), messages::key_event(down, keysym));
+        }
     });
 
     let mut app = App::start(request(port, allowed::ALL, None));
@@ -401,6 +410,8 @@ fn negotiated_clipboard_transfers_utf8_both_ways_and_keeps_latin1() {
         |e| matches!(e, Event::RemoteUtf8(Some(text)) if text == "远端 🌉"),
     );
     app.send(Command::CutUtf8("本地 🌁".into()));
+    first_transfer.recv_timeout(Duration::from_secs(2)).unwrap();
+    app.send(Command::PasteUtf8("粘贴 🌁".into()));
     srv.join().unwrap();
 }
 

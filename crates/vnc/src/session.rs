@@ -203,6 +203,14 @@ impl<P: Pipe> Session<P> {
 
     /// Queues text for a server that advertised UTF-8 clipboard support.
     pub fn cut_utf8(&mut self, text: &str) -> bool {
+        self.queue_clipboard_utf8(text, Command::CutUtf8)
+    }
+
+    pub fn paste_utf8(&mut self, text: &str) -> bool {
+        self.queue_clipboard_utf8(text, Command::PasteUtf8)
+    }
+
+    fn queue_clipboard_utf8(&mut self, text: &str, command: fn(String) -> Command) -> bool {
         if !self.sequence.input_allowed()
             || text.len() > crate::proto::MAX_CLIENT_CLIPBOARD_TEXT
             || text.contains('\0')
@@ -210,7 +218,7 @@ impl<P: Pipe> Session<P> {
             return false;
         }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        self.queue(Command::CutUtf8(text).encode());
+        self.queue(command(text).encode());
         true
     }
 
