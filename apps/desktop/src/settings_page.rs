@@ -1900,21 +1900,59 @@ impl Workspace {
             })
             .collect();
         let current = labels[names.iter().position(|n| *n == selected).unwrap_or(0)].clone();
-        let mut button = focusable(div().id("terminal-font-dropdown")).h(px(30.0)).px_2().flex().items_center()
-            .rounded(px(size::R_MD)).border_1().border_color(c(color::CONTROL_BORDER)).cursor_pointer()
-            .child(current).when(enabled, |d| d.on_click(cx.listener(|ws, _, _, cx| { ws.terminal_font_menu_open = !ws.terminal_font_menu_open; cx.notify(); })));
+        let mut button = focusable(div().id("terminal-font-dropdown"))
+            .h(px(30.0))
+            .px_2()
+            .flex()
+            .items_center()
+            .rounded(px(size::R_MD))
+            .border_1()
+            .border_color(c(color::CONTROL_BORDER))
+            .cursor_pointer()
+            .child(current)
+            .when(enabled, |d| {
+                d.on_click(cx.listener(|ws, _, _, cx| {
+                    ws.terminal_font_menu_open = !ws.terminal_font_menu_open;
+                    cx.notify();
+                }))
+            });
         if self.terminal_font_menu_open {
-            let mut menu = div().id("terminal-font-options").absolute().top(px(34.0)).left(px(0.0)).w(px(360.0)).max_h(px(320.0))
-                .overflow_y_scroll().p(px(4.0)).bg(c(color::SURFACE)).border_1().border_color(c(color::BORDER)).rounded(px(size::R_MD)).shadow(theme::elevation(2)).flex().flex_col().occlude();
+            let mut menu = div()
+                .id("terminal-font-options")
+                .absolute()
+                .top(px(34.0))
+                .left(px(0.0))
+                .w(px(360.0))
+                .max_h(px(320.0))
+                .overflow_y_scroll()
+                .p(px(4.0))
+                .bg(c(color::SURFACE))
+                .border_1()
+                .border_color(c(color::BORDER))
+                .rounded(px(size::R_MD))
+                .shadow(theme::elevation(2))
+                .flex()
+                .flex_col()
+                .occlude();
             for (i, label) in labels.iter().enumerate() {
                 let name = names[i].clone();
-                menu = menu.child(focusable(div().id(("terminal-font-option", i))).h(px(26.0)).px_2().flex().items_center().cursor_pointer().hover(|d| d.bg(c(color::HOVER))).child(label.clone()).on_click(cx.listener(move |ws, _, _, cx| {
-                    ws.terminal_font = name.clone();
-                    crate::theme::set_terminal_font(name.clone());
-                    ws.terminal_font_menu_open = false;
-                    ws.save_settings();
-                    cx.notify();
-                })));
+                menu = menu.child(
+                    focusable(div().id(("terminal-font-option", i)))
+                        .h(px(26.0))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(|d| d.bg(c(color::HOVER)))
+                        .child(label.clone())
+                        .on_click(cx.listener(move |ws, _, _, cx| {
+                            ws.terminal_font = name.clone();
+                            crate::theme::set_terminal_font(name.clone());
+                            ws.terminal_font_menu_open = false;
+                            ws.save_settings();
+                            cx.notify();
+                        })),
+                );
             }
             button = button.relative().child(gpui::deferred(menu).priority(100));
         }

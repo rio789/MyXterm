@@ -339,7 +339,9 @@ pub fn set_terminal_font(name: String) {
     TERMINAL_FONT_REVISION.fetch_add(1, Ordering::Relaxed);
 }
 
-pub fn terminal_font_revision() -> u64 { TERMINAL_FONT_REVISION.load(Ordering::Relaxed) }
+pub fn terminal_font_revision() -> u64 {
+    TERMINAL_FONT_REVISION.load(Ordering::Relaxed)
+}
 
 pub fn terminal_font_name() -> String {
     TERMINAL_FONT_NAME
@@ -350,12 +352,22 @@ pub fn terminal_font_name() -> String {
 }
 
 pub fn resolve_terminal_font(name: &str) -> (String, bool) {
-    if name.is_empty() { return (MONO_FONT.to_string(), false); }
+    if name.is_empty() {
+        return (MONO_FONT.to_string(), false);
+    }
     let source = font_kit::source::SystemSource::new();
     let props = font_kit::properties::Properties::new();
-    if source.select_best_match(&[font_kit::family_name::FamilyName::Title(name.to_string())], &props).is_ok() {
+    if source
+        .select_best_match(
+            &[font_kit::family_name::FamilyName::Title(name.to_string())],
+            &props,
+        )
+        .is_ok()
+    {
         (name.to_string(), false)
-    } else { (MONO_FONT.to_string(), true) }
+    } else {
+        (MONO_FONT.to_string(), true)
+    }
 }
 
 /// If the bundled face is missing a glyph, or failed to load: the best mono each OS ships.
