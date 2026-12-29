@@ -927,6 +927,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let unpinned = !self.bar_pinned;
+        let tab_bar_is_title_bar = unpinned && (crate::platform::IS_MAC || Self::csd(window));
         div()
             .flex_1()
             .min_w(px(self.tab_bar_tail_w(window, cx)))
@@ -953,6 +954,21 @@ impl Workspace {
             .justify_end()
             .gap(px(ROW_GAP))
             .pr_1()
+            .when(tab_bar_is_title_bar, |d| {
+                // The exposed tab bar doubles as the title bar. Keep interactive controls outside the window gesture.
+                d.child(
+                    div()
+                        .id("tab-bar-blank")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .on_click(|ev, window, _| {
+                            if ev.click_count() == 2 && !window.is_fullscreen() {
+                                window.zoom_window();
+                            }
+                        }),
+                )
+            })
             .child(self.tab_bar_commands(window, cx))
             .when(unpinned, |d| {
                 d.child(

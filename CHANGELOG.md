@@ -7,6 +7,7 @@ New entries go under `## [Unreleased]`. Before a release is tagged, rename that 
 ## [Unreleased]
 
 ### Added
+- **Window zoom (APP-001).** When the command bar is unpinned, double-click the blank area of the top tab bar to maximize or restore the window on macOS and Linux with client-side decorations.
 - **Standalone comparison (EDIT-106).** JettyCompare for macOS compares local text, folders, and bytes in a read-only window. Changed file pairs can be opened from folder results.
 - **Standalone editor (EDIT-105).** Build JettyEditor for macOS to edit local text with the same GPUI editor and highlighting as JettyTerm.
 - **Hex comparison (EDIT-104).** Compare local and connected SFTP files as raw bytes from Compare or directory results. See byte offsets, hex and ASCII side by side, and jump between changed ranges. This view is read-only.
