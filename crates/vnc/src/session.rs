@@ -195,7 +195,13 @@ impl<P: Pipe> Session<P> {
         true
     }
 
-    /// Queues text for a server that advertised Extended Clipboard support.
+    pub fn fetch_clipboard(&mut self) {
+        if self.sequence.input_allowed() {
+            self.queue(Command::FetchClipboard.encode());
+        }
+    }
+
+    /// Queues text for a server that advertised UTF-8 clipboard support.
     pub fn cut_utf8(&mut self, text: &str) -> bool {
         if !self.sequence.input_allowed()
             || text.len() > crate::proto::MAX_CLIENT_CLIPBOARD_TEXT

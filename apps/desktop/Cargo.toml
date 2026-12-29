@@ -107,6 +107,9 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 gpui = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377", features = ["test-support"] }
 jettyterm-sshterm = { path = "../../crates/sshterm", features = ["test-cards"] }
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377", features = ["test-support"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377", features = ["wayland", "x11"] }
 

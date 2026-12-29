@@ -46,6 +46,7 @@ use jettyterm_vnc::sequence::{Route, Sequence};
 use jettyterm_vnc::session::{Pipe, Session};
 use std::cell::Cell;
 use std::fs::{self, OpenOptions};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -62,6 +63,7 @@ const DETAILS: usize = 7;
 const BELL: Duration = Duration::from_millis(1500);
 /// The line on a card whose restarted attempt asked a different question (review VNC-VIEW-R1 M2).
 const ASKS_ELSE: &str = "The server now asks for something else.";
+const APPLE_COPY_DELAY: Duration = Duration::from_millis(150);
 const LOGIN_LOG_LIMIT: u64 = 1024 * 1024;
 
 fn append_login_log(line: std::fmt::Arguments<'_>, cx: &Context<VncView>) -> io::Result<()> {
@@ -439,6 +441,11 @@ pub struct VncView {
     /// Remote clipboard text stays in the session until the user explicitly copies it locally.
     remote_clipboard_text: Option<String>,
     clipboard_utf8: bool,
+    apple_clipboard_fetch: bool,
+    apple_clipboard_pending: Option<ClipboardFetch>,
+    apple_copy_task: Option<Task<()>>,
+    // Avoid pushing stale local text back into the same remote clipboard after a remote copy.
+    apple_copy_local_hash: Option<u64>,
     bell: Option<Instant>,
     wake: futures::channel::mpsc::UnboundedSender<()>,
     drain: futures::channel::mpsc::UnboundedSender<()>,
@@ -447,6 +454,17 @@ pub struct VncView {
     _subs: Vec<Subscription>,
     #[cfg(test)]
     pub(crate) sent_for_test: Vec<String>,
+}
+
+enum ClipboardFetch {
+    Manual,
+    AfterCopy(Option<gpui::ClipboardItem>),
+}
+
+fn clipboard_text_hash(text: Option<&str>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn shift_primary(key: &Keystroke) -> bool {
@@ -657,6 +675,10 @@ impl VncView {
             files: files::Files::default(),
             remote_clipboard_text: None,
             clipboard_utf8: false,
+            apple_clipboard_fetch: false,
+            apple_clipboard_pending: None,
+            apple_copy_task: None,
+            apple_copy_local_hash: None,
             bell: None,
             wake: tx,
             drain: drain_tx,
@@ -772,6 +794,8 @@ impl VncView {
             }
         }
         if !v {
+            self.apple_clipboard_pending = None;
+            self.apple_copy_task = None;
             self.release_keyboard(cx);
             self.toolbar_menu = None;
             for t in self.tiles.drain(..) {
@@ -813,6 +837,10 @@ impl VncView {
         self.session = None;
         self.remote_clipboard_text = None;
         self.clipboard_utf8 = false;
+        self.apple_clipboard_fetch = false;
+        self.apple_clipboard_pending = None;
+        self.apple_copy_task = None;
+        self.apple_copy_local_hash = None;
         self.vault_task = None;
         self.submitted_password = None;
         self.captured = false;
@@ -1274,6 +1302,19 @@ impl VncView {
             Event::Closed { reason } => {
                 self.login_log(format_args!("closed reason={reason:?}"), cx)
             }
+            Event::ClipboardUtf8 { send } => {
+                self.login_log(format_args!("clipboard_peer utf8_send={send}"), cx)
+            }
+            Event::RemoteText(_) => {
+                self.login_log(format_args!("clipboard_remote_received format=latin1"), cx)
+            }
+            Event::RemoteUtf8(text) => self.login_log(
+                format_args!("clipboard_remote_utf8 text_present={}", text.is_some()),
+                cx,
+            ),
+            Event::CutTextDropped { .. } => {
+                self.login_log(format_args!("clipboard_remote_dropped"), cx)
+            }
             _ => {}
         }
     }
@@ -1355,6 +1396,10 @@ impl VncView {
             } => {
                 self.remote_clipboard_text = None;
                 self.clipboard_utf8 = false;
+                self.apple_clipboard_fetch = false;
+                self.apple_clipboard_pending = None;
+                self.apple_copy_task = None;
+                self.apple_copy_local_hash = None;
                 self.editor_password = None;
                 self.submitted_password = None;
                 self.connected(width, height, tls);
@@ -1392,6 +1437,30 @@ impl VncView {
                 }
             }
             Event::ClipboardUtf8 { send } => self.clipboard_utf8 = send,
+            Event::AppleClipboardFetch => {
+                self.apple_clipboard_fetch = true;
+                self.login_log(format_args!("clipboard_peer_apple fetch=true"), cx);
+                cx.notify();
+            }
+            Event::AppleClipboardText(text) => {
+                if let Some(fetch) = self.apple_clipboard_pending.take()
+                    && self.visible
+                {
+                    if let ClipboardFetch::AfterCopy(before) = &fetch
+                        && cx.read_from_clipboard() != *before
+                    {
+                        self.login_log(format_args!("clipboard_copy local_clipboard_changed"), cx);
+                        return;
+                    }
+                    if let Some(text) = text {
+                        self.apple_copy_local_hash = Some(clipboard_text_hash(Some(&text)));
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        self.login_log(format_args!("clipboard_copy apple_text_written"), cx);
+                    } else {
+                        self.login_log(format_args!("clipboard_copy apple_text_unavailable"), cx);
+                    }
+                }
+            }
             Event::RemoteUtf8(text) => {
                 self.remote_clipboard_text = text;
                 cx.notify();
@@ -2148,18 +2217,32 @@ impl VncView {
 
     fn send_local_clipboard(&mut self, cx: &mut Context<Self>) {
         if !self.input_on() {
+            self.login_log(format_args!("clipboard_send input_unavailable"), cx);
             return;
         }
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            self.login_log(format_args!("clipboard_send local_text_unavailable"), cx);
             return;
         };
+        self.send_clipboard_text(&text, cx);
+    }
+
+    fn send_clipboard_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let accepted = self.session.as_mut().is_some_and(|session| {
             if self.clipboard_utf8 {
-                session.cut_utf8(&text)
+                session.cut_utf8(text)
             } else {
-                session.cut_text(&text)
+                session.cut_text(text)
             }
         });
+        self.login_log(
+            format_args!(
+                "clipboard_send utf8={} latin1_compatible={} queued={accepted}",
+                self.clipboard_utf8,
+                text.chars().all(|ch| u8::try_from(ch).is_ok())
+            ),
+            cx,
+        );
         if accepted {
             let _ = self.drain.unbounded_send(());
             return;
@@ -2181,13 +2264,46 @@ impl VncView {
         cx.notify();
     }
 
-    fn copy_remote_clipboard(&self, cx: &mut Context<Self>) {
+    fn copy_remote_clipboard(&mut self, cx: &mut Context<Self>) {
+        if self.apple_clipboard_fetch {
+            self.apple_copy_task = None;
+            self.fetch_apple_clipboard(ClipboardFetch::Manual, cx);
+            return;
+        }
         if matches!(self.phase, Phase::Connected)
             && self.visible
             && let Some(text) = &self.remote_clipboard_text
         {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+            self.login_log(format_args!("clipboard_copy remote_text_written"), cx);
+        } else {
+            self.login_log(format_args!("clipboard_copy remote_text_unavailable"), cx);
         }
+    }
+
+    fn fetch_apple_clipboard(&mut self, fetch: ClipboardFetch, cx: &mut Context<Self>) {
+        if self.input_on()
+            && let Some(session) = &mut self.session
+        {
+            session.fetch_clipboard();
+            self.apple_clipboard_pending = Some(fetch);
+            let _ = self.drain.unbounded_send(());
+            self.login_log(format_args!("clipboard_copy apple_fetch_queued"), cx);
+        }
+    }
+
+    fn fetch_after_remote_copy(&mut self, cx: &mut Context<Self>) {
+        let before = cx.read_from_clipboard();
+        let text = before.as_ref().and_then(gpui::ClipboardItem::text);
+        self.apple_copy_local_hash = Some(clipboard_text_hash(text.as_deref()));
+        self.apple_clipboard_pending = None;
+        self.apple_copy_task = Some(cx.spawn(async move |this, cx| {
+            // The remote application handles the copy key before we request its pasteboard.
+            cx.background_executor().timer(APPLE_COPY_DELAY).await;
+            let _ = this.update(cx, |view, cx| {
+                view.fetch_apple_clipboard(ClipboardFetch::AfterCopy(before), cx);
+            });
+        }));
     }
 
     fn send_toolbar_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) {
@@ -2324,10 +2440,27 @@ impl VncView {
         if is_text_key(&k.key, k.key_char.as_deref(), mods(&k.modifiers)) {
             return false;
         }
+        let modifiers = mods(&k.modifiers);
+        let apple_clipboard_shortcut = self.apple_clipboard_fetch
+            && !modifiers.alt
+            && !modifiers.shift
+            && modifiers.platform
+            && !modifiers.control;
+        if apple_clipboard_shortcut
+            && self.clipboard_utf8
+            && k.key == "v"
+            && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+            && self.apple_copy_local_hash != Some(clipboard_text_hash(Some(&text)))
+        {
+            self.send_clipboard_text(&text, cx);
+        }
         let out = self
             .keyboard
-            .key_down(&k.key, k.key_char.as_deref(), mods(&k.modifiers));
+            .key_down(&k.key, k.key_char.as_deref(), modifiers);
         self.send(&out);
+        if apple_clipboard_shortcut && k.key == "c" {
+            self.fetch_after_remote_copy(cx);
+        }
         true
     }
 
@@ -2415,6 +2548,9 @@ impl VncView {
             let c = self.mouse.button(b, true, x, y);
             self.mouse_buttons |= b;
             self.send(&[c]);
+            if b == mouse_button::RIGHT {
+                self.login_log(format_args!("pointer_right down=true"), cx);
+            }
         }
         cx.stop_propagation();
     }
@@ -2437,6 +2573,9 @@ impl VncView {
         };
         let c = self.mouse.button(b, false, x, y);
         self.send(&[c]);
+        if b == mouse_button::RIGHT {
+            self.login_log(format_args!("pointer_right down=false"), cx);
+        }
         cx.stop_propagation();
     }
 
@@ -3884,7 +4023,7 @@ impl Render for VncView {
                                 false
                             }
                         },
-                        self.remote_clipboard_text.is_some(),
+                        self.apple_clipboard_fetch || self.remote_clipboard_text.is_some(),
                         toolbar::constrain_position(self.toolbar_position, {
                             let bounds = self.bounds.get();
                             (f32::from(bounds.size.width), f32::from(bounds.size.height))
@@ -4717,6 +4856,77 @@ mod tests {
             "ctrl-shift-c"
         });
         assert_eq!(clipboard(cx).as_deref(), Some("远端 🌉"));
+    }
+
+    #[gpui::test]
+    fn apple_clipboard_syncs_on_plain_copy_and_paste(cx: &mut TestAppContext) {
+        let lab = Lab::new("apple-clipboard-shortcuts");
+        let (vnc, cx) = connected(cx, &lab, false);
+        let helper = lab.helper(0);
+        feed(
+            &helper,
+            &vnc,
+            cx,
+            [
+                Event::ClipboardUtf8 { send: true },
+                Event::AppleClipboardFetch,
+            ],
+        );
+        cx.update(|window, cx| {
+            vnc.update(cx, |view, cx| view.capture(window, cx));
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("local".into()));
+        });
+
+        cx.simulate_keystrokes("cmd-c");
+        assert_eq!(helper.sent(|cmd| matches!(cmd, Command::FetchClipboard)), 0);
+        assert_eq!(
+            helper.sent(|cmd| matches!(cmd, Command::Key { keysym, down: true } if *keysym == u32::from(b'c'))),
+            1
+        );
+
+        // Pasting before the remote reply should use the remote pasteboard as-is.
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(helper.sent(|cmd| matches!(cmd, Command::CutUtf8(_))), 0);
+        cx.executor().advance_clock(APPLE_COPY_DELAY);
+        cx.run_until_parked();
+        assert_eq!(helper.sent(|cmd| matches!(cmd, Command::FetchClipboard)), 1);
+        feed(
+            &helper,
+            &vnc,
+            cx,
+            [Event::AppleClipboardText(Some("远端".into()))],
+        );
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            Some("远端".into())
+        );
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(helper.sent(|cmd| matches!(cmd, Command::CutUtf8(_))), 0);
+
+        cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("本地".into())));
+        cx.simulate_keystrokes("cmd-v");
+        assert_eq!(
+            helper.sent(|cmd| matches!(cmd, Command::CutUtf8(text) if text == "本地")),
+            1
+        );
+
+        // A delayed remote reply must not overwrite a newer local copy.
+        cx.simulate_keystrokes("cmd-c");
+        cx.executor().advance_clock(APPLE_COPY_DELAY);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("new local".into()))
+        });
+        feed(
+            &helper,
+            &vnc,
+            cx,
+            [Event::AppleClipboardText(Some("old remote".into()))],
+        );
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            Some("new local".into())
+        );
     }
 
     #[gpui::test]

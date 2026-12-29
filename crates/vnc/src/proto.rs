@@ -14,7 +14,7 @@ use jettyterm_tlstrust::CertInfo;
 use zeroize::Zeroizing;
 
 /// Pipe version both sides must agree on. Version 7 adds negotiated UTF-8 clipboard messages.
-pub const VERSION: u16 = 7;
+pub const VERSION: u16 = 8;
 /// "VNC1": tells a VNC hello from an RDP one (RDP's hello has no magic).
 pub const MAGIC: u32 = 0x564E_4331;
 /// Largest desktop side the helper accepts (the app's framebuffer cap).
@@ -63,6 +63,7 @@ pub mod tag {
     pub const DISCONNECT: u8 = 0x30;
     pub const CUT_TEXT: u8 = 0x31;
     pub const CUT_UTF8: u8 = 0x32;
+    pub const FETCH_CLIPBOARD: u8 = 0x33;
 
     pub const HELLO_ACK: u8 = 0x81;
     pub const STAGE: u8 = 0x82;
@@ -86,6 +87,8 @@ pub mod tag {
     pub const APPLE_SESSION_WAITING: u8 = 0x94;
     pub const CLIPBOARD_UTF8: u8 = 0x95;
     pub const REMOTE_UTF8: u8 = 0x96;
+    pub const APPLE_CLIPBOARD_FETCH: u8 = 0x97;
+    pub const APPLE_CLIPBOARD_TEXT: u8 = 0x98;
 }
 
 /// Maximum server clipboard text relayed by the helper, matching RFB's `MAX_CUT_TEXT`.
@@ -251,6 +254,7 @@ pub enum Command {
     /// Bounded Latin-1 clipboard text.
     CutText(Vec<u8>),
     CutUtf8(String),
+    FetchClipboard,
     Disconnect,
 }
 
@@ -615,6 +619,8 @@ pub enum Event {
     },
     /// A new text value, or invalidation while the helper fetches it.
     RemoteUtf8(Option<String>),
+    AppleClipboardFetch,
+    AppleClipboardText(Option<String>),
     /// The first server byte after the full update for this epoch's `Visible` was asked for.
     Refreshed {
         epoch: u32,
@@ -884,6 +890,7 @@ impl Command {
                 v.extend_from_slice(&(text.len() as u32).to_le_bytes());
                 v.extend_from_slice(text.as_bytes());
             }),
+            Command::FetchClipboard => Writer::new(FETCH_CLIPBOARD).finish(),
             Command::Disconnect => Writer::new(DISCONNECT).finish(),
         }
     }
@@ -977,6 +984,7 @@ impl Command {
             tag::CUT_UTF8 => {
                 Command::CutUtf8(read_clipboard_utf8(&mut r, MAX_CLIENT_CLIPBOARD_TEXT)?)
             }
+            tag::FETCH_CLIPBOARD => Command::FetchClipboard,
             tag::DISCONNECT => Command::Disconnect,
             _ => return Err(DecodeError("unknown command")),
         };
@@ -1108,8 +1116,12 @@ impl Event {
                 w.bool(*send);
                 w.finish()
             }
-            Event::RemoteUtf8(text) => exact(
-                REMOTE_UTF8,
+            Event::RemoteUtf8(text) | Event::AppleClipboardText(text) => exact(
+                if matches!(self, Event::AppleClipboardText(_)) {
+                    APPLE_CLIPBOARD_TEXT
+                } else {
+                    REMOTE_UTF8
+                },
                 1 + text.as_ref().map_or(0, |text| 4 + text.len()),
                 |v| {
                     v.push(u8::from(text.is_some()));
@@ -1119,6 +1131,7 @@ impl Event {
                     }
                 },
             ),
+            Event::AppleClipboardFetch => Writer::new(APPLE_CLIPBOARD_FETCH).finish(),
             Event::Refreshed { epoch } => {
                 let mut w = Writer::new(REFRESHED);
                 w.u32(*epoch);
@@ -1212,11 +1225,19 @@ impl Event {
                 Event::RemoteText(text.to_vec())
             }
             tag::CLIPBOARD_UTF8 => Event::ClipboardUtf8 { send: r.bool()? },
-            tag::REMOTE_UTF8 => Event::RemoteUtf8(if r.bool()? {
-                Some(read_clipboard_utf8(&mut r, MAX_CLIPBOARD_TEXT)?)
-            } else {
-                None
-            }),
+            tag::REMOTE_UTF8 | tag::APPLE_CLIPBOARD_TEXT => {
+                let text = if r.bool()? {
+                    Some(read_clipboard_utf8(&mut r, MAX_CLIPBOARD_TEXT)?)
+                } else {
+                    None
+                };
+                if t == tag::APPLE_CLIPBOARD_TEXT {
+                    Event::AppleClipboardText(text)
+                } else {
+                    Event::RemoteUtf8(text)
+                }
+            }
+            tag::APPLE_CLIPBOARD_FETCH => Event::AppleClipboardFetch,
             tag::REFRESHED => Event::Refreshed { epoch: r.u32()? },
             tag::CLOSED => Event::Closed {
                 reason: match r.u8()? {
@@ -1319,6 +1340,7 @@ pub(crate) mod tests {
             Command::Quality(Quality::Smooth),
             Command::CutText(vec![b'c', 0xe9]),
             Command::CutUtf8("复制 🌉".into()),
+            Command::FetchClipboard,
             Command::Disconnect,
         ]
     }
@@ -1406,6 +1428,8 @@ pub(crate) mod tests {
             Event::ClipboardUtf8 { send: true },
             Event::RemoteUtf8(Some("你好".into())),
             Event::RemoteUtf8(None),
+            Event::AppleClipboardFetch,
+            Event::AppleClipboardText(Some("你好".into())),
             Event::AppleSessionChoice {
                 nonce: 7,
                 share: true,
@@ -1453,10 +1477,10 @@ pub(crate) mod tests {
 
     #[test]
     fn byte_fixtures() {
-        // Hello: version 7 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
+        // Hello: version 8 and "VNC1". RDP's hello is `version u16` alone: neither side decodes the other's.
         assert_eq!(
             &Command::Hello.encode()[..],
-            &[7, 0, 0, 0, 0x01, 7, 0, 0x31, 0x43, 0x4E, 0x56]
+            &[7, 0, 0, 0, 0x01, 8, 0, 0x31, 0x43, 0x4E, 0x56]
         );
         assert!(Command::decode(0x01, &[9, 0]).is_err(), "an RDP hello");
         assert!(Event::decode(0x81, &[9, 0]).is_err(), "an RDP hello ack");

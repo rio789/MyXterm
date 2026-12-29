@@ -59,7 +59,8 @@ impl Sess {
                     }
                 }
                 out.event(&Event::ClipboardUtf8 {
-                    send: self.clipboard.peer_accepts(ACTION_NOTIFY | ACTION_PROVIDE),
+                    send: self.apple_clipboard_send
+                        || self.clipboard.peer_accepts(ACTION_NOTIFY | ACTION_PROVIDE),
                 });
             }
             Message::Notify { text } => {

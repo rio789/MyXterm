@@ -155,7 +155,10 @@ pub enum Event {
     UpdateEnd,
     /// The desktop has a new size. The next [`Decoder::feed`] must get a canvas of that size (its contents are
     /// undefined until the server repaints; the caller asks for a full update).
-    Resize { width: u16, height: u16 },
+    Resize {
+        width: u16,
+        height: u16,
+    },
     /// The server rang the bell.
     Bell,
     /// Latin-1 clipboard text from ServerCutText, bounded by [`MAX_CUT_TEXT`].
@@ -164,6 +167,10 @@ pub enum Event {
     ExtendedClipboard(clipboard::Message),
     /// Apple 33/35/36 rekey material. Generation is opaque protocol data, not a trust verdict.
     AppleRekey(AppleRekey),
+    AppleClipboard {
+        id: u32,
+        text: Option<String>,
+    },
 }
 
 /// Secret-bearing fields from Apple's bounded 0x44f pseudo-rectangle.
@@ -311,6 +318,13 @@ enum State {
         left: u16,
     },
     CutHeader,
+    AppleClipboardHeader,
+    AppleClipboardBody {
+        id: u32,
+        size: u32,
+        rest: usize,
+        keep: bool,
+    },
     ColourMapHeader,
     CutBody {
         rest: usize,
@@ -366,6 +380,7 @@ pub struct Decoder {
     tile: Box<[u8; TILE as usize * TILE as usize * 4]>,
     pending: Option<Event>,
     cut_text: Vec<u8>,
+    apple_clipboard: bool,
 }
 
 enum Progress {
@@ -411,7 +426,12 @@ impl Decoder {
             tile: Box::new([0; TILE as usize * TILE as usize * 4]),
             pending: None,
             cut_text: Vec::new(),
+            apple_clipboard: false,
         })
+    }
+
+    pub fn enable_apple_clipboard(&mut self) {
+        self.apple_clipboard = true;
     }
 
     /// The engine wrote a FramebufferUpdateRequest. Until the first one, an update from the server is an error.
@@ -570,6 +590,35 @@ impl Decoder {
                 tx,
                 ty,
             } => self.zrle(data, c, canvas, r, left, rest, tx, ty),
+            State::AppleClipboardBody {
+                id,
+                size,
+                rest,
+                keep,
+            } => {
+                let unread = data.get(*c..).ok_or(DecodeError::Internal)?;
+                let take = rest.min(unread.len());
+                if keep {
+                    self.cut_text.extend_from_slice(&unread[..take]);
+                }
+                *c = c.saturating_add(take);
+                let rest = rest.saturating_sub(take);
+                if rest != 0 {
+                    self.state = State::AppleClipboardBody {
+                        id,
+                        size,
+                        rest,
+                        keep,
+                    };
+                    return Ok(Progress::Wait);
+                }
+                self.expect(State::MsgType, 1);
+                let text = keep
+                    .then(|| crate::apple_clipboard::decode(size, &self.cut_text))
+                    .flatten();
+                self.cut_text.clear();
+                Ok(Progress::Event(Event::AppleClipboard { id, text }))
+            }
             State::CutBody { rest, extended } => {
                 let unread = data.get(*c..).ok_or(DecodeError::Internal)?;
                 let take = rest.min(unread.len());
@@ -633,6 +682,13 @@ impl Decoder {
                     self.expect(State::CutHeader, 7);
                     Ok(Progress::More)
                 }
+                crate::apple_clipboard::PACKED if self.apple_clipboard => {
+                    self.expect(
+                        State::AppleClipboardHeader,
+                        crate::apple_clipboard::HEADER.saturating_sub(1),
+                    );
+                    Ok(Progress::More)
+                }
                 t => Err(DecodeError::UnknownMessage(t)),
             },
             State::UpdateHeader => {
@@ -644,6 +700,30 @@ impl Decoder {
                     return Ok(Progress::Event(Event::UpdateEnd));
                 }
                 self.expect(State::RectHeader { left: n }, 12);
+                Ok(Progress::More)
+            }
+            State::AppleClipboardHeader => {
+                use crate::apple_clipboard::{ARCHIVE_LIMIT, WIRE_LIMIT};
+                let id = be32(m, 3);
+                let size = be32(m, 7);
+                let len = be32(m, 11);
+                if len > WIRE_LIMIT {
+                    return Err(DecodeError::CutTextTooLong(len));
+                }
+                let keep = m[1] & 1 == 0 && size <= ARCHIVE_LIMIT && len <= ARCHIVE_LIMIT;
+                let rest = usize::try_from(len).map_err(|_| DecodeError::Internal)?;
+                self.cut_text.clear();
+                if keep {
+                    self.cut_text
+                        .try_reserve_exact(rest)
+                        .map_err(|_| DecodeError::Internal)?;
+                }
+                self.state = State::AppleClipboardBody {
+                    id,
+                    size,
+                    rest,
+                    keep,
+                };
                 Ok(Progress::More)
             }
             State::CutHeader => {

@@ -307,7 +307,9 @@ impl Sequence {
                 | Event::CutTextDropped { .. }
                 | Event::RemoteText(_)
                 | Event::ClipboardUtf8 { .. }
-                | Event::RemoteUtf8(_),
+                | Event::RemoteUtf8(_)
+                | Event::AppleClipboardFetch
+                | Event::AppleClipboardText(_),
             ) => Ok(()),
             (Connected, Event::Refreshed { epoch }) => {
                 if *epoch > self.epoch || (*epoch == self.epoch && self.refreshed) {

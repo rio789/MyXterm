@@ -355,3 +355,61 @@ fn invalid_initial_rekey_stops_before_connected() {
     );
     srv.join().unwrap();
 }
+
+#[test]
+fn apple_text_clipboard_uses_packed_upload_and_explicit_fetch() {
+    use jettyterm_rfb::apple_clipboard;
+
+    let (port, srv) = server(|mut s| {
+        let wrap = proof(&mut s, 33, false);
+        assert_eq!(read_n(&mut s, 1), [0xc1]);
+        let mut name = [0; 22];
+        name[7] = 0x10; // Accepts 0x0b.
+        name[9] = 0x01; // Accepts 0x1f.
+        s.write_all(&server_init(32, 32, &name)).unwrap();
+        first_rekey(&mut s);
+        let (mut tx, mut rx) = RecordCipher::from_rekey(wrap, &[7; 16], &[7; 16]).unwrap();
+        for _ in 0..4 {
+            record(&mut s, &mut rx);
+        }
+        let mut wire = Vec::new();
+        tx.seal(&raw_update(0, 0, 1, 1, [1, 2, 3, 0]), &mut wire)
+            .unwrap();
+        s.write_all(&wire).unwrap();
+        let mut next_control = || {
+            let frame = record(&mut s, &mut rx);
+            if frame[0] == 3 {
+                record(&mut s, &mut rx)
+            } else {
+                frame
+            }
+        };
+        assert_eq!(
+            next_control(),
+            apple_clipboard::text_frame("本地 🌉").unwrap()
+        );
+        let request = next_control();
+        assert_eq!(request, [11, 0, 0, 0, 0, 0, 0, 1]);
+        let mut reply = apple_clipboard::text_frame("远端 🌉").unwrap();
+        reply[4..8].copy_from_slice(&request[4..8]);
+        wire.clear();
+        tx.seal(&reply[..9], &mut wire).unwrap();
+        tx.seal(&reply[9..], &mut wire).unwrap();
+        s.write_all(&wire).unwrap();
+    });
+    let mut app = login(port, 33, "test-password");
+    app.event("Apple send capability", |e| {
+        matches!(e, Event::ClipboardUtf8 { send: true })
+    });
+    app.event("Apple fetch capability", |e| {
+        matches!(e, Event::AppleClipboardFetch)
+    });
+    app.picture("first picture", |fb| pixel(fb, 0, 0) == [1, 2, 3, 255]);
+    app.send(Command::CutUtf8("本地 🌉".into()));
+    app.send(Command::FetchClipboard);
+    app.event(
+        "explicit Apple clipboard reply",
+        |e| matches!(e, Event::AppleClipboardText(Some(text)) if text == "远端 🌉"),
+    );
+    srv.join().unwrap();
+}

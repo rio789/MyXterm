@@ -5865,7 +5865,7 @@ mod pane_tests {
     fn only_the_damaged_tiles_are_stale() {
         let t = tiles_for(600, 300);
         let mut d = jettyterm_rdp::Damage::default();
-        assert!(stale(&t, &d).is_empty());
+        assert!(stale(&t, &d, 600, 300).is_empty());
         d.add(Rect {
             x: 250,
             y: 10,
@@ -5873,7 +5873,7 @@ mod pane_tests {
             h: 10,
         });
         assert_eq!(
-            stale(&t, &d),
+            stale(&t, &d, 600, 300),
             vec![0, 1],
             "a rect across a tile edge marks both"
         );
@@ -5883,9 +5883,9 @@ mod pane_tests {
             w: 1,
             h: 1,
         });
-        assert_eq!(stale(&t, &d), vec![0, 1, 5]);
+        assert_eq!(stale(&t, &d, 600, 300), vec![0, 1, 5]);
         d.mark_full();
-        assert_eq!(stale(&t, &d), (0..6).collect::<Vec<_>>());
+        assert_eq!(stale(&t, &d, 600, 300), (0..6).collect::<Vec<_>>());
     }
 
     #[test]
@@ -5913,8 +5913,11 @@ mod pane_tests {
             },
         )
         .expect("image");
-        let bytes = img.as_bytes(0).expect("frame").to_vec();
-        assert_eq!(bytes, [1, 2, 3, 255, 4, 5, 6, 255]);
+        let bytes = img.as_bytes(0).expect("frame");
+        let desktop_edge = [0, 0, 0, 255, 1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 255];
+        assert_eq!(&bytes[..16], [0, 0, 0, 255].repeat(4));
+        assert_eq!(&bytes[16..32], desktop_edge);
+        assert_eq!(&bytes[32..], desktop_edge);
     }
 
     #[test]

@@ -1039,6 +1039,9 @@ fn input_waits_for_connected_and_held_keys_are_released_on_hide() {
         to_test.send(()).unwrap();
         let mut want = messages::key_event(true, 0x61).to_vec();
         want.extend_from_slice(&messages::pointer_event(1, 63, 31));
+        want.extend_from_slice(&[5, 5, 0, 63, 0, 31]); // Press right while holding left.
+        want.extend_from_slice(&[5, 1, 0, 63, 0, 31]); // Release right.
+        want.extend_from_slice(b"\x06\0\0\0\0\0\0\x05hello");
         want.extend_from_slice(&messages::key_event(false, 0x61));
         want.extend_from_slice(&messages::pointer_event(0, 63, 31));
         assert_eq!(read_n(&mut s, want.len()), want);
@@ -1063,6 +1066,17 @@ fn input_waits_for_connected_and_held_keys_are_released_on_hide() {
         x: 500,
         y: 500,
     });
+    app.send(Command::Pointer {
+        buttons: 5,
+        x: 500,
+        y: 500,
+    });
+    app.send(Command::Pointer {
+        buttons: 1,
+        x: 500,
+        y: 500,
+    });
+    app.send(Command::CutText(b"hello".to_vec()));
     app.send(Command::Visible {
         shown: false,
         epoch: 0,

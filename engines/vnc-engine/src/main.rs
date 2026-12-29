@@ -25,11 +25,11 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use jettyterm_rfb::messages;
 use jettyterm_rfb::update::{self, Canvas, Decoder, Limits};
 use jettyterm_rfb::{
     AllowedSet, Choice, Handshake, Outbound, Outer, PasswordKind, PixelFormat, Policy, Secret, Step,
 };
+use jettyterm_rfb::{apple_clipboard, messages};
 use jettyterm_tlstrust::{CertFailure, CertPin, TlsTrust, Trust};
 use jettyterm_vnc::proto::{
     self, Auth, CloseReason, Command, CredentialKind, Event, FailKind, FailPhase, Offered, Quality,
@@ -250,6 +250,9 @@ impl AsyncWrite for Conn {
 
 /// The handshake's result: the connection, the server bytes already read past it, and what the app was told.
 struct Live {
+    apple_clipboard_send: bool,
+    apple_clipboard_fetch: bool,
+    apple_889: bool,
     records: Option<apple::Records>,
     conn: Conn,
     buf: Box<[u8]>,
@@ -968,6 +971,17 @@ async fn connect(
                 out.flush();
                 return Ok(Connected {
                     live: Live {
+                        apple_clipboard_send: hs.apple_889()
+                            && apple_clipboard::supports(
+                                hs.desktop_name(),
+                                apple_clipboard::PACKED,
+                            ),
+                        apple_clipboard_fetch: hs.apple_889()
+                            && apple_clipboard::supports(
+                                hs.desktop_name(),
+                                apple_clipboard::REQUEST,
+                            ),
+                        apple_889: hs.apple_889(),
                         records,
                         conn,
                         buf,
@@ -984,6 +998,11 @@ async fn connect(
 
 /// The connected session's state.
 struct Sess {
+    apple_clipboard_send: bool,
+    apple_clipboard_fetch: bool,
+    apple_clipboard_request: u32,
+    apple_clipboard_pending: Option<u32>,
+    apple_889: bool,
     records: Option<apple::Records>,
     seal_failed: bool,
     wbuf: Vec<u8>,
@@ -997,6 +1016,16 @@ struct Sess {
     bell: bool,
     pending_quality: Option<Quality>,
     clipboard: clipboard::Clipboard,
+}
+
+fn wire_pointer_buttons(buttons: u8, apple_889: bool) -> u8 {
+    use jettyterm_vnc::input::button::{MIDDLE, RIGHT};
+    if apple_889 {
+        // Apple Screen Sharing 3.889 interprets RFB bits 1 and 2 as right and middle.
+        (buttons & !(MIDDLE | RIGHT)) | ((buttons & MIDDLE) << 1) | ((buttons & RIGHT) >> 1)
+    } else {
+        buttons
+    }
 }
 
 fn encoding_preferences(quality: Quality) -> [i32; 8] {
@@ -1127,6 +1156,7 @@ impl Sess {
                 if !input_ok(pace) {
                     return None;
                 }
+                let buttons = wire_pointer_buttons(buttons, self.apple_889);
                 let (w, h) = self.size();
                 let (x, y) = (x.min(w.saturating_sub(1)), y.min(h.saturating_sub(1)));
                 if buttons == self.held.buttons {
@@ -1143,6 +1173,7 @@ impl Sess {
             Command::Visible { shown, epoch } => {
                 if !shown {
                     self.clipboard.clear_local();
+                    self.apple_clipboard_pending = None;
                     self.release();
                 }
                 if let Some(a) = pace.set_visible(shown, epoch, now) {
@@ -1170,7 +1201,23 @@ impl Sess {
             }
             Command::CutUtf8(text) => {
                 if input_ok(pace) {
-                    self.offer_clipboard(text);
+                    if self.apple_clipboard_send {
+                        if let Some(frame) = apple_clipboard::text_frame(&text) {
+                            for part in frame.chunks(jettyterm_rfb::apple_record::MAX_BODY) {
+                                self.push(part);
+                            }
+                        }
+                    } else {
+                        self.offer_clipboard(text);
+                    }
+                }
+            }
+            Command::FetchClipboard => {
+                if input_ok(pace) && self.apple_clipboard_fetch {
+                    self.apple_clipboard_request = self.apple_clipboard_request.wrapping_add(1);
+                    let id = self.apple_clipboard_request;
+                    self.apple_clipboard_pending = Some(id);
+                    self.push(&apple_clipboard::request(id));
                 }
             }
             Command::Disconnect => {
@@ -1301,6 +1348,14 @@ impl Sess {
                 update::Event::ExtendedClipboard(message) => {
                     self.server_clipboard(message, pace.visible(), out);
                 }
+                update::Event::AppleClipboard { id, text } => {
+                    if self.apple_clipboard_pending == Some(id) {
+                        self.apple_clipboard_pending = None;
+                        if pace.visible() {
+                            out.event(&Event::AppleClipboardText(text));
+                        }
+                    }
+                }
                 update::Event::AppleRekey(r) => {
                     self.records
                         .as_mut()
@@ -1359,6 +1414,9 @@ async fn session(
         pixels,
     } = c;
     let Live {
+        apple_clipboard_send,
+        apple_clipboard_fetch,
+        apple_889,
         records,
         mut conn,
         mut buf,
@@ -1366,6 +1424,11 @@ async fn session(
         len,
     } = live;
     let mut s = Sess {
+        apple_clipboard_send,
+        apple_clipboard_fetch,
+        apple_clipboard_request: 0,
+        apple_clipboard_pending: None,
+        apple_889,
         records,
         seal_failed: false,
         wbuf: Vec::with_capacity(2 * WRITE_BUF),
@@ -1379,6 +1442,15 @@ async fn session(
         pending_quality: None,
         clipboard: clipboard::Clipboard::default(),
     };
+    if apple_clipboard_fetch || apple_clipboard_send {
+        s.decoder.enable_apple_clipboard();
+    }
+    if apple_clipboard_send {
+        out.event(&Event::ClipboardUtf8 { send: true });
+    }
+    if apple_clipboard_fetch {
+        out.event(&Event::AppleClipboardFetch);
+    }
     s.push(&messages::set_pixel_format(&PixelFormat::BGRX32));
     let initial_encodings = encoding_preferences(Quality::Auto);
     if let Some((enc, n)) = messages::set_encodings(&initial_encodings) {
@@ -1496,4 +1568,18 @@ mod quality_tests {
         assert_ne!(auto, smooth);
         assert_ne!(smooth, high);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn apple_pointer_buttons_swap_middle_and_right_only() {
+    use jettyterm_vnc::input::button::{LEFT, MIDDLE, RIGHT, WHEEL_UP};
+    assert_eq!(wire_pointer_buttons(RIGHT, true), MIDDLE);
+    assert_eq!(wire_pointer_buttons(MIDDLE, true), RIGHT);
+    assert_eq!(
+        wire_pointer_buttons(LEFT | RIGHT | WHEEL_UP, true),
+        LEFT | MIDDLE | WHEEL_UP
+    );
+    assert_eq!(wire_pointer_buttons(0, true), 0);
+    assert_eq!(wire_pointer_buttons(RIGHT, false), RIGHT);
 }

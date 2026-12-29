@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::arithmetic_side_effects)]
 
+pub mod apple_clipboard;
 pub mod apple_record;
 pub mod clipboard;
 pub mod handshake;

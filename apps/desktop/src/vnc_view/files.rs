@@ -41,9 +41,9 @@ fn clipboard_paths(item: &gpui::ClipboardItem) -> Option<Vec<PathBuf>> {
     })
 }
 
-fn clipboard_chord(key: &Keystroke) -> Option<&str> {
+fn file_transfer_chord(key: &Keystroke) -> Option<&str> {
     let m = mods(&key.modifiers);
-    (!m.shift && !m.alt && (m.platform ^ m.control) && matches!(key.key.as_str(), "c" | "v"))
+    (!m.shift && m.alt && (m.platform ^ m.control) && matches!(key.key.as_str(), "c" | "v"))
         .then_some(key.key.as_str())
 }
 
@@ -57,18 +57,12 @@ impl VncView {
         if !self.files.enabled() {
             return false;
         }
-        match clipboard_chord(key) {
+        match file_transfer_chord(key) {
             Some("c") => {
                 if self.files.running.is_none() {
                     self.files.input();
                     let clipboard = cx.read_from_clipboard();
-                    self.transfer_files(
-                        Operation::Copy,
-                        clipboard,
-                        Some(mods(&key.modifiers)),
-                        window,
-                        cx,
-                    );
+                    self.transfer_files(Operation::Copy, clipboard, window, cx);
                 }
                 true
             }
@@ -80,13 +74,7 @@ impl VncView {
                 };
                 if self.files.running.is_none() {
                     self.files.input();
-                    self.transfer_files(
-                        Operation::Upload { paths, paste: true },
-                        None,
-                        None,
-                        window,
-                        cx,
-                    );
+                    self.transfer_files(Operation::Upload { paths, paste: true }, None, window, cx);
                 }
                 true
             }
@@ -97,18 +85,12 @@ impl VncView {
         }
     }
 
-    /// Sends a complete Command chord even when the local user used Control.
+    /// Send a complete Command chord to the remote Finder.
     fn mac_clipboard_key(&mut self, key: &str) {
-        self.clipboard_key(
-            key,
-            Mods {
-                platform: true,
-                ..Mods::default()
-            },
-        );
-    }
-
-    fn clipboard_key(&mut self, key: &str, modifiers: Mods) {
+        let modifiers = Mods {
+            platform: true,
+            ..Mods::default()
+        };
         let mut commands = self.keyboard.key_down(key, None, modifiers);
         commands.extend(self.keyboard.modifiers_changed(Mods::default()));
         self.send(&commands);
@@ -137,7 +119,6 @@ impl VncView {
                 paths,
                 paste: false,
             },
-            None,
             None,
             window,
             cx,
@@ -179,7 +160,6 @@ impl VncView {
         &mut self,
         operation: Operation,
         clipboard: Option<gpui::ClipboardItem>,
-        original_copy: Option<Mods>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -198,9 +178,6 @@ impl VncView {
         let copy = matches!(operation, Operation::Copy);
         let Ok((transfer, mut events)) = vnc_files::start(destination, operation) else {
             self.file_notice(ToastLevel::Error, "vnc-files-failed", "VNC file transfer failed. Check the companion, SSH connection and file permissions.", cx);
-            if let Some(modifiers) = original_copy {
-                self.clipboard_key("c", modifiers);
-            }
             return;
         };
         self.files.running = Some(transfer);
@@ -215,7 +192,6 @@ impl VncView {
             ))));
         }
         cx.spawn_in(window, async move |this, cx| {
-            let mut copy_sent = false;
             while let Some(event) = events.next().await {
                 let continued = this.update_in(cx, |view, window, cx| {
                     if view.files.generation != generation {
@@ -230,7 +206,7 @@ impl VncView {
                         TransferEvent::CopyReady(ready) => {
                             if can_send_key && !ready.is_canceled() {
                                 view.mac_clipboard_key("c");
-                                copy_sent = ready.send(()).is_ok();
+                                let _ = ready.send(());
                             }
                             return true;
                         }
@@ -265,15 +241,7 @@ impl VncView {
                             }
                         }
                         TransferEvent::Failed => {
-                            if !copy_sent && can_send_key && let Some(modifiers) = original_copy {
-                                view.clipboard_key("c", modifiers);
-                            }
                             view.file_notice(ToastLevel::Error, "vnc-files-failed", "VNC file transfer failed. Check the companion, SSH connection and file permissions.", cx);
-                        }
-                        TransferEvent::CopyOutsideFinder if can_send_key => {
-                            if let Some(modifiers) = original_copy {
-                                view.clipboard_key("c", modifiers);
-                            }
                         }
                         TransferEvent::Empty | TransferEvent::CopyOutsideFinder => {}
                     }
@@ -294,19 +262,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn copy_and_paste_match_both_shortcuts_without_other_modifiers() {
+    fn file_transfer_chords_leave_remote_copy_paste_and_text_sync_available() {
         for (chord, expected) in [
-            ("ctrl-c", Some("c")),
-            ("cmd-c", Some("c")),
-            ("ctrl-v", Some("v")),
-            ("cmd-v", Some("v")),
+            ("ctrl-alt-c", Some("c")),
+            ("cmd-alt-c", Some("c")),
+            ("ctrl-alt-v", Some("v")),
+            ("cmd-alt-v", Some("v")),
+            ("ctrl-c", None),
+            ("cmd-c", None),
+            ("ctrl-v", None),
+            ("cmd-v", None),
             ("ctrl-shift-c", None),
-            ("cmd-alt-v", None),
+            ("cmd-shift-v", None),
+            ("cmd-alt-shift-v", None),
             ("cmd-ctrl-v", None),
             ("c", None),
         ] {
             let key = Keystroke::parse(chord).unwrap();
-            assert_eq!(clipboard_chord(&key), expected, "{chord}");
+            assert_eq!(file_transfer_chord(&key), expected, "{chord}");
         }
     }
 }
