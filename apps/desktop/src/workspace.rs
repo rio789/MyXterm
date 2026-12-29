@@ -142,19 +142,11 @@ const PALETTE_PLACEHOLDER: &str = "Search tabs, hosts and commands, or type user
 const CONNECT_PLACEHOLDER: &str = "user@host, ssh command, or a saved name";
 
 fn palette_placeholder(cx: &App) -> String {
-    text(
-        cx,
-        "palette-placeholder",
-        PALETTE_PLACEHOLDER,
-    )
+    text(cx, "palette-placeholder", PALETTE_PLACEHOLDER)
 }
 
 fn connect_placeholder(cx: &App) -> String {
-    text(
-        cx,
-        "palette-connect-placeholder",
-        CONNECT_PLACEHOLDER,
-    )
+    text(cx, "palette-connect-placeholder", CONNECT_PLACEHOLDER)
 }
 
 fn palette_group_label(cx: &App, group: &str) -> String {
@@ -579,6 +571,8 @@ pub struct Workspace {
     /// The palette's host texts and the scored hosts of its last query (scored once per keystroke).
     palette_hosts: std::cell::RefCell<crate::host_index::PaletteHosts>,
     theme_choice: crate::app_settings::ThemeChoice,
+    terminal_font: String,
+    pub(crate) terminal_font_menu_open: bool,
     /// Command bar (DES-006): a layout row when pinned; when unpinned it takes no space and shows as an
     /// overlay only on an explicit request (`bar_peek`), so it never resizes a terminal.
     bar_pinned: bool,
@@ -1016,6 +1010,11 @@ impl Workspace {
             renaming: None,
             wsp: workspaces_view::WsState::new(cx),
             show_more_session_types: settings.show_more_session_types,
+            terminal_font: {
+                crate::theme::set_terminal_font(settings.terminal_font.clone());
+                settings.terminal_font.clone()
+            },
+            terminal_font_menu_open: false,
             restore_last: settings.restore_last_session,
             connect_restored: settings.connect_restored,
             open_many_cold: settings.open_many_cold,
@@ -5268,9 +5267,7 @@ impl Render for Workspace {
             Some(Tab::Rdp(_)) => Some(color::ENV_ORANGE),
             Some(Tab::Vnc(_)) => Some(color::ENV_GREEN),
             Some(Tab::Terminal(t))
-                if t.panes.len() == 1
-                    && !t.broadcast
-                    && self.ssh_status_active(cx) =>
+                if t.panes.len() == 1 && !t.broadcast && self.ssh_status_active(cx) =>
             {
                 Some(color::ENV_BLUE)
             }
@@ -7897,6 +7894,7 @@ impl Workspace {
             toast_seconds: self.toast_seconds,
             toolbar_seconds: self.toolbar_seconds,
             theme: self.theme_choice,
+            terminal_font: self.terminal_font.clone(),
             command_bar_pinned: self.bar_pinned,
             command_bar_labels: self.bar_labels,
             navigation_labels: self.navigation_labels,

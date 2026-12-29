@@ -87,6 +87,7 @@ jiff = { version = "1", default-features = false, features = ["std", "tz-system"
 # Pinned Zed revision (M02 gate 1). `runtime_shaders`: no Xcode Metal Toolchain needed (see benchmarks/results/2026-11-27-gpui-gate1).
 gpui = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377", features = ["font-kit", "runtime_shaders"] }
+font-kit = "0.14"
 
 # Windows: icon and version resource in myxterm.exe (build.rs). Already in the graph through GPUI's manifest;
 # does nothing on other targets.

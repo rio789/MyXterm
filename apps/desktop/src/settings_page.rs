@@ -941,6 +941,9 @@ impl Workspace {
             "language" => self
                 .language_picker(locked.is_none(), cx)
                 .into_any_element(),
+            "terminal_font" => self
+                .terminal_font_picker(locked.is_none(), cx)
+                .into_any_element(),
             "toolbar_seconds" => {
                 let options = crate::app_settings::TOOLBAR_SECONDS_OPTIONS;
                 let labels = options.map(|seconds| {
@@ -1549,11 +1552,6 @@ impl Workspace {
                     },
                 )
                 .into_any_element(),
-            "terminal_font" => div()
-                .font_family(theme::MONO_FONT)
-                .text_color(c(color::TEXT_SECONDARY))
-                .child("JetBrains Mono")
-                .into_any_element(),
             _ => div()
                 .text_color(c(color::TEXT_SECONDARY))
                 .child(text(cx, "settings-choice-system", "System"))
@@ -1878,6 +1876,51 @@ impl Workspace {
         )
     }
 
+    fn terminal_font_picker(&self, enabled: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut names = vec![
+            String::new(),
+            crate::theme::MONO_FONT.to_string(),
+            "Symbols Nerd Font Mono".into(),
+            "Nerd Font".into(),
+        ];
+        if let Ok(families) = font_kit::source::SystemSource::new().all_families() {
+            names.extend(families);
+        }
+        names.sort();
+        names.dedup();
+        let selected = crate::theme::terminal_font_name();
+        let labels: Vec<String> = names
+            .iter()
+            .map(|n| {
+                if n.is_empty() {
+                    "默认".into()
+                } else {
+                    n.clone()
+                }
+            })
+            .collect();
+        let current = labels[names.iter().position(|n| *n == selected).unwrap_or(0)].clone();
+        let mut button = focusable(div().id("terminal-font-dropdown")).h(px(30.0)).px_2().flex().items_center()
+            .rounded(px(size::R_MD)).border_1().border_color(c(color::CONTROL_BORDER)).cursor_pointer()
+            .child(current).when(enabled, |d| d.on_click(cx.listener(|ws, _, _, cx| { ws.terminal_font_menu_open = !ws.terminal_font_menu_open; cx.notify(); })));
+        if self.terminal_font_menu_open {
+            let mut menu = div().id("terminal-font-options").absolute().top(px(34.0)).left(px(0.0)).w(px(360.0)).max_h(px(320.0))
+                .overflow_y_scroll().p(px(4.0)).bg(c(color::SURFACE)).border_1().border_color(c(color::BORDER)).rounded(px(size::R_MD)).shadow(theme::elevation(2)).flex().flex_col().occlude();
+            for (i, label) in labels.iter().enumerate() {
+                let name = names[i].clone();
+                menu = menu.child(focusable(div().id(("terminal-font-option", i))).h(px(26.0)).px_2().flex().items_center().cursor_pointer().hover(|d| d.bg(c(color::HOVER))).child(label.clone()).on_click(cx.listener(move |ws, _, _, cx| {
+                    ws.terminal_font = name.clone();
+                    crate::theme::set_terminal_font(name.clone());
+                    ws.terminal_font_menu_open = false;
+                    ws.save_settings();
+                    cx.notify();
+                })));
+            }
+            button = button.relative().child(gpui::deferred(menu).priority(100));
+        }
+        div().relative().child(button)
+    }
+
     /// A segmented choice (like the theme picker); `pick` sets the setting, which is then saved.
     pub(super) fn segments(
         &self,
@@ -1902,7 +1945,7 @@ impl Workspace {
         selected: usize,
         enabled: bool,
         cx: &mut Context<Self>,
-        pick: impl Fn(&mut Workspace, usize, &mut Context<Self>) + std::marker::Copy + 'static,
+        pick: impl Fn(&mut Workspace, usize, &mut Context<Self>) + Clone + 'static,
     ) -> gpui::Div {
         // Wraps instead of running past its card in narrow windows (five update frequencies, owner report).
         let mut track = div()
@@ -1937,7 +1980,10 @@ impl Workspace {
                             .shadow(theme::elevation(1))
                     })
                     .when(enabled, |d| {
-                        d.on_click(cx.listener(move |ws, _, _, cx| pick(ws, i, cx)))
+                        d.on_click(cx.listener({
+                            let pick = pick.clone();
+                            move |ws, _, _, cx| pick(ws, i, cx)
+                        }))
                     })
                     .child(label.as_ref().to_owned()),
             );

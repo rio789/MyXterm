@@ -4540,60 +4540,56 @@ impl Render for RdpView {
             } => Some(self.ended_card(text, *error, summary.as_ref(), cx)),
         };
 
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .id("rdp-desktop")
-                    .debug_selector(|| "rdp-desktop".into())
-                    .flex_1()
-                    .min_h_0()
-                    .relative()
-                    .overflow_hidden()
-                    .bg(c(if connected { 0x000000 } else { color::TERMINAL }))
-                    .track_focus(&self.focus)
-                    .key_context("RemoteDesktop")
-                    .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
-                        this.offer_paths(paths.paths().to_vec(), true, cx);
-                    }))
-                    .capture_key_down(cx.listener(Self::card_key_capture))
-                    .on_key_down(cx.listener(Self::key_down))
-                    .on_key_up(cx.listener(Self::key_up))
-                    // On a checkbox, a button or the pane itself Tab arrives as the workspace's FocusNextControl /
-                    // FocusPrevControl, which would walk the whole window: the sign-in card keeps its own order.
-                    .on_action(
-                        cx.listener(|this, _: &crate::FocusNextControl, window, cx| {
-                            this.tab_action(false, window, cx)
-                        }),
-                    )
-                    .on_action(
-                        cx.listener(|this, _: &crate::FocusPrevControl, window, cx| {
-                            this.tab_action(true, window, cx)
-                        }),
-                    )
-                    .on_modifiers_changed(cx.listener(Self::modifiers_changed))
-                    .on_any_mouse_down(cx.listener(Self::mouse_down))
-                    .capture_any_mouse_up(cx.listener(Self::mouse_up))
-                    .on_mouse_move(cx.listener(Self::mouse_move))
-                    .on_scroll(cx.listener(Self::scroll))
-                    .when(connected, |d| d.cursor_default())
-                    .child(surface)
-                    .child(toolbar)
-                    .when_some(overlay, |d, card| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .p_4()
-                                .child(card),
-                        )
+        div().size_full().flex().flex_col().child(
+            div()
+                .id("rdp-desktop")
+                .debug_selector(|| "rdp-desktop".into())
+                .flex_1()
+                .min_h_0()
+                .relative()
+                .overflow_hidden()
+                .bg(c(if connected { 0x000000 } else { color::TERMINAL }))
+                .track_focus(&self.focus)
+                .key_context("RemoteDesktop")
+                .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                    this.offer_paths(paths.paths().to_vec(), true, cx);
+                }))
+                .capture_key_down(cx.listener(Self::card_key_capture))
+                .on_key_down(cx.listener(Self::key_down))
+                .on_key_up(cx.listener(Self::key_up))
+                // On a checkbox, a button or the pane itself Tab arrives as the workspace's FocusNextControl /
+                // FocusPrevControl, which would walk the whole window: the sign-in card keeps its own order.
+                .on_action(
+                    cx.listener(|this, _: &crate::FocusNextControl, window, cx| {
+                        this.tab_action(false, window, cx)
                     }),
-            )
+                )
+                .on_action(
+                    cx.listener(|this, _: &crate::FocusPrevControl, window, cx| {
+                        this.tab_action(true, window, cx)
+                    }),
+                )
+                .on_modifiers_changed(cx.listener(Self::modifiers_changed))
+                .on_any_mouse_down(cx.listener(Self::mouse_down))
+                .capture_any_mouse_up(cx.listener(Self::mouse_up))
+                .on_mouse_move(cx.listener(Self::mouse_move))
+                .on_scroll(cx.listener(Self::scroll))
+                .when(connected, |d| d.cursor_default())
+                .child(surface)
+                .child(toolbar)
+                .when_some(overlay, |d, card| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .p_4()
+                            .child(card),
+                    )
+                }),
+        )
     }
 }
 

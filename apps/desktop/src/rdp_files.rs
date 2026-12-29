@@ -819,7 +819,10 @@ pub fn open_for_offer(paths: &[PathBuf]) -> (Vec<OfferedFile>, Vec<(String, &'st
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     for p in paths {
-        let shown = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string());
+        let shown = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| p.display().to_string());
         if let Err(why) = collect_offer_files(p, &shown, &mut files, &mut skipped) {
             skipped.push((shown, why));
         }
@@ -827,17 +830,31 @@ pub fn open_for_offer(paths: &[PathBuf]) -> (Vec<OfferedFile>, Vec<(String, &'st
     (files, skipped)
 }
 
-fn collect_offer_files(p: &Path, root: &str, files: &mut Vec<OfferedFile>, skipped: &mut Vec<(String, &'static str)>) -> Result<(), &'static str> {
-    if files.len() >= MAX_OFFER_FILES { return Err("more than 1000 files at once"); }
+fn collect_offer_files(
+    p: &Path,
+    root: &str,
+    files: &mut Vec<OfferedFile>,
+    skipped: &mut Vec<(String, &'static str)>,
+) -> Result<(), &'static str> {
+    if files.len() >= MAX_OFFER_FILES {
+        return Err("more than 1000 files at once");
+    }
     let meta = std::fs::symlink_metadata(p).map_err(|_| "can't be read")?;
-    if meta.file_type().is_symlink() { return Err("is a link"); }
+    if meta.file_type().is_symlink() {
+        return Err("is a link");
+    }
     if meta.is_dir() {
-        let mut entries: Vec<_> = std::fs::read_dir(p).map_err(|_| "can't be read")?.flatten().collect();
+        let mut entries: Vec<_> = std::fs::read_dir(p)
+            .map_err(|_| "can't be read")?
+            .flatten()
+            .collect();
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
             let name = e.file_name().to_string_lossy().into_owned();
             let child = format!("{root}\\{name}");
-            if let Err(why) = collect_offer_files(&e.path(), &child, files, skipped) { skipped.push((child, why)); }
+            if let Err(why) = collect_offer_files(&e.path(), &child, files, skipped) {
+                skipped.push((child, why));
+            }
         }
         return Ok(());
     }

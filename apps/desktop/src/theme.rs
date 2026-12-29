@@ -329,14 +329,53 @@ pub const UI_FONT: &str = ".SystemUIFont";
 /// and Linux look like one product. Ligatures are always off (a terminal is a character grid).
 pub const MONO_FONT: &str = "JetBrains Mono";
 
+static TERMINAL_FONT_NAME: std::sync::OnceLock<std::sync::RwLock<String>> =
+    std::sync::OnceLock::new();
+static TERMINAL_FONT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_terminal_font(name: String) {
+    let lock = TERMINAL_FONT_NAME.get_or_init(|| std::sync::RwLock::new(String::new()));
+    *lock.write().unwrap() = name;
+    TERMINAL_FONT_REVISION.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn terminal_font_revision() -> u64 { TERMINAL_FONT_REVISION.load(Ordering::Relaxed) }
+
+pub fn terminal_font_name() -> String {
+    TERMINAL_FONT_NAME
+        .get_or_init(|| std::sync::RwLock::new(String::new()))
+        .read()
+        .unwrap()
+        .clone()
+}
+
+pub fn resolve_terminal_font(name: &str) -> (String, bool) {
+    if name.is_empty() { return (MONO_FONT.to_string(), false); }
+    let source = font_kit::source::SystemSource::new();
+    let props = font_kit::properties::Properties::new();
+    if source.select_best_match(&[font_kit::family_name::FamilyName::Title(name.to_string())], &props).is_ok() {
+        (name.to_string(), false)
+    } else { (MONO_FONT.to_string(), true) }
+}
+
 /// If the bundled face is missing a glyph, or failed to load: the best mono each OS ships.
 fn mono_fallbacks() -> Vec<String> {
     let v: &[&str] = if cfg!(target_os = "macos") {
-        &["SF Mono", "Menlo"]
+        &["SF Mono", "Menlo", "Symbols Nerd Font Mono", "Nerd Font"]
     } else if cfg!(windows) {
-        &["Cascadia Mono", "Consolas"]
+        &[
+            "Cascadia Mono",
+            "Consolas",
+            "Symbols Nerd Font Mono",
+            "Nerd Font",
+        ]
     } else {
-        &["DejaVu Sans Mono", "Noto Sans Mono"]
+        &[
+            "DejaVu Sans Mono",
+            "Noto Sans Mono",
+            "Symbols Nerd Font Mono",
+            "Nerd Font",
+        ]
     };
     v.iter().map(|s| s.to_string()).collect()
 }
@@ -347,15 +386,14 @@ pub fn no_ligatures() -> gpui::FontFeatures {
     F.get_or_init(gpui::FontFeatures::disable_ligatures).clone()
 }
 
-/// The terminal font: [`MONO_FONT`], ligatures off, per-OS fallbacks. Built once; clones are reference-count bumps.
+/// The terminal font, ligatures off, with Nerd Font fallbacks.
 pub fn mono_font() -> gpui::Font {
-    static F: std::sync::OnceLock<gpui::Font> = std::sync::OnceLock::new();
-    F.get_or_init(|| gpui::Font {
+    let (name, _) = resolve_terminal_font(&terminal_font_name());
+    gpui::Font {
         features: no_ligatures(),
         fallbacks: Some(gpui::FontFallbacks::from_fonts(mono_fallbacks())),
-        ..gpui::font(MONO_FONT)
-    })
-    .clone()
+        ..gpui::font(if name.is_empty() { MONO_FONT } else { &name })
+    }
 }
 
 #[cfg(test)]

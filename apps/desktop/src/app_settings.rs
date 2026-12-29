@@ -142,6 +142,8 @@ impl gpui::Global for FileEditor {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default)]
+    pub terminal_font: String,
     #[serde(default = "default_toast_seconds")]
     pub toast_seconds: u8,
     #[serde(default = "default_toolbar_seconds")]
@@ -450,6 +452,7 @@ const fn default_toast_seconds() -> u8 {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            terminal_font: String::new(),
             toast_seconds: default_toast_seconds(),
             toolbar_seconds: default_toolbar_seconds(),
             theme: ThemeChoice::default(),
