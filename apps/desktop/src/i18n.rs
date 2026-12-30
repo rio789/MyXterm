@@ -110,6 +110,8 @@ pub(crate) fn install_initial_language(language: Language, cx: &mut App) {
     }
     language.sync_component_locale();
     cx.set_global(t);
+    #[cfg(target_os = "macos")]
+    crate::tray::refresh_language(cx);
 }
 
 pub(crate) fn change_language(language: Language, cx: &mut App) -> Result<(), String> {
@@ -130,6 +132,8 @@ pub(crate) fn change_language_in_memory(language: Language, cx: &mut App) {
 
 fn refresh(cx: &mut App) {
     crate::menus(cx);
+    #[cfg(target_os = "macos")]
+    crate::tray::refresh_language(cx);
     cx.refresh_windows();
 }
 

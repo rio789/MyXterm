@@ -527,6 +527,14 @@ struct TabRename {
     _blur: gpui::Subscription,
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct TrayState {
+    last: Option<crate::tray::ActivitySummary>,
+    scheduled: bool,
+    files: std::collections::HashMap<gpui::EntityId, [Subscription; 2]>,
+}
+
 pub struct Workspace {
     tabs: Vec<Tab>,
     editor: Option<Entity<SessionEditor>>,
@@ -722,6 +730,8 @@ pub struct Workspace {
     geometry: crate::window_geometry::Tracker,
     /// The end-of-run work ran (`shutdown`): once, from whichever comes first, the quit or the last window closing.
     shut_down: bool,
+    #[cfg(target_os = "macos")]
+    tray_state: TrayState,
     _subs: Vec<Subscription>,
 }
 
@@ -1091,6 +1101,8 @@ impl Workspace {
             upd_sheet_focus: false,
             geometry: crate::window_geometry::Tracker::new(),
             shut_down: false,
+            #[cfg(target_os = "macos")]
+            tray_state: TrayState::default(),
             _subs: Vec::new(),
         };
         ws.publish_mouse_actions(cx);
@@ -1167,8 +1179,7 @@ impl Workspace {
             );
             ws._subs.push(sub);
         }
-        // The window's own close button (red button, title-bar X, drawn Linux control) goes through the same
-        // live-session guard as Quit: it must never drop sessions without asking.
+        // Outside resident mode a window close uses the live-session guard.
         // BUG-109 / BUG-111: when the last window closes, the app's end-of-run work runs now. The window and this
         // workspace are gone before the app quits, so `on_app_quit` above never runs after a close with the window's
         // button: session logs lost their end, a staged update was not installed, and the window's size was not
@@ -1176,6 +1187,9 @@ impl Workspace {
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             this.update(cx, |ws, cx| {
+                if ws.hide_on_close(cx) {
+                    return false;
+                }
                 let close = ws.request_quit(window, cx);
                 if close && cx.windows().len() <= 1 {
                     ws.shutdown(cx);
@@ -1217,6 +1231,15 @@ impl Workspace {
                 });
             }
             _ => {}
+        }
+        #[cfg(target_os = "macos")]
+        if cx
+            .try_global::<crate::tray::Resident>()
+            .is_some_and(|r| r.native)
+        {
+            ws.refresh_tray(cx);
+            ws._subs
+                .push(cx.observe_self(|ws, cx| ws.schedule_tray(cx)));
         }
         ws
     }
@@ -2665,10 +2688,7 @@ impl Workspace {
                             // the two buttons; Enter or Space presses the selected one. Enter alone never disconnects.
                             match ev.keystroke.key.as_str() {
                                 "escape" => {
-                                    ws.pending_close = None;
-                                    ws.pending_disconnect = false;
-                                    ws.pending_quit = false;
-                                    ws.pending_pane = None;
+                                    ws.drop_pending_close();
                                     ws.activate(ws.active, window, cx);
                                 }
                                 "tab" | "left" | "right" => {
@@ -2679,10 +2699,7 @@ impl Workspace {
                                     if ws.close_on_confirm {
                                         ws.confirm_pending(window, cx);
                                     } else {
-                                        ws.pending_close = None;
-                                        ws.pending_disconnect = false;
-                                        ws.pending_quit = false;
-                                        ws.pending_pane = None;
+                                        ws.drop_pending_close();
                                         ws.activate(ws.active, window, cx);
                                     }
                                 }
@@ -2825,13 +2842,11 @@ impl Workspace {
                                         text(cx, "close-button-cancel", "Cancel"),
                                         false,
                                     )
+                                    .debug_selector(|| "close-cancel".into())
                                     .when(!self.close_on_confirm, |d| d.shadow(theme::focus_ring()))
                                     .on_click(cx.listener(
                                         |ws, _, window, cx| {
-                                            ws.pending_close = None;
-                                            ws.pending_disconnect = false;
-                                            ws.pending_quit = false;
-                                            ws.pending_pane = None;
+                                            ws.drop_pending_close();
                                             ws.activate(ws.active, window, cx);
                                         },
                                     )),
@@ -7758,6 +7773,17 @@ impl Workspace {
         jettyterm_paths::crash::clean_exit();
     }
 
+    // The shell registers one resident workspace. Auxiliary GPUI windows
+    // do not own sessions and must not influence either titlebar close path.
+    fn hide_on_close(&self, _cx: &mut App) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Some(resident) = _cx.try_global::<crate::tray::Resident>() {
+            (resident.hide)(_cx);
+            return true;
+        }
+        false
+    }
+
     /// Asks before quitting when sessions are live (same guard as closing tabs), or when tunnels, transfers or file
     /// operations are running (BUG-064: they used to stop without a question). True: nothing live, go ahead.
     fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -7765,7 +7791,23 @@ impl Workspace {
         if self.editor_close.is_some() {
             return false;
         }
-        if !self.close_asks(&all, cx) && self.quit_work(cx).is_empty() {
+        // Explicit Quit in resident mode ends even idle local sessions.
+        #[cfg(target_os = "macos")]
+        let resident = cx.has_global::<crate::tray::Resident>();
+        #[cfg(not(target_os = "macos"))]
+        let resident = false;
+        let live = if resident {
+            all.iter().any(|&i| self.live_panes(i, cx).0 != 0)
+                || self.file_connections(cx).iter().any(|file| {
+                    matches!(
+                        file.read(cx).conn,
+                        crate::file_conn::Conn::Ready | crate::file_conn::Conn::Scp(_)
+                    )
+                })
+        } else {
+            self.close_asks(&all, cx)
+        };
+        if !live && self.quit_work(cx).is_empty() {
             if self.editor_needs_close(cx) {
                 self.start_editor_close(editor_tabs::EditorCloseTarget::Quit, window, cx);
                 return false;
@@ -7787,21 +7829,96 @@ impl Workspace {
         false
     }
 
-    /// What quitting (or restarting for an update) stops besides the tabs' sessions: running tunnels (the Tunnels
-    /// tab's and the RDP/VNC "via SSH" ones), and transfers and file operations in flight on any connection.
-    pub(super) fn quit_work(&self, cx: &App) -> crate::close_sheet::Sharing {
-        let mut w = crate::close_sheet::Sharing {
-            tunnels: self
-                .tunnels
-                .as_ref()
-                .map_or(0, |t| t.read(cx).running_count())
-                + self
-                    .desktops
-                    .as_ref()
-                    .map_or(0, |d| d.read(cx).tunnel_count()),
-            ..Default::default()
-        };
-        let mut seen: Vec<gpui::EntityId> = Vec::new();
+    #[cfg(target_os = "macos")]
+    pub(super) fn tray_action(
+        &mut self,
+        action: crate::tray::TrayAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if action == crate::tray::TrayAction::Quit {
+            if self.request_quit(window, cx) {
+                cx.quit();
+            }
+        } else if self.pending_close.is_some() {
+            window.focus(&self.close_focus, cx);
+        } else if window.focused(cx).is_none() {
+            self.refocus_active(window, cx);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn schedule_tray(&mut self, cx: &mut Context<Self>) {
+        if self.tray_state.scheduled {
+            return;
+        }
+        self.tray_state.scheduled = true;
+        let delay = cx
+            .background_executor()
+            .timer(std::time::Duration::from_millis(150));
+        cx.spawn(async move |this, cx| {
+            delay.await;
+            let _ = this.update(cx, |ws, cx| ws.refresh_tray(cx));
+        })
+        .detach();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn refresh_tray(&mut self, cx: &mut Context<Self>) {
+        self.tray_state.scheduled = false;
+        let files = self.file_connections(cx);
+        self.tray_state
+            .files
+            .retain(|id, _| files.iter().any(|f| f.entity_id() == *id));
+        let mut summary = crate::tray::ActivitySummary::default();
+        let mut attached = std::collections::HashSet::new();
+        for tab in &self.tabs {
+            match tab {
+                Tab::Terminal(t) => {
+                    for p in &t.panes {
+                        if !p.view.read(cx).exited() {
+                            summary.connections += 1;
+                            if let Some(conn) = &p.conn {
+                                attached.insert(conn.entity_id());
+                            }
+                        }
+                    }
+                }
+                Tab::Vnc(v) => summary.connections += usize::from(v.read(cx).is_live()),
+                Tab::Rdp(v) => summary.connections += usize::from(v.read(cx).is_live()),
+                _ => {}
+            }
+        }
+        for file in files {
+            let id = file.entity_id();
+            self.tray_state.files.entry(id).or_insert_with(|| {
+                [
+                    cx.observe(&file, |ws, _, cx| ws.schedule_tray(cx)),
+                    cx.subscribe(&file, |ws, _, event, cx| {
+                        if matches!(event, crate::file_conn::ConnEvent::State) {
+                            ws.schedule_tray(cx);
+                        }
+                    }),
+                ]
+            });
+            let c = file.read(cx);
+            if !attached.contains(&id)
+                && matches!(
+                    c.conn,
+                    crate::file_conn::Conn::Ready | crate::file_conn::Conn::Scp(_)
+                )
+            {
+                summary.connections += 1;
+            }
+            summary.transfers += c.transfers.active.len();
+        }
+        if self.tray_state.last != Some(summary) {
+            self.tray_state.last = Some(summary);
+            crate::tray::refresh_activity(summary, cx);
+        }
+    }
+
+    fn file_connections(&self, cx: &App) -> Vec<Entity<FileConn>> {
         let conns = self.tabs.iter().flat_map(|t| -> Vec<Entity<FileConn>> {
             match t {
                 Tab::Terminal(tt) => tt.panes.iter().filter_map(|p| p.conn.clone()).collect(),
@@ -7819,11 +7936,25 @@ impl Workspace {
                 _ => Vec::new(),
             }
         });
-        for conn in conns {
-            if seen.contains(&conn.entity_id()) {
-                continue;
-            }
-            seen.push(conn.entity_id());
+        let mut seen = std::collections::HashSet::new();
+        conns.filter(|conn| seen.insert(conn.entity_id())).collect()
+    }
+
+    /// What quitting (or restarting for an update) stops besides the tabs' sessions: running tunnels (the Tunnels
+    /// tab's and the RDP/VNC "via SSH" ones), and transfers and file operations in flight on any connection.
+    pub(super) fn quit_work(&self, cx: &App) -> crate::close_sheet::Sharing {
+        let mut w = crate::close_sheet::Sharing {
+            tunnels: self
+                .tunnels
+                .as_ref()
+                .map_or(0, |t| t.read(cx).running_count())
+                + self
+                    .desktops
+                    .as_ref()
+                    .map_or(0, |d| d.read(cx).tunnel_count()),
+            ..Default::default()
+        };
+        for conn in self.file_connections(cx) {
             let c = conn.read(cx);
             w.transfers += c.transfers.active.len();
             w.operations += c.ops_in_flight();
@@ -12963,6 +13094,150 @@ mod close_guard_ui_tests {
             index(&ws, cx, key).is_none(),
             "Tab then Enter confirms close"
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn tray_unavailable_keeps_window_recoverable() {
+        in_profile("workspace::close_guard_ui_tests::tray_fallback_child");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    #[ignore = "run by tray_unavailable_keeps_window_recoverable"]
+    fn tray_fallback_child(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::tray::Resident {
+                native: false,
+                hide: |_| {},
+            })
+        });
+        let (ws, cx) = open(cx, 0);
+        cx.update(|window, cx| crate::tray::bind(window.window_handle(), ws.downgrade(), None, cx));
+        assert!(!cx.simulate_close());
+        cx.dispatch_action(ShowWindow);
+        cx.run_until_parked();
+        assert!(ws.update_in(cx, |ws, window, cx| ws.request_quit(window, cx)));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn tray_close_after_quit_cancel_and_hidden_activity() {
+        in_profile("workspace::close_guard_ui_tests::tray_child");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    #[ignore = "run by tray_close_after_quit_cancel_and_hidden_activity"]
+    fn tray_child(cx: &mut TestAppContext) {
+        use crate::tray::{ActivitySummary, Resident, TrayAction};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static HIDES: AtomicUsize = AtomicUsize::new(0);
+        cx.update(|cx| {
+            cx.set_global(Resident {
+                native: true,
+                hide: |_| {
+                    HIDES.fetch_add(1, Ordering::Relaxed);
+                },
+            })
+        });
+        let (ws, cx) = open(cx, 0);
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        cx.update(|window, cx| {
+            crate::tray::bind(window.window_handle(), ws.downgrade(), Some(rx), cx)
+        });
+        let activity = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(200));
+            cx.run_until_parked();
+            ws.read_with(cx, |ws, _| ws.tray_state.last.unwrap())
+        };
+        assert_eq!(activity(cx), ActivitySummary::default());
+        let (key, file, view, panel) = ws.update_in(cx, |ws, window, cx| {
+            assert!(ws.request_quit(window, cx));
+            let key = live_tab(ws, "private", Some("prod"), cx);
+            let mut target = crate::connect::parse("ops@private.example.test").unwrap();
+            target.options.engine = jettyterm_sessions::Engine::Builtin;
+            let file = cx.new(|cx| FileConn::new(&target, None, None, cx));
+            let Some(Tab::Terminal(tab)) = ws.tabs.last_mut() else {
+                unreachable!()
+            };
+            tab.panes[0].conn = Some(file.clone());
+            ws.activate(ws.tabs.len() - 1, window, cx);
+            ws.files_open = true;
+            ws.ensure_files(window, cx);
+            let Tab::Terminal(tab) = &ws.tabs[ws.active] else {
+                unreachable!()
+            };
+            let pane = tab.pane();
+            (
+                key,
+                file,
+                pane.view.entity_id(),
+                pane.files.as_ref().unwrap().entity_id(),
+            )
+        });
+        assert_eq!(activity(cx).connections, 1);
+        assert!(!cx.simulate_close());
+        assert!(sheet(&ws, cx).is_none());
+        file.update(cx, |file, cx| {
+            file.transfers.started(
+                vec![(1, "secret".into(), 10)],
+                true,
+                jettyterm_files::Mode::Copy,
+                "/private".into(),
+            );
+            cx.notify();
+        });
+        assert_eq!(
+            activity(cx),
+            ActivitySummary {
+                connections: 1,
+                transfers: 1
+            }
+        );
+        for cancel in ["escape", "click", "enter"] {
+            if cancel == "click" {
+                cx.dispatch_action(Quit);
+            } else {
+                tx.unbounded_send(TrayAction::Quit).unwrap();
+            }
+            cx.run_until_parked();
+            assert!(ws.read_with(cx, |ws, _| ws.pending_quit));
+            if cancel == "click" {
+                let button = cx.debug_bounds("close-cancel").unwrap();
+                cx.simulate_click(button.center(), gpui::Modifiers::none());
+            } else {
+                cx.simulate_keystrokes(cancel);
+            }
+            cx.run_until_parked();
+            assert!(sheet(&ws, cx).is_none());
+            assert!(!cx.simulate_close());
+            assert!(sheet(&ws, cx).is_none());
+            assert!(index(&ws, cx, key).is_some());
+            assert_eq!(activity(cx).transfers, 1);
+        }
+        assert_eq!(HIDES.load(Ordering::Relaxed), 4);
+        tx.unbounded_send(TrayAction::ShowWindow).unwrap();
+        cx.run_until_parked();
+        ws.read_with(cx, |ws, cx| {
+            assert!(ws.files_open);
+            let Tab::Terminal(tab) = &ws.tabs[ws.active] else {
+                unreachable!()
+            };
+            assert_eq!(tab.uid, key);
+            assert_eq!(tab.pane().view.entity_id(), view);
+            assert!(!tab.pane().view.read(cx).exited());
+            let files = tab.pane().files.as_ref().unwrap();
+            assert_eq!(files.entity_id(), panel);
+            assert_eq!(files.read(cx).connection().entity_id(), file.entity_id());
+            assert_eq!(file.read(cx).transfers.active[0].id, 1);
+        });
+        file.update(cx, |file, cx| file.disconnect(cx));
+        assert_eq!(activity(cx).transfers, 0);
+        gone_by_itself(&ws, cx, key);
+        assert_eq!(activity(cx), ActivitySummary::default());
     }
 
     #[test]

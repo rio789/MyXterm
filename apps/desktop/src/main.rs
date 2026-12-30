@@ -56,6 +56,8 @@ mod tab_overflow;
 mod terminal_view;
 mod text_input;
 mod theme;
+#[cfg(target_os = "macos")]
+mod tray;
 mod tunnels_view;
 mod updates;
 mod vault_io;
@@ -78,6 +80,8 @@ actions!(
     myxterm,
     [
         Quit,
+        ShowWindow,
+        HideWindow,
         NewTab,
         CloseTab,
         NextTab,
@@ -375,6 +379,12 @@ fn menus(cx: &mut App) {
 /// and on ⌘⇧←/→ only, because Edit is at its 12-row cap; the Window menu is where macOS apps keep tab commands).
 fn window_menu(text: impl Fn(&str, &str) -> String) -> Vec<MenuItem> {
     vec![
+        #[cfg(target_os = "macos")]
+        MenuItem::action(text("window-show", "Show Window"), ShowWindow),
+        #[cfg(target_os = "macos")]
+        MenuItem::action(text("window-hide", "Hide Window"), HideWindow),
+        #[cfg(target_os = "macos")]
+        MenuItem::separator(),
         MenuItem::action(text("window-minimize", "Minimize"), Minimize),
         MenuItem::separator(),
         MenuItem::action(text("window-move-left", "Move Tab Left"), MoveTabLeft),
@@ -594,14 +604,22 @@ fn main() {
             bindings(cx);
             remote_editor::init(cx);
             text_input::bind_keys(cx);
-            cx.on_action(|_: &Quit, cx| cx.quit());
-            // One main window: closing it (after the live-session guard) quits, on every OS.
+            // A hidden workspace stays registered. Only actual window removal ends the run.
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }
             })
             .detach();
+            #[cfg(target_os = "macos")]
+            let events = tray::install_native(cx)
+                .map_err(|err| eprintln!("JettyTerm tray unavailable: {err}"))
+                .ok();
+            #[cfg(target_os = "macos")]
+            cx.set_global(tray::Resident {
+                hide: |cx| cx.hide(),
+                native: events.is_some(),
+            });
             let (bounds, display_id) = initial_window(cx);
             let options = WindowOptions {
                 window_bounds: Some(bounds),
@@ -630,6 +648,8 @@ fn main() {
             };
             cx.open_window(options, |window, cx| {
                 let workspace = cx.new(|cx| Workspace::new(window, cx));
+                #[cfg(target_os = "macos")]
+                tray::bind(window.window_handle(), workspace.downgrade(), events, cx);
                 cx.new(|cx| gpui_component::Root::new(workspace, window, cx))
             })
             .expect("open the main window");

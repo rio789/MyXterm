@@ -1,0 +1,9 @@
+# 需求索引
+
+本目录记录当前开发需求和验收进度。只读历史基线仍保留在 `docs/`，以 `docs/REQUIREMENTS.md`、`docs/features.toml` 和 `docs/bugs.toml` 为准。
+
+| 需求 | 状态 | 文档 | 验收 |
+|---|---|---|---|
+| 系统托盘首版 | implemented | [TRAY-V1.md](TRAY-V1.md) | macOS arm64 自动化覆盖 1–5，真实连接及系统交互待验收 |
+
+新增或变更需求先更新本索引和对应文档。实现完成后记录实际测试、适用平台和未验证项。

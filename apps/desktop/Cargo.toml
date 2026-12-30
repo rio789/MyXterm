@@ -59,7 +59,7 @@ jettyterm-remote-display = { path = "../../crates/remote-display" }
 jettyterm-tlstrust = { path = "../../crates/tlstrust" }
 # The keyboard input source for the password-field hint (the OS calls and their unsafe live in that crate).
 jettyterm-kbd-probe = { path = "../../crates/kbd-probe" }
-# Only to wrap BGRA tiles of a remote desktop as GPUI images (already in the graph through GPUI; no codecs).
+# Wrap BGRA tiles of a remote desktop as GPUI images.
 image = { version = "0.25", default-features = false }
 jettyterm-update = { path = "../../crates/update", default-features = false }
 serde_json = "1"
@@ -88,6 +88,11 @@ jiff = { version = "1", default-features = false, features = ["std", "tz-system"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "46375fbf64574f01dc08fd2d2998aa7bbb7f0377", features = ["font-kit", "runtime_shaders"] }
 font-kit = "0.14"
+# Native macOS status item and menu, created on the GPUI/AppKit main thread. MIT OR Apache-2.0.
+[target.'cfg(target_os = "macos")'.dependencies]
+tray-icon = "=0.29.0"
+# Decode the bundled status icon without relying on GPUI feature unification.
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Windows: icon and version resource in myxterm.exe (build.rs). Already in the graph through GPUI's manifest;
 # does nothing on other targets.

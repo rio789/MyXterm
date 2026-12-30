@@ -1055,10 +1055,10 @@ impl Workspace {
                 )
             })
             .child(
-                // Same live-session guard as Quit: a drawn close button is still the window's close button.
+                // Match the native titlebar close before considering Quit.
                 btn("wc-close", "close", "Close", true).on_click(cx.listener(
                     |ws, _, window, cx| {
-                        if ws.request_quit(window, cx) {
+                        if !ws.hide_on_close(cx) && ws.request_quit(window, cx) {
                             cx.quit();
                         }
                     },
