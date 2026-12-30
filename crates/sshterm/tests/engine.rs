@@ -130,7 +130,7 @@ fn card_line(card: &Card) -> String {
         .unwrap_or_default();
     format!(
         "{kind} | {}{withheld}{remember}",
-        card.note.as_deref().unwrap_or("")
+        card.note_text().unwrap_or_default()
     )
 }
 

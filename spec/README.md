@@ -13,5 +13,7 @@
 | 工作区通栏状态栏 | implemented | [WORKSPACE-STATUS-BAR.md](WORKSPACE-STATUS-BAR.md) | macOS arm64 定向测试 27 项通过，原生视觉待验收 |
 | 标签页右键菜单、批量关闭及「关于」标签中英适配 | implemented | [TAB-MENU-LOCALE.md](TAB-MENU-LOCALE.md) | macOS arm64 菜单和语言切换测试通过，原生视觉待验收 |
 | 主机树导航入口 | implemented | [HOST-TREE-NAVIGATION.md](HOST-TREE-NAVIGATION.md) | macOS arm64 导航测试 2 项通过，原生视觉待验收 |
+| SSH 登录浮层中英适配 | implemented | [SSH-AUTH-LOCALE.md](SSH-AUTH-LOCALE.md) | macOS arm64 自动化 92 项通过，真实登录及原生视觉待验收 |
+| RDP、VNC 证书提示中英适配 | implemented | [RDP-CERT-LOCALE.md](RDP-CERT-LOCALE.md) | macOS arm64 自动化 104 项通过，原生视觉及实机待验收 |
 
 新增或变更需求先更新本索引和对应文档。实现完成后记录实际测试、适用平台和未验证项。

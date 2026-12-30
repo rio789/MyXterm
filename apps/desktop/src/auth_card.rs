@@ -800,32 +800,49 @@ fn hop_plate(hop: &HopLabel, cx: &App) -> gpui::Div {
         )
 }
 
-fn step_text(hop: &HopLabel, step: &Step) -> String {
+fn step_text(hop: &HopLabel, step: &Step, cx: &App) -> String {
+    let target = format!("{}@{}", hop.user, hop.host);
     let who = if hop.is_target() {
-        format!("{}@{}", hop.user, hop.host)
+        target
     } else {
-        format!(
-            "jump host {}@{} ({}/{})",
-            hop.user,
-            hop.host,
-            hop.index + 1,
-            hop.count - 1
+        tr(
+            cx,
+            "ssh-auth-progress-jump",
+            "jump host $target ($position)",
         )
+        .replace("$position", &format!("{}/{}", hop.index + 1, hop.count - 1))
+        .replace("$target", &target)
     };
     match step {
-        Step::Connecting => format!("Connecting to {who}…"),
-        Step::KeyExchange => format!("Verifying the host key of {who}…"),
-        Step::Authenticating => format!("Signing in to {who}…"),
-        Step::AgentSigning { fingerprint } => format!(
-            "Waiting for the SSH agent to sign with {fingerprint} (touch or confirm your key if it asks)…"
-        ),
-        Step::Authenticated => format!("Signed in to {who}."),
-        Step::OpeningShell => "Opening a shell…".into(),
+        Step::Connecting => tr(cx, "ssh-auth-progress-connect", "Connecting to $target…").replace("$target", &who),
+        Step::KeyExchange => tr(cx, "ssh-auth-progress-host-key", "Verifying the host key of $target…").replace("$target", &who),
+        Step::Authenticating => tr(cx, "ssh-auth-progress-sign-in", "Signing in to $target…").replace("$target", &who),
+        Step::AgentSigning { fingerprint } => tr(cx, "ssh-auth-progress-agent", "Waiting for the SSH agent to sign with $fingerprint (touch or confirm your key if it asks)…").replace("$fingerprint", fingerprint),
+        Step::Authenticated => tr(cx, "ssh-auth-progress-signed-in", "Signed in to $target.").replace("$target", &who),
+        Step::OpeningShell => tr(cx, "ssh-auth-progress-shell", "Opening a shell…"),
     }
 }
 
+fn failure_title(category: &str, cx: &App) -> String {
+    let category = match category {
+        "config" => tr(cx, "ssh-auth-failure-config", "configuration"),
+        "network" => tr(cx, "ssh-auth-failure-network", "network"),
+        "host-key" => tr(cx, "ssh-auth-failure-host-key", "host key"),
+        "auth" => tr(cx, "ssh-auth-failure-auth", "authentication"),
+        "protocol" => tr(cx, "ssh-auth-failure-protocol", "protocol"),
+        "channel" => tr(cx, "ssh-auth-failure-channel", "channel"),
+        _ => return tr(cx, "ssh-auth-failed", "Couldn't connect"),
+    };
+    tr(
+        cx,
+        "ssh-auth-failed-category",
+        "Couldn't connect ($category)",
+    )
+    .replace("$category", &category)
+}
+
 /// Label + monospace value, e.g. the fingerprint rows.
-fn kv(label: &'static str, value: String, col: u32) -> gpui::Div {
+fn kv(label: String, value: String, col: u32) -> gpui::Div {
     div()
         .flex()
         .gap_2()
@@ -846,7 +863,7 @@ fn kv(label: &'static str, value: String, col: u32) -> gpui::Div {
 }
 
 /// Server-chosen text in a framed box under a fixed label, so it can't pass for MyXterm's own words.
-fn unverified_box(lines: Vec<String>) -> gpui::Div {
+fn unverified_box(lines: Vec<String>, cx: &App) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -861,7 +878,11 @@ fn unverified_box(lines: Vec<String>) -> gpui::Div {
                 .text_size(px(size::TAG))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c(color::TEXT_TERTIARY))
-                .child("FROM THE SERVER · NOT VERIFIED"),
+                .child(tr(
+                    cx,
+                    "ssh-auth-server-unverified",
+                    "FROM THE SERVER · NOT VERIFIED",
+                )),
         )
         .children(lines.into_iter().filter(|l| !l.is_empty()).map(|l| {
             div()
@@ -968,15 +989,26 @@ impl AuthPane {
                 // No shortcut letters and no primary (default-looking) button: BUG-066, UI_SPEC §5.
                 PromptKind::HostKey { .. } => row
                     .child(
-                        btn("hk-save", "check", "Trust and save".into(), false).on_click(
-                            Self::press(cx, |p, w, cx| p.finish(Reply::TrustAndSave, Some(w), cx)),
-                        ),
+                        btn(
+                            "hk-save",
+                            "check",
+                            tr(cx, "ssh-auth-trust-save", "Trust and save"),
+                            false,
+                        )
+                        .on_click(Self::press(cx, |p, w, cx| {
+                            p.finish(Reply::TrustAndSave, Some(w), cx)
+                        })),
                     )
                     .child(
-                        btn("hk-once", "check", "Trust once".into(), false)
-                            .on_click(Self::press(cx, |p, w, cx| {
-                                p.finish(Reply::Answer(Answer::AcceptHostKey), Some(w), cx)
-                            })),
+                        btn(
+                            "hk-once",
+                            "check",
+                            tr(cx, "ssh-auth-trust-once", "Trust once"),
+                            false,
+                        )
+                        .on_click(Self::press(cx, |p, w, cx| {
+                            p.finish(Reply::Answer(Answer::AcceptHostKey), Some(w), cx)
+                        })),
                     )
                     .child(
                         btn(
@@ -989,15 +1021,24 @@ impl AuthPane {
                     ),
                 PromptKind::KeyPassphrase { .. } => row
                     .child(
-                        btn("pp-ok", "key", "Unlock key".into(), true)
-                            .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
+                        btn(
+                            "pp-ok",
+                            "key",
+                            tr(cx, "ssh-auth-unlock-key", "Unlock key"),
+                            true,
+                        )
+                        .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
                     )
                     .child(
-                        btn("pp-skip", "chevron-right", "Skip key".into(), false).on_click(
-                            Self::press(cx, |p, w, cx| {
-                                p.finish(Reply::Answer(Answer::SkipKey), Some(w), cx)
-                            }),
-                        ),
+                        btn(
+                            "pp-skip",
+                            "chevron-right",
+                            tr(cx, "ssh-auth-skip-key", "Skip key"),
+                            false,
+                        )
+                        .on_click(Self::press(cx, |p, w, cx| {
+                            p.finish(Reply::Answer(Answer::SkipKey), Some(w), cx)
+                        })),
                     )
                     .child(
                         btn(
@@ -1039,17 +1080,32 @@ impl AuthPane {
                 ),
             Ask::ConfirmRelease { .. } => row
                 .child(
-                    btn("cr-send", "key", "Use credential".into(), true)
-                        .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
+                    btn(
+                        "cr-send",
+                        "key",
+                        tr(cx, "ssh-auth-use-credential", "Use credential"),
+                        true,
+                    )
+                    .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
                 )
                 .child(
-                    btn("cr-type", "close", "Decline".into(), false)
-                        .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
+                    btn(
+                        "cr-type",
+                        "close",
+                        tr(cx, "ssh-auth-decline", "Decline"),
+                        false,
+                    )
+                    .on_click(Self::press(cx, |p, w, cx| p.cancel(Some(w), cx))),
                 ),
             Ask::ConfirmProxyRelease { .. } => row
                 .child(
-                    btn("cpr-send", "key", "Send to the proxy".into(), true)
-                        .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
+                    btn(
+                        "cpr-send",
+                        "key",
+                        tr(cx, "ssh-auth-send-proxy", "Send to the proxy"),
+                        true,
+                    )
+                    .on_click(Self::press(cx, |p, w, cx| p.submit(Some(w), cx))),
                 )
                 .child(
                     btn(
@@ -1066,7 +1122,14 @@ impl AuthPane {
     fn card_view(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let a = self.active.as_ref()?;
         let prod = self.prod;
-        let mut note = a.card.note.clone();
+        let mut note = (!a.card.notes.is_empty()).then(|| {
+            a.card
+                .notes
+                .iter()
+                .map(|note| note.format(&tr(cx, note.key, note.fallback)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
         if let Some(label) = &a.card.newly_trusted_credential {
             let warning = tr(
                 cx,
@@ -1080,6 +1143,17 @@ impl AuthPane {
             });
         }
         let mut fields = a.fields.iter();
+        if let Ask::Ssh(prompt) = &a.card.ask
+            && matches!(prompt.kind, PromptKind::KeyPassphrase { .. })
+            && let Some(Field::Secret(input)) = a.fields.first()
+        {
+            let placeholder = tr(cx, "ssh-auth-passphrase", "Passphrase");
+            input.update(cx, |input, cx| {
+                if input.set_placeholder(placeholder) {
+                    cx.notify();
+                }
+            });
+        }
         let field_el = |fields: &mut std::slice::Iter<'_, Field>| -> Option<gpui::AnyElement> {
             fields.next().map(|f| match f {
                 Field::Secret(e) => e.clone().into_any_element(),
@@ -1102,34 +1176,23 @@ impl AuthPane {
                     algorithm,
                     fingerprint,
                 } => frame(prod)
-                    .child(header("server", "New host key".into(), Some(&p.hop), prod, cx))
-                    .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
-                        "First connection to {}:{} from this computer: its identity can't be checked yet. Compare the fingerprint with one from the host's owner before trusting it.",
-                        p.hop.host, p.hop.port
-                    )))
-                    .child(kv("Key type", algorithm.clone(), color::TEXT))
-                    .child(kv("Fingerprint", fingerprint.clone(), color::TEXT))
+                    .child(header("server", tr(cx, "ssh-auth-new-host-key", "New host key"), Some(&p.hop), prod, cx))
+                    .child(div().text_color(c(color::TEXT_SECONDARY)).child(tr(cx, "ssh-auth-first-host-key", "First connection to $address from this computer: its identity can't be checked yet. Compare the fingerprint with one from the host's owner before trusting it.").replace("$address", &format!("{}:{}", p.hop.host, p.hop.port))))
+                    .child(kv(tr(cx, "ssh-auth-key-type", "Key type"), algorithm.clone(), color::TEXT))
+                    .child(kv(tr(cx, "ssh-auth-fingerprint", "Fingerprint"), fingerprint.clone(), color::TEXT))
                     .child(self.buttons(cx))
-                    .child(hint(format!(
-                        "{}No default: click a button, or Tab to one and press Enter. Trust and save adds the key to known_hosts; Trust once is for this connection only · Esc: cancel",
-                        if prod { "PROD. " } else { "" }
-                    ))),
+                    .child(hint(tr(cx, "ssh-auth-trust-keys", "No default: click a button, or Tab to one and press Enter. Trust and save adds the key to known_hosts; Trust once is for this connection only · Esc: cancel"))),
                 PromptKind::Password => self.password_card(&p.hop, false, note, cx),
                 PromptKind::KeyPassphrase { path, fingerprint } => frame(prod)
-                    .child(header("key", "Key passphrase".into(), Some(&p.hop), prod, cx))
-                    .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
-                        "Unlock {}{} to sign in. The passphrase never leaves this computer.",
-                        path.display(),
-                        fingerprint
-                            .as_ref()
-                            .map(|f| format!(" ({f})"))
-                            .unwrap_or_default()
-                    )))
+                    .child(header("key", tr(cx, "ssh-auth-key-passphrase", "Key passphrase"), Some(&p.hop), prod, cx))
+                    .child(div().text_color(c(color::TEXT_SECONDARY)).child(tr(cx, "ssh-auth-unlock-explanation", "Unlock $key to sign in. The passphrase never leaves this computer.").replace("$key", &format!(
+                        "{}{}", path.display(), fingerprint.as_ref().map(|f| format!(" ({f})")).unwrap_or_default()
+                    ))))
                     .when_some(note, |d, n| d.child(note_line(&n)))
                     .when_some(field_el(&mut fields), |d, f| d.child(f))
                     .child(self.buttons(cx))
                     .child(hint(
-                        "Enter: unlock (on an empty field: skip this key) · Esc: cancel".into(),
+                        tr(cx, "ssh-auth-unlock-keys", "Enter: unlock (on an empty field: skip this key) · Esc: cancel"),
                     )),
                 PromptKind::KeyboardInteractive {
                     name,
@@ -1137,17 +1200,13 @@ impl AuthPane {
                     prompts,
                 } => {
                     let mut d = frame(prod)
-                        .child(header("lock", "Sign-in question".into(), Some(&p.hop), prod, cx))
-                        .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
-                            "The server asks {} question{} (keyboard-interactive). The text below is the server's own; check it before answering.",
-                            prompts.len(),
-                            if prompts.len() == 1 { "" } else { "s" }
-                        )))
+                        .child(header("lock", tr(cx, "ssh-auth-question", "Sign-in question"), Some(&p.hop), prod, cx))
+                        .child(div().text_color(c(color::TEXT_SECONDARY)).child(tr(cx, "ssh-auth-question-intro", "The server is requesting keyboard-interactive authentication. Check the server's prompts below before answering.")))
                         .when_some(note, |d, n| d.child(note_line(&n)))
                         .child(unverified_box(vec![
                             name.as_str().to_string(),
                             instructions.as_str().to_string(),
-                        ]));
+                        ], cx));
                     for q in prompts {
                         d = d.child(
                             div()
@@ -1162,7 +1221,7 @@ impl AuthPane {
                                             div()
                                                 .text_size(px(size::TAG))
                                                 .text_color(c(color::TEXT_TERTIARY))
-                                                .child("SERVER:"),
+                                                .child(tr(cx, "ssh-auth-server-label", "SERVER:")),
                                         )
                                         .child(
                                             div()
@@ -1175,7 +1234,7 @@ impl AuthPane {
                                                 div()
                                                     .text_size(px(size::TAG))
                                                     .text_color(c(color::WARN))
-                                                    .child("shown while typing (server's choice)"),
+                                                    .child(tr(cx, "ssh-auth-server-echo", "shown while typing (server's choice)")),
                                             )
                                         }),
                                 )
@@ -1185,49 +1244,38 @@ impl AuthPane {
                     d.children(self.remember_row(cx))
                         .child(self.buttons(cx))
                         .child(hint(
-                            "Enter: send · Tab: next field · Esc: cancel this connection".into(),
+                            tr(cx, "ssh-auth-question-keys", "Enter: send · Tab: next field · Esc: cancel this connection"),
                         ))
                 }
             },
             Ask::SystemPassword { hop } => self.password_card(hop, true, note, cx),
             Ask::ConfirmRelease { hop, credential } => frame(prod)
-                .child(header("key", "Use saved credential?".into(), Some(hop), prod, cx))
-                .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
-                    "\"{credential}\" asks for confirmation before each use. Use it to sign in to {}@{}:{}?",
-                    hop.user, hop.host, hop.port
-                )))
+                .child(header("key", tr(cx, "ssh-auth-saved-credential", "Use saved credential?"), Some(hop), prod, cx))
+                .child(div().text_color(c(color::TEXT_SECONDARY)).child(tr(cx, "ssh-auth-saved-credential-question", "“$credential” requires confirmation before each use. Use it to sign in to $target?").replace("$target", &format!("{}@{}:{}", hop.user, hop.host, hop.port)).replace("$credential", credential)))
                 .when_some(note, |d, n| d.child(note_line(&n)))
                 .child(self.buttons(cx))
                 .child(hint(
-                    "Click Use credential, or Tab to it and press Enter · Esc to decline"
-                        .into(),
+                    tr(cx, "ssh-auth-credential-keys", "Click Use credential, or Tab to it and press Enter · Esc to decline"),
                 )),
             Ask::ConfirmProxyRelease {
                 proxy,
                 user,
                 credential,
             } => frame(prod)
-                .child(header("key", "Sign in to the proxy?".into(), None, prod, cx))
-                .child(div().text_color(c(color::TEXT_SECONDARY)).child(format!(
-                    "\"{credential}\" asks for confirmation before each use. Send it as {user} to the {proxy} proxy?"
-                )))
+                .child(header("key", tr(cx, "ssh-auth-proxy-title", "Sign in to the proxy?"), None, prod, cx))
+                .child(div().text_color(c(color::TEXT_SECONDARY)).child(tr(cx, "ssh-auth-proxy-question", "“$credential” requires confirmation before each use. Send it as $user to the $proxy proxy?").replace("$user", user).replace("$proxy", proxy).replace("$credential", credential)))
                 .child(
                     div()
                         .text_color(c(color::WARN))
-                        .child("Proxy sign-in is not encrypted: anyone on the path to the proxy can read it."),
+                        .child(tr(cx, "ssh-auth-proxy-unencrypted", "Proxy sign-in is not encrypted: anyone on the path to the proxy can read it.")),
                 )
                 .child(self.buttons(cx))
                 .child(hint(
-                    "No default: click Send, or Tab to it and press Enter · Esc: cancel this connection"
-                        .into(),
+                    tr(cx, "ssh-auth-proxy-keys", "No default: click Send to the proxy, or Tab to it and press Enter · Esc: cancel this connection"),
                 )),
         };
         Some(body.when(a.guard.paused, |d| {
-            d.child(note_line(&if is_password(&a.card.ask) {
-                tr(cx, "ssh-auth-typing-paused", paused_text(&a.card.ask))
-            } else {
-                paused_text(&a.card.ask).into()
-            }))
+            d.child(note_line(&paused_text(&a.card.ask, cx)))
         }))
     }
 
@@ -1316,66 +1364,67 @@ impl AuthPane {
         let Some(Failure::HostKey { hop, stop }) = &self.failure else {
             return None;
         };
-        let (title, lead, rows): (&str, String, Vec<gpui::Div>) = match stop {
+        let (title, lead, rows) = match stop {
             HardStop::Changed {
                 expected,
                 got,
                 line,
             } => (
-                "Host key changed: not connecting",
-                "This host's key changed. This can mean an attack. Verify with the host owner.".into(),
+                tr(cx, "ssh-auth-host-key-changed", "Host key changed: not connecting"),
+                tr(cx, "ssh-auth-host-key-changed-detail", "This host's key changed. This can mean an attack. Verify with the host owner."),
                 vec![
-                    kv("Expected", format!("{expected}  (known_hosts line {line})"), color::TEXT),
-                    kv("Presented", got.clone(), color::ERROR),
+                    kv(tr(cx, "ssh-auth-host-key-expected", "Expected"), tr(cx, "ssh-auth-host-key-known-line", "$fingerprint (known_hosts line $line)").replace("$line", &line.to_string()).replace("$fingerprint", expected), color::TEXT),
+                    kv(tr(cx, "ssh-auth-host-key-presented", "Presented"), got.clone(), color::ERROR),
                 ],
             ),
             HardStop::Revoked { fingerprint } => (
-                "Host key revoked: not connecting",
-                "known_hosts marks the key this host presented as @revoked. This can mean an attack. Verify with the host owner.".into(),
-                vec![kv("Presented", fingerprint.clone(), color::ERROR)],
+                tr(cx, "ssh-auth-host-key-revoked", "Host key revoked: not connecting"),
+                tr(cx, "ssh-auth-host-key-revoked-detail", "known_hosts marks the key this host presented as @revoked. This can mean an attack. Verify with the host owner."),
+                vec![kv(tr(cx, "ssh-auth-host-key-presented", "Presented"), fingerprint.clone(), color::ERROR)],
             ),
             HardStop::Unverifiable { got, line, reason } => (
-                "Host key can't be checked: not connecting",
-                format!("known_hosts line {line} pins this host but can't be read ({reason}), so the presented key can't be compared with it. Verify with the host owner."),
-                vec![kv("Presented", got.clone(), color::ERROR)],
+                tr(cx, "ssh-auth-host-key-unreadable", "Host key can't be checked: not connecting"),
+                tr(cx, "ssh-auth-host-key-unreadable-detail", "known_hosts line $line pins this host but can't be read ($reason), so the presented key can't be compared with it. Verify with the host owner.").replace("$line", &line.to_string()).replace("$reason", reason),
+                vec![kv(tr(cx, "ssh-auth-host-key-presented", "Presented"), got.clone(), color::ERROR)],
             ),
             HardStop::Unsupported { fingerprint, reason } => (
-                "Host key can't be verified: not connecting",
-                format!("{reason}. The built-in engine can't validate this host's key yet; the system ssh may."),
-                vec![kv("Presented", fingerprint.clone(), color::ERROR)],
+                tr(cx, "ssh-auth-host-key-unsupported", "Host key can't be verified: not connecting"),
+                tr(cx, "ssh-auth-host-key-unsupported-detail", "The built-in engine can't validate this host's key yet; system OpenSSH may be able to. Details: $reason").replace("$reason", reason),
+                vec![kv(tr(cx, "ssh-auth-host-key-presented", "Presented"), fingerprint.clone(), color::ERROR)],
             ),
         };
         Some(
             frame(self.prod)
                 .border_color(c(color::ERROR))
-                .child(header(
-                    "status-error",
-                    title.into(),
-                    Some(hop),
-                    self.prod,
-                    cx,
-                ))
+                .child(header("status-error", title, Some(hop), self.prod, cx))
                 .child(div().text_color(c(color::TEXT)).child(lead))
                 .children(rows)
-                .child(
-                    div()
-                        .text_color(c(color::TEXT_SECONDARY))
-                        .child("Nothing was sent to this host: no password, no key signature."),
-                )
+                .child(div().text_color(c(color::TEXT_SECONDARY)).child(tr(
+                    cx,
+                    "ssh-auth-host-key-nothing-sent",
+                    "Nothing was sent to this host: no password, no key signature.",
+                )))
                 .child(
                     div().flex().justify_end().pt_1().child(
-                        Workspace::button("hk-disconnect", "disconnected", "Disconnect", true)
-                            .h(px(26.0))
-                            .on_click(
-                                cx.listener(|_, _, _, cx| cx.emit(AuthEvent::CloseRequested)),
-                            ),
+                        Workspace::button(
+                            "hk-disconnect",
+                            "disconnected",
+                            tr(cx, "close-button-disconnect", "Disconnect"),
+                            true,
+                        )
+                        .h(px(26.0))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(AuthEvent::CloseRequested))),
                     ),
                 )
-                .child(hint("Enter: disconnect and close this tab".into())),
+                .child(hint(tr(
+                    cx,
+                    "ssh-auth-disconnect-keys",
+                    "Enter: disconnect and close this tab",
+                ))),
         )
     }
 
-    fn progress_view(&self) -> Option<gpui::Div> {
+    fn progress_view(&self, cx: &App) -> Option<gpui::Div> {
         if self.active.is_some() || self.connected.is_some() || self.failure.is_some() {
             return None;
         }
@@ -1394,7 +1443,7 @@ impl AuthPane {
                 .text_size(px(size::UI_SECONDARY))
                 .text_color(c(color::TEXT_SECONDARY))
                 .child(icon("lock", 12.0, color::TEXT_TERTIARY))
-                .child(step_text(hop, step)),
+                .child(step_text(hop, step, cx)),
         )
     }
 
@@ -1410,7 +1459,7 @@ impl AuthPane {
                 .border_color(c(color::WARN))
                 .child(header(
                     "status-error",
-                    format!("Couldn't connect ({category})"),
+                    failure_title(category, cx),
                     None,
                     self.prod,
                     cx,
@@ -1421,11 +1470,11 @@ impl AuthPane {
                         .text_color(c(color::TEXT_SECONDARY))
                         .child(message.clone()),
                 )
-                .child(hint("Enter: close this tab".into())),
+                .child(hint(tr(cx, "ssh-auth-close-keys", "Enter: close this tab"))),
         )
     }
 
-    fn banner_view(&self) -> Option<gpui::Div> {
+    fn banner_view(&self, cx: &App) -> Option<gpui::Div> {
         if self.connected.is_some() {
             return None;
         }
@@ -1438,6 +1487,7 @@ impl AuthPane {
                 .overflow_hidden()
                 .child(unverified_box(
                     b.as_str().lines().map(str::to_string).collect(),
+                    cx,
                 )),
         )
     }
@@ -1451,16 +1501,16 @@ impl AuthPane {
         let (text, after) = match &a.card.remember {
             RememberOffer::None => return None,
             RememberOffer::Unavailable(why) => {
-                return Some(
-                    hint(
-                        if why == "Save this connection as a session to remember its password." {
-                            tr(cx, "ssh-auth-save-session", why)
-                        } else {
-                            why.clone()
-                        },
+                let label = match card_hop(&a.card) {
+                    Some(hop) if !hop.is_target() => tr(
+                        cx,
+                        "ssh-auth-save-jump",
+                        "To remember the password of jump host $target, save a session for it.",
                     )
-                    .into_any_element(),
-                );
+                    .replace("$target", &format!("{}@{}", hop.user, hop.host)),
+                    _ => tr(cx, "ssh-auth-save-session", why),
+                };
+                return Some(hint(label).into_any_element());
             }
             RememberOffer::Offered { label, .. } => (
                 tr(
@@ -1575,15 +1625,23 @@ impl AuthPane {
 }
 
 /// The line a card shows once its guard held a key back (BUG-066).
-fn paused_text(ask: &Ask) -> &'static str {
+fn paused_text(ask: &Ask, cx: &App) -> String {
     match ask {
-        Ask::Ssh(p) if matches!(p.kind, PromptKind::HostKey { .. }) => {
-            "Typing was paused while this host key is unconfirmed: nothing typed was sent."
-        }
-        _ if decides_trust(ask) => {
-            "Typing was paused while this question is open: nothing typed was sent."
-        }
-        _ => "Typing was paused for a moment when this card appeared: nothing typed was sent.",
+        Ask::Ssh(p) if matches!(p.kind, PromptKind::HostKey { .. }) => tr(
+            cx,
+            "ssh-auth-paused-host-key",
+            "Typing was paused while this host key is unconfirmed: nothing typed was sent.",
+        ),
+        _ if decides_trust(ask) => tr(
+            cx,
+            "ssh-auth-paused-trust",
+            "Typing was paused while this question is open: nothing typed was sent.",
+        ),
+        _ => tr(
+            cx,
+            "ssh-auth-typing-paused",
+            "Typing was briefly paused when this prompt appeared. Nothing was sent.",
+        ),
     }
 }
 
@@ -1615,9 +1673,9 @@ impl Render for AuthPane {
             .card_view(cx)
             .or_else(|| self.hard_stop_view(cx))
             .or_else(|| self.other_failure_view(cx));
-        let progress = self.progress_view();
+        let progress = self.progress_view(cx);
         let banner = if card.is_some() || progress.is_some() {
-            self.banner_view()
+            self.banner_view(cx)
         } else {
             None
         };
@@ -1943,7 +2001,7 @@ mod ui_tests {
             window.focus(&focus, cx);
             Term { pane, focus }
         });
-        let (card, reply) = Card::for_test(ask, None, RememberOffer::None);
+        let (card, reply) = Card::for_test(ask, Vec::new(), RememberOffer::None);
         tx.try_send(Request::Card(card)).expect("queue");
         cx.run_until_parked();
         let pane = term.read_with(cx, |t, _| t.pane.clone());
@@ -1953,6 +2011,62 @@ mod ui_tests {
         });
         cx.run_until_parked();
         (pane, reply, cx)
+    }
+
+    #[gpui::test]
+    fn sign_in_progress_and_failure_follow_the_interface_language(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+
+        cx.update(|app| {
+            install_initial_language(Language::English, app);
+            let target = hop();
+            let jump = HopLabel {
+                count: 2,
+                host: "jump.example".into(),
+                ..hop()
+            };
+            let steps = [
+                Step::Connecting,
+                Step::KeyExchange,
+                Step::Authenticating,
+                Step::AgentSigning {
+                    fingerprint: "SHA256:fixture".into(),
+                },
+                Step::Authenticated,
+                Step::OpeningShell,
+            ];
+            assert_eq!(
+                step_text(&target, &Step::Authenticating, app),
+                "Signing in to ops@db1.lab.example…"
+            );
+            assert_eq!(
+                step_text(&jump, &Step::Connecting, app),
+                "Connecting to jump host ops@jump.example (1/1)…"
+            );
+            assert_eq!(failure_title("auth", app), "Couldn't connect (authentication)");
+            let english = steps.each_ref().map(|step| step_text(&target, step, app));
+
+            change_language_in_memory(Language::SimplifiedChinese, app);
+            assert_eq!(
+                steps.each_ref().map(|step| step_text(&target, step, app)),
+                [
+                    "正在连接 ops@db1.lab.example…",
+                    "正在验证 ops@db1.lab.example 的主机密钥…",
+                    "正在登录 ops@db1.lab.example…",
+                    "正在等待 SSH 代理使用 SHA256:fixture 签名。如有提示，请触碰安全密钥或确认操作…",
+                    "已登录 ops@db1.lab.example。",
+                    "正在打开 Shell…",
+                ]
+            );
+            assert_eq!(
+                step_text(&jump, &Step::Connecting, app),
+                "正在连接 跳板机 ops@jump.example（1/1）…"
+            );
+            assert_eq!(failure_title("auth", app), "无法连接（认证失败）");
+
+            change_language_in_memory(Language::English, app);
+            assert_eq!(steps.each_ref().map(|step| step_text(&target, step, app)), english);
+        });
     }
 
     #[gpui::test]

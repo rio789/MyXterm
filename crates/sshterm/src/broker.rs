@@ -353,8 +353,74 @@ pub enum Reply {
 }
 
 enum ReleaseNote {
-    Plain(String),
+    Message(CardNote),
     NewlyTrusted(String),
+}
+
+/// A broker-authored explanation with values kept separate for the UI's language pack.
+#[derive(Debug)]
+pub struct CardNote {
+    pub key: &'static str,
+    pub fallback: &'static str,
+    values: Vec<(&'static str, String)>,
+}
+
+impl CardNote {
+    pub(crate) fn new(
+        key: &'static str,
+        fallback: &'static str,
+        values: impl IntoIterator<Item = (&'static str, String)>,
+    ) -> Self {
+        Self {
+            key,
+            fallback,
+            values: values.into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn rejected(label: &str) -> Self {
+        CardNote::new(
+            "ssh-auth-note-rejected",
+            "Stored password for \"$label\" was rejected; enter it manually or update it in Credentials.",
+            [("label", label.to_owned())],
+        )
+    }
+
+    pub(crate) fn refused(user: &str) -> Self {
+        let user: String = user.trim().chars().filter(|c| !c.is_control()).collect();
+        if user.is_empty() {
+            CardNote::new(
+                "ssh-auth-note-refused-no-user",
+                "The saved password was refused. Type the new password.",
+                [],
+            )
+        } else {
+            CardNote::new(
+                "ssh-auth-note-refused",
+                "The saved password for $user was refused. Type the new password.",
+                [("user", user)],
+            )
+        }
+    }
+
+    pub fn format(&self, template: &str) -> String {
+        let mut result = String::new();
+        let mut parts = template.split('$');
+        result.push_str(parts.next().unwrap_or_default());
+        for part in parts {
+            let end = part
+                .find(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+                .unwrap_or(part.len());
+            if let Some((_, value)) = self.values.iter().find(|(name, _)| *name == &part[..end]) {
+                result.push_str(value);
+                result.push_str(&part[end..]);
+            } else {
+                result.push('$');
+                result.push_str(part);
+            }
+        }
+        result
+    }
 }
 
 /// A question waiting for the user. Dropping it answers Cancel.
@@ -363,7 +429,7 @@ pub struct Card {
     pub ask: Ask,
     /// Why this card is shown, when the reason matters ("the stored password was rejected", "host key trusted just
     /// now, so the stored password wasn't sent", ...). Ours, never server text.
-    pub note: Option<String>,
+    pub notes: Vec<CardNote>,
     /// Stored credential withheld on the first connection to a newly trusted host.
     pub newly_trusted_credential: Option<String>,
     /// Whether the card offers "Remember this password".
@@ -372,6 +438,16 @@ pub struct Card {
 }
 
 impl Card {
+    pub fn note_text(&self) -> Option<String> {
+        (!self.notes.is_empty()).then(|| {
+            self.notes
+                .iter()
+                .map(|note| note.format(note.fallback))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+    }
+
     pub fn answer(self, reply: Reply) {
         let _ = self.reply.send(reply);
     }
@@ -385,14 +461,14 @@ impl Card {
     #[cfg(feature = "test-cards")]
     pub fn for_test(
         ask: Ask,
-        note: Option<String>,
+        notes: Vec<CardNote>,
         remember: RememberOffer,
     ) -> (Card, oneshot::Receiver<Reply>) {
         let (reply, rx) = oneshot::channel();
         (
             Card {
                 ask,
-                note,
+                notes,
                 newly_trusted_credential: None,
                 remember,
                 reply,
@@ -779,7 +855,7 @@ impl UiBroker {
     async fn ask(
         &self,
         ask: Ask,
-        note: Option<String>,
+        notes: Vec<CardNote>,
         newly_trusted_credential: Option<String>,
         remember: RememberOffer,
     ) -> Reply {
@@ -788,7 +864,7 @@ impl UiBroker {
             .tx
             .send(Request::Card(Card {
                 ask,
-                note,
+                notes,
                 newly_trusted_credential,
                 remember,
                 reply,
@@ -832,13 +908,14 @@ impl UiBroker {
         p: &Prompt,
         kbd_first: bool,
     ) -> Result<Secret, Option<ReleaseNote>> {
-        let plain = |text| Some(ReleaseNote::Plain(text));
+        let message = |note| Some(ReleaseNote::Message(note));
         let kbd = p.kind.tag() == PromptKindTag::KeyboardInteractive;
         let Some(planned) = self.planned(&p.hop) else {
             if !p.hop.is_target() && self.plan.target.is_some() && !kbd && p.attempt == 1 {
-                return Err(plain(format!(
-                    "The target's stored credential is never sent to a jump host. Type the password for {}@{}.",
-                    p.hop.user, p.hop.host
+                return Err(message(CardNote::new(
+                    "ssh-auth-note-jump-target",
+                    "The target's stored credential is never sent to a jump host. Type the password for $target.",
+                    [("target", format!("{}@{}", p.hop.user, p.hop.host))],
                 )));
             }
             return Err(None);
@@ -852,14 +929,20 @@ impl UiBroker {
             return Err(None);
         }
         if kbd && kbd_declined_set().contains(&plan.id) {
-            return Err(plain(format!(
-                "\"{label}\" isn't used for keyboard-interactive questions again in this run: an earlier sign-in with it failed there. Type the answer."
+            return Err(message(CardNote::new(
+                "ssh-auth-note-kbd-rejected",
+                "“$label” isn't used for keyboard-interactive questions again in this run: an earlier sign-in with it failed there. Type the answer.",
+                [("label", label.clone())],
             )));
         }
         if let Some(provider) = plan.external {
-            return Err(plain(format!(
-                "\"{label}\" comes from {}; using it at sign-in is not enabled yet. Type the password.",
-                provider.name()
+            return Err(message(CardNote::new(
+                "ssh-auth-note-external",
+                "\"$label\" comes from $provider; using it at sign-in is not enabled yet. Type the password.",
+                [
+                    ("label", label.to_string()),
+                    ("provider", provider.name().to_string()),
+                ],
             )));
         }
         if p.host_key_first_use || p.host_key_status != Some(HostKeyStatus::Known) {
@@ -876,29 +959,43 @@ impl UiBroker {
             return Err(None);
         }
         if p.hop.host != s.host || p.hop.port != s.port || p.hop.user != s.user {
-            return Err(plain(format!(
-                "\"{label}\" belongs to {}@{}; this prompt is for {}@{}.",
-                s.user, s.host, p.hop.user, p.hop.host
+            return Err(message(CardNote::new(
+                "ssh-auth-note-scope",
+                "\"$label\" belongs to $saved; this prompt is for $target.",
+                [
+                    ("label", label.clone()),
+                    ("saved", format!("{}@{}", s.user, s.host)),
+                    ("target", format!("{}@{}", p.hop.user, p.hop.host)),
+                ],
             )));
         }
         if let Some(u) = &plan.username
             && *u != p.hop.user
         {
-            return Err(plain(format!(
-                "\"{label}\" is for user {u}; this sign-in is for {}.",
-                p.hop.user
+            return Err(message(CardNote::new(
+                "ssh-auth-note-user",
+                "\"$label\" is for user $saved; this sign-in is for $user.",
+                [
+                    ("label", label.to_string()),
+                    ("saved", u.clone()),
+                    ("user", p.hop.user.clone()),
+                ],
             )));
         }
         let Some(vault) = self.vault.clone() else {
-            return Err(plain(format!(
-                "The credential store isn't available, so \"{label}\" can't be used."
+            return Err(message(CardNote::new(
+                "ssh-auth-note-store-offline",
+                "The credential store isn't available, so \"$label\" can't be used.",
+                [("label", label.to_string())],
             )));
         };
         {
             let mut st = self.state();
             if !st.released.insert(p.hop.index) {
-                return Err(plain(format!(
-                    "\"{label}\" was already used on this connection."
+                return Err(message(CardNote::new(
+                    "ssh-auth-note-used",
+                    "\"$label\" was already used on this connection.",
+                    [("label", label.clone())],
                 )));
             }
         }
@@ -907,7 +1004,7 @@ impl UiBroker {
                 hop: p.hop.clone(),
                 credential: label.clone(),
             };
-            match self.ask(ask, None, None, RememberOffer::None).await {
+            match self.ask(ask, Vec::new(), None, RememberOffer::None).await {
                 Reply::Confirm(true) => {}
                 _ => return Err(None),
             }
@@ -931,8 +1028,10 @@ impl UiBroker {
             Ok(rt) => match rt.spawn_blocking(release).await {
                 Ok(r) => r,
                 Err(_) => {
-                    return Err(plain(format!(
-                        "Reading \"{label}\" failed unexpectedly. Type the password."
+                    return Err(message(CardNote::new(
+                        "ssh-auth-note-read-failed",
+                        "Reading \"$label\" failed unexpectedly. Type the password.",
+                        [("label", label.clone())],
                     )));
                 }
             },
@@ -954,37 +1053,49 @@ impl UiBroker {
                     });
                     Ok(secret)
                 }
-                Err(_) => Err(plain(format!(
-                    "\"{label}\" isn't valid text, so it can't be sent as a password. Type the password."
+                Err(_) => Err(message(CardNote::new(
+                    "ssh-auth-note-invalid-text",
+                    "\"$label\" isn't valid text, so it can't be sent as a password. Type the password.",
+                    [("label", label.clone())],
                 ))),
             },
             Err(jettyterm_vault::Error::Rejected(_)) => {
                 let mut st = self.state();
                 refused(&mut st);
                 st.refused.insert(p.hop.index);
-                Err(plain(rejected_text(label)))
+                Err(message(CardNote::rejected(label)))
             }
             Err(jettyterm_vault::Error::HostNotAllowed { host, .. }) => {
                 refused(&mut self.state());
-                Err(plain(format!(
-                    "\"{label}\" isn't allowed for {host} (its host list doesn't include it). Type the password or edit the credential."
+                Err(message(CardNote::new(
+                    "ssh-auth-note-host-scope",
+                    "\"$label\" isn't allowed for $host (its host list doesn't include it). Type the password or edit the credential.",
+                    [("label", label.to_string()), ("host", host)],
                 )))
             }
             Err(jettyterm_vault::Error::AnyHostToProd(_)) => {
                 refused(&mut self.state());
-                Err(plain(format!(
-                    "\"{label}\" allows any host, so it isn't sent to a PROD session. Type the password, or give the credential an explicit host list."
+                Err(message(CardNote::new(
+                    "ssh-auth-note-prod-scope",
+                    "\"$label\" allows any host, so it isn't sent to a PROD session. Type the password, or give the credential an explicit host list.",
+                    [("label", label.to_string())],
                 )))
             }
             Err(jettyterm_vault::Error::ScopeNotExact { host, .. }) => {
                 refused(&mut self.state());
-                Err(plain(format!(
-                    "\"{label}\" matches {host} only through a wildcard; a jump host gets only a credential that lists it exactly. Type the password or edit the credential."
+                Err(message(CardNote::new(
+                    "ssh-auth-note-jump-scope",
+                    "\"$label\" matches $host only through a wildcard; a jump host gets only a credential that lists it exactly. Type the password or edit the credential.",
+                    [("label", label.clone()), ("host", host)],
                 )))
             }
             Err(e) => {
                 refused(&mut self.state());
-                Err(plain(format!("\"{label}\" couldn't be used: {e}.")))
+                Err(message(CardNote::new(
+                    "ssh-auth-note-use-failed",
+                    "\"$label\" couldn't be used: $reason.",
+                    [("label", label.to_string()), ("reason", e.to_string())],
+                )))
             }
         }
     }
@@ -1227,7 +1338,7 @@ impl UiBroker {
                         user,
                         credential: label.clone(),
                     };
-                    match me.ask(ask, None, None, RememberOffer::None).await {
+                    match me.ask(ask, Vec::new(), None, RememberOffer::None).await {
                         Reply::Confirm(true) => {}
                         _ => return Err("proxy sign-in was not confirmed".into()),
                     }
@@ -1404,7 +1515,6 @@ fn looks_like_second_factor(p: &Prompt) -> bool {
 /// "Key file id_lab wasn't found; the server asks for a password instead." for configured key files that couldn't be
 /// used (BUG-056). Names only, never paths; control characters are dropped.
 pub(crate) fn key_files_text(files: &[(String, KeyFileProblem)], kind: PromptKindTag) -> String {
-    let clean = |n: &str| n.chars().filter(|c| !c.is_control()).collect::<String>();
     let mut out = String::new();
     for (name, problem) in files {
         let what = match problem {
@@ -1419,7 +1529,7 @@ pub(crate) fn key_files_text(files: &[(String, KeyFileProblem)], kind: PromptKin
         } else {
             "key file"
         };
-        out.push_str(&format!("{lead} {} {what}", clean(name)));
+        out.push_str(&format!("{lead} {} {what}", clean_key_name(name)));
     }
     out.push_str(match kind {
         PromptKindTag::Password => "; the server asks for a password instead.",
@@ -1428,10 +1538,44 @@ pub(crate) fn key_files_text(files: &[(String, KeyFileProblem)], kind: PromptKin
     out
 }
 
+fn clean_key_name(name: &str) -> String {
+    name.chars().filter(|c| !c.is_control()).collect()
+}
+
+fn key_file_notes(files: &[(String, KeyFileProblem)], kind: PromptKindTag) -> Vec<CardNote> {
+    let mut notes: Vec<_> = files
+        .iter()
+        .map(|(name, problem)| match problem {
+            KeyFileProblem::NotFound => CardNote::new(
+                "ssh-auth-note-key-missing",
+                "Key file $name wasn't found.",
+                [("name", clean_key_name(name))],
+            ),
+            KeyFileProblem::Unreadable => CardNote::new(
+                "ssh-auth-note-key-unreadable",
+                "Key file $name couldn't be read.",
+                [("name", clean_key_name(name))],
+            ),
+        })
+        .collect();
+    notes.push(match kind {
+        PromptKindTag::Password => CardNote::new(
+            "ssh-auth-note-key-fallback-password",
+            "The server asks for a password instead.",
+            [],
+        ),
+        _ => CardNote::new(
+            "ssh-auth-note-key-fallback-question",
+            "Signing in continues with the server's questions.",
+            [],
+        ),
+    });
+    notes
+}
+
 pub(crate) fn rejected_text(label: &str) -> String {
-    format!(
-        "Stored password for \"{label}\" was rejected; enter it manually or update it in Credentials."
-    )
+    let note = CardNote::rejected(label);
+    note.format(note.fallback)
 }
 
 impl Broker for UiBroker {
@@ -1456,7 +1600,7 @@ impl Broker for UiBroker {
                 credential: plan.label.clone(),
             };
             if !matches!(
-                self.ask(ask, None, None, RememberOffer::None).await,
+                self.ask(ask, Vec::new(), None, RememberOffer::None).await,
                 Reply::Confirm(true)
             ) {
                 return Err("SSH key use cancelled".into());
@@ -1547,10 +1691,7 @@ impl Broker for UiBroker {
         // A configured key file that couldn't be used is said once, with this hop's first password or
         // keyboard-interactive question: on its card, or as a pane note when a stored secret answers it (BUG-056).
         let key_files = if secret_question {
-            self.state()
-                .key_files_unavailable
-                .remove(&p.hop.index)
-                .map(|f| key_files_text(&f, tag))
+            self.state().key_files_unavailable.remove(&p.hop.index)
         } else {
             None
         };
@@ -1558,7 +1699,7 @@ impl Broker for UiBroker {
             match self.try_release(&p, kbd_first).await {
                 Ok(secret) => {
                     if let Some(k) = key_files {
-                        self.note(NoteLevel::Warn, k);
+                        self.note(NoteLevel::Warn, key_files_text(&k, tag));
                     }
                     return if tag == PromptKindTag::Password {
                         Answer::Secret(secret)
@@ -1566,7 +1707,7 @@ impl Broker for UiBroker {
                         Answer::Responses(vec![secret])
                     };
                 }
-                Err(Some(ReleaseNote::Plain(text))) => note = Some(text),
+                Err(Some(ReleaseNote::Message(message))) => note = Some(message),
                 Err(Some(ReleaseNote::NewlyTrusted(label))) => {
                     newly_trusted_credential = Some(label)
                 }
@@ -1576,10 +1717,14 @@ impl Broker for UiBroker {
         if note.is_none() && p.attempt > 1 {
             let rejected = self.state().stored_rejected.get(&p.hop.index).cloned();
             note = Some(match rejected {
-                Some(label) if tag == PromptKindTag::Password => rejected_text(&label),
-                _ => format!(
-                    "The server didn't accept that. Attempt {} of {MAX_ATTEMPTS}.",
-                    p.attempt
+                Some(label) if tag == PromptKindTag::Password => CardNote::rejected(&label),
+                _ => CardNote::new(
+                    "ssh-auth-note-retry",
+                    "The server didn't accept that. Attempt $attempt of $limit.",
+                    [
+                        ("attempt", p.attempt.to_string()),
+                        ("limit", MAX_ATTEMPTS.to_string()),
+                    ],
                 ),
             });
         }
@@ -1590,20 +1735,18 @@ impl Broker for UiBroker {
             || (p.attempt == 2 && self.state().stored_rejected.contains_key(&p.hop.index));
         if matches!(offer, RememberOffer::Update { .. }) && saved_just_refused {
             newly_trusted_credential = None;
-            note = Some(jettyterm_vault::remember::refused_text(&p.hop.user));
+            note = Some(CardNote::refused(&p.hop.user));
         }
-        if let Some(k) = key_files {
-            note = Some(match note {
-                Some(n) => format!("{k} {n}"),
-                None => k,
-            });
-        }
+        let mut notes = key_files
+            .map(|files| key_file_notes(&files, tag))
+            .unwrap_or_default();
+        notes.extend(note);
         let save = (p.hop.clone(), p.host_key.clone());
         let prompt = p.clone();
         match self
             .ask(
                 Ask::Ssh(Box::new(p)),
-                note,
+                notes,
                 newly_trusted_credential,
                 offer.clone(),
             )
@@ -1882,7 +2025,7 @@ mod tests {
             loop {
                 match rx.blocking_recv()? {
                     Request::Card(c) => {
-                        let n = c.note.clone();
+                        let n = c.note_text();
                         c.answer(Reply::Answer(Answer::Cancel));
                         return n;
                     }
@@ -1897,6 +2040,27 @@ mod tests {
             .enable_all()
             .build()
             .unwrap()
+    }
+
+    #[test]
+    fn auth_note_values_are_inserted_once_and_can_be_reordered() {
+        let note = CardNote::new(
+            "ssh-auth-note-scope",
+            "\"$label\" belongs to $saved; this prompt is for $target.",
+            [
+                ("label", "secret $target".to_owned()),
+                ("saved", "ops@old".to_owned()),
+                ("target", "ops@new".to_owned()),
+            ],
+        );
+        assert_eq!(
+            note.format(note.fallback),
+            "\"secret $target\" belongs to ops@old; this prompt is for ops@new."
+        );
+        assert_eq!(
+            note.format("本次登录为 $target。「$label」属于 $saved。"),
+            "本次登录为 ops@new。「secret $target」属于 ops@old。"
+        );
     }
 
     /// BUG-056: a configured key file that couldn't be used is named on the hop's password card, once.
@@ -1924,7 +2088,7 @@ mod tests {
         let note = pane.join().unwrap().expect("a note on the card");
         assert_eq!(
             note,
-            "Key file mxqa_ed25519 wasn't found; the server asks for a password instead."
+            "Key file mxqa_ed25519 wasn't found. The server asks for a password instead."
         );
         assert!(b.state().key_files_unavailable.is_empty(), "said once");
     }
@@ -2107,7 +2271,7 @@ mod tests {
             loop {
                 match rx.blocking_recv() {
                     Some(Request::Card(c)) => {
-                        let seen = (c.note.clone(), c.remember.clone());
+                        let seen = (c.note_text(), c.remember.clone());
                         let r = reply(&c);
                         c.answer(r);
                         return (seen.0, seen.1, rx);

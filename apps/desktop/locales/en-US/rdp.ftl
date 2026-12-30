@@ -11,6 +11,27 @@ rdp-closed-reason = Disconnected: $reason
 rdp-reconnect = Reconnect
 rdp-legacy = Reconnect with legacy graphics
 rdp-cancel = Cancel
+rdp-cert-trust-warning = If you trust it, your password will be sent to this computer. Compare the fingerprint with the one its administrator sees (Remote Desktop certificate).
+rdp-cert-trust-action = Trust for this host and port
+
+rdp-cert-changed-host = The certificate of %host% differs from the one you trusted. JettyTerm stopped before sending any credentials.
+rdp-cert-changed-recovery = If the server's certificate was replaced on purpose, remove the line “%record%” from %file% and connect again.
+rdp-cert-back = Back
+rdp-cert-already-trusted = A certificate is already trusted for %host%. Reconnect and follow the certificate changed prompt if it appears.
+rdp-cert-trusted-connect = Certificate trusted for this host and port. Press Connect.
+rdp-tls-downgrade-host = %host% signed in with Network Level Authentication (NLA) before and now requests TLS-only sign-in. No credentials were sent.
+rdp-tls-downgrade-warning = Cancel if the server was not deliberately reconfigured. Someone may be interfering with the connection.
+rdp-tls-confirm-host = %host% signs in over TLS without Network Level Authentication (NLA). The certificate was verified. No credentials were sent.
+rdp-tls-confirm-warning = Without NLA the password is protected only by that certificate. Whoever holds it receives the password. JettyTerm asks once for this host and port.
+rdp-tls-production = PROD: %host% is a production host.
+rdp-tls-downgrade-continue = Continue without NLA anyway
+rdp-tls-confirm-continue = Continue without NLA
+rdp-tls-downgrade-password = Continue anyway: sign in with the password
+rdp-tls-confirm-password = Sign in without NLA with the password
+rdp-tls-sign-in-screen = Use the server's sign-in screen
+rdp-tls-downgrade-title = This server used NLA before
+rdp-tls-confirm-title = No Network Level Authentication
+
 rdp-builtin = RDP · built-in
 rdp-connecting = Connecting…
 rdp-tls = Checking the server's certificate…

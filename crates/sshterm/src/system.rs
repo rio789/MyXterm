@@ -21,7 +21,9 @@
 //! master's pid, which must be the pane's `ssh` or its ControlPersist child. A password is never stored when any
 //! other question came after it (the server may have refused it and moved to another method).
 
-use crate::broker::{Ask, Card, Note, NoteLevel, RememberOffer, Reply, Request, SignIn, Vault};
+use crate::broker::{
+    Ask, Card, CardNote, Note, NoteLevel, RememberOffer, Reply, Request, SignIn, Vault,
+};
 use jettyterm_ssh::{Answer, HopLabel, Secret};
 use jettyterm_vault::Destination;
 use jettyterm_vault::askpass::{self, Accepted, Canceller, Expected, Incoming, Listener};
@@ -532,8 +534,12 @@ impl Core {
         }
         if note.is_none() && self.attempts > 1 {
             note = Some(match &self.rejected_label {
-                Some(label) if self.attempts == 2 => crate::broker::rejected_text(label),
-                _ => format!("The server didn't accept that. Attempt {}.", self.attempts),
+                Some(label) if self.attempts == 2 => CardNote::rejected(label),
+                _ => CardNote::new(
+                    "ssh-auth-note-system-retry",
+                    "The server didn't accept that. Attempt $attempt.",
+                    [("attempt", self.attempts.to_string())],
+                ),
             });
         }
         let offer = self.remember_offer(&hop);
@@ -541,13 +547,13 @@ impl Core {
         if matches!(offer, RememberOffer::Update { .. })
             && (self.attempts == 1 || (self.attempts == 2 && self.rejected_label.is_some()))
         {
-            note = Some(jettyterm_vault::remember::refused_text(&hop.user));
+            note = Some(CardNote::refused(&hop.user));
         }
         let (reply, rx) = oneshot::channel();
         drop(rx);
         let card = Card {
             ask: Ask::SystemPassword { hop: hop.clone() },
-            note,
+            notes: note.into_iter().collect(),
             newly_trusted_credential: None,
             remember: offer.clone(),
             reply,
@@ -601,28 +607,34 @@ impl Core {
         &mut self,
         hop: &HopLabel,
         ask: &mut dyn FnMut(Card) -> Reply,
-    ) -> Result<Secret, Option<String>> {
+    ) -> Result<Secret, Option<CardNote>> {
         let Some(plan) = self.plan.target.clone() else {
             return Err(None);
         };
         let label = plan.label.clone();
-        let refuse = |me: &mut Core, text: String| {
+        let refuse = |me: &mut Core, note: CardNote| {
             me.refused = true;
-            Err(Some(text))
+            Err(Some(note))
         };
         if let Some(provider) = plan.external {
             return refuse(
                 self,
-                format!(
-                    "\"{label}\" comes from {}; using it at sign-in is not enabled yet. Type the password.",
-                    provider.name()
+                CardNote::new(
+                    "ssh-auth-note-external",
+                    "\"$label\" comes from $provider; using it at sign-in is not enabled yet. Type the password.",
+                    [
+                        ("label", label.to_string()),
+                        ("provider", provider.name().to_string()),
+                    ],
                 ),
             );
         }
         let r = self.resolved.clone().ok_or(None)?;
         if self.host_key_asked || !r.host_key_known || !r.strict {
-            return Err(Some(format!(
-                "\"{label}\" wasn't sent automatically because ssh couldn't check this host's key against a key known before this connection. Type the password this time."
+            return Err(Some(CardNote::new(
+                "ssh-auth-note-system-host-key",
+                "\"$label\" wasn't sent automatically because ssh couldn't check this host's key against a key known before this connection. Type the password this time.",
+                [("label", label.clone())],
             )));
         }
         if let Some(u) = &plan.username
@@ -630,15 +642,22 @@ impl Core {
         {
             return refuse(
                 self,
-                format!(
-                    "\"{label}\" is for user {u}; this sign-in is for {}.",
-                    hop.user
+                CardNote::new(
+                    "ssh-auth-note-user",
+                    "\"$label\" is for user $saved; this sign-in is for $user.",
+                    [
+                        ("label", label.to_string()),
+                        ("saved", u.clone()),
+                        ("user", hop.user.clone()),
+                    ],
                 ),
             );
         }
         let Some(vault) = self.vault.clone() else {
-            return Err(Some(format!(
-                "The credential store isn't available, so \"{label}\" can't be used."
+            return Err(Some(CardNote::new(
+                "ssh-auth-note-store-offline",
+                "The credential store isn't available, so \"$label\" can't be used.",
+                [("label", label.to_string())],
             )));
         };
         let unfinished = incomplete().contains(&plan.id);
@@ -650,9 +669,7 @@ impl Core {
                     hop: hop.clone(),
                     credential: label.clone(),
                 },
-                note: unfinished.then(|| {
-                    "The last sign-in with it didn't finish (ssh ended before signing in), so it may be wrong.".to_string()
-                }),
+                notes: unfinished.then(|| CardNote::new("ssh-auth-note-unfinished", "The last sign-in with it didn't finish (ssh ended before signing in), so it may be wrong.", [])).into_iter().collect(),
                 newly_trusted_credential: None,
                 remember: RememberOffer::None,
                 reply,
@@ -683,30 +700,43 @@ impl Core {
                     }
                     None => refuse(
                         self,
-                        format!(
-                            "\"{label}\" can't be passed to ssh as a password (not one line of text). Type the password."
+                        CardNote::new(
+                            "ssh-auth-note-system-invalid-text",
+                            "\"$label\" can't be passed to ssh as a password (not one line of text). Type the password.",
+                            [("label", label.clone())],
                         ),
                     ),
                 }
             }
             Err(jettyterm_vault::Error::Rejected(_)) => {
-                let text = crate::broker::rejected_text(&label);
+                let note = CardNote::rejected(&label);
                 self.server_refused = true;
-                refuse(self, text)
+                refuse(self, note)
             }
             Err(jettyterm_vault::Error::HostNotAllowed { host, .. }) => refuse(
                 self,
-                format!(
-                    "\"{label}\" isn't allowed for {host} (its host list doesn't include it). Type the password or edit the credential."
+                CardNote::new(
+                    "ssh-auth-note-host-scope",
+                    "\"$label\" isn't allowed for $host (its host list doesn't include it). Type the password or edit the credential.",
+                    [("label", label.to_string()), ("host", host)],
                 ),
             ),
             Err(jettyterm_vault::Error::AnyHostToProd(_)) => refuse(
                 self,
-                format!(
-                    "\"{label}\" allows any host, so it isn't sent to a PROD session. Type the password, or give the credential an explicit host list."
+                CardNote::new(
+                    "ssh-auth-note-prod-scope",
+                    "\"$label\" allows any host, so it isn't sent to a PROD session. Type the password, or give the credential an explicit host list.",
+                    [("label", label.to_string())],
                 ),
             ),
-            Err(e) => refuse(self, format!("\"{label}\" couldn't be used: {e}.")),
+            Err(e) => refuse(
+                self,
+                CardNote::new(
+                    "ssh-auth-note-use-failed",
+                    "\"$label\" couldn't be used: $reason.",
+                    [("label", label.to_string()), ("reason", e.to_string())],
+                ),
+            ),
         }
     }
 
@@ -1107,7 +1137,7 @@ mod tests {
                     _ => "other".into(),
                 };
                 self.seen
-                    .push((kind, card.note.clone(), card.remember.clone()));
+                    .push((kind, card.note_text(), card.remember.clone()));
                 if self.replies.is_empty() {
                     Reply::Answer(Answer::Cancel)
                 } else {

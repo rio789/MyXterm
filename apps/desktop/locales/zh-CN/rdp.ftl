@@ -11,6 +11,27 @@ rdp-closed-reason = 连接已断开，原因：$reason
 rdp-reconnect = 重新连接
 rdp-legacy = 使用传统图形模式重连
 rdp-cancel = 取消
+rdp-cert-trust-warning = 若信任此证书，密码将发送到这台远程计算机。请先与管理员核对远程桌面证书的指纹。
+rdp-cert-trust-action = 信任此主机和端口的证书
+
+rdp-cert-changed-host = %host% 提供的证书与您已信任的证书不同。JettyTerm 已停止连接，尚未发送任何凭据。
+rdp-cert-changed-recovery = 如果管理员有意更换了服务器证书，请从 %file% 中删除「%record%」这一行，再重新连接。
+rdp-cert-back = 返回
+rdp-cert-already-trusted = %host% 已有受信任的证书。请重新连接，并在出现证书变更提示时按提示处理。
+rdp-cert-trusted-connect = 已信任此主机和端口的证书。请点击「连接」。
+rdp-tls-downgrade-host = %host% 此前使用网络级别身份验证（NLA）登录，本次仅使用 TLS。尚未发送任何凭据。
+rdp-tls-downgrade-warning = 如果服务器未被主动重新配置，连接可能受到干扰，请取消。只有确认服务器已重新配置后才继续。
+rdp-tls-confirm-host = %host% 使用 TLS 登录，未启用网络级别身份验证（NLA）。证书已验证，尚未发送任何凭据。
+rdp-tls-confirm-warning = 缺少 NLA 时，密码仅由该证书保护，证书持有者会收到密码。JettyTerm 对此主机和端口只询问一次。
+rdp-tls-production = 生产环境：%host% 是生产主机。
+rdp-tls-downgrade-continue = 仍然在不使用 NLA 的情况下继续
+rdp-tls-confirm-continue = 不使用 NLA，继续
+rdp-tls-downgrade-password = 仍然继续并用密码登录
+rdp-tls-confirm-password = 使用密码登录（无 NLA）
+rdp-tls-sign-in-screen = 使用服务器登录界面
+rdp-tls-downgrade-title = 此服务器此前使用 NLA
+rdp-tls-confirm-title = 未启用网络级别身份验证
+
 rdp-builtin = RDP · 内置客户端
 rdp-connecting = 正在连接…
 rdp-tls = 正在验证服务器证书…

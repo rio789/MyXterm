@@ -1,0 +1,45 @@
+# RDP 和 VNC 共用的证书详情。
+remote-cert-subject = 证书主体
+remote-cert-issuer = 颁发者
+remote-cert-names = 主题备用名称
+remote-cert-no-names = （无）
+remote-cert-valid = 有效期
+remote-cert-valid-range = %from% 至 %until%
+remote-cert-unknown-date = 未知
+remote-cert-why = 验证失败原因
+remote-cert-reason-untrusted = 此证书未经本机信任的机构签发（可能是自签名证书，或由私有 CA 签发）。
+remote-cert-reason-expired = 证书已过期。
+remote-cert-reason-not-yet-valid = 证书尚未生效，也可能是本机时间有误。
+remote-cert-reason-name = 证书与此主机名不匹配。
+remote-cert-reason-revoked = 证书已被颁发者吊销。
+remote-cert-reason-signature = 无法验证证书签名。
+remote-cert-reason-invalid = 证书格式无效。
+remote-cert-reason-pin = 此证书与已信任的证书不一致。
+remote-cert-reason-system = 系统拒绝了此证书：%detail%
+
+remote-cert-untrusted-title = 不受信任的证书
+remote-cert-untrusted-host = 本机不信任 %host% 提供的证书。尚未发送任何凭据。
+remote-cert-changed-title = 证书已变更
+remote-cert-trusted-fingerprint = 已信任的指纹：%fingerprint%
+remote-cert-save-error = 无法保存受信任的证书：%detail%
+vnc-cert-trust-once = 仅信任本次连接
+vnc-cert-trust-always = 始终信任此主机和端口的证书
+vnc-cert-trust-warning = JettyTerm 将重新连接，并仅接受此证书。可仅信任本次连接，也可始终信任此主机和端口的证书。请先与管理员核对证书指纹。
+vnc-cert-trust-password = 服务器将收到密码本身。
+vnc-cert-changed-host = %host% 提供的证书与您已信任的证书不同。连接可能遭到拦截。尚未发送任何凭据。
+vnc-cert-changed-recovery = 如果管理员有意更换了服务器证书，请打开「编辑会话」并选择「忘记 TLS 记录…」。
+vnc-cert-not-connected = 未连接
+vnc-cert-retry = 当前连接无法使用此证书重试。请重新连接以再次查看证书。
+vnc-cert-trusted-title = 证书已受信任
+vnc-cert-trusted-reconnect = 已信任此主机和端口的证书。请重新连接。
+vnc-cert-already-trusted = %host% 已有受信任的证书。此操作无法替换已有证书。
+
+vnc-cert-downgrade-title = 此服务器此前使用 TLS
+vnc-cert-prod-title = 未连接：生产主机要求加密
+vnc-cert-downgrade-body = 服务器本次未提供 TLS（RFB 3.%version%，提供的认证方式：%offered%）。JettyTerm 已停止连接，尚未发送任何密码或输入。
+vnc-cert-downgrade-recovery = 如果确认服务器已重新配置，请打开「编辑会话」并选择「忘记 TLS 记录…」。
+vnc-cert-vencrypt-empty = 服务器未提供任何 VeNCrypt 认证方式。
+vnc-cert-vencrypt-no-x509 = 服务器的 VeNCrypt 认证方式未提供 X.509 证书。
+vnc-cert-offer-no-x509 = VeNCrypt（无 X.509 证书）
+vnc-cert-prod-policy = 生产环境要求加密连接。%reason% JettyTerm 已停止连接，尚未发送任何密码或输入。
+vnc-cert-required-policy = 此会话已启用「要求 TLS」。%reason% JettyTerm 已停止连接，尚未发送任何密码或输入。

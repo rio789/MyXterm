@@ -1,0 +1,45 @@
+# Certificate details shared by the RDP and VNC views.
+remote-cert-subject = Subject
+remote-cert-issuer = Issuer
+remote-cert-names = Names
+remote-cert-no-names = (none)
+remote-cert-valid = Validity
+remote-cert-valid-range = %from% to %until%
+remote-cert-unknown-date = Unknown
+remote-cert-why = Reason
+remote-cert-reason-untrusted = Not signed by an authority this computer trusts (self-signed, or a private CA).
+remote-cert-reason-expired = Expired.
+remote-cert-reason-not-yet-valid = Not valid yet (or this computer's clock is wrong).
+remote-cert-reason-name = Not issued for this host name.
+remote-cert-reason-revoked = Revoked by its issuer.
+remote-cert-reason-signature = Its signature can't be checked.
+remote-cert-reason-invalid = Not a valid certificate.
+remote-cert-reason-pin = The certificate differs from the trusted certificate.
+remote-cert-reason-system = The system refused it: %detail%
+
+remote-cert-untrusted-title = Untrusted certificate
+remote-cert-untrusted-host = This computer doesn't trust the certificate %host% presented. No credentials were sent.
+remote-cert-changed-title = Certificate changed
+remote-cert-trusted-fingerprint = Trusted fingerprint: %fingerprint%
+remote-cert-save-error = Couldn't save the trusted certificate: %detail%
+vnc-cert-trust-once = Trust once
+vnc-cert-trust-always = Always trust for this host and port
+vnc-cert-trust-warning = JettyTerm reconnects and accepts only this certificate, either once or from now on for this host and port. Compare its fingerprint with the one its administrator sees.
+vnc-cert-trust-password = The server receives the password itself.
+vnc-cert-changed-host = %host% presented a different certificate from the one you trusted. Someone may be intercepting the connection. No credentials were sent.
+vnc-cert-changed-recovery = If the server's certificate was replaced on purpose, open Edit session and select Forget TLS record…
+vnc-cert-not-connected = Not connected
+vnc-cert-retry = This attempt can't be retried with the certificate. Reconnect to see it again.
+vnc-cert-trusted-title = Certificate trusted
+vnc-cert-trusted-reconnect = The certificate is trusted for this host and port. Reconnect to use it.
+vnc-cert-already-trusted = A certificate is already trusted for %host%. This action cannot replace it.
+
+vnc-cert-downgrade-title = This server used TLS before
+vnc-cert-prod-title = Not connected: PROD needs encryption
+vnc-cert-downgrade-body = It now offers no TLS (RFB 3.%version%, offers: %offered%). JettyTerm stopped before sending a password or any input.
+vnc-cert-downgrade-recovery = If the server was really reconfigured: Edit session > Forget TLS record…
+vnc-cert-vencrypt-empty = The server's VeNCrypt list is empty.
+vnc-cert-vencrypt-no-x509 = The server's VeNCrypt offers no X.509 certificate.
+vnc-cert-offer-no-x509 = VeNCrypt without X.509
+vnc-cert-prod-policy = PROD never connects without encryption. %reason% JettyTerm stopped before sending a password or any input.
+vnc-cert-required-policy = This session requires TLS (Require TLS is on). %reason% JettyTerm stopped before sending a password or any input.

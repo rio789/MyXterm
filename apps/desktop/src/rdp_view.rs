@@ -2789,19 +2789,28 @@ impl RdpView {
         self.phase = Phase::Card;
         match saved {
             Ok(false) => {
-                self.card_error = Some(format!(
-                    "A certificate is already trusted for {}. JettyTerm doesn't replace it from here: connect \
-                     again, and if the certificate changed, follow the changed-certificate card.",
-                    self.address()
-                ));
+                self.card_error = Some(tr(cx, "rdp-cert-already-trusted", "A certificate is already trusted for %host%. Reconnect and follow the certificate changed prompt if it appears.")
+                    .replace("%host%", &self.address()));
             }
             Ok(true) => {
                 // Connecting again is the user's next, explicit step. No password was read or sent: the typed one
                 // is still in its field, a saved credential was not touched.
-                self.card_error =
-                    Some("Certificate trusted for this host and port. Press Connect.".into());
+                self.card_error = Some(tr(
+                    cx,
+                    "rdp-cert-trusted-connect",
+                    "Certificate trusted for this host and port. Press Connect.",
+                ));
             }
-            Err(e) => self.card_error = Some(format!("Couldn't save the trusted certificate: {e}")),
+            Err(e) => {
+                self.card_error = Some(
+                    tr(
+                        cx,
+                        "remote-cert-save-error",
+                        "Couldn't save the trusted certificate: %detail%",
+                    )
+                    .replace("%detail%", &e),
+                )
+            }
         }
         cx.notify();
     }
@@ -3604,11 +3613,39 @@ fn stage_text(s: Stage, cx: &gpui::App) -> String {
     }
 }
 
-fn when(ts: Option<i64>) -> String {
+fn when(ts: Option<i64>, cx: &App) -> String {
     match ts.and_then(|t| jiff::Timestamp::from_second(t).ok()) {
         Some(t) => t.strftime("%Y-%m-%d").to_string(),
-        None => "?".into(),
+        None => tr(cx, "remote-cert-unknown-date", "Unknown"),
     }
+}
+
+fn cert_reason(error: &str, cx: &App) -> String {
+    // The helpers send the verifier's English description over the wire.
+    let key = match error {
+        "Not signed by an authority this computer trusts (self-signed, or a private CA)." => {
+            "remote-cert-reason-untrusted"
+        }
+        "Expired." => "remote-cert-reason-expired",
+        "Not valid yet (or this computer's clock is wrong)." => "remote-cert-reason-not-yet-valid",
+        "Not issued for this host name." => "remote-cert-reason-name",
+        "Revoked by its issuer." => "remote-cert-reason-revoked",
+        "Its signature can't be checked." => "remote-cert-reason-signature",
+        "Not a valid certificate." => "remote-cert-reason-invalid",
+        "does not match the pinned certificate" => "remote-cert-reason-pin",
+        _ => {
+            return match error.strip_prefix("The system refused it: ") {
+                Some(detail) => tr(
+                    cx,
+                    "remote-cert-reason-system",
+                    "The system refused it: %detail%",
+                )
+                .replace("%detail%", detail),
+                None => error.into(),
+            };
+        }
+    };
+    tr(cx, key, error)
 }
 
 impl RdpView {
@@ -4038,8 +4075,8 @@ impl RdpView {
         }))
     }
 
-    pub(crate) fn cert_lines(info: &CertInfo) -> gpui::Div {
-        let row = |k: &'static str, v: String| {
+    pub(crate) fn cert_lines(info: &CertInfo, cx: &App) -> gpui::Div {
+        let row = |k: String, v: String| {
             div()
                 .flex()
                 .gap_2()
@@ -4057,22 +4094,35 @@ impl RdpView {
             .flex_col()
             .gap(px(4.0))
             .text_size(px(size::UI_SECONDARY))
-            .child(row("Subject", info.subject.clone()))
-            .child(row("Issuer", info.issuer.clone()))
             .child(row(
-                "Names",
+                tr(cx, "remote-cert-subject", "Subject"),
+                info.subject.clone(),
+            ))
+            .child(row(
+                tr(cx, "remote-cert-issuer", "Issuer"),
+                info.issuer.clone(),
+            ))
+            .child(row(
+                tr(cx, "remote-cert-names", "Names"),
                 if info.sans.is_empty() {
-                    "(none)".into()
+                    tr(cx, "remote-cert-no-names", "(none)")
                 } else {
                     info.sans.join(", ")
                 },
             ))
             .child(row(
-                "Valid",
-                format!("{} to {}", when(info.not_before), when(info.not_after)),
+                tr(cx, "remote-cert-valid", "Validity"),
+                tr(cx, "remote-cert-valid-range", "%from% to %until%")
+                    .replace("%from%", &when(info.not_before, cx))
+                    .replace("%until%", &when(info.not_after, cx)),
             ))
-            .child(row("Why", info.error.clone()))
-            .child(row("SHA-256", fingerprint_hex(&info.sha256)).font_family(theme::MONO_FONT))
+            .child(row(
+                tr(cx, "remote-cert-why", "Reason"),
+                cert_reason(&info.error, cx),
+            ))
+            .child(
+                row("SHA-256".into(), fingerprint_hex(&info.sha256)).font_family(theme::MONO_FONT),
+            )
     }
 
     fn trust_card(&self, info: &CertInfo, cx: &mut Context<Self>) -> gpui::Div {
@@ -4081,16 +4131,13 @@ impl RdpView {
             .flex_col()
             .gap_2()
             .child(Self::note(
-                format!(
-                    "This computer doesn't trust the certificate {} presented. Nothing was sent.",
-                    self.address()
-                ),
+                tr(cx, "remote-cert-untrusted-host", "This computer doesn't trust the certificate %host% presented. No credentials were sent.")
+                    .replace("%host%", &self.address()),
                 color::TEXT_SECONDARY,
             ))
-            .child(Self::cert_lines(info))
+            .child(Self::cert_lines(info, cx))
             .child(Self::note(
-                "If you trust it, your password will be sent to this computer. Compare the fingerprint with \
-                 the one its administrator sees (Remote Desktop certificate).",
+                tr(cx, "rdp-cert-trust-warning", "If you trust it, your password will be sent to this computer. Compare the fingerprint with the one its administrator sees (Remote Desktop certificate)."),
                 color::WARN,
             ))
             // No default button: Enter does nothing here (UI_SPEC §5).
@@ -4103,7 +4150,7 @@ impl RdpView {
                         crate::workspace::Workspace::button(
                             "rdp-trust",
                             "",
-                            "Trust for this host and port",
+                            tr(cx, "rdp-cert-trust-action", "Trust for this host and port"),
                             false,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.trust(cx))),
@@ -4116,7 +4163,10 @@ impl RdpView {
                             })),
                     ),
             );
-        self.card_frame("Untrusted certificate".into(), body)
+        self.card_frame(
+            tr(cx, "remote-cert-untrusted-title", "Untrusted certificate"),
+            body,
+        )
     }
 
     /// TLS without NLA, first time for this host or after NLA was seen (RDP_TLS_GFX_R1 A-1/A-2). No default button.
@@ -4131,44 +4181,43 @@ impl RdpView {
         if downgrade {
             body = body
                 .child(Self::note(
-                    format!(
-                        "{} signed in with Network Level Authentication (NLA) before, and now asks for a sign-in \
-                         without it (it selected TLS only). Nothing was sent.",
-                        self.address()
-                    ),
+                    tr(cx, "rdp-tls-downgrade-host", "%host% signed in with Network Level Authentication (NLA) before and now requests TLS-only sign-in. No credentials were sent.").replace("%host%", &self.address()),
                     color::ERROR,
                 ))
                 .child(Self::note(
-                    "If nothing was changed on that server on purpose, something on the network may be \
-                     interfering: cancel. Continue only if you know the server was reconfigured.",
+                    tr(cx, "rdp-tls-downgrade-warning", "Cancel if the server was not deliberately reconfigured. Someone may be interfering with the connection."),
                     color::WARN,
                 ));
         } else {
             body = body
                 .child(Self::note(
-                    format!(
-                        "{} signs in without Network Level Authentication (NLA): it selected TLS only (xrdp, for \
-                         example, works this way). Its certificate was verified. Nothing was sent.",
-                        self.address()
-                    ),
+                    tr(cx, "rdp-tls-confirm-host", "%host% signs in over TLS without Network Level Authentication (NLA). The certificate was verified. No credentials were sent.").replace("%host%", &self.address()),
                     color::TEXT_SECONDARY,
                 ))
                 .child(Self::note(
-                    "Without NLA the password is protected only by that certificate: whoever holds it receives \
-                     the password. JettyTerm asks once for this host and port.",
+                    tr(cx, "rdp-tls-confirm-warning", "Without NLA the password is protected only by that certificate. Whoever holds it receives the password. JettyTerm asks once for this host and port."),
                     color::WARN,
                 ));
         }
         if self.prod {
             body = body.child(Self::note(
-                format!("PROD: {} is a production host.", self.address()),
+                tr(
+                    cx,
+                    "rdp-tls-production",
+                    "PROD: %host% is a production host.",
+                )
+                .replace("%host%", &self.address()),
                 color::PROD_TEXT,
             ));
         }
         let go = if downgrade {
-            "Continue without NLA anyway"
+            tr(
+                cx,
+                "rdp-tls-downgrade-continue",
+                "Continue without NLA anyway",
+            )
         } else {
-            "Continue without NLA"
+            tr(cx, "rdp-tls-confirm-continue", "Continue without NLA")
         };
         let mut buttons = div().flex().flex_wrap().gap_2();
         if has_secret {
@@ -4178,9 +4227,17 @@ impl RdpView {
                         "rdp-tls-send",
                         "",
                         if downgrade {
-                            "Continue anyway: sign in with the password"
+                            tr(
+                                cx,
+                                "rdp-tls-downgrade-password",
+                                "Continue anyway: sign in with the password",
+                            )
                         } else {
-                            "Sign in without NLA with the password"
+                            tr(
+                                cx,
+                                "rdp-tls-confirm-password",
+                                "Sign in without NLA with the password",
+                            )
                         },
                         false,
                     )
@@ -4190,7 +4247,11 @@ impl RdpView {
                     crate::workspace::Workspace::button(
                         "rdp-tls-screen",
                         "",
-                        "Use the server's sign-in screen",
+                        tr(
+                            cx,
+                            "rdp-tls-sign-in-screen",
+                            "Use the server's sign-in screen",
+                        ),
                         false,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.accept_tls(false, cx))),
@@ -4211,11 +4272,15 @@ impl RdpView {
             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
         );
         let title = if downgrade {
-            "This server used NLA before"
+            tr(cx, "rdp-tls-downgrade-title", "This server used NLA before")
         } else {
-            "No Network Level Authentication"
+            tr(
+                cx,
+                "rdp-tls-confirm-title",
+                "No Network Level Authentication",
+            )
         };
-        self.card_frame(title.into(), body.child(buttons))
+        self.card_frame(title, body.child(buttons))
     }
 
     fn changed_card(
@@ -4232,34 +4297,33 @@ impl RdpView {
             .flex_col()
             .gap_2()
             .child(Self::note(
-                format!(
-                    "The certificate of {} is not the one you trusted. JettyTerm stopped before sending anything.",
-                    self.address()
-                ),
+                tr(cx, "rdp-cert-changed-host", "The certificate of %host% differs from the one you trusted. JettyTerm stopped before sending any credentials.")
+                    .replace("%host%", &self.address()),
                 color::ERROR,
             ))
             .child(
-                Self::note(format!("Trusted:   {}", fingerprint_hex(pinned)), color::TEXT_SECONDARY)
+                Self::note(tr(cx, "remote-cert-trusted-fingerprint", "Trusted fingerprint: %fingerprint%").replace("%fingerprint%", &fingerprint_hex(pinned)), color::TEXT_SECONDARY)
                     .font_family(theme::MONO_FONT),
             )
-            .child(Self::cert_lines(presented))
+            .child(Self::cert_lines(presented, cx))
             .child(Self::note(
-                format!(
-                    "If the server's certificate was replaced on purpose, remove the line \u{201c}rdp {}\u{201d} \
-                     from {file} and connect again.",
-                    self.address().to_ascii_lowercase()
-                ),
+                tr(cx, "rdp-cert-changed-recovery", "If the server's certificate was replaced on purpose, remove the line “%record%” from %file% and connect again.")
+                    .replace("%record%", &format!("rdp {}", self.address().to_ascii_lowercase()))
+                    .replace("%file%", &file),
                 color::TEXT_TERTIARY,
             ))
             .child(
-                crate::workspace::Workspace::button("rdp-changed-back", "", "Back", false).on_click(
+                crate::workspace::Workspace::button("rdp-changed-back", "", tr(cx, "rdp-cert-back", "Back"), false).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.phase = Phase::Card;
                         cx.notify();
                     }),
                 ),
             );
-        self.card_frame("Certificate changed".into(), body)
+        self.card_frame(
+            tr(cx, "remote-cert-changed-title", "Certificate changed"),
+            body,
+        )
     }
 
     fn connecting_card(&self, s: Stage, cx: &mut Context<Self>) -> gpui::Div {
@@ -6346,6 +6410,49 @@ mod pane_ui_tests {
             Ok(RdpEvent::Notification(ToastLevel::Success, _))
         ));
         assert!(events.try_recv().is_err());
+    }
+
+    #[gpui::test]
+    fn certificate_card_follows_language(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+
+        let untrusted =
+            "Not signed by an authority this computer trusts (self-signed, or a private CA).";
+        let detail = r#"server said "unknown"\u{202e}"#;
+        let system_error = format!("The system refused it: {detail}");
+        cx.update(|cx| {
+            install_initial_language(Language::SimplifiedChinese, cx);
+            assert_eq!(tr(cx, "remote-cert-untrusted-title", ""), "不受信任的证书");
+            assert_eq!(
+                tr(cx, "rdp-cert-trust-action", ""),
+                "信任此主机和端口的证书"
+            );
+            assert_eq!(
+                tr(cx, "remote-cert-untrusted-host", "").replace("%host%", "test.example:3390"),
+                "本机不信任 test.example:3390 提供的证书。尚未发送任何凭据。"
+            );
+            assert!(cert_reason(untrusted, cx).contains("自签名证书"));
+            assert_eq!(
+                cert_reason(&system_error, cx),
+                format!("系统拒绝了此证书：{detail}")
+            );
+            assert_eq!(cert_reason("platform E42", cx), "platform E42");
+            assert_eq!(when(None, cx), "未知");
+            assert_eq!(when(Some(0), cx), "1970-01-01");
+
+            change_language_in_memory(Language::English, cx);
+            assert_eq!(
+                tr(cx, "remote-cert-untrusted-title", ""),
+                "Untrusted certificate"
+            );
+            assert_eq!(
+                tr(cx, "rdp-cert-trust-action", ""),
+                "Trust for this host and port"
+            );
+            assert_eq!(cert_reason(untrusted, cx), untrusted);
+            assert_eq!(cert_reason(&system_error, cx), system_error);
+            assert_eq!(when(None, cx), "Unknown");
+        });
     }
 
     #[gpui::test]

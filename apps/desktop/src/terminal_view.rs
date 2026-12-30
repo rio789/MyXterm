@@ -6315,7 +6315,7 @@ mod type_ahead_tests {
             let host_key = matches!(kind, PromptKind::HostKey { .. });
             let (term, wire, tx, cx) = pane(cx);
             type_line(&term, cx, "hunter2", true);
-            let (card, reply) = Card::for_test(ask(kind), None, RememberOffer::None);
+            let (card, reply) = Card::for_test(ask(kind), Vec::new(), RememberOffer::None);
             tx.try_send(Request::Card(card)).expect("queue");
             settle(cx);
             let auth = term.read_with(cx, |t, _| t.auth.clone().expect("sign-in pane"));

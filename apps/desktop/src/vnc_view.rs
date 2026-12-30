@@ -1943,8 +1943,8 @@ impl VncView {
                 Some(r) => self.start(Attempt::Trusting(r), window, cx),
                 None => self.end(
                     ended_card(
-                        "Not connected",
-                        "This attempt can't be retried with the certificate. Reconnect to see it again.",
+                        &tr(cx, "vnc-cert-not-connected", "Not connected"),
+                        tr(cx, "vnc-cert-retry", "This attempt can't be retried with the certificate. Reconnect to see it again."),
                         &[Button::Reconnect, Button::Close],
                     ),
                     None,
@@ -1971,8 +1971,8 @@ impl VncView {
                 Some(r) => self.start(Attempt::Trusting(r), window, cx),
                 None => self.end(
                     ended_card(
-                        "Certificate trusted",
-                        "The certificate is trusted for this host and port. Reconnect to use it.",
+                        &tr(cx, "vnc-cert-trusted-title", "Certificate trusted"),
+                        tr(cx, "vnc-cert-trusted-reconnect", "The certificate is trusted for this host and port. Reconnect to use it."),
                         &[Button::Reconnect, Button::Close],
                     ),
                     None,
@@ -1981,11 +1981,9 @@ impl VncView {
             },
             Ok(false) => self.end(
                 ended_card(
-                    "Not connected",
-                    format!(
-                        "A certificate is already trusted for {}. JettyTerm doesn't replace it from here.",
-                        self.address()
-                    ),
+                    &tr(cx, "vnc-cert-not-connected", "Not connected"),
+                    tr(cx, "vnc-cert-already-trusted", "A certificate is already trusted for %host%. This action cannot replace it.")
+                        .replace("%host%", &self.address()),
                     &[Button::Close],
                 ),
                 None,
@@ -1993,8 +1991,8 @@ impl VncView {
             ),
             Err(e) => self.end(
                 ended_card(
-                    "Not connected",
-                    format!("Couldn't save the trusted certificate: {e}"),
+                    &tr(cx, "vnc-cert-not-connected", "Not connected"),
+                    tr(cx, "remote-cert-save-error", "Couldn't save the trusted certificate: %detail%").replace("%detail%", &e),
                     &[Button::Close],
                 ),
                 None,
@@ -3023,12 +3021,20 @@ fn localized_protocol_error(body: &str, cx: &App) -> Option<String> {
 }
 
 fn localized_card_text(card: &Card, cx: &App) -> (String, String) {
+    let certificate_policy_body = localized_certificate_policy_body(&card.body, cx);
     let title = match card.title.as_str() {
         "Not a VNC server" => tr(cx, "vnc-card-not-vnc-title", &card.title),
         "The server refused the connection" => tr(cx, "vnc-card-refused-title", &card.title),
         "Connection closed" => tr(cx, "vnc-card-closed-title", &card.title),
         "TLS did not start" => tr(cx, "vnc-card-tls-start-title", &card.title),
         "TLS failed" => tr(cx, "vnc-card-tls-title", &card.title),
+        "This server used TLS before" => tr(cx, "vnc-cert-downgrade-title", &card.title),
+        "Not connected: PROD needs encryption" if certificate_policy_body.is_some() => {
+            tr(cx, "vnc-cert-prod-title", &card.title)
+        }
+        "Not connected" if certificate_policy_body.is_some() => {
+            tr(cx, "vnc-cert-not-connected", &card.title)
+        }
         "Sign-in locked" => tr(cx, "vnc-card-locked-title", &card.title),
         "Wrong password" => tr(cx, "vnc-card-password-title", &card.title),
         "Timed out" => tr(cx, "vnc-card-timeout-title", &card.title),
@@ -3108,9 +3114,76 @@ fn localized_card_text(card: &Card, cx: &App) -> (String, String) {
         _ => localized_protocol_error(&card.body, cx)
             .or_else(|| localized_tls_required_body(&card.body, cx))
             .or_else(|| localized_security_unsupported_body(&card.body, cx))
+            .or(certificate_policy_body)
             .unwrap_or_else(|| card.body.clone()),
     };
     (title, card_body)
+}
+
+fn localized_certificate_policy_body(body: &str, cx: &App) -> Option<String> {
+    if let Some(detail) = body.strip_prefix("It now offers no TLS (RFB 3.") {
+        let (version, offers) = detail.split_once(", offers: ")?;
+        let (offers, recovery) =
+            offers.split_once("). JettyTerm stopped before sending a password or any input.")?;
+        let mut message = tr(
+            cx,
+            "vnc-cert-downgrade-body",
+            "It now offers no TLS (RFB 3.%version%, offers: %offered%). JettyTerm stopped before sending a password or any input.",
+        )
+        .replace("%version%", version)
+        .replace("%offered%", &localized_security_offers(offers, cx));
+        if !recovery.is_empty() {
+            let recovery = recovery.strip_prefix(' ')?;
+            if recovery
+                != "If the server was really reconfigured: Edit session > Forget TLS record…"
+            {
+                return None;
+            }
+            message.push(' ');
+            message.push_str(&tr(cx, "vnc-cert-downgrade-recovery", recovery));
+        }
+        return Some(message);
+    }
+
+    let (prefix, detail) = if let Some(detail) =
+        body.strip_prefix("PROD never connects without encryption. ")
+    {
+        (
+            Some((
+                "vnc-cert-prod-policy",
+                "PROD never connects without encryption. %reason% JettyTerm stopped before sending a password or any input.",
+            )),
+            detail,
+        )
+    } else if let Some(detail) =
+        body.strip_prefix("This session requires TLS (Require TLS is on). ")
+    {
+        (
+            Some((
+                "vnc-cert-required-policy",
+                "This session requires TLS (Require TLS is on). %reason% JettyTerm stopped before sending a password or any input.",
+            )),
+            detail,
+        )
+    } else {
+        (None, body)
+    };
+    let detail = if prefix.is_some() {
+        detail.strip_suffix(" JettyTerm stopped before sending a password or any input.")?
+    } else {
+        detail
+    };
+    let reason = match detail {
+        "The server's VeNCrypt list is empty." => tr(cx, "vnc-cert-vencrypt-empty", detail),
+        "The server's VeNCrypt offers no X.509 certificate." => {
+            tr(cx, "vnc-cert-vencrypt-no-x509", detail)
+        }
+        _ => return None,
+    };
+    Some(match prefix {
+        Some((key, fallback)) => tr(cx, key, fallback).replace("%reason%", &reason),
+        None => reason,
+    })
 }
 
 fn ended_card(title: &str, body: impl Into<String>, buttons: &[Button]) -> Card {
@@ -3261,6 +3334,7 @@ fn localized_security_offers(offered: &str, cx: &App) -> String {
                 ),
                 "VNC password" => tr(cx, "vnc-security-vnc-password", "VNC password"),
                 "TLS (anonymous)" => tr(cx, "vnc-security-tls-anonymous", "TLS (anonymous)"),
+                "VeNCrypt without X.509" => tr(cx, "vnc-cert-offer-no-x509", name),
                 "nothing" => tr(cx, "vnc-security-nothing", "nothing"),
                 _ => name.to_owned(),
             }
@@ -3726,14 +3800,18 @@ impl VncView {
             ),
             self.card_button(
                 1,
-                "Trust once",
+                tr(cx, "vnc-cert-trust-once", "Trust once"),
                 ButtonKind::Secondary,
                 |this, window, cx| this.trust(false, window, cx),
                 cx,
             ),
             self.card_button(
                 2,
-                "Always trust for this host and port",
+                tr(
+                    cx,
+                    "vnc-cert-trust-always",
+                    "Always trust for this host and port",
+                ),
                 ButtonKind::Secondary,
                 |this, window, cx| this.trust(true, window, cx),
                 cx,
@@ -3745,27 +3823,27 @@ impl VncView {
             .flex_col()
             .gap_2()
             .child(chrome::note(
-                format!(
-                    "This computer doesn't trust the certificate {} presented. Nothing was sent.",
-                    self.address()
-                ),
+                tr(cx, "remote-cert-untrusted-host", "This computer doesn't trust the certificate %host% presented. No credentials were sent.")
+                    .replace("%host%", &self.address()),
                 color::TEXT_SECONDARY,
             ))
-            .child(crate::rdp_view::RdpView::cert_lines(info))
+            .child(crate::rdp_view::RdpView::cert_lines(info, cx))
             .child(chrome::note(
-                format!(
-                    "If you trust it, JettyTerm connects again and only accepts this certificate: once, or from now on \
-                     for this host and port.{} Compare the fingerprint with the one its administrator sees.",
-                    if plain_password {
-                        " The server receives the password itself."
-                    } else {
-                        ""
-                    }
-                ),
+                tr(cx, "vnc-cert-trust-warning", "JettyTerm reconnects and accepts only this certificate, either once or from now on for this host and port. Compare its fingerprint with the one its administrator sees."),
                 color::WARN,
             ))
+            .when(plain_password, |body| {
+                body.child(chrome::note(
+                    tr(cx, "vnc-cert-trust-password", "The server receives the password itself."),
+                    color::WARN,
+                ))
+            })
             .child(self.buttons_row(buttons));
-        chrome::card_frame(self.prod, "Untrusted certificate".into(), body)
+        chrome::card_frame(
+            self.prod,
+            tr(cx, "remote-cert-untrusted-title", "Untrusted certificate"),
+            body,
+        )
     }
 
     fn changed_card(
@@ -3776,7 +3854,7 @@ impl VncView {
     ) -> gpui::Div {
         let buttons = vec![self.card_button(
             0,
-            "Disconnect",
+            tr(cx, "vnc-button-disconnect", "Disconnect"),
             ButtonKind::Secondary,
             |this, _, cx| this.disconnect(cx),
             cx,
@@ -3786,30 +3864,31 @@ impl VncView {
             .flex_col()
             .gap_2()
             .child(chrome::note(
-                format!(
-                    "{} presented a different certificate from the one you trusted. Someone may be \
-                     intercepting the connection. Nothing was sent.",
-                    self.address()
-                ),
+                tr(cx, "vnc-cert-changed-host", "%host% presented a different certificate from the one you trusted. Someone may be intercepting the connection. No credentials were sent.")
+                    .replace("%host%", &self.address()),
                 color::ERROR,
             ))
             .child(
                 chrome::note(
-                    format!("Trusted: {}", jettyterm_tlstrust::fingerprint_hex(pinned)),
+                    tr(cx, "remote-cert-trusted-fingerprint", "Trusted fingerprint: %fingerprint%").replace("%fingerprint%", &jettyterm_tlstrust::fingerprint_hex(pinned)),
                     color::TEXT_TERTIARY,
                 )
                 .font_family(theme::MONO_FONT),
             )
-            .child(crate::rdp_view::RdpView::cert_lines(presented))
+            .child(crate::rdp_view::RdpView::cert_lines(presented, cx))
             // As the downgrade stop: the way to clear a pin is the session's, never offered for PROD.
             .when(!self.prod, |d| {
                 d.child(chrome::note(
-                    "If the server's certificate was really replaced: Edit session > Forget TLS record\u{2026}",
+                    tr(cx, "vnc-cert-changed-recovery", "If the server's certificate was replaced on purpose, open Edit session and select Forget TLS record…"),
                     color::TEXT_SECONDARY,
                 ))
             })
             .child(self.buttons_row(buttons));
-        chrome::card_frame(self.prod, "Certificate changed".into(), body)
+        chrome::card_frame(
+            self.prod,
+            tr(cx, "remote-cert-changed-title", "Certificate changed"),
+            body,
+        )
     }
 
     /// The security plate (VNC-UI-R4 M8): what the connection has once connected, else the policy in neutral text
@@ -4333,6 +4412,46 @@ mod tests {
         }
         assert!(apple_security_disclosure(Some(security::VNC_AUTH)).is_none());
         assert!(apple_security_disclosure(None).is_none());
+    }
+
+    #[gpui::test]
+    fn certificate_policy_cards_follow_language(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+
+        let mut context = policy::Context {
+            prod: false,
+            narrowed: Default::default(),
+            offered: None,
+            can_retry_without_tls: false,
+            minor: 8,
+            has_detail: false,
+        };
+        let cards = |context: &policy::Context| {
+            policy::card_for(FailKind::VeNCryptNoX509, &[0; 10], context)
+        };
+        let unoffered = cards(&context);
+        context.narrowed.pinned = true;
+        let downgrade = cards(&context);
+        cx.update(|cx| {
+            install_initial_language(Language::SimplifiedChinese, cx);
+            assert_eq!(
+                localized_card_text(&unoffered, cx),
+                (
+                    "未连接".into(),
+                    "服务器的 VeNCrypt 认证方式未提供 X.509 证书。".into()
+                )
+            );
+            let (title, body) = localized_card_text(&downgrade, cx);
+            assert_eq!(title, "此服务器此前使用 TLS");
+            assert!(body.contains("RFB 3.8"));
+            assert!(body.contains("VeNCrypt（无 X.509 证书）"));
+            assert!(body.contains("忘记 TLS 记录"));
+            change_language_in_memory(Language::English, cx);
+            assert_eq!(
+                localized_card_text(&downgrade, cx),
+                (downgrade.title, downgrade.body)
+            );
+        });
     }
 
     #[gpui::test]
