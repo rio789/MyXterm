@@ -167,7 +167,7 @@ scoop install myxterm/myxterm</code></pre>
       <ul data-i18n="fact">
         <li><strong>Сессии, настройки, туннели и журналы сессий:</strong> для переносимого .zip — папка <code>data</code> рядом с <code>myxterm.exe</code>; для .msi — <code>%APPDATA%\MyXterm</code> (например, <code>sessions.toml</code>, <code>settings.toml</code>, <code>tunnels.toml</code> и папка <code>logs</code>).</li>
         <li><strong>Доверенные SSH-хосты:</strong> <code>%USERPROFILE%\.ssh\known_hosts</code>, тот же файл, что использует клиент OpenSSH; портативный .zip хранит свой в <code>data\ssh\known_hosts</code>.</li>
-        <li><strong>Пароли и другие секреты:</strong> Диспетчер учётных данных Windows, в виде общих учётных данных с именами <code>org.myxterm.MyXterm/&lt;id&gt;</code>, только для вашего пользователя на этом компьютере (они не переезжают вместе с доменным профилем). В именах никогда нет имён хостов. Запасного хранения в файле нет.</li>
+        <li><strong>Пароли и другие секреты:</strong> Диспетчер учётных данных Windows, в виде общих учётных данных с именами <code>org.jettyterm.JettyTerm/&lt;id&gt;</code>, только для вашего пользователя на этом компьютере (они не переезжают вместе с доменным профилем). В именах никогда нет имён хостов. Запасного хранения в файле нет.</li>
         <li>Сама программа: распакованная вами папка или <code>C:\Program Files\MyXterm</code> для .msi.</li>
       </ul>
 
@@ -176,7 +176,7 @@ scoop install myxterm/myxterm</code></pre>
         <li><strong>.zip:</strong> закройте MyXterm и удалите папку (её папка <code>data</code> удалится вместе с ней).</li>
         <li><strong>.msi:</strong> «Параметры» → «Приложения» → «Установленные приложения» («Приложения и возможности» в Windows 10) → MyXterm → «Удалить». Или <code>msiexec /x .\myxterm-windows-x86_64-&lt;tag&gt;.msi /qn</code>. Так удаляются программа и её ярлык, а ваши данные остаются.</li>
         <li><strong>Ваши данные (по желанию):</strong> удалите <code>%APPDATA%\MyXterm</code>.</li>
-        <li><strong>Сохранённые секреты (по желанию):</strong> «Панель управления» → «Диспетчер учётных данных» → «Учётные данные Windows»: удалите записи, которые начинаются с <code>org.myxterm.MyXterm/</code>.</li>
+        <li><strong>Сохранённые секреты (по желанию):</strong> «Панель управления» → «Диспетчер учётных данных» → «Учётные данные Windows»: удалите записи, которые начинаются с <code>org.jettyterm.JettyTerm/</code>.</li>
       </ol>
       <p>MyXterm не устанавливает ни служб, ни заданий планировщика.</p>
 

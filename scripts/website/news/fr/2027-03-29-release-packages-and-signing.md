@@ -18,7 +18,7 @@ Depuis le 28 novembre 2026, le workflow de release de MyXterm produit de vrais p
 | macOS Apple silicon | `.zip` et `.dmg` (MyXterm.app avec un lien vers Applications) |
 | Windows x86_64 | `.zip`, `.msi` (installation pour toute la machine avec une entrée dans le menu Démarrer), et un `.msix` pour le Microsoft Store |
 
-Un seul fichier `SHA256SUMS` les couvre tous. Sous Linux, il y a une entrée de bureau et des métadonnées AppStream, et la fenêtre annonce l’identifiant `org.myxterm.MyXterm` pour que les docks la regroupent avec son lanceur ([d2ab4b7](https://github.com/adramelech/MyXterm/commit/d2ab4b7)). Les outils d’empaquetage sont épinglés à des versions exactes, et l’outil AppImage et son runtime sont vérifiés par rapport à des sommes SHA-256 enregistrées avant usage.
+Un seul fichier `SHA256SUMS` les couvre tous. Sous Linux, il y a une entrée de bureau et des métadonnées AppStream, et la fenêtre annonce l’identifiant `org.jettyterm.JettyTerm` pour que les docks la regroupent avec son lanceur ([d2ab4b7](https://github.com/adramelech/MyXterm/commit/d2ab4b7)). Les outils d’empaquetage sont épinglés à des versions exactes, et l’outil AppImage et son runtime sont vérifiés par rapport à des sommes SHA-256 enregistrées avant usage.
 
 Le workflow teste ce qu’il produit : les métadonnées des paquets, l’AppImage, le `.dmg` monté, ainsi que l’installation, le lancement et la désinstallation du MSI. Depuis le 3 décembre, chaque paquet Linux est aussi lancé une fois, après que les paquets portables ont planté au démarrage pendant les tests de la version candidate ([#107](https://github.com/adramelech/MyXterm/pull/107)).
 

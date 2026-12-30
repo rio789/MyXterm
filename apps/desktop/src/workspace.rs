@@ -6605,7 +6605,7 @@ impl Workspace {
     fn section_header(
         &self,
         title: String,
-        tag: Option<&str>,
+        folder: Option<&[String]>,
         entries: &[&Entry],
         cx: &App,
     ) -> gpui::Div {
@@ -6614,7 +6614,16 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
-            .when_some(tag, |d, tag| d.child(self.home_tag_icon(tag)))
+            .when_some(folder, |d, path| {
+                let icon = match path.first() {
+                    Some(tag) => self.home_tag_icon(tag),
+                    None => div()
+                        .flex_none()
+                        .debug_selector(|| "home-default-folder-icon".to_string())
+                        .child(closed_folder_icon(color::FOLDER)),
+                };
+                d.child(icon)
+            })
             .child(
                 div()
                     .text_size(px(size::UI_TEXT))
@@ -6901,12 +6910,7 @@ impl Workspace {
                                 },
                             ))
                     })
-                    .child(self.section_header(
-                        title,
-                        group.and_then(|path| path.first()).map(String::as_str),
-                        &entries,
-                        cx,
-                    ))
+                    .child(self.section_header(title, group, &entries, cx))
                     .child(grid)
                     .when_some(folder, |d, folder| {
                         d.on_mouse_down(
@@ -11959,7 +11963,11 @@ colour = "red"
         let recent = cx.debug_bounds("host-card-0").expect("recent host");
         let default = cx.debug_bounds("host-group-").expect("default group");
         let tagged = cx.debug_bounds("host-group-lab").expect("tagged group");
-        assert!(cx.debug_bounds("home-tag-icon-").is_none());
+        let default_icon = cx
+            .debug_bounds("home-default-folder-icon")
+            .expect("default folder icon");
+        assert!(default.top() <= default_icon.top());
+        assert!(default_icon.bottom() <= default.bottom());
         assert!(cx.debug_bounds("home-tag-icon-lab").is_some());
         assert!(recent.bottom() <= default.top());
         assert!(default.bottom() <= tagged.top());

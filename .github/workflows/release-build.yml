@@ -496,8 +496,8 @@ jobs:
       - name: Linux desktop metadata
         if: runner.os == 'Linux'
         run: |
-          desktop-file-validate packaging/linux/org.myxterm.MyXterm.desktop
-          appstreamcli validate --no-net --explain packaging/linux/org.myxterm.MyXterm.metainfo.xml
+          desktop-file-validate packaging/linux/org.jettyterm.JettyTerm.desktop
+          appstreamcli validate --no-net --explain packaging/linux/org.jettyterm.JettyTerm.metainfo.xml
           echo "--- libraries the binary links directly:"
           readelf -d target/release/jettyterm | grep NEEDED
       - name: .deb (unsigned)
@@ -510,7 +510,7 @@ jobs:
           if dpkg-deb -c "$deb" | grep -c 'MyXterm.portable' > /dev/null; then echo "::error::the .deb must not carry the portable marker"; exit 1; fi
           # grep -c reads the whole listing: grep -q would close the pipe early, tar would fail with SIGPIPE and,
           # under pipefail, the check would report a missing icon that is there.
-          if ! dpkg-deb -c "$deb" | grep -c 'hicolor/256x256/apps/org.myxterm.MyXterm.png' > /dev/null; then echo "::error::the .deb has no app icon"; exit 1; fi
+          if ! dpkg-deb -c "$deb" | grep -c 'hicolor/256x256/apps/org.jettyterm.JettyTerm.png' > /dev/null; then echo "::error::the .deb has no app icon"; exit 1; fi
           if ! dpkg-deb -c "$deb" | grep -c '\./usr/bin/jettyterm-rdp-engine$' > /dev/null; then echo "::error::the .deb must carry the RDP helper"; exit 1; fi
           if ! dpkg-deb -c "$deb" | grep -c '\./usr/bin/jettyterm-vnc-engine$' > /dev/null; then echo "::error::the .deb must carry the VNC helper"; exit 1; fi
           echo "PKG_DEB=$deb" >> "$GITHUB_ENV"
@@ -522,7 +522,7 @@ jobs:
           echo "--- rpm -qip"; rpm -qip "$rpm"
           echo "--- rpm -qlp"; rpm -qlp "$rpm"
           if rpm -qlp "$rpm" | grep -c 'MyXterm.portable' > /dev/null; then echo "::error::the .rpm must not carry the portable marker"; exit 1; fi
-          if ! rpm -qlp "$rpm" | grep -c 'hicolor/256x256/apps/org.myxterm.MyXterm.png' > /dev/null; then echo "::error::the .rpm has no app icon"; exit 1; fi
+          if ! rpm -qlp "$rpm" | grep -c 'hicolor/256x256/apps/org.jettyterm.JettyTerm.png' > /dev/null; then echo "::error::the .rpm has no app icon"; exit 1; fi
           if ! rpm -qlp "$rpm" | grep -cx '/usr/bin/jettyterm-rdp-engine' > /dev/null; then echo "::error::the .rpm must carry the RDP helper"; exit 1; fi
           if ! rpm -qlp "$rpm" | grep -cx '/usr/bin/jettyterm-vnc-engine' > /dev/null; then echo "::error::the .rpm must carry the VNC helper"; exit 1; fi
           echo "--- rpm -qp --requires"; rpm -qp --requires "$rpm"
@@ -549,17 +549,17 @@ jobs:
           cp -r target/bundle-libs/. "$appdir/usr/lib/"
           patchelf --set-rpath '$ORIGIN/../lib' "$appdir/usr/bin/myxterm"
           patchelf --set-rpath '$ORIGIN' "$appdir/usr/lib/libxkbcommon-x11.so.0"
-          install -Dm644 packaging/linux/org.myxterm.MyXterm.desktop "$appdir/usr/share/applications/org.myxterm.MyXterm.desktop"
-          install -Dm644 packaging/linux/org.myxterm.MyXterm.metainfo.xml "$appdir/usr/share/metainfo/org.myxterm.MyXterm.metainfo.xml"
+          install -Dm644 packaging/linux/org.jettyterm.JettyTerm.desktop "$appdir/usr/share/applications/org.jettyterm.JettyTerm.desktop"
+          install -Dm644 packaging/linux/org.jettyterm.JettyTerm.metainfo.xml "$appdir/usr/share/metainfo/org.jettyterm.JettyTerm.metainfo.xml"
           install -Dm644 -t "$appdir/usr/share/doc/myxterm" LICENSE NOTICE THIRD_PARTY_LICENSES.md
-          cp packaging/linux/org.myxterm.MyXterm.desktop "$appdir/"
+          cp packaging/linux/org.jettyterm.JettyTerm.desktop "$appdir/"
           # The app icon (docs/design/APP_ICON.md): hicolor sizes for the desktop, and at the AppDir root under the
           # name the desktop file's Icon= gives, plus .DirIcon, which the AppImage format requires.
           for n in 16 32 64 256 512; do
-            install -Dm644 "packaging/icon/png/tile-$n.png" "$appdir/usr/share/icons/hicolor/${n}x${n}/apps/org.myxterm.MyXterm.png"
+            install -Dm644 "packaging/icon/png/tile-$n.png" "$appdir/usr/share/icons/hicolor/${n}x${n}/apps/org.jettyterm.JettyTerm.png"
           done
-          install -Dm644 packaging/icon/png/tile-256.png "$appdir/org.myxterm.MyXterm.png"
-          cp "$appdir/org.myxterm.MyXterm.png" "$appdir/.DirIcon"
+          install -Dm644 packaging/icon/png/tile-256.png "$appdir/org.jettyterm.JettyTerm.png"
+          cp "$appdir/org.jettyterm.JettyTerm.png" "$appdir/.DirIcon"
           ln -s usr/bin/myxterm "$appdir/AppRun"
           find "$appdir" | sort
           if find "$appdir" -iname 'MyXterm.portable' | grep -c . > /dev/null; then echo "::error::the AppImage must not carry the portable marker"; exit 1; fi

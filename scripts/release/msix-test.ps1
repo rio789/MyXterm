@@ -88,7 +88,7 @@ $sessions = Join-Path $appData 'sessions.toml'
 Set-Content -Path $sessions -Value "# user data fixture`n[[session]]`nid = `"s-1`"`nname = `"kept`"`nhost = `"192.0.2.1`"`n"
 $before = (Get-FileHash $sessions).Hash
 cmdkey /generic:MyXterm-msix-test /user:fixture /pass:not-a-real-secret | Out-Null
-$credTarget = 'org.myxterm.MyXterm/jettyterm-self-check'
+$credTarget = 'org.jettyterm.JettyTerm/jettyterm-self-check'
 
 $cert = $null
 $pkg = $null

@@ -2406,7 +2406,7 @@ MyXterm opens on the Hosts page. To look around without touching your own data, 
 
 - **Sessions, settings, tunnels and session logs:** the `data` folder next to `myxterm.exe` for the portable .zip; `%APPDATA%\MyXterm` for the .msi (for example `sessions.toml`, `settings.toml`, `tunnels.toml` and the `logs` folder).
 - **Trusted SSH hosts:** `%USERPROFILE%\.ssh\known_hosts`, the same file the OpenSSH client uses; the portable .zip keeps its own in `data\ssh\known_hosts`.
-- **Passwords and other secrets:** Windows Credential Manager, as generic credentials named `org.myxterm.MyXterm/<id>`, stored for your user on this computer only (they don't roam with a domain profile). Names never contain host names. There is no file fallback.
+- **Passwords and other secrets:** Windows Credential Manager, as generic credentials named `org.jettyterm.JettyTerm/<id>`, stored for your user on this computer only (they don't roam with a domain profile). Names never contain host names. There is no file fallback.
 - The program itself: the folder you unpacked, or `C:\Program Files\MyXterm` for the .msi.
 
 ### Uninstall
@@ -2414,7 +2414,7 @@ MyXterm opens on the Hosts page. To look around without touching your own data, 
 1. **.zip:** quit MyXterm and delete the folder (its `data` folder goes with it).
 2. **.msi:** Settings, Apps, Installed apps (Apps & features on Windows 10), MyXterm, Uninstall. Or `msiexec /x .\myxterm-windows-x86_64-<tag>.msi /qn`. This removes the program and its shortcut and keeps your data.
 3. **Your data (optional):** delete `%APPDATA%\MyXterm`.
-4. **Saved secrets (optional):** Control Panel, Credential Manager, Windows Credentials: remove the entries that start with `org.myxterm.MyXterm/`.
+4. **Saved secrets (optional):** Control Panel, Credential Manager, Windows Credentials: remove the entries that start with `org.jettyterm.JettyTerm/`.
 
 MyXterm installs no service and no scheduled task.
 
@@ -2719,14 +2719,14 @@ Start **MyXterm** from your application menu (after the .deb or .rpm) or run `my
 
 - **Sessions, settings, tunnels and session logs:** the `data` folder next to the program for the .tar.gz; otherwise `$XDG_CONFIG_HOME/myxterm`, which is `~/.config/myxterm` by default (for example `sessions.toml`, `settings.toml`, `tunnels.toml` and the `logs` folder).
 - **Trusted SSH hosts:** `~/.ssh/known_hosts`, the same file as OpenSSH; the .tar.gz keeps its own in `data/ssh/known_hosts`.
-- **Passwords and other secrets:** the Secret Service over D-Bus, in its default collection, labelled `MyXterm credential <id>` with the attribute `application` = `org.myxterm.MyXterm`. Labels never contain host or user names. With no Secret Service (a headless box, no session bus), MyXterm says so and does not save the secret; it never falls back to a file.
+- **Passwords and other secrets:** the Secret Service over D-Bus, in its default collection, labelled `MyXterm credential <id>` with the attribute `application` = `org.jettyterm.JettyTerm`. Labels never contain host or user names. With no Secret Service (a headless box, no session bus), MyXterm says so and does not save the secret; it never falls back to a file.
 
 ### Uninstall
 
 1. **.deb:** `sudo apt remove myxterm`. **.rpm:** `sudo dnf remove myxterm` (or `sudo zypper remove myxterm`).
 2. **AppImage or .tar.gz:** delete the file or folder.
 3. **Your data (optional):** `rm -r ~/.config/myxterm`.
-4. **Saved secrets (optional):** delete the “MyXterm credential” items in Passwords and Keys (Seahorse) or KWallet Manager, or run `secret-tool clear application org.myxterm.MyXterm`.
+4. **Saved secrets (optional):** delete the “MyXterm credential” items in Passwords and Keys (Seahorse) or KWallet Manager, or run `secret-tool clear application org.jettyterm.JettyTerm`.
 
 ### Build from source on Linux
 
@@ -2748,7 +2748,7 @@ On other distributions, install the matching development packages. `mold` speeds
 - **SSH:** new SSH sessions use system OpenSSH by default. The built-in SSH engine is available per session.
 - **RDP and VNC:** RDP sessions open in a MyXterm tab by default; every package carries the helper it needs. If you choose the system app (Settings, Remote desktop, or the session's **Open in**), they open in Remmina, or in FreeRDP (`sdl-freerdp3`, `xfreerdp3`, `xfreerdp`) when Remmina isn't installed. VNC sessions open in `vncviewer` or Remmina. MyXterm never passes a password to a system client; the client asks.
 - **Secrets:** the Secret Service (see Data and settings).
-- **Window identity:** the app id `org.myxterm.MyXterm` is the Wayland app_id and X11 WM_CLASS, for window rules.
+- **Window identity:** the app id `org.jettyterm.JettyTerm` is the Wayland app_id and X11 WM_CLASS, for window rules.
 
 ### Honest status on Linux
 
@@ -5976,8 +5976,8 @@ Plain Ctrl+letter belongs to the shell, so app shortcuts use Ctrl+Shift, as in W
 ### Where MyXterm keeps your data, and how to uninstall it
 
 - **Sessions, settings, tunnels and logs:** `%APPDATA%\MyXterm`, or the `data` folder of the portable `.zip`.
-- **Passwords and other secrets:** Windows Credential Manager, as generic credentials named `org.myxterm.MyXterm/<id>`, for your user on this PC only. Names never contain host names, and there is no file fallback.
-- **Uninstall:** the `.msi` from Settings › Apps (this keeps your data); the `.zip` by deleting its folder. Then delete `%APPDATA%\MyXterm` and the `org.myxterm.MyXterm/` entries in Credential Manager if you want them gone. MyXterm installs no service and no scheduled task.
+- **Passwords and other secrets:** Windows Credential Manager, as generic credentials named `org.jettyterm.JettyTerm/<id>`, for your user on this PC only. Names never contain host names, and there is no file fallback.
+- **Uninstall:** the `.msi` from Settings › Apps (this keeps your data); the `.zip` by deleting its folder. Then delete `%APPDATA%\MyXterm` and the `org.jettyterm.JettyTerm/` entries in Credential Manager if you want them gone. MyXterm installs no service and no scheduled task.
 
 ### Known limitations on Windows
 
@@ -6085,7 +6085,7 @@ Linux has no SmartScreen or Gatekeeper step, but the packages carry no GPG signa
 
 ### Does MyXterm work on Wayland and X11?
 
-MyXterm draws its window through Vulkan and runs natively under Wayland and under X11. On Wayland it draws its own title bar; under X11 the window manager draws it. The app id `org.myxterm.MyXterm` is both the Wayland `app_id` and the X11 `WM_CLASS`, for window rules. Wayland has been checked less than X11. If MyXterm doesn't start, check that you are in a desktop session and that `vulkaninfo --summary` lists your GPU.
+MyXterm draws its window through Vulkan and runs natively under Wayland and under X11. On Wayland it draws its own title bar; under X11 the window manager draws it. The app id `org.jettyterm.JettyTerm` is both the Wayland `app_id` and the X11 `WM_CLASS`, for window rules. Wayland has been checked less than X11. If MyXterm doesn't start, check that you are in a desktop session and that `vulkaninfo --summary` lists your GPU.
 
 ### Local shells
 
@@ -6099,7 +6099,7 @@ On an SSH tab the Files panel browses the server over SFTP on the same connectio
 
 ### Where are passwords stored? The Secret Service
 
-Saved passwords and other secrets go to the Secret Service over D-Bus, in its default collection, labelled `MyXterm credential <id>` with the attribute `application = org.myxterm.MyXterm`. Labels never contain host or user names. GNOME Keyring was checked by hand on Ubuntu 26.04. On a computer with no Secret Service, such as a server without a desktop session, MyXterm says so and doesn't save the secret; it never falls back to a file.
+Saved passwords and other secrets go to the Secret Service over D-Bus, in its default collection, labelled `MyXterm credential <id>` with the attribute `application = org.jettyterm.JettyTerm`. Labels never contain host or user names. GNOME Keyring was checked by hand on Ubuntu 26.04. On a computer with no Secret Service, such as a server without a desktop session, MyXterm says so and doesn't save the secret; it never falls back to a file.
 
 ### Serial consoles: the dialout group and /dev/ttyUSB0
 
@@ -6122,7 +6122,7 @@ App shortcuts use Ctrl+Shift, as in GNOME Terminal: `Ctrl+Shift+T` new tab, `Ctr
 ### Where MyXterm keeps your data, and how to uninstall it
 
 - **Sessions, settings, tunnels and logs:** `~/.config/myxterm` (or `$XDG_CONFIG_HOME/myxterm`), or the `data` folder of the `.tar.gz`.
-- **Uninstall:** `sudo apt remove myxterm` or `sudo dnf remove myxterm`; delete the AppImage or the folder. Then `rm -r ~/.config/myxterm` and `secret-tool clear application org.myxterm.MyXterm` if you want your data and secrets gone.
+- **Uninstall:** `sudo apt remove myxterm` or `sudo dnf remove myxterm`; delete the AppImage or the folder. Then `rm -r ~/.config/myxterm` and `secret-tool clear application org.jettyterm.JettyTerm` if you want your data and secrets gone.
 
 ### Known limitations on Linux
 

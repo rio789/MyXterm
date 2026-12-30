@@ -114,7 +114,7 @@
       <p data-i18n="fact">Unter Linux gibt es weder einen SmartScreen- noch einen Gatekeeper-Schritt, aber die Pakete tragen noch keine GPG-Signatur, prüfen Sie also vor der Installation den SHA-256. Starten Sie MyXterm über das Anwendungsmenü oder mit <code>myxterm</code>; es startet auf der Seite Hosts. <code>MYXTERM_DEMO=1 myxterm</code> startet es mit fiktiven Hosts, die nie gespeichert werden. <strong>Import</strong> auf der Seite Hosts liest MobaXterm-, PuTTY- und SecureCRT-Sessions, nie deren Passwörter.</p>
 
       <h2 id="desktop">Läuft MyXterm unter Wayland und X11?</h2>
-      <p data-i18n="fact">MyXterm zeichnet sein Fenster über Vulkan und läuft nativ unter Wayland und unter X11. Unter Wayland zeichnet es seine eigene Titelleiste; unter X11 zeichnet sie der Fenstermanager. Die App-ID <code>org.myxterm.MyXterm</code> ist zugleich die Wayland-<code>app_id</code> und die X11-<code>WM_CLASS</code>, für Fensterregeln. Wayland wurde weniger geprüft als X11. Startet MyXterm nicht, prüfen Sie, dass Sie in einer Desktop-Sitzung sind und dass <code>vulkaninfo --summary</code> Ihre GPU auflistet.</p>
+      <p data-i18n="fact">MyXterm zeichnet sein Fenster über Vulkan und läuft nativ unter Wayland und unter X11. Unter Wayland zeichnet es seine eigene Titelleiste; unter X11 zeichnet sie der Fenstermanager. Die App-ID <code>org.jettyterm.JettyTerm</code> ist zugleich die Wayland-<code>app_id</code> und die X11-<code>WM_CLASS</code>, für Fensterregeln. Wayland wurde weniger geprüft als X11. Startet MyXterm nicht, prüfen Sie, dass Sie in einer Desktop-Sitzung sind und dass <code>vulkaninfo --summary</code> Ihre GPU auflistet.</p>
 
       <h2 id="shells">Lokale Shells</h2>
       <p data-i18n="fact">Ein neuer lokaler Tab führt Ihre Login-Shell aus <code>$SHELL</code> mit <code>-l</code> aus, sodass Ihr Profil und <code>PATH</code> geladen werden; ohne <code>$SHELL</code> ist es <code>/bin/bash</code>. Die Shell-Auswahl listet die Shells aus <code>/etc/shells</code> sowie zsh, bash, fish, nushell und pwsh, wenn sie in Ihrem <code>PATH</code> liegen.</p>
@@ -130,7 +130,7 @@
       <figure class="detail-figure post-figure post-shot"><a class="zoom detail-frame" href="/assets/os/linux-prod-strip-dark.png"><img src="/assets/os/linux-prod-strip-dark.png" width="1128" height="732" loading="lazy" decoding="async" alt="Eine als PROD markierte SSH-Session: rotes Schild und rote Linie am Identitätsstreifen, PROD im Tab und in der Statusleiste."></a><figcaption>Eine mit PROD markierte Session. <span class="view-hint">Ganzes Fenster ansehen</span></figcaption></figure>
 
       <h2 id="keyring">Wo liegen die Passwörter? Im Secret Service</h2>
-      <p data-i18n="fact">Gespeicherte Passwörter und andere Geheimnisse gehen per D-Bus an den Secret Service, in dessen Standard-Collection, mit dem Label <code>MyXterm credential &lt;id&gt;</code> und dem Attribut <code>application = org.myxterm.MyXterm</code>. Die Labels enthalten nie Host- oder Benutzernamen. GNOME Keyring wurde von Hand unter Ubuntu 26.04 geprüft. Auf einem Rechner ohne Secret Service, etwa einem Server ohne Desktop-Sitzung, sagt MyXterm das und speichert das Geheimnis nicht; es weicht nie auf eine Datei aus.</p>
+      <p data-i18n="fact">Gespeicherte Passwörter und andere Geheimnisse gehen per D-Bus an den Secret Service, in dessen Standard-Collection, mit dem Label <code>MyXterm credential &lt;id&gt;</code> und dem Attribut <code>application = org.jettyterm.JettyTerm</code>. Die Labels enthalten nie Host- oder Benutzernamen. GNOME Keyring wurde von Hand unter Ubuntu 26.04 geprüft. Auf einem Rechner ohne Secret Service, etwa einem Server ohne Desktop-Sitzung, sagt MyXterm das und speichert das Geheimnis nicht; es weicht nie auf eine Datei aus.</p>
 
       <h2 id="serial">Serielle Konsolen: die Gruppe dialout und /dev/ttyUSB0</h2>
       <p data-i18n="fact">Serielle Geräte wie <code>/dev/ttyUSB0</code> gehören zur Gruppe <code>dialout</code> (<code>uucp</code> unter Arch). Fügen Sie sich einmal hinzu und melden Sie sich dann ab und wieder an:</p>
@@ -146,7 +146,7 @@
       <h2 id="data">Wo MyXterm Ihre Daten ablegt, und wie Sie es deinstallieren</h2>
       <ul data-i18n="fact">
         <li><strong>Sessions, Einstellungen, Tunnel und Logs:</strong> <code>~/.config/myxterm</code> (oder <code>$XDG_CONFIG_HOME/myxterm</code>) oder der Ordner <code>data</code> des <code>.tar.gz</code>.</li>
-        <li><strong>Deinstallation:</strong> <code>sudo apt remove myxterm</code> oder <code>sudo dnf remove myxterm</code>; löschen Sie das AppImage oder den Ordner. Dann <code>rm -r ~/.config/myxterm</code> und <code>secret-tool clear application org.myxterm.MyXterm</code>, wenn Sie Ihre Daten und Geheimnisse loswerden möchten.</li>
+        <li><strong>Deinstallation:</strong> <code>sudo apt remove myxterm</code> oder <code>sudo dnf remove myxterm</code>; löschen Sie das AppImage oder den Ordner. Dann <code>rm -r ~/.config/myxterm</code> und <code>secret-tool clear application org.jettyterm.JettyTerm</code>, wenn Sie Ihre Daten und Geheimnisse loswerden möchten.</li>
       </ul>
 
       <h2 id="limits">Bekannte Einschränkungen unter Linux</h2>

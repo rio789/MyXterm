@@ -167,7 +167,7 @@ scoop install myxterm/myxterm</code></pre>
       <ul data-i18n="fact">
         <li><strong>Sessions, Einstellungen, Tunnel und Session-Logs:</strong> beim portablen .zip der Ordner <code>data</code> neben <code>myxterm.exe</code>; beim .msi <code>%APPDATA%\MyXterm</code> (zum Beispiel <code>sessions.toml</code>, <code>settings.toml</code>, <code>tunnels.toml</code> und der Ordner <code>logs</code>).</li>
         <li><strong>Vertrauenswürdige SSH-Hosts:</strong> <code>%USERPROFILE%\.ssh\known_hosts</code>, dieselbe Datei, die der OpenSSH-Client verwendet; das portable .zip führt eine eigene in <code>data\ssh\known_hosts</code>.</li>
-        <li><strong>Passwörter und andere Geheimnisse:</strong> Windows-Anmeldeinformationsverwaltung, als generische Anmeldeinformationen mit dem Namen <code>org.myxterm.MyXterm/&lt;id&gt;</code>, gespeichert nur für Ihren Benutzer auf diesem Computer (sie wandern nicht mit einem Domänenprofil mit). Die Namen enthalten nie Hostnamen. Einen Datei-Fallback gibt es nicht.</li>
+        <li><strong>Passwörter und andere Geheimnisse:</strong> Windows-Anmeldeinformationsverwaltung, als generische Anmeldeinformationen mit dem Namen <code>org.jettyterm.JettyTerm/&lt;id&gt;</code>, gespeichert nur für Ihren Benutzer auf diesem Computer (sie wandern nicht mit einem Domänenprofil mit). Die Namen enthalten nie Hostnamen. Einen Datei-Fallback gibt es nicht.</li>
         <li>Das Programm selbst: der entpackte Ordner oder <code>C:\Program Files\MyXterm</code> bei der .msi.</li>
       </ul>
 
@@ -176,7 +176,7 @@ scoop install myxterm/myxterm</code></pre>
         <li><strong>.zip:</strong> MyXterm beenden und den Ordner löschen (sein Ordner <code>data</code> wird mit gelöscht).</li>
         <li><strong>.msi:</strong> Einstellungen, Apps, Installierte Apps (unter Windows 10: Apps &amp; Features), MyXterm, Deinstallieren. Oder <code>msiexec /x .\myxterm-windows-x86_64-&lt;tag&gt;.msi /qn</code>. Das entfernt das Programm und seine Verknüpfung; Ihre Daten bleiben erhalten.</li>
         <li><strong>Ihre Daten (optional):</strong> <code>%APPDATA%\MyXterm</code> löschen.</li>
-        <li><strong>Gespeicherte Geheimnisse (optional):</strong> Systemsteuerung, Anmeldeinformationsverwaltung, Windows-Anmeldeinformationen: die Einträge entfernen, die mit <code>org.myxterm.MyXterm/</code> beginnen.</li>
+        <li><strong>Gespeicherte Geheimnisse (optional):</strong> Systemsteuerung, Anmeldeinformationsverwaltung, Windows-Anmeldeinformationen: die Einträge entfernen, die mit <code>org.jettyterm.JettyTerm/</code> beginnen.</li>
       </ol>
       <p>MyXterm installiert keinen Dienst und keine geplante Aufgabe.</p>
 

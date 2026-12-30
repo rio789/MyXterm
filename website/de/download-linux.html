@@ -165,7 +165,7 @@ cd myxterm-linux-x86_64-&lt;tag&gt;
       <ul data-i18n="fact">
         <li><strong>Sessions, Einstellungen, Tunnel und Session-Logs:</strong> beim .tar.gz der Ordner <code>data</code> neben dem Programm; sonst <code>$XDG_CONFIG_HOME/myxterm</code>, standardmäßig also <code>~/.config/myxterm</code> (zum Beispiel <code>sessions.toml</code>, <code>settings.toml</code>, <code>tunnels.toml</code> und der Ordner <code>logs</code>).</li>
         <li><strong>Vertrauenswürdige SSH-Hosts:</strong> <code>~/.ssh/known_hosts</code>, dieselbe Datei wie bei OpenSSH; das .tar.gz führt eine eigene in <code>data/ssh/known_hosts</code>.</li>
-        <li><strong>Passwörter und andere Geheimnisse:</strong> der Secret Service über D-Bus, in seiner Standardsammlung, mit der Bezeichnung <code>MyXterm credential &lt;id&gt;</code> und dem Attribut <code>application</code> = <code>org.myxterm.MyXterm</code>. Die Bezeichnungen enthalten nie Host- oder Benutzernamen. Ohne Secret Service (ein Rechner ohne Desktop, kein Session-Bus) meldet MyXterm das und speichert das Geheimnis nicht; auf eine Datei wird nie ausgewichen.</li>
+        <li><strong>Passwörter und andere Geheimnisse:</strong> der Secret Service über D-Bus, in seiner Standardsammlung, mit der Bezeichnung <code>MyXterm credential &lt;id&gt;</code> und dem Attribut <code>application</code> = <code>org.jettyterm.JettyTerm</code>. Die Bezeichnungen enthalten nie Host- oder Benutzernamen. Ohne Secret Service (ein Rechner ohne Desktop, kein Session-Bus) meldet MyXterm das und speichert das Geheimnis nicht; auf eine Datei wird nie ausgewichen.</li>
       </ul>
 
       <h2 id="uninstall">Deinstallation</h2>
@@ -173,7 +173,7 @@ cd myxterm-linux-x86_64-&lt;tag&gt;
         <li><strong>.deb:</strong> <code>sudo apt remove myxterm</code>. <strong>.rpm:</strong> <code>sudo dnf remove myxterm</code> (oder <code>sudo zypper remove myxterm</code>).</li>
         <li><strong>AppImage oder .tar.gz:</strong> die Datei bzw. den Ordner löschen.</li>
         <li><strong>Ihre Daten (optional):</strong> <code>rm -r ~/.config/myxterm</code>.</li>
-        <li><strong>Gespeicherte Geheimnisse (optional):</strong> Löschen Sie die Einträge <q>MyXterm credential</q> in „Passwörter und Verschlüsselung“ (Seahorse) oder in der KWallet-Verwaltung, oder führen Sie <code>secret-tool clear application org.myxterm.MyXterm</code> aus.</li>
+        <li><strong>Gespeicherte Geheimnisse (optional):</strong> Löschen Sie die Einträge <q>MyXterm credential</q> in „Passwörter und Verschlüsselung“ (Seahorse) oder in der KWallet-Verwaltung, oder führen Sie <code>secret-tool clear application org.jettyterm.JettyTerm</code> aus.</li>
       </ol>
 
       <h2 id="build">Unter Linux aus dem Quellcode bauen</h2>
@@ -191,7 +191,7 @@ cargo run --release -p myxterm-desktop</code></pre>
         <li><strong>SSH:</strong> Neue SSH-Sessions verwenden standardmäßig das System-OpenSSH. Die integrierte SSH-Engine kann für jede Session ausgewählt werden.</li>
         <li><strong>RDP und VNC:</strong> RDP-Sessions öffnen sich standardmäßig in einem MyXterm-Tab; jedes Paket enthält das Hilfsprogramm, das dafür nötig ist. Wenn Sie die App des Systems wählen (Settings, Remote desktop oder <strong>Open in</strong> in der Session), öffnen sie sich in Remmina oder, wenn Remmina nicht installiert ist, in FreeRDP (<code>sdl-freerdp3</code>, <code>xfreerdp3</code>, <code>xfreerdp</code>). VNC-Sessions öffnen sich in <code>vncviewer</code> oder Remmina. MyXterm übergibt einem Client des Systems nie ein Passwort; der Client fragt selbst danach.</li>
         <li><strong>Geheimnisse:</strong> der Secret Service (siehe <a href="#data">Daten und Einstellungen</a>).</li>
-        <li><strong>Fensteridentität:</strong> Die App-ID <code>org.myxterm.MyXterm</code> ist die Wayland-app_id und die X11-WM_CLASS, für Fensterregeln.</li>
+        <li><strong>Fensteridentität:</strong> Die App-ID <code>org.jettyterm.JettyTerm</code> ist die Wayland-app_id und die X11-WM_CLASS, für Fensterregeln.</li>
       </ul>
 
       <h2 id="status">Ehrlicher Stand unter Linux</h2>

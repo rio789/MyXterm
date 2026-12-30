@@ -167,7 +167,7 @@ scoop install myxterm/myxterm</code></pre>
       <ul data-i18n="fact">
         <li><strong>Sessions, réglages, tunnels et journaux de session&nbsp;:</strong> le dossier <code>data</code> à côté de <code>myxterm.exe</code> pour le .zip portable&nbsp;; <code>%APPDATA%\MyXterm</code> pour le .msi (par exemple <code>sessions.toml</code>, <code>settings.toml</code>, <code>tunnels.toml</code> et le dossier <code>logs</code>).</li>
         <li><strong>Hôtes SSH approuvés&nbsp;:</strong> <code>%USERPROFILE%\.ssh\known_hosts</code>, le même fichier que celui du client OpenSSH&nbsp;; le .zip portable garde le sien dans <code>data\ssh\known_hosts</code>.</li>
-        <li><strong>Mots de passe et autres secrets&nbsp;:</strong> Gestionnaire d’identification Windows, sous forme d’informations d’identification génériques nommées <code>org.myxterm.MyXterm/&lt;id&gt;</code>, stockées pour votre utilisateur sur cet ordinateur uniquement (elles ne suivent pas un profil itinérant de domaine). Les noms ne contiennent jamais de noms d’hôtes. Il n’y a aucun repli vers un fichier.</li>
+        <li><strong>Mots de passe et autres secrets&nbsp;:</strong> Gestionnaire d’identification Windows, sous forme d’informations d’identification génériques nommées <code>org.jettyterm.JettyTerm/&lt;id&gt;</code>, stockées pour votre utilisateur sur cet ordinateur uniquement (elles ne suivent pas un profil itinérant de domaine). Les noms ne contiennent jamais de noms d’hôtes. Il n’y a aucun repli vers un fichier.</li>
         <li>Le programme lui-même&nbsp;: le dossier que vous avez décompressé, ou <code>C:\Program Files\MyXterm</code> pour le .msi.</li>
       </ul>
 
@@ -176,7 +176,7 @@ scoop install myxterm/myxterm</code></pre>
         <li><strong>.zip&nbsp;:</strong> quittez MyXterm et supprimez le dossier (son dossier <code>data</code> part avec lui).</li>
         <li><strong>.msi&nbsp;:</strong> Paramètres, Applications, Applications installées (Applications et fonctionnalités sous Windows 10), MyXterm, Désinstaller. Ou <code>msiexec /x .\myxterm-windows-x86_64-&lt;tag&gt;.msi /qn</code>. Cela supprime le programme et son raccourci, et conserve vos données.</li>
         <li><strong>Vos données (facultatif)&nbsp;:</strong> supprimez <code>%APPDATA%\MyXterm</code>.</li>
-        <li><strong>Secrets enregistrés (facultatif)&nbsp;:</strong> Panneau de configuration, Gestionnaire d’identification, Informations d’identification Windows&nbsp;: supprimez les entrées qui commencent par <code>org.myxterm.MyXterm/</code>.</li>
+        <li><strong>Secrets enregistrés (facultatif)&nbsp;:</strong> Panneau de configuration, Gestionnaire d’identification, Informations d’identification Windows&nbsp;: supprimez les entrées qui commencent par <code>org.jettyterm.JettyTerm/</code>.</li>
       </ol>
       <p>MyXterm n’installe aucun service ni aucune tâche planifiée.</p>
 

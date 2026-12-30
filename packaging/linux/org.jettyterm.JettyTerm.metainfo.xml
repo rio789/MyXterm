@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- AppStream metadata (installed as usr/share/metainfo/org.myxterm.MyXterm.metainfo.xml).
+<!-- AppStream metadata (installed as usr/share/metainfo/org.jettyterm.JettyTerm.metainfo.xml).
      Identity values mirror docs/PROJECT_INFO.md.
-     The icon comes from the desktop file (Icon=org.myxterm.MyXterm, installed under usr/share/icons/hicolor/). -->
+     The icon comes from the desktop file (Icon=org.jettyterm.JettyTerm, installed under usr/share/icons/hicolor/). -->
 <component type="desktop-application">
-  <id>org.myxterm.MyXterm</id>
+  <id>org.jettyterm.JettyTerm</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0</project_license>
   <name>MyXterm</name>
@@ -19,7 +19,7 @@
       Pre-release builds are not signed yet. Verify downloads against the SHA256SUMS file published with each release.
     </p>
   </description>
-  <launchable type="desktop-id">org.myxterm.MyXterm.desktop</launchable>
+  <launchable type="desktop-id">org.jettyterm.JettyTerm.desktop</launchable>
   <url type="homepage">https://myxterm.org</url>
   <url type="bugtracker">https://github.com/adramelech/MyXterm/issues</url>
   <url type="vcs-browser">https://github.com/adramelech/MyXterm</url>

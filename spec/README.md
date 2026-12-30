@@ -6,6 +6,7 @@
 |---|---|---|---|
 | 系统托盘首版 | implemented | [TRAY-V1.md](TRAY-V1.md) | macOS arm64 自动化覆盖 1–5，真实连接及系统交互待验收 |
 | 托盘左键行为 | implemented | [TRAY-V1.md](TRAY-V1.md) | 第 6 项自动化通过，原生点击待验收 |
-| 主机首页标签图标 | implemented | [HOST-TAG-ICON.md](HOST-TAG-ICON.md) | 网格和列表自动化通过，视觉待验收 |
+| JettyTerm 应用标识 | implemented | [TRAY-V1.md](TRAY-V1.md#应用标识) | Bartender 和跨平台安装待验收 |
+| 主机首页分组图标 | implemented | [HOST-TAG-ICON.md](HOST-TAG-ICON.md) | 涵盖默认和标签分组，视觉待验收 |
 
 新增或变更需求先更新本索引和对应文档。实现完成后记录实际测试、适用平台和未验证项。

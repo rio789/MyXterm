@@ -110,7 +110,7 @@
       <p data-i18n="fact">Linux has no SmartScreen or Gatekeeper step, but the packages carry no GPG signature yet, so check the SHA-256 before installing. Start MyXterm from the application menu or run <code>myxterm</code>; it opens on the Hosts page. <code>MYXTERM_DEMO=1 myxterm</code> starts it with synthetic hosts that are never saved. <strong>Import</strong> on the Hosts page reads MobaXterm, PuTTY and SecureCRT sessions, never their passwords.</p>
 
       <h2 id="desktop">Does MyXterm work on Wayland and X11?</h2>
-      <p data-i18n="fact">MyXterm draws its window through Vulkan and runs natively under Wayland and under X11. On Wayland it draws its own title bar; under X11 the window manager draws it. The app id <code>org.myxterm.MyXterm</code> is both the Wayland <code>app_id</code> and the X11 <code>WM_CLASS</code>, for window rules. Wayland has been checked less than X11. If MyXterm doesn't start, check that you are in a desktop session and that <code>vulkaninfo --summary</code> lists your GPU.</p>
+      <p data-i18n="fact">MyXterm draws its window through Vulkan and runs natively under Wayland and under X11. On Wayland it draws its own title bar; under X11 the window manager draws it. The app id <code>org.jettyterm.JettyTerm</code> is both the Wayland <code>app_id</code> and the X11 <code>WM_CLASS</code>, for window rules. Wayland has been checked less than X11. If MyXterm doesn't start, check that you are in a desktop session and that <code>vulkaninfo --summary</code> lists your GPU.</p>
 
       <h2 id="shells">Local shells</h2>
       <p data-i18n="fact">A new local tab runs your login shell from <code>$SHELL</code> with <code>-l</code>, so your profile and <code>PATH</code> load; without <code>$SHELL</code> it is <code>/bin/bash</code>. The shell picker lists the shells in <code>/etc/shells</code> and zsh, bash, fish, nushell and pwsh when they are on your <code>PATH</code>.</p>
@@ -126,7 +126,7 @@
       <figure class="detail-figure post-figure post-shot"><a class="zoom detail-frame" href="/assets/os/linux-prod-strip-dark.png"><img src="/assets/os/linux-prod-strip-dark.png" width="1128" height="732" loading="lazy" decoding="async" alt="An SSH session marked PROD: red plate and line on the identity strip, PROD on the tab and in the status bar."></a><figcaption>A session marked PROD. <span class="view-hint">View full window</span></figcaption></figure>
 
       <h2 id="keyring">Where are passwords stored? The Secret Service</h2>
-      <p data-i18n="fact">Saved passwords and other secrets go to the Secret Service over D-Bus, in its default collection, labelled <code>MyXterm credential &lt;id&gt;</code> with the attribute <code>application = org.myxterm.MyXterm</code>. Labels never contain host or user names. GNOME Keyring was checked by hand on Ubuntu 26.04. On a computer with no Secret Service, such as a server without a desktop session, MyXterm says so and doesn't save the secret; it never falls back to a file.</p>
+      <p data-i18n="fact">Saved passwords and other secrets go to the Secret Service over D-Bus, in its default collection, labelled <code>MyXterm credential &lt;id&gt;</code> with the attribute <code>application = org.jettyterm.JettyTerm</code>. Labels never contain host or user names. GNOME Keyring was checked by hand on Ubuntu 26.04. On a computer with no Secret Service, such as a server without a desktop session, MyXterm says so and doesn't save the secret; it never falls back to a file.</p>
 
       <h2 id="serial">Serial consoles: the dialout group and /dev/ttyUSB0</h2>
       <p data-i18n="fact">Serial devices such as <code>/dev/ttyUSB0</code> belong to the <code>dialout</code> group (<code>uucp</code> on Arch). Add yourself once, then log out and back in:</p>
@@ -142,7 +142,7 @@
       <h2 id="data">Where MyXterm keeps your data, and how to uninstall it</h2>
       <ul data-i18n="fact">
         <li><strong>Sessions, settings, tunnels and logs:</strong> <code>~/.config/myxterm</code> (or <code>$XDG_CONFIG_HOME/myxterm</code>), or the <code>data</code> folder of the <code>.tar.gz</code>.</li>
-        <li><strong>Uninstall:</strong> <code>sudo apt remove myxterm</code> or <code>sudo dnf remove myxterm</code>; delete the AppImage or the folder. Then <code>rm -r ~/.config/myxterm</code> and <code>secret-tool clear application org.myxterm.MyXterm</code> if you want your data and secrets gone.</li>
+        <li><strong>Uninstall:</strong> <code>sudo apt remove myxterm</code> or <code>sudo dnf remove myxterm</code>; delete the AppImage or the folder. Then <code>rm -r ~/.config/myxterm</code> and <code>secret-tool clear application org.jettyterm.JettyTerm</code> if you want your data and secrets gone.</li>
       </ul>
 
       <h2 id="limits">Known limitations on Linux</h2>

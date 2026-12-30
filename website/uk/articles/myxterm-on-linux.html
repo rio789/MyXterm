@@ -114,7 +114,7 @@
       <p data-i18n="fact">У Linux немає кроку зі SmartScreen чи Gatekeeper, але пакети поки не мають підпису GPG, тож перед встановленням звіряйте SHA-256. Запустіть MyXterm із меню застосунків або виконайте <code>myxterm</code>; він відкривається на сторінці Hosts. <code>MYXTERM_DEMO=1 myxterm</code> запускає його з вигаданими хостами, які ніколи не зберігаються. <strong>Import</strong> на сторінці Hosts читає сесії MobaXterm, PuTTY і SecureCRT, але ніколи не їхні паролі.</p>
 
       <h2 id="desktop">Чи працює MyXterm під Wayland і X11?</h2>
-      <p data-i18n="fact">MyXterm малює вікно через Vulkan і працює нативно і під Wayland, і під X11. У Wayland він малює власний заголовок вікна; під X11 заголовок малює віконний менеджер. Ідентифікатор застосунку <code>org.myxterm.MyXterm</code> є і Wayland-<code>app_id</code>, і X11-<code>WM_CLASS</code>, для правил вікон. Wayland перевірено менше, ніж X11. Якщо MyXterm не запускається, переконайтеся, що ви в стільничному сеансі і що <code>vulkaninfo --summary</code> показує ваш GPU.</p>
+      <p data-i18n="fact">MyXterm малює вікно через Vulkan і працює нативно і під Wayland, і під X11. У Wayland він малює власний заголовок вікна; під X11 заголовок малює віконний менеджер. Ідентифікатор застосунку <code>org.jettyterm.JettyTerm</code> є і Wayland-<code>app_id</code>, і X11-<code>WM_CLASS</code>, для правил вікон. Wayland перевірено менше, ніж X11. Якщо MyXterm не запускається, переконайтеся, що ви в стільничному сеансі і що <code>vulkaninfo --summary</code> показує ваш GPU.</p>
 
       <h2 id="shells">Локальні оболонки</h2>
       <p data-i18n="fact">Нова локальна вкладка запускає вашу login-оболонку з <code>$SHELL</code> із прапорцем <code>-l</code>, тож ваш профіль і <code>PATH</code> завантажуються; без <code>$SHELL</code> це <code>/bin/bash</code>. У списку оболонок є оболонки з <code>/etc/shells</code>, а також zsh, bash, fish, nushell і pwsh, якщо вони є у вашому <code>PATH</code>.</p>
@@ -130,7 +130,7 @@
       <figure class="detail-figure post-figure post-shot"><a class="zoom detail-frame" href="/assets/os/linux-prod-strip-dark.png"><img src="/assets/os/linux-prod-strip-dark.png" width="1128" height="732" loading="lazy" decoding="async" alt="SSH-сесія з міткою PROD: червона плашка й лінія на смузі ідентифікації, PROD на вкладці та в рядку стану."></a><figcaption>Сесія з міткою PROD. <span class="view-hint">Відкрити повне вікно</span></figcaption></figure>
 
       <h2 id="keyring">Де зберігаються паролі? Secret Service</h2>
-      <p data-i18n="fact">Збережені паролі та інші секрети потрапляють у Secret Service через D-Bus, до його типової колекції, з міткою <code>MyXterm credential &lt;id&gt;</code> і атрибутом <code>application = org.myxterm.MyXterm</code>. Мітки ніколи не містять імен хостів чи користувачів. GNOME Keyring перевірено вручну в Ubuntu 26.04. На комп’ютері без Secret Service, наприклад на сервері без стільничного сеансу, MyXterm повідомляє про це й не зберігає секрет; запасного варіанта у файлі немає.</p>
+      <p data-i18n="fact">Збережені паролі та інші секрети потрапляють у Secret Service через D-Bus, до його типової колекції, з міткою <code>MyXterm credential &lt;id&gt;</code> і атрибутом <code>application = org.jettyterm.JettyTerm</code>. Мітки ніколи не містять імен хостів чи користувачів. GNOME Keyring перевірено вручну в Ubuntu 26.04. На комп’ютері без Secret Service, наприклад на сервері без стільничного сеансу, MyXterm повідомляє про це й не зберігає секрет; запасного варіанта у файлі немає.</p>
 
       <h2 id="serial">Serial-консолі: група dialout і /dev/ttyUSB0</h2>
       <p data-i18n="fact">Serial-пристрої, як-от <code>/dev/ttyUSB0</code>, належать групі <code>dialout</code> (<code>uucp</code> в Arch). Додайте себе до неї один раз, потім вийдіть із системи й увійдіть знову:</p>
@@ -146,7 +146,7 @@
       <h2 id="data">Де MyXterm зберігає ваші дані і як його видалити</h2>
       <ul data-i18n="fact">
         <li><strong>Сесії, налаштування, тунелі та журнали:</strong> <code>~/.config/myxterm</code> (або <code>$XDG_CONFIG_HOME/myxterm</code>), або тека <code>data</code> архіву <code>.tar.gz</code>.</li>
-        <li><strong>Видалення:</strong> <code>sudo apt remove myxterm</code> або <code>sudo dnf remove myxterm</code>; видаліть AppImage або теку. Потім <code>rm -r ~/.config/myxterm</code> і <code>secret-tool clear application org.myxterm.MyXterm</code>, якщо хочете позбутися своїх даних і секретів.</li>
+        <li><strong>Видалення:</strong> <code>sudo apt remove myxterm</code> або <code>sudo dnf remove myxterm</code>; видаліть AppImage або теку. Потім <code>rm -r ~/.config/myxterm</code> і <code>secret-tool clear application org.jettyterm.JettyTerm</code>, якщо хочете позбутися своїх даних і секретів.</li>
       </ul>
 
       <h2 id="limits">Відомі обмеження у Linux</h2>

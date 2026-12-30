@@ -165,7 +165,7 @@ cd myxterm-linux-x86_64-&lt;tag&gt;
       <ul data-i18n="fact">
         <li><strong>Sessions, réglages, tunnels et journaux de session&nbsp;:</strong> le dossier <code>data</code> à côté du programme pour le .tar.gz&nbsp;; sinon <code>$XDG_CONFIG_HOME/myxterm</code>, c’est-à-dire <code>~/.config/myxterm</code> par défaut (par exemple <code>sessions.toml</code>, <code>settings.toml</code>, <code>tunnels.toml</code> et le dossier <code>logs</code>).</li>
         <li><strong>Hôtes SSH approuvés&nbsp;:</strong> <code>~/.ssh/known_hosts</code>, le même fichier qu’OpenSSH&nbsp;; le .tar.gz garde le sien dans <code>data/ssh/known_hosts</code>.</li>
-        <li><strong>Mots de passe et autres secrets&nbsp;:</strong> le Secret Service via D-Bus, dans sa collection par défaut, intitulés <code>MyXterm credential &lt;id&gt;</code> avec l’attribut <code>application</code> = <code>org.myxterm.MyXterm</code>. Les intitulés ne contiennent jamais de noms d’hôtes ni d’utilisateurs. Sans Secret Service (machine sans interface graphique, pas de bus de session), MyXterm le signale et n’enregistre pas le secret&nbsp;; il ne se replie jamais sur un fichier.</li>
+        <li><strong>Mots de passe et autres secrets&nbsp;:</strong> le Secret Service via D-Bus, dans sa collection par défaut, intitulés <code>MyXterm credential &lt;id&gt;</code> avec l’attribut <code>application</code> = <code>org.jettyterm.JettyTerm</code>. Les intitulés ne contiennent jamais de noms d’hôtes ni d’utilisateurs. Sans Secret Service (machine sans interface graphique, pas de bus de session), MyXterm le signale et n’enregistre pas le secret&nbsp;; il ne se replie jamais sur un fichier.</li>
       </ul>
 
       <h2 id="uninstall">Désinstallation</h2>
@@ -173,7 +173,7 @@ cd myxterm-linux-x86_64-&lt;tag&gt;
         <li><strong>.deb&nbsp;:</strong> <code>sudo apt remove myxterm</code>. <strong>.rpm&nbsp;:</strong> <code>sudo dnf remove myxterm</code> (ou <code>sudo zypper remove myxterm</code>).</li>
         <li><strong>AppImage ou .tar.gz&nbsp;:</strong> supprimez le fichier ou le dossier.</li>
         <li><strong>Vos données (facultatif)&nbsp;:</strong> <code>rm -r ~/.config/myxterm</code>.</li>
-        <li><strong>Secrets enregistrés (facultatif)&nbsp;:</strong> supprimez les éléments <q>MyXterm credential</q> dans Mots de passe et clés (Seahorse) ou dans le gestionnaire KWallet, ou lancez <code>secret-tool clear application org.myxterm.MyXterm</code>.</li>
+        <li><strong>Secrets enregistrés (facultatif)&nbsp;:</strong> supprimez les éléments <q>MyXterm credential</q> dans Mots de passe et clés (Seahorse) ou dans le gestionnaire KWallet, ou lancez <code>secret-tool clear application org.jettyterm.JettyTerm</code>.</li>
       </ol>
 
       <h2 id="build">Compiler depuis les sources sous Linux</h2>
@@ -191,7 +191,7 @@ cargo run --release -p myxterm-desktop</code></pre>
         <li><strong>SSH&nbsp;:</strong> les nouvelles sessions SSH utilisent par défaut l’OpenSSH du système. Le moteur SSH intégré est disponible pour chaque session.</li>
         <li><strong>RDP et VNC&nbsp;:</strong> les sessions RDP s’ouvrent par défaut dans un onglet MyXterm&nbsp;; chaque paquet contient le programme auxiliaire nécessaire. Si vous choisissez l’application du système (Settings, Remote desktop, ou <strong>Open in</strong> dans la session), elles s’ouvrent dans Remmina, ou dans FreeRDP (<code>sdl-freerdp3</code>, <code>xfreerdp3</code>, <code>xfreerdp</code>) quand Remmina n’est pas installé. Les sessions VNC s’ouvrent dans <code>vncviewer</code> ou Remmina. MyXterm ne transmet jamais de mot de passe à un client du système&nbsp;: c’est le client qui le demande.</li>
         <li><strong>Secrets&nbsp;:</strong> le Secret Service (voir <a href="#data">Données et réglages</a>).</li>
-        <li><strong>Identité de la fenêtre&nbsp;:</strong> l’identifiant d’application <code>org.myxterm.MyXterm</code> sert d’app_id Wayland et de WM_CLASS X11, pour les règles de fenêtres.</li>
+        <li><strong>Identité de la fenêtre&nbsp;:</strong> l’identifiant d’application <code>org.jettyterm.JettyTerm</code> sert d’app_id Wayland et de WM_CLASS X11, pour les règles de fenêtres.</li>
       </ul>
 
       <h2 id="status">L’état réel sous Linux</h2>

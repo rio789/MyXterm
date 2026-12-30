@@ -642,7 +642,7 @@ fn main() {
                     px(window_geometry::MIN_SIZE.1),
                 )),
                 // Linux: Wayland app_id and X11 WM_CLASS. Must equal the installed desktop file's name
-                // (packaging/linux/org.myxterm.MyXterm.desktop) so docks and task switchers group the window under it.
+                // (packaging/linux/org.jettyterm.JettyTerm.desktop) so docks and task switchers group the window under it.
                 app_id: Some(about::APP_ID.into()),
                 ..Default::default()
             };

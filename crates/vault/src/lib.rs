@@ -49,18 +49,10 @@ pub use wincred::CredentialManagerStore;
 pub const UNAVAILABLE_HINT: &str = "no keyring service; install gnome-keyring or KeePassXC Secret Service, or use the encrypted vault when available. MyXterm never writes passwords to a plain file";
 
 /// Service name (macOS keychain service, Windows target prefix, Linux `application` attribute) of release builds.
-#[cfg(target_os = "macos")]
 pub const SERVICE: &str = "org.jettyterm.JettyTerm";
-/// Service name for the Windows and Linux secret stores.
-#[cfg(not(target_os = "macos"))]
-pub const SERVICE: &str = "org.myxterm.MyXterm";
 /// Service name of debug builds and of any build run with `MYXTERM_DEV_KEYCHAIN=1`, so development never touches
 /// real items.
-#[cfg(target_os = "macos")]
 pub const DEV_SERVICE: &str = "org.jettyterm.JettyTerm.dev";
-/// Development service name for the Windows and Linux secret stores.
-#[cfg(not(target_os = "macos"))]
-pub const DEV_SERVICE: &str = "org.myxterm.MyXterm.dev";
 
 /// [`DEV_SERVICE`] with `debug_assertions` or `MYXTERM_DEV_KEYCHAIN=1`, else [`SERVICE`].
 pub fn service_name() -> &'static str {

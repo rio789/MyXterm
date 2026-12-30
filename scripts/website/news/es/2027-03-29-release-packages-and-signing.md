@@ -18,7 +18,7 @@ En una sola ejecución de `release-build.yml`, con el perfil `release` y optimiz
 | macOS Apple silicon | `.zip` y `.dmg` (MyXterm.app con un enlace a Aplicaciones) |
 | Windows x86_64 | `.zip`, `.msi` (instalación para todo el equipo con una entrada en el menú Inicio) y un `.msix` para la Microsoft Store |
 
-Un único archivo `SHA256SUMS` cubre todos. En Linux hay una entrada de escritorio y metadatos AppStream, y la ventana informa del id `org.myxterm.MyXterm` para que los docks la agrupen con su lanzador ([d2ab4b7](https://github.com/adramelech/MyXterm/commit/d2ab4b7)). Las herramientas de empaquetado están fijadas a versiones exactas, y la herramienta de AppImage y su runtime se comprueban contra sumas SHA-256 registradas antes de usarse.
+Un único archivo `SHA256SUMS` cubre todos. En Linux hay una entrada de escritorio y metadatos AppStream, y la ventana informa del id `org.jettyterm.JettyTerm` para que los docks la agrupen con su lanzador ([d2ab4b7](https://github.com/adramelech/MyXterm/commit/d2ab4b7)). Las herramientas de empaquetado están fijadas a versiones exactas, y la herramienta de AppImage y su runtime se comprueban contra sumas SHA-256 registradas antes de usarse.
 
 El workflow prueba lo que genera: los metadatos de los paquetes, el AppImage, el `.dmg` montado y la instalación, el arranque y la desinstalación del MSI. Desde el 3 de diciembre cada paquete de Linux también se arranca una vez, después de que los paquetes portables fallaran al arrancar en las pruebas de la versión candidata ([#107](https://github.com/adramelech/MyXterm/pull/107)).
 

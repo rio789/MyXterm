@@ -167,7 +167,7 @@ scoop install myxterm/myxterm</code></pre>
       <ul data-i18n="fact">
         <li><strong>Sessões, configurações, túneis e logs de sessão:</strong> a pasta <code>data</code> ao lado do <code>myxterm.exe</code> no .zip portátil; <code>%APPDATA%\MyXterm</code> no .msi (por exemplo <code>sessions.toml</code>, <code>settings.toml</code>, <code>tunnels.toml</code> e a pasta <code>logs</code>).</li>
         <li><strong>Hosts SSH confiáveis:</strong> <code>%USERPROFILE%\.ssh\known_hosts</code>, o mesmo arquivo que o cliente OpenSSH usa; o .zip portátil mantém o seu próprio em <code>data\ssh\known_hosts</code>.</li>
-        <li><strong>Senhas e outros segredos:</strong> Gerenciador de Credenciais do Windows, como credenciais genéricas chamadas <code>org.myxterm.MyXterm/&lt;id&gt;</code>, guardadas para o seu usuário somente neste computador (elas não acompanham um perfil de domínio móvel). Os nomes nunca contêm nomes de host. Não há alternativa em arquivo.</li>
+        <li><strong>Senhas e outros segredos:</strong> Gerenciador de Credenciais do Windows, como credenciais genéricas chamadas <code>org.jettyterm.JettyTerm/&lt;id&gt;</code>, guardadas para o seu usuário somente neste computador (elas não acompanham um perfil de domínio móvel). Os nomes nunca contêm nomes de host. Não há alternativa em arquivo.</li>
         <li>O programa em si: a pasta que você descompactou, ou <code>C:\Program Files\MyXterm</code> no caso do .msi.</li>
       </ul>
 
@@ -176,7 +176,7 @@ scoop install myxterm/myxterm</code></pre>
         <li><strong>.zip:</strong> feche o MyXterm e apague a pasta (a pasta <code>data</code> vai junto).</li>
         <li><strong>.msi:</strong> Configurações, Aplicativos, Aplicativos instalados (Aplicativos e recursos no Windows 10), MyXterm, Desinstalar. Ou <code>msiexec /x .\myxterm-windows-x86_64-&lt;tag&gt;.msi /qn</code>. Isso remove o programa e o atalho e mantém os seus dados.</li>
         <li><strong>Seus dados (opcional):</strong> apague <code>%APPDATA%\MyXterm</code>.</li>
-        <li><strong>Segredos salvos (opcional):</strong> Painel de Controle, Gerenciador de Credenciais, Credenciais do Windows: remova as entradas que começam com <code>org.myxterm.MyXterm/</code>.</li>
+        <li><strong>Segredos salvos (opcional):</strong> Painel de Controle, Gerenciador de Credenciais, Credenciais do Windows: remova as entradas que começam com <code>org.jettyterm.JettyTerm/</code>.</li>
       </ol>
       <p>O MyXterm não instala nenhum serviço nem tarefa agendada.</p>
 

@@ -163,7 +163,7 @@ scoop install myxterm/myxterm</code></pre>
       <ul data-i18n="fact">
         <li><strong>Sessions, settings, tunnels and session logs:</strong> the <code>data</code> folder next to <code>myxterm.exe</code> for the portable .zip; <code>%APPDATA%\MyXterm</code> for the .msi (for example <code>sessions.toml</code>, <code>settings.toml</code>, <code>tunnels.toml</code> and the <code>logs</code> folder).</li>
         <li><strong>Trusted SSH hosts:</strong> <code>%USERPROFILE%\.ssh\known_hosts</code>, the same file the OpenSSH client uses; the portable .zip keeps its own in <code>data\ssh\known_hosts</code>.</li>
-        <li><strong>Passwords and other secrets:</strong> Windows Credential Manager, as generic credentials named <code>org.myxterm.MyXterm/&lt;id&gt;</code>, stored for your user on this computer only (they don't roam with a domain profile). Names never contain host names. There is no file fallback.</li>
+        <li><strong>Passwords and other secrets:</strong> Windows Credential Manager, as generic credentials named <code>org.jettyterm.JettyTerm/&lt;id&gt;</code>, stored for your user on this computer only (they don't roam with a domain profile). Names never contain host names. There is no file fallback.</li>
         <li>The program itself: the folder you unpacked, or <code>C:\Program Files\MyXterm</code> for the .msi.</li>
       </ul>
 
@@ -172,7 +172,7 @@ scoop install myxterm/myxterm</code></pre>
         <li><strong>.zip:</strong> quit MyXterm and delete the folder (its <code>data</code> folder goes with it).</li>
         <li><strong>.msi:</strong> Settings, Apps, Installed apps (Apps &amp; features on Windows 10), MyXterm, Uninstall. Or <code>msiexec /x .\myxterm-windows-x86_64-&lt;tag&gt;.msi /qn</code>. This removes the program and its shortcut and keeps your data.</li>
         <li><strong>Your data (optional):</strong> delete <code>%APPDATA%\MyXterm</code>.</li>
-        <li><strong>Saved secrets (optional):</strong> Control Panel, Credential Manager, Windows Credentials: remove the entries that start with <code>org.myxterm.MyXterm/</code>.</li>
+        <li><strong>Saved secrets (optional):</strong> Control Panel, Credential Manager, Windows Credentials: remove the entries that start with <code>org.jettyterm.JettyTerm/</code>.</li>
       </ol>
       <p>MyXterm installs no service and no scheduled task.</p>
 

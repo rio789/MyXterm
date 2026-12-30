@@ -161,7 +161,7 @@ cd myxterm-linux-x86_64-&lt;tag&gt;
       <ul data-i18n="fact">
         <li><strong>Sessions, settings, tunnels and session logs:</strong> the <code>data</code> folder next to the program for the .tar.gz; otherwise <code>$XDG_CONFIG_HOME/myxterm</code>, which is <code>~/.config/myxterm</code> by default (for example <code>sessions.toml</code>, <code>settings.toml</code>, <code>tunnels.toml</code> and the <code>logs</code> folder).</li>
         <li><strong>Trusted SSH hosts:</strong> <code>~/.ssh/known_hosts</code>, the same file as OpenSSH; the .tar.gz keeps its own in <code>data/ssh/known_hosts</code>.</li>
-        <li><strong>Passwords and other secrets:</strong> the Secret Service over D-Bus, in its default collection, labelled <code>MyXterm credential &lt;id&gt;</code> with the attribute <code>application</code> = <code>org.myxterm.MyXterm</code>. Labels never contain host or user names. With no Secret Service (a headless box, no session bus), MyXterm says so and does not save the secret; it never falls back to a file.</li>
+        <li><strong>Passwords and other secrets:</strong> the Secret Service over D-Bus, in its default collection, labelled <code>MyXterm credential &lt;id&gt;</code> with the attribute <code>application</code> = <code>org.jettyterm.JettyTerm</code>. Labels never contain host or user names. With no Secret Service (a headless box, no session bus), MyXterm says so and does not save the secret; it never falls back to a file.</li>
       </ul>
 
       <h2 id="uninstall">Uninstall</h2>
@@ -169,7 +169,7 @@ cd myxterm-linux-x86_64-&lt;tag&gt;
         <li><strong>.deb:</strong> <code>sudo apt remove myxterm</code>. <strong>.rpm:</strong> <code>sudo dnf remove myxterm</code> (or <code>sudo zypper remove myxterm</code>).</li>
         <li><strong>AppImage or .tar.gz:</strong> delete the file or folder.</li>
         <li><strong>Your data (optional):</strong> <code>rm -r ~/.config/myxterm</code>.</li>
-        <li><strong>Saved secrets (optional):</strong> delete the <q>MyXterm credential</q> items in Passwords and Keys (Seahorse) or KWallet Manager, or run <code>secret-tool clear application org.myxterm.MyXterm</code>.</li>
+        <li><strong>Saved secrets (optional):</strong> delete the <q>MyXterm credential</q> items in Passwords and Keys (Seahorse) or KWallet Manager, or run <code>secret-tool clear application org.jettyterm.JettyTerm</code>.</li>
       </ol>
 
       <h2 id="build">Build from source on Linux</h2>
@@ -187,7 +187,7 @@ cargo run --release -p myxterm-desktop</code></pre>
         <li><strong>SSH:</strong> new SSH sessions use system OpenSSH by default. The built-in SSH engine is available per session.</li>
         <li><strong>RDP and VNC:</strong> RDP sessions open in a MyXterm tab by default; every package carries the helper it needs. If you choose the system app (Settings, Remote desktop, or the session's <strong>Open in</strong>), they open in Remmina, or in FreeRDP (<code>sdl-freerdp3</code>, <code>xfreerdp3</code>, <code>xfreerdp</code>) when Remmina isn't installed. VNC sessions open in <code>vncviewer</code> or Remmina. MyXterm never passes a password to a system client; the client asks.</li>
         <li><strong>Secrets:</strong> the Secret Service (see <a href="#data">Data and settings</a>).</li>
-        <li><strong>Window identity:</strong> the app id <code>org.myxterm.MyXterm</code> is the Wayland app_id and X11 WM_CLASS, for window rules.</li>
+        <li><strong>Window identity:</strong> the app id <code>org.jettyterm.JettyTerm</code> is the Wayland app_id and X11 WM_CLASS, for window rules.</li>
       </ul>
 
       <h2 id="status">Honest status on Linux</h2>

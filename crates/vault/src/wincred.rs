@@ -2,7 +2,7 @@
 //! `CredDeleteW`, so this crate keeps `forbid(unsafe_code)`).
 //!
 //! Item layout: `CRED_TYPE_GENERIC`, target name `<service>/<id>` (service = [`crate::service_name`], e.g.
-//! `org.myxterm.MyXterm/c-0123…`), persistence `CRED_PERSIST_LOCAL_MACHINE` (this user, this machine; never
+//! `org.jettyterm.JettyTerm/c-0123…`), persistence `CRED_PERSIST_LOCAL_MACHINE` (this user, this machine; never
 //! `CRED_PERSIST_ENTERPRISE`, which roams with the domain profile). No hostnames in the target name; the scope is inside
 //! the blob. Credential Manager protects per user, not per app (DES-005 §4.8). The blob limit is 2560 bytes
 //! (`CRED_MAX_CREDENTIAL_BLOB_SIZE`), which `CredentialStore` keeps every record under.

@@ -7,8 +7,7 @@ use jettyterm_update::target::MAC_APP_BUNDLE;
 use std::path::Path;
 use std::process::Command;
 
-// Keep the existing bundle identity while using the renamed executable.
-const BUNDLE_ID: &str = "org.myxterm.MyXterm";
+const BUNDLE_ID: &str = "org.jettyterm.JettyTerm";
 const EXECUTABLE: &str = "JettyTerm";
 /// Where the app icon lives in the repo, and the files copied into `Contents/Resources`.
 const ICON_DIR: &str = "packaging/icon/macos";
@@ -371,12 +370,12 @@ mod tests {
     }
 
     #[test]
-    fn the_plist_uses_jettyterm_with_the_existing_macos_identity() {
+    fn the_plist_uses_the_jettyterm_macos_identity() {
         let plist = info_plist("1.2.3", "abc1234");
         assert!(plist.contains("<key>CFBundleName</key><string>JettyTerm</string>"));
         assert!(plist.contains("<key>CFBundleDisplayName</key><string>JettyTerm</string>"));
         assert!(
-            plist.contains("<key>CFBundleIdentifier</key><string>org.myxterm.MyXterm</string>")
+            plist.contains("<key>CFBundleIdentifier</key><string>org.jettyterm.JettyTerm</string>")
         );
         assert!(plist.contains("<key>CFBundleExecutable</key><string>JettyTerm</string>"));
     }

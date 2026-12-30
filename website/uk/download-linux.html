@@ -165,7 +165,7 @@ cd myxterm-linux-x86_64-&lt;tag&gt;
       <ul data-i18n="fact">
         <li><strong>Сесії, налаштування, тунелі та журнали сесій:</strong> для .tar.gz — тека <code>data</code> поруч із програмою; інакше <code>$XDG_CONFIG_HOME/myxterm</code>, тобто типово <code>~/.config/myxterm</code> (наприклад, <code>sessions.toml</code>, <code>settings.toml</code>, <code>tunnels.toml</code> і тека <code>logs</code>).</li>
         <li><strong>Довірені SSH-хости:</strong> <code>~/.ssh/known_hosts</code>, той самий файл, що й в OpenSSH; .tar.gz зберігає власний у <code>data/ssh/known_hosts</code>.</li>
-        <li><strong>Паролі та інші секрети:</strong> Secret Service через D-Bus, у типовій колекції, з міткою <code>MyXterm credential &lt;id&gt;</code> і атрибутом <code>application</code> = <code>org.myxterm.MyXterm</code>. Мітки ніколи не містять імен хостів чи користувачів. Якщо Secret Service немає (машина без графічного середовища, без сесійної шини), MyXterm повідомляє про це й не зберігає секрет; запасного зберігання у файлі немає ніколи.</li>
+        <li><strong>Паролі та інші секрети:</strong> Secret Service через D-Bus, у типовій колекції, з міткою <code>MyXterm credential &lt;id&gt;</code> і атрибутом <code>application</code> = <code>org.jettyterm.JettyTerm</code>. Мітки ніколи не містять імен хостів чи користувачів. Якщо Secret Service немає (машина без графічного середовища, без сесійної шини), MyXterm повідомляє про це й не зберігає секрет; запасного зберігання у файлі немає ніколи.</li>
       </ul>
 
       <h2 id="uninstall">Видалення</h2>
@@ -173,7 +173,7 @@ cd myxterm-linux-x86_64-&lt;tag&gt;
         <li><strong>.deb:</strong> <code>sudo apt remove myxterm</code>. <strong>.rpm:</strong> <code>sudo dnf remove myxterm</code> (або <code>sudo zypper remove myxterm</code>).</li>
         <li><strong>AppImage або .tar.gz:</strong> видаліть файл або теку.</li>
         <li><strong>Ваші дані (за бажанням):</strong> <code>rm -r ~/.config/myxterm</code>.</li>
-        <li><strong>Збережені секрети (за бажанням):</strong> видаліть записи <q>MyXterm credential</q> у застосунку Seahorse («Паролі та ключі», Passwords and Keys) або в KWallet Manager чи виконайте <code>secret-tool clear application org.myxterm.MyXterm</code>.</li>
+        <li><strong>Збережені секрети (за бажанням):</strong> видаліть записи <q>MyXterm credential</q> у застосунку Seahorse («Паролі та ключі», Passwords and Keys) або в KWallet Manager чи виконайте <code>secret-tool clear application org.jettyterm.JettyTerm</code>.</li>
       </ol>
 
       <h2 id="build">Збирання з вихідного коду в Linux</h2>
@@ -191,7 +191,7 @@ cargo run --release -p myxterm-desktop</code></pre>
         <li><strong>SSH:</strong> нові SSH-сесії за замовчуванням використовують системний OpenSSH. MyXterm запускає керований ним OpenSSH без файлів конфігурації OpenSSH. Параметри збережених сесій задаються явно в редакторі сесії. Вбудований SSH-рушій можна вибрати для окремої сесії.</li>
         <li><strong>RDP і VNC:</strong> RDP-сесії типово відкриваються у вкладці MyXterm; потрібний для цього допоміжний модуль є в кожному пакеті. Якщо вибрати системний застосунок (Settings, Remote desktop або <strong>Open in</strong> у сесії), вони відкриваються в Remmina, а якщо Remmina не встановлено,&nbsp;— у FreeRDP (<code>sdl-freerdp3</code>, <code>xfreerdp3</code>, <code>xfreerdp</code>). VNC-сесії відкриваються у <code>vncviewer</code> або Remmina. MyXterm ніколи не передає пароль системному клієнту; його запитує клієнт.</li>
         <li><strong>Секрети:</strong> Secret Service (див. <a href="#data">Дані та налаштування</a>).</li>
-        <li><strong>Ідентифікація вікна:</strong> ідентифікатор застосунку <code>org.myxterm.MyXterm</code> є app_id у Wayland і WM_CLASS у X11, для правил вікон.</li>
+        <li><strong>Ідентифікація вікна:</strong> ідентифікатор застосунку <code>org.jettyterm.JettyTerm</code> є app_id у Wayland і WM_CLASS у X11, для правил вікон.</li>
       </ul>
 
       <h2 id="status">Чесно про стан справ у Linux</h2>

@@ -29,6 +29,14 @@
 - `apps/desktop/Cargo.toml`、`Cargo.lock`：如现有依赖不足，仅在必要时增加托盘依赖并记录许可证。
 - `spec/README.md`：需求索引与验收状态。
 
+## 应用标识
+
+沿用 APP-001 和 APP-102。JettyTerm 主应用统一使用 `org.jettyterm.JettyTerm`。macOS 应用包使用该标识，Linux 的窗口、桌面入口、AppStream 和图标使用同一标识。Windows 和 Linux 的系统凭据服务也切换到该名称，开发服务保留 `.dev` 后缀。旧服务下的凭据留在原处，新服务需要重新保存这些凭据。应用数据目录沿用原路径。
+
+验收时核对签名和应用包内的标识。启动新包后，在 Bartender 中核对菜单栏项目的标识和显示状态。Windows 和 Linux 需验证系统凭据读写及 Linux 启动器图标。
+
+本机 Fast 包构建成功，严格签名校验通过，`Info.plist` 和签名均报告新标识。打包测试 5 项、凭据测试 100 项通过，另有 1 项凭据测试忽略。Linux 桌面入口、AppStream 和打包资源路径通过静态核对。完整 xtask 套件有两项更新元数据测试因旧 Debian 文件名失败。Bartender 实际显示和 Windows、Linux 运行时待验收。
+
 ## 平台支持
 
 - macOS arm64 为首要实现和验证平台，托盘可用时启用隐藏/恢复行为。

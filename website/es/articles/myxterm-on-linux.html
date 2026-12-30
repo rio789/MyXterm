@@ -114,7 +114,7 @@
       <p data-i18n="fact">Linux no tiene el paso de SmartScreen ni de Gatekeeper, pero los paquetes aún no llevan firma GPG, así que conviene comprobar el SHA-256 antes de instalar. MyXterm se inicia desde el menú de aplicaciones o con <code>myxterm</code>, y se abre en la página Hosts. <code>MYXTERM_DEMO=1 myxterm</code> lo inicia con hosts ficticios que nunca se guardan. <strong>Import</strong> en la página Hosts lee las sesiones de MobaXterm, PuTTY y SecureCRT, nunca sus contraseñas.</p>
 
       <h2 id="desktop">¿Funciona MyXterm con Wayland y X11?</h2>
-      <p data-i18n="fact">MyXterm dibuja su ventana con Vulkan y funciona de forma nativa en Wayland y en X11. En Wayland dibuja su propia barra de título; en X11 la dibuja el gestor de ventanas. El identificador de aplicación <code>org.myxterm.MyXterm</code> es a la vez el <code>app_id</code> de Wayland y el <code>WM_CLASS</code> de X11, para las reglas de ventana. Wayland se ha comprobado menos que X11. Si MyXterm no arranca, hay que verificar que se está en una sesión de escritorio y que <code>vulkaninfo --summary</code> lista la GPU.</p>
+      <p data-i18n="fact">MyXterm dibuja su ventana con Vulkan y funciona de forma nativa en Wayland y en X11. En Wayland dibuja su propia barra de título; en X11 la dibuja el gestor de ventanas. El identificador de aplicación <code>org.jettyterm.JettyTerm</code> es a la vez el <code>app_id</code> de Wayland y el <code>WM_CLASS</code> de X11, para las reglas de ventana. Wayland se ha comprobado menos que X11. Si MyXterm no arranca, hay que verificar que se está en una sesión de escritorio y que <code>vulkaninfo --summary</code> lista la GPU.</p>
 
       <h2 id="shells">Shells locales</h2>
       <p data-i18n="fact">Una pestaña local nueva ejecuta el shell de inicio de sesión de <code>$SHELL</code> con <code>-l</code>, de modo que se cargan el perfil y <code>PATH</code>; sin <code>$SHELL</code> es <code>/bin/bash</code>. El selector de shell lista los shells de <code>/etc/shells</code> y zsh, bash, fish, nushell y pwsh cuando están en <code>PATH</code>.</p>
@@ -130,7 +130,7 @@
       <figure class="detail-figure post-figure post-shot"><a class="zoom detail-frame" href="/assets/os/linux-prod-strip-dark.png"><img src="/assets/os/linux-prod-strip-dark.png" width="1128" height="732" loading="lazy" decoding="async" alt="Una sesión SSH marcada como PROD: placa y línea rojas en la franja de identidad, PROD en la pestaña y en la barra de estado."></a><figcaption>Una sesión marcada como PROD. <span class="view-hint">Ver la ventana completa</span></figcaption></figure>
 
       <h2 id="keyring">¿Dónde se guardan las contraseñas? Secret Service</h2>
-      <p data-i18n="fact">Las contraseñas y otros secretos guardados van a Secret Service por D-Bus, en su colección predeterminada, con la etiqueta <code>MyXterm credential &lt;id&gt;</code> y el atributo <code>application = org.myxterm.MyXterm</code>. Las etiquetas nunca contienen nombres de host ni de usuario. GNOME Keyring se comprobó a mano en Ubuntu 26.04. En un equipo sin Secret Service, como un servidor sin sesión de escritorio, MyXterm lo indica y no guarda el secreto; nunca recurre a un archivo.</p>
+      <p data-i18n="fact">Las contraseñas y otros secretos guardados van a Secret Service por D-Bus, en su colección predeterminada, con la etiqueta <code>MyXterm credential &lt;id&gt;</code> y el atributo <code>application = org.jettyterm.JettyTerm</code>. Las etiquetas nunca contienen nombres de host ni de usuario. GNOME Keyring se comprobó a mano en Ubuntu 26.04. En un equipo sin Secret Service, como un servidor sin sesión de escritorio, MyXterm lo indica y no guarda el secreto; nunca recurre a un archivo.</p>
 
       <h2 id="serial">Consolas serie: el grupo dialout y /dev/ttyUSB0</h2>
       <p data-i18n="fact">Los dispositivos serie como <code>/dev/ttyUSB0</code> pertenecen al grupo <code>dialout</code> (<code>uucp</code> en Arch). Hay que añadirse una vez y luego cerrar sesión y volver a iniciarla:</p>
@@ -146,7 +146,7 @@
       <h2 id="data">Dónde guarda MyXterm los datos y cómo desinstalarlo</h2>
       <ul data-i18n="fact">
         <li><strong>Sesiones, ajustes, túneles y registros:</strong> <code>~/.config/myxterm</code> (o <code>$XDG_CONFIG_HOME/myxterm</code>), o la carpeta <code>data</code> del <code>.tar.gz</code>.</li>
-        <li><strong>Desinstalar:</strong> <code>sudo apt remove myxterm</code> o <code>sudo dnf remove myxterm</code>; se borra el AppImage o la carpeta. Después, <code>rm -r ~/.config/myxterm</code> y <code>secret-tool clear application org.myxterm.MyXterm</code> si se quieren eliminar los datos y los secretos.</li>
+        <li><strong>Desinstalar:</strong> <code>sudo apt remove myxterm</code> o <code>sudo dnf remove myxterm</code>; se borra el AppImage o la carpeta. Después, <code>rm -r ~/.config/myxterm</code> y <code>secret-tool clear application org.jettyterm.JettyTerm</code> si se quieren eliminar los datos y los secretos.</li>
       </ul>
 
       <h2 id="limits">Limitaciones conocidas en Linux</h2>

@@ -165,7 +165,7 @@ cd myxterm-linux-x86_64-&lt;tag&gt;
       <ul data-i18n="fact">
         <li><strong>Sesiones, ajustes, túneles y registros de sesión:</strong> la carpeta <code>data</code> junto al programa en el .tar.gz; si no, <code>$XDG_CONFIG_HOME/myxterm</code>, que por defecto es <code>~/.config/myxterm</code> (por ejemplo <code>sessions.toml</code>, <code>settings.toml</code>, <code>tunnels.toml</code> y la carpeta <code>logs</code>).</li>
         <li><strong>Hosts SSH de confianza:</strong> <code>~/.ssh/known_hosts</code>, el mismo archivo que OpenSSH; el .tar.gz guarda el suyo en <code>data/ssh/known_hosts</code>.</li>
-        <li><strong>Contraseñas y otros secretos:</strong> el Secret Service a través de D-Bus, en su colección predeterminada, con la etiqueta <code>MyXterm credential &lt;id&gt;</code> y el atributo <code>application</code> = <code>org.myxterm.MyXterm</code>. Las etiquetas nunca contienen nombres de host ni de usuario. Sin Secret Service (un equipo sin entorno gráfico, sin bus de sesión), MyXterm lo indica y no guarda el secreto; nunca recurre a un archivo.</li>
+        <li><strong>Contraseñas y otros secretos:</strong> el Secret Service a través de D-Bus, en su colección predeterminada, con la etiqueta <code>MyXterm credential &lt;id&gt;</code> y el atributo <code>application</code> = <code>org.jettyterm.JettyTerm</code>. Las etiquetas nunca contienen nombres de host ni de usuario. Sin Secret Service (un equipo sin entorno gráfico, sin bus de sesión), MyXterm lo indica y no guarda el secreto; nunca recurre a un archivo.</li>
       </ul>
 
       <h2 id="uninstall">Desinstalación</h2>
@@ -173,7 +173,7 @@ cd myxterm-linux-x86_64-&lt;tag&gt;
         <li><strong>.deb:</strong> <code>sudo apt remove myxterm</code>. <strong>.rpm:</strong> <code>sudo dnf remove myxterm</code> (o <code>sudo zypper remove myxterm</code>).</li>
         <li><strong>AppImage o .tar.gz:</strong> eliminar el archivo o la carpeta.</li>
         <li><strong>Los datos (opcional):</strong> <code>rm -r ~/.config/myxterm</code>.</li>
-        <li><strong>Secretos guardados (opcional):</strong> eliminar los elementos <q>MyXterm credential</q> en Contraseñas y claves (Seahorse) o en KWallet Manager, o ejecutar <code>secret-tool clear application org.myxterm.MyXterm</code>.</li>
+        <li><strong>Secretos guardados (opcional):</strong> eliminar los elementos <q>MyXterm credential</q> en Contraseñas y claves (Seahorse) o en KWallet Manager, o ejecutar <code>secret-tool clear application org.jettyterm.JettyTerm</code>.</li>
       </ol>
 
       <h2 id="build">Compilar desde el código fuente en Linux</h2>
@@ -191,7 +191,7 @@ cargo run --release -p myxterm-desktop</code></pre>
         <li><strong>SSH:</strong> las sesiones SSH nuevas usan OpenSSH del sistema de forma predeterminada. Las sesiones guardadas usan sus ajustes explícitos y el OpenSSH gestionado por la aplicación omite los archivos de configuración. El motor SSH integrado está disponible para cada sesión.</li>
         <li><strong>RDP y VNC:</strong> las sesiones RDP se abren por defecto en una pestaña de MyXterm; todos los paquetes incluyen el programa auxiliar que hace falta. Si se elige la aplicación del sistema (Settings, Remote desktop, o <strong>Open in</strong> de la sesión), se abren en Remmina, o en FreeRDP (<code>sdl-freerdp3</code>, <code>xfreerdp3</code>, <code>xfreerdp</code>) si Remmina no está instalado. Las sesiones VNC se abren en <code>vncviewer</code> o en Remmina. MyXterm nunca pasa una contraseña a un cliente del sistema; la pide el cliente.</li>
         <li><strong>Secretos:</strong> el Secret Service (véase <a href="#data">Datos y ajustes</a>).</li>
-        <li><strong>Identidad de la ventana:</strong> el identificador de aplicación <code>org.myxterm.MyXterm</code> es el app_id de Wayland y el WM_CLASS de X11, para reglas de ventana.</li>
+        <li><strong>Identidad de la ventana:</strong> el identificador de aplicación <code>org.jettyterm.JettyTerm</code> es el app_id de Wayland y el WM_CLASS de X11, para reglas de ventana.</li>
       </ul>
 
       <h2 id="status">Estado real en Linux</h2>

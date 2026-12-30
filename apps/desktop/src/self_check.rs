@@ -7,7 +7,7 @@
 //! - the app can start itself again (`--version`), and through `--proxy-exec` (decode, then start with no shell);
 //! - the RDP helper next to it starts (run without `--engine` it refuses with exit code 2, which proves the launch);
 //! - the config and cache folders from `jettyterm-paths` can be written and read back;
-//! - Windows only: Credential Manager stores, returns and deletes a test entry (`org.myxterm.MyXterm/jettyterm-self-check`);
+//! - Windows only: Credential Manager stores, returns and deletes a test entry (`org.jettyterm.JettyTerm/jettyterm-self-check`);
 //! - Windows only, with `--registry-probe`: a child process (`reg.exe`, the way a shell in a tab would) writes
 //!   `HKCU\Software\MyXtermSelfCheck` (value `probe`), so the job can check from outside the package whether a child's
 //!   registry write reached the real registry (MSIX registry write virtualization), and `cmd.exe` writes the file

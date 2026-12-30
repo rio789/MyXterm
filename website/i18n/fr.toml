@@ -1869,11 +1869,11 @@ fact = true
 src = '''<strong>Trusted SSH hosts:</strong> <code>%USERPROFILE%\.ssh\known_hosts</code>, the same file the OpenSSH client uses; the portable .zip keeps its own in <code>data\ssh\known_hosts</code>.'''
 tgt = '''<strong>Hôtes SSH approuvés&nbsp;:</strong> <code>%USERPROFILE%\.ssh\known_hosts</code>, le même fichier que celui du client OpenSSH&nbsp;; le .zip portable garde le sien dans <code>data\ssh\known_hosts</code>.'''
 
-[segments.8ae3087dc451]
+[segments.500e4cb40fc8]
 pages = ["download-windows"]
 fact = true
-src = "<strong>Passwords and other secrets:</strong> Windows Credential Manager, as generic credentials named <code>org.myxterm.MyXterm/&lt;id&gt;</code>, stored for your user on this computer only (they don't roam with a domain profile). Names never contain host names. There is no file fallback."
-tgt = "<strong>Mots de passe et autres secrets :</strong> Gestionnaire d’identification Windows, sous forme d’informations d’identification génériques nommées <code>org.myxterm.MyXterm/&lt;id&gt;</code>, stockées pour votre utilisateur sur cet ordinateur uniquement (elles ne suivent pas un profil itinérant de domaine). Les noms ne contiennent jamais de noms d’hôtes. Il n’y a aucun repli vers un fichier."
+src = "<strong>Passwords and other secrets:</strong> Windows Credential Manager, as generic credentials named <code>org.jettyterm.JettyTerm/&lt;id&gt;</code>, stored for your user on this computer only (they don't roam with a domain profile). Names never contain host names. There is no file fallback."
+tgt = "<strong>Mots de passe et autres secrets :</strong> Gestionnaire d’identification Windows, sous forme d’informations d’identification génériques nommées <code>org.jettyterm.JettyTerm/&lt;id&gt;</code>, stockées pour votre utilisateur sur cet ordinateur uniquement (elles ne suivent pas un profil itinérant de domaine). Les noms ne contiennent jamais de noms d’hôtes. Il n’y a aucun repli vers un fichier."
 
 [segments.809f448cdd4d]
 pages = ["download-windows"]
@@ -1901,10 +1901,10 @@ pages = ["download-windows"]
 src = '''<strong>Your data (optional):</strong> delete <code>%APPDATA%\MyXterm</code>.'''
 tgt = '''<strong>Vos données (facultatif) :</strong> supprimez <code>%APPDATA%\MyXterm</code>.'''
 
-[segments.1cc0454e1255]
+[segments.31123cc28879]
 pages = ["download-windows"]
-src = "<strong>Saved secrets (optional):</strong> Control Panel, Credential Manager, Windows Credentials: remove the entries that start with <code>org.myxterm.MyXterm/</code>."
-tgt = "<strong>Secrets enregistrés (facultatif) :</strong> Panneau de configuration, Gestionnaire d’identification, Informations d’identification Windows : supprimez les entrées qui commencent par <code>org.myxterm.MyXterm/</code>."
+src = "<strong>Saved secrets (optional):</strong> Control Panel, Credential Manager, Windows Credentials: remove the entries that start with <code>org.jettyterm.JettyTerm/</code>."
+tgt = "<strong>Secrets enregistrés (facultatif) :</strong> Panneau de configuration, Gestionnaire d’identification, Informations d’identification Windows : supprimez les entrées qui commencent par <code>org.jettyterm.JettyTerm/</code>."
 
 [segments.5b63a566645a]
 pages = ["download-windows"]
@@ -2878,11 +2878,11 @@ fact = true
 src = "<strong>Trusted SSH hosts:</strong> <code>~/.ssh/known_hosts</code>, the same file as OpenSSH; the .tar.gz keeps its own in <code>data/ssh/known_hosts</code>."
 tgt = "<strong>Hôtes SSH approuvés&nbsp;:</strong> <code>~/.ssh/known_hosts</code>, le même fichier qu’OpenSSH&nbsp;; le .tar.gz garde le sien dans <code>data/ssh/known_hosts</code>."
 
-[segments.629edaa2536a]
+[segments.8a009166ab57]
 pages = ["download-linux"]
 fact = true
-src = "<strong>Passwords and other secrets:</strong> the Secret Service over D-Bus, in its default collection, labelled <code>MyXterm credential &lt;id&gt;</code> with the attribute <code>application</code> = <code>org.myxterm.MyXterm</code>. Labels never contain host or user names. With no Secret Service (a headless box, no session bus), MyXterm says so and does not save the secret; it never falls back to a file."
-tgt = "<strong>Mots de passe et autres secrets :</strong> le Secret Service via D-Bus, dans sa collection par défaut, intitulés <code>MyXterm credential &lt;id&gt;</code> avec l’attribut <code>application</code> = <code>org.myxterm.MyXterm</code>. Les intitulés ne contiennent jamais de noms d’hôtes ni d’utilisateurs. Sans Secret Service (machine sans interface graphique, pas de bus de session), MyXterm le signale et n’enregistre pas le secret ; il ne se replie jamais sur un fichier."
+src = "<strong>Passwords and other secrets:</strong> the Secret Service over D-Bus, in its default collection, labelled <code>MyXterm credential &lt;id&gt;</code> with the attribute <code>application</code> = <code>org.jettyterm.JettyTerm</code>. Labels never contain host or user names. With no Secret Service (a headless box, no session bus), MyXterm says so and does not save the secret; it never falls back to a file."
+tgt = "<strong>Mots de passe et autres secrets :</strong> le Secret Service via D-Bus, dans sa collection par défaut, intitulés <code>MyXterm credential &lt;id&gt;</code> avec l’attribut <code>application</code> = <code>org.jettyterm.JettyTerm</code>. Les intitulés ne contiennent jamais de noms d’hôtes ni d’utilisateurs. Sans Secret Service (machine sans interface graphique, pas de bus de session), MyXterm le signale et n’enregistre pas le secret ; il ne se replie jamais sur un fichier."
 
 [segments.2cbc8bf757ea]
 pages = ["download-linux"]
@@ -2899,10 +2899,10 @@ pages = ["download-linux"]
 src = "<strong>Your data (optional):</strong> <code>rm -r ~/.config/myxterm</code>."
 tgt = "<strong>Vos données (facultatif) :</strong> <code>rm -r ~/.config/myxterm</code>."
 
-[segments.0fca7fac73a4]
+[segments.c8ed0842a482]
 pages = ["download-linux"]
-src = "<strong>Saved secrets (optional):</strong> delete the <q>MyXterm credential</q> items in Passwords and Keys (Seahorse) or KWallet Manager, or run <code>secret-tool clear application org.myxterm.MyXterm</code>."
-tgt = "<strong>Secrets enregistrés (facultatif) :</strong> supprimez les éléments <q>MyXterm credential</q> dans Mots de passe et clés (Seahorse) ou dans le gestionnaire KWallet, ou lancez <code>secret-tool clear application org.myxterm.MyXterm</code>."
+src = "<strong>Saved secrets (optional):</strong> delete the <q>MyXterm credential</q> items in Passwords and Keys (Seahorse) or KWallet Manager, or run <code>secret-tool clear application org.jettyterm.JettyTerm</code>."
+tgt = "<strong>Secrets enregistrés (facultatif) :</strong> supprimez les éléments <q>MyXterm credential</q> dans Mots de passe et clés (Seahorse) ou dans le gestionnaire KWallet, ou lancez <code>secret-tool clear application org.jettyterm.JettyTerm</code>."
 
 [segments.327938457cc3]
 pages = ["download-linux"]
@@ -2944,11 +2944,11 @@ fact = true
 src = '''<strong>Secrets:</strong> the Secret Service (see <a href="#data">Data and settings</a>).'''
 tgt = '''<strong>Secrets :</strong> le Secret Service (voir <a href="#data">Données et réglages</a>).'''
 
-[segments.3eda7ef0c5df]
+[segments.6daf36196d5e]
 pages = ["download-linux"]
 fact = true
-src = "<strong>Window identity:</strong> the app id <code>org.myxterm.MyXterm</code> is the Wayland app_id and X11 WM_CLASS, for window rules."
-tgt = "<strong>Identité de la fenêtre :</strong> l’identifiant d’application <code>org.myxterm.MyXterm</code> sert d’app_id Wayland et de WM_CLASS X11, pour les règles de fenêtres."
+src = "<strong>Window identity:</strong> the app id <code>org.jettyterm.JettyTerm</code> is the Wayland app_id and X11 WM_CLASS, for window rules."
+tgt = "<strong>Identité de la fenêtre :</strong> l’identifiant d’application <code>org.jettyterm.JettyTerm</code> sert d’app_id Wayland et de WM_CLASS X11, pour les règles de fenêtres."
 
 [segments.4f5accc5a0c5]
 pages = ["download-linux"]
@@ -18379,11 +18379,11 @@ fact = true
 src = '''<strong>App review quick wins</strong>: the close confirmation for remote panes and tabs names the host and environment (<code>Close "fw-edge-01" (PROD)?</code>) and lists every <code>user@host</code> (with hops) it disconnects, with the count; local-only closes keep their wording and Cancel stays selected. With too many tabs to fit, the tab bar shows "N open", which opens a filterable list of open tabs (pane count, PROD marker; Enter switches, Esc closes; also Pane → "Go to open tab…"). The Files button is greyed with "Select an SSH pane to open its files" unless the focused pane is SSH, and otherwise says "Files for user@host". The focused pane's identity strip uses primary text and a small keyboard glyph. Search boxes name their scope ("Filter this tree", "Search saved sessions", "Search tabs, hosts or commands"). The Hosts page keeps 24 px of room under its last row.'''
 tgt = '''<strong>Améliorations rapides issues de la revue de l’application</strong>&nbsp;: la confirmation de fermeture des volets et onglets distants nomme l’hôte et l’environnement (<code>Close "fw-edge-01" (PROD)?</code>) et liste chaque <code>user@host</code> (avec ses rebonds) qu’elle déconnecte, avec leur nombre&nbsp;; les fermetures purement locales gardent leur libellé et Cancel reste sélectionné. Quand les onglets ne tiennent plus, la barre d’onglets affiche "N open", qui ouvre une liste filtrable des onglets ouverts (nombre de volets, marqueur PROD&nbsp;; Entrée bascule, Échap ferme&nbsp;; aussi Pane → "Go to open tab…"). Le bouton Files est grisé avec "Select an SSH pane to open its files" sauf si le volet actif est SSH, et sinon indique "Files for user@host". Le bandeau d’identité du volet actif utilise le texte principal et un petit glyphe de clavier. Les champs de recherche nomment leur portée ("Filter this tree", "Search saved sessions", "Search tabs, hosts or commands"). La page Hosts garde 24 px d’espace sous sa dernière ligne.'''
 
-[segments.ed2c8316b238]
+[segments.63827fdc9274]
 pages = ["docs/changelog"]
 fact = true
-src = "<strong>Installable packages (APP-102, partial)</strong>: the release workflow now also builds a <code>.deb</code>, an <code>.rpm</code> and an AppImage for Linux, a <code>.dmg</code> for macOS (MyXterm.app with an Applications link) and an <code>.msi</code> for Windows (per-machine install with a Start menu entry), plus one <code>SHA256SUMS</code> over every file. All of them are <strong>unsigned</strong> and say so. Pushing a <code>v*</code> tag creates a draft pre-release with these files for the owner to review and publish; manual runs publish nothing. Linux gets a desktop entry and AppStream metadata (<code>org.myxterm.MyXterm</code>, generic terminal icon until there is a logo), and the window now reports that id so docks group it correctly. Release builds report the tag's version in <code>--version</code>, About and Info.plist."
-tgt = "<strong>Paquets installables (APP-102, partiel)</strong>&nbsp;: le workflow de publication construit désormais aussi un <code>.deb</code>, un <code>.rpm</code> et une AppImage pour Linux, un <code>.dmg</code> pour macOS (MyXterm.app avec un lien vers Applications) et un <code>.msi</code> pour Windows (installation par machine avec une entrée dans le menu Démarrer), plus un unique <code>SHA256SUMS</code> couvrant tous les fichiers. Tous sont <strong>non signés</strong> et l’indiquent. Pousser un tag <code>v*</code> crée une pré-version brouillon avec ces fichiers, que le propriétaire relit et publie&nbsp;; les exécutions manuelles ne publient rien. Linux reçoit une entrée de bureau et des métadonnées AppStream (<code>org.myxterm.MyXterm</code>, icône de terminal générique en attendant un logo), et la fenêtre déclare désormais cet id pour que les docks la regroupent correctement. Les builds de publication indiquent la version du tag dans <code>--version</code>, About et Info.plist."
+src = "<strong>Installable packages (APP-102, partial)</strong>: the release workflow now also builds a <code>.deb</code>, an <code>.rpm</code> and an AppImage for Linux, a <code>.dmg</code> for macOS (MyXterm.app with an Applications link) and an <code>.msi</code> for Windows (per-machine install with a Start menu entry), plus one <code>SHA256SUMS</code> over every file. All of them are <strong>unsigned</strong> and say so. Pushing a <code>v*</code> tag creates a draft pre-release with these files for the owner to review and publish; manual runs publish nothing. Linux gets a desktop entry and AppStream metadata (<code>org.jettyterm.JettyTerm</code>, generic terminal icon until there is a logo), and the window now reports that id so docks group it correctly. Release builds report the tag's version in <code>--version</code>, About and Info.plist."
+tgt = "<strong>Paquets installables (APP-102, partiel)</strong>&nbsp;: le workflow de publication construit désormais aussi un <code>.deb</code>, un <code>.rpm</code> et une AppImage pour Linux, un <code>.dmg</code> pour macOS (MyXterm.app avec un lien vers Applications) et un <code>.msi</code> pour Windows (installation par machine avec une entrée dans le menu Démarrer), plus un unique <code>SHA256SUMS</code> couvrant tous les fichiers. Tous sont <strong>non signés</strong> et l’indiquent. Pousser un tag <code>v*</code> crée une pré-version brouillon avec ces fichiers, que le propriétaire relit et publie&nbsp;; les exécutions manuelles ne publient rien. Linux reçoit une entrée de bureau et des métadonnées AppStream (<code>org.jettyterm.JettyTerm</code>, icône de terminal générique en attendant un logo), et la fenêtre déclare désormais cet id pour que les docks la regroupent correctement. Les builds de publication indiquent la version du tag dans <code>--version</code>, About et Info.plist."
 
 [segments.03f2823c0fbe]
 pages = ["docs/changelog"]
@@ -32637,17 +32637,17 @@ fact = true
 src = '''<strong>Sessions, settings, tunnels and logs:</strong> <code>%APPDATA%\MyXterm</code>, or the <code>data</code> folder of the portable <code>.zip</code>.'''
 tgt = '''<strong>Sessions, réglages, tunnels et journaux :</strong> <code>%APPDATA%\MyXterm</code>, ou le dossier <code>data</code> du <code>.zip</code> portable.'''
 
-[segments.59ef96afc20f]
+[segments.bf612f0cb0a7]
 pages = ["articles/myxterm-on-windows"]
 fact = true
-src = "<strong>Passwords and other secrets:</strong> Windows Credential Manager, as generic credentials named <code>org.myxterm.MyXterm/&lt;id&gt;</code>, for your user on this PC only. Names never contain host names, and there is no file fallback."
-tgt = "<strong>Mots de passe et autres secrets :</strong> Gestionnaire d’identification Windows, sous forme d’informations d’identification génériques nommées <code>org.myxterm.MyXterm/&lt;id&gt;</code>, pour votre utilisateur sur ce PC uniquement. Les noms ne contiennent jamais de noms d’hôtes, et il n’y a pas de repli sur un fichier."
+src = "<strong>Passwords and other secrets:</strong> Windows Credential Manager, as generic credentials named <code>org.jettyterm.JettyTerm/&lt;id&gt;</code>, for your user on this PC only. Names never contain host names, and there is no file fallback."
+tgt = "<strong>Mots de passe et autres secrets :</strong> Gestionnaire d’identification Windows, sous forme d’informations d’identification génériques nommées <code>org.jettyterm.JettyTerm/&lt;id&gt;</code>, pour votre utilisateur sur ce PC uniquement. Les noms ne contiennent jamais de noms d’hôtes, et il n’y a pas de repli sur un fichier."
 
-[segments.8de49ee73812]
+[segments.5ab87e4cbe74]
 pages = ["articles/myxterm-on-windows"]
 fact = true
-src = '''<strong>Uninstall:</strong> the <code>.msi</code> from Settings › Apps (this keeps your data); the <code>.zip</code> by deleting its folder. Then delete <code>%APPDATA%\MyXterm</code> and the <code>org.myxterm.MyXterm/</code> entries in Credential Manager if you want them gone. MyXterm installs no service and no scheduled task.'''
-tgt = '''<strong>Désinstallation :</strong> le <code>.msi</code> depuis Paramètres › Applications (Settings › Apps), ce qui conserve vos données ; le <code>.zip</code> en supprimant son dossier. Supprimez ensuite <code>%APPDATA%\MyXterm</code> et les entrées <code>org.myxterm.MyXterm/</code> du Gestionnaire d’identification si vous voulez les effacer. MyXterm n’installe ni service ni tâche planifiée.'''
+src = '''<strong>Uninstall:</strong> the <code>.msi</code> from Settings › Apps (this keeps your data); the <code>.zip</code> by deleting its folder. Then delete <code>%APPDATA%\MyXterm</code> and the <code>org.jettyterm.JettyTerm/</code> entries in Credential Manager if you want them gone. MyXterm installs no service and no scheduled task.'''
+tgt = '''<strong>Désinstallation :</strong> le <code>.msi</code> depuis Paramètres › Applications (Settings › Apps), ce qui conserve vos données ; le <code>.zip</code> en supprimant son dossier. Supprimez ensuite <code>%APPDATA%\MyXterm</code> et les entrées <code>org.jettyterm.JettyTerm/</code> du Gestionnaire d’identification si vous voulez les effacer. MyXterm n’installe ni service ni tâche planifiée.'''
 
 [segments.b765b636f14d]
 pages = ["articles/myxterm-on-windows"]
@@ -32948,11 +32948,11 @@ pages = ["articles/myxterm-on-linux"]
 src = "Does MyXterm work on Wayland and X11?"
 tgt = "MyXterm fonctionne-t-il sous Wayland et X11 ?"
 
-[segments.12636acf7282]
+[segments.d42e4fa0dd49]
 pages = ["articles/myxterm-on-linux"]
 fact = true
-src = "MyXterm draws its window through Vulkan and runs natively under Wayland and under X11. On Wayland it draws its own title bar; under X11 the window manager draws it. The app id <code>org.myxterm.MyXterm</code> is both the Wayland <code>app_id</code> and the X11 <code>WM_CLASS</code>, for window rules. Wayland has been checked less than X11. If MyXterm doesn't start, check that you are in a desktop session and that <code>vulkaninfo --summary</code> lists your GPU."
-tgt = "MyXterm dessine sa fenêtre via Vulkan et fonctionne nativement sous Wayland comme sous X11. Sous Wayland, il dessine sa propre barre de titre ; sous X11, c’est le gestionnaire de fenêtres qui la dessine. L’identifiant d’application <code>org.myxterm.MyXterm</code> sert à la fois d’<code>app_id</code> Wayland et de <code>WM_CLASS</code> X11, pour les règles de fenêtre. Wayland a été moins vérifié que X11. Si MyXterm ne démarre pas, vérifiez que vous êtes dans une session de bureau et que <code>vulkaninfo --summary</code> liste votre GPU."
+src = "MyXterm draws its window through Vulkan and runs natively under Wayland and under X11. On Wayland it draws its own title bar; under X11 the window manager draws it. The app id <code>org.jettyterm.JettyTerm</code> is both the Wayland <code>app_id</code> and the X11 <code>WM_CLASS</code>, for window rules. Wayland has been checked less than X11. If MyXterm doesn't start, check that you are in a desktop session and that <code>vulkaninfo --summary</code> lists your GPU."
+tgt = "MyXterm dessine sa fenêtre via Vulkan et fonctionne nativement sous Wayland comme sous X11. Sous Wayland, il dessine sa propre barre de titre ; sous X11, c’est le gestionnaire de fenêtres qui la dessine. L’identifiant d’application <code>org.jettyterm.JettyTerm</code> sert à la fois d’<code>app_id</code> Wayland et de <code>WM_CLASS</code> X11, pour les règles de fenêtre. Wayland a été moins vérifié que X11. Si MyXterm ne démarre pas, vérifiez que vous êtes dans une session de bureau et que <code>vulkaninfo --summary</code> liste votre GPU."
 
 [segments.9c2167cd3d22]
 pages = ["articles/myxterm-on-linux"]
@@ -32997,11 +32997,11 @@ pages = ["articles/myxterm-on-linux"]
 src = "Where are passwords stored? The Secret Service"
 tgt = "Où sont stockés les mots de passe ? Le Secret Service"
 
-[segments.3f782a947f23]
+[segments.c3f0b12fe51c]
 pages = ["articles/myxterm-on-linux"]
 fact = true
-src = "Saved passwords and other secrets go to the Secret Service over D-Bus, in its default collection, labelled <code>MyXterm credential &lt;id&gt;</code> with the attribute <code>application = org.myxterm.MyXterm</code>. Labels never contain host or user names. GNOME Keyring was checked by hand on Ubuntu 26.04. On a computer with no Secret Service, such as a server without a desktop session, MyXterm says so and doesn't save the secret; it never falls back to a file."
-tgt = "Les mots de passe et autres secrets enregistrés vont dans le Secret Service via D-Bus, dans sa collection par défaut, avec l’étiquette <code>MyXterm credential &lt;id&gt;</code> et l’attribut <code>application = org.myxterm.MyXterm</code>. Les étiquettes ne contiennent jamais de noms d’hôtes ni d’utilisateurs. GNOME Keyring a été vérifié à la main sous Ubuntu 26.04. Sur un ordinateur sans Secret Service, comme un serveur sans session de bureau, MyXterm le signale et n’enregistre pas le secret ; il ne se rabat jamais sur un fichier."
+src = "Saved passwords and other secrets go to the Secret Service over D-Bus, in its default collection, labelled <code>MyXterm credential &lt;id&gt;</code> with the attribute <code>application = org.jettyterm.JettyTerm</code>. Labels never contain host or user names. GNOME Keyring was checked by hand on Ubuntu 26.04. On a computer with no Secret Service, such as a server without a desktop session, MyXterm says so and doesn't save the secret; it never falls back to a file."
+tgt = "Les mots de passe et autres secrets enregistrés vont dans le Secret Service via D-Bus, dans sa collection par défaut, avec l’étiquette <code>MyXterm credential &lt;id&gt;</code> et l’attribut <code>application = org.jettyterm.JettyTerm</code>. Les étiquettes ne contiennent jamais de noms d’hôtes ni d’utilisateurs. GNOME Keyring a été vérifié à la main sous Ubuntu 26.04. Sur un ordinateur sans Secret Service, comme un serveur sans session de bureau, MyXterm le signale et n’enregistre pas le secret ; il ne se rabat jamais sur un fichier."
 
 [segments.033da6717fd2]
 pages = ["articles/myxterm-on-linux"]
@@ -33048,11 +33048,11 @@ fact = true
 src = "<strong>Sessions, settings, tunnels and logs:</strong> <code>~/.config/myxterm</code> (or <code>$XDG_CONFIG_HOME/myxterm</code>), or the <code>data</code> folder of the <code>.tar.gz</code>."
 tgt = "<strong>Sessions, réglages, tunnels et journaux :</strong> <code>~/.config/myxterm</code> (ou <code>$XDG_CONFIG_HOME/myxterm</code>), ou le dossier <code>data</code> du <code>.tar.gz</code>."
 
-[segments.be1a0af557b9]
+[segments.d04938940a9e]
 pages = ["articles/myxterm-on-linux"]
 fact = true
-src = "<strong>Uninstall:</strong> <code>sudo apt remove myxterm</code> or <code>sudo dnf remove myxterm</code>; delete the AppImage or the folder. Then <code>rm -r ~/.config/myxterm</code> and <code>secret-tool clear application org.myxterm.MyXterm</code> if you want your data and secrets gone."
-tgt = "<strong>Désinstallation :</strong> <code>sudo apt remove myxterm</code> ou <code>sudo dnf remove myxterm</code> ; supprimez l’AppImage ou le dossier. Puis <code>rm -r ~/.config/myxterm</code> et <code>secret-tool clear application org.myxterm.MyXterm</code> si vous voulez effacer vos données et vos secrets."
+src = "<strong>Uninstall:</strong> <code>sudo apt remove myxterm</code> or <code>sudo dnf remove myxterm</code>; delete the AppImage or the folder. Then <code>rm -r ~/.config/myxterm</code> and <code>secret-tool clear application org.jettyterm.JettyTerm</code> if you want your data and secrets gone."
+tgt = "<strong>Désinstallation :</strong> <code>sudo apt remove myxterm</code> ou <code>sudo dnf remove myxterm</code> ; supprimez l’AppImage ou le dossier. Puis <code>rm -r ~/.config/myxterm</code> et <code>secret-tool clear application org.jettyterm.JettyTerm</code> si vous voulez effacer vos données et vos secrets."
 
 [segments.fbecf11dd5fc]
 pages = ["articles/myxterm-on-linux"]

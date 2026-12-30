@@ -17,7 +17,7 @@ From one run of `release-build.yml`, using the `release` profile with full link-
 | macOS Apple silicon | `.zip` and `.dmg` (MyXterm.app with an Applications link) |
 | Windows x86_64 | `.zip`, `.msi` (per-machine install with a Start menu entry), and an `.msix` for the Microsoft Store |
 
-One `SHA256SUMS` file covers all of them. On Linux there is a desktop entry and AppStream metadata, and the window reports the id `org.myxterm.MyXterm` so docks group it with its launcher ([d2ab4b7](https://github.com/adramelech/MyXterm/commit/d2ab4b7)). The packaging tools are pinned to exact versions, and the AppImage tool and its runtime are checked against recorded SHA-256 sums before use.
+One `SHA256SUMS` file covers all of them. On Linux there is a desktop entry and AppStream metadata, and the window reports the id `org.jettyterm.JettyTerm` so docks group it with its launcher ([d2ab4b7](https://github.com/adramelech/MyXterm/commit/d2ab4b7)). The packaging tools are pinned to exact versions, and the AppImage tool and its runtime are checked against recorded SHA-256 sums before use.
 
 The workflow tests what it builds: package metadata, the AppImage, the mounted `.dmg`, and an install, start and uninstall of the MSI. Since 3 December every Linux package is also started once, after the portable packages crashed on start in release-candidate testing ([#107](https://github.com/adramelech/MyXterm/pull/107)).
 
