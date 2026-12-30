@@ -449,7 +449,10 @@ impl Workspace {
         let off = state.base_handle.offset().y;
         let y = b.origin.y + off + px(ROW_H * (i as f32 + 1.0));
         let y = y.clamp(b.origin.y, b.origin.y + b.size.height);
-        gpui::point(px(NAV_RAIL_W + sidebar_w(window) - 40.0), y)
+        gpui::point(
+            px(self.navigation_rail_width() + self.session_sidebar_width(window) - 40.0),
+            y,
+        )
     }
 
     /// Opens the cursor row's context menu (Shift+F10, the Menu key, R1 §1.8).
@@ -1062,7 +1065,6 @@ impl Workspace {
                         id: "local".into(),
                         name: shell_name(),
                         detail,
-                        env: None,
                         depth: 0,
                         kind: Kind::Local,
                         draggable: false,
@@ -1192,7 +1194,7 @@ impl Workspace {
         // signal). Only the drop target uses the open variant. Untagged folder rows use the default drop tint
         // (ACCENT, or TEXT in high contrast) and dim when empty at rest.
         let tag_colour = st::section_tag(&path).and_then(|tag| {
-            // Use the same colour as the settings swatch. The production warning and session badges still use
+            // Use the same colour as the settings swatch. Production warnings still use
             // the production colour through their existing guards.
             self.tree
                 .definitions
@@ -1357,7 +1359,6 @@ pub(super) struct SessionRowData {
     pub id: String,
     pub name: String,
     pub detail: String,
-    pub env: Option<String>,
     pub depth: u16,
     pub kind: Kind,
     /// A saved session in the folder tree.
@@ -1370,7 +1371,6 @@ impl SessionRowData {
             id: e.id.clone(),
             name: e.name.clone(),
             detail: e.label(),
-            env: e.primary_environment().map(str::to_owned),
             depth,
             kind: e.kind,
             draggable: in_tree,
@@ -1391,7 +1391,6 @@ impl Workspace {
             id,
             name,
             detail,
-            env,
             depth,
             kind,
             draggable,
@@ -1521,9 +1520,7 @@ impl Workspace {
                         .child(detail),
                 )
             })
-            // ENV_COLOUR_R1 §2.1 / §2.2: the marker (PROD plate, quiet marker or label) at the row's right edge,
-            // so marks form one column; then the open ring, whose slot is always kept so the column stays straight.
-            .children(env_marker(env.as_deref()))
+            // Keep the open ring aligned by reserving its slot on closed host rows as well.
             .when(id != "local", |d| {
                 d.child(if open {
                     open_mark()
@@ -3099,7 +3096,12 @@ impl Workspace {
         let at = self
             .cursor_row()
             .map(|i| self.row_anchor(i, window))
-            .unwrap_or_else(|| gpui::point(px(NAV_RAIL_W + sidebar_w(window) - 40.0), px(120.0)));
+            .unwrap_or_else(|| {
+                gpui::point(
+                    px(self.navigation_rail_width() + self.session_sidebar_width(window) - 40.0),
+                    px(120.0),
+                )
+            });
         let input = cx.new(|cx| {
             TextInput::new(&move_placeholder(cx), "", cx)
                 .bare()

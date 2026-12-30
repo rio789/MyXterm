@@ -751,7 +751,7 @@ impl Workspace {
     fn comparison_sidebar_width(&self, viewport: f32) -> f32 {
         self.compare_sidebar_width.map_or_else(
             || HISTORY_DEFAULT_WIDTH.min(viewport * 0.27),
-            |width| clamp_sidebar_width(f32::from(width), viewport),
+            |width| clamp_sidebar_width(f32::from(width), viewport, self.navigation_rail_width()),
         )
     }
 

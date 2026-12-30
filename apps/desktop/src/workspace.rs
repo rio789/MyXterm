@@ -36,7 +36,8 @@ const LOG_FLUSH_AT_QUIT: std::time::Duration = std::time::Duration::from_secs(2)
 const SIDEBAR_W: f32 = 260.0;
 const SIDEBAR_MIN_W: f32 = 200.0;
 const SIDEBAR_MAX_W: f32 = 420.0;
-const NAV_RAIL_W: f32 = 60.0;
+const NAV_RAIL_ICON_W: f32 = 40.0;
+const NAV_RAIL_LABEL_W: f32 = 60.0;
 const SIDEBAR_RESIZE_W: f32 = 5.0;
 const FILES_RESIZE_W: f32 = 12.0;
 
@@ -45,8 +46,8 @@ fn sidebar_w(window: &Window) -> f32 {
     (f32::from(window.viewport_size().width) * 0.3).clamp(SIDEBAR_MIN_W, SIDEBAR_W)
 }
 
-fn clamp_sidebar_width(width: f32, viewport: f32) -> f32 {
-    let max = (viewport - NAV_RAIL_W - 320.0).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
+fn clamp_sidebar_width(width: f32, viewport: f32, rail_width: f32) -> f32 {
+    let max = (viewport - rail_width - 320.0).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
     width.clamp(SIDEBAR_MIN_W, max)
 }
 
@@ -579,8 +580,8 @@ pub struct Workspace {
     bar_labels: bool,
     navigation_labels: bool,
     bar_peek: bool,
-    /// Mouse went down on the bar's empty space: the next move starts a window drag.
-    drag_armed: bool,
+    /// Pointer position where a window drag can begin in the bar's empty space.
+    window_drag_start: Option<gpui::Point<gpui::Pixels>>,
     /// Label widths measured once with the UI font (overflow decisions use real text widths).
     bar_metrics: Option<command_bar::Metrics>,
     /// Recently opened session ids, newest first (Hosts page "Recent"; saved in the profile database).
@@ -985,7 +986,7 @@ impl Workspace {
             bar_labels: settings.command_bar_labels,
             navigation_labels: settings.navigation_labels,
             bar_peek: false,
-            drag_armed: false,
+            window_drag_start: None,
             bar_metrics: None,
             recent: settings.recent.clone(),
             comparison_page: compare_workspace::Page::default(),
@@ -4227,18 +4228,33 @@ impl Workspace {
             .collect()
     }
 
+    fn navigation_rail_width(&self) -> f32 {
+        if self.navigation_labels {
+            NAV_RAIL_LABEL_W
+        } else {
+            NAV_RAIL_ICON_W
+        }
+    }
+
     fn session_sidebar_width(&self, window: &Window) -> f32 {
         // A narrow window temporarily limits the visible width without changing the preference.
         self.sidebar_width.map_or_else(
             || sidebar_w(window),
-            |width| clamp_sidebar_width(width, window.viewport_size().width.into()),
+            |width| {
+                clamp_sidebar_width(
+                    width,
+                    window.viewport_size().width.into(),
+                    self.navigation_rail_width(),
+                )
+            },
         )
     }
 
     fn resize_sidebar(&mut self, ev: &DragMoveEvent<SidebarResize>, cx: &mut Context<Self>) {
         let viewport = f32::from(ev.bounds.size.width);
-        let width = f32::from(ev.event.position.x - ev.bounds.origin.x) - NAV_RAIL_W;
-        let width = clamp_sidebar_width(width, viewport).round();
+        let rail_width = self.navigation_rail_width();
+        let width = f32::from(ev.event.position.x - ev.bounds.origin.x) - rail_width;
+        let width = clamp_sidebar_width(width, viewport, rail_width).round();
         match ev.drag(cx) {
             SidebarResize::Sessions if self.session_sidebar_visible() => {
                 self.sidebar_width = Some(width);
@@ -4502,7 +4518,8 @@ impl Workspace {
             } else {
                 0.0
             };
-            let avail = f32::from(window.viewport_size().width) - NAV_RAIL_W - side;
+            let avail =
+                f32::from(window.viewport_size().width) - self.navigation_rail_width() - side;
             let lead = if show_sessions {
                 4.0
             } else {
@@ -4775,22 +4792,38 @@ impl Workspace {
                     });
             }
             bar = bar.child(t);
-            // The 4 px gap after this tab; between two tabs it carries the divider, which hides while either tab is
-            // active or hovered (each level of the slot hides on one neighbour's hover).
+            // The gap also accepts drops just after this tab. The usual divider hides while either neighbour is hovered.
             let next_active = next == Some(self.active);
             let divider = next.is_some() && !active && !next_active;
             bar = bar.child(
                 div()
                     .w(px(4.0))
-                    .h(px(14.0))
+                    .h_full()
                     .flex_none()
                     .flex()
+                    .items_center()
                     .justify_center()
+                    .drag_over::<tab_menu_view::DraggedTab>(|style, _, _, _| {
+                        style.border_l_2().border_color(c(color::ACCENT))
+                    })
+                    .on_drop(
+                        cx.listener(move |ws, dragged: &tab_menu_view::DraggedTab, _, cx| {
+                            if let Some(after) = ws.tab_index(key)
+                                && let Some(from) = ws.tab_index(dragged.key)
+                            {
+                                let to = if from <= after { after } else { after + 1 };
+                                ws.drop_tab(dragged, to, cx);
+                            }
+                        }),
+                    )
                     .when(divider, |d| {
-                        d.group_hover(group.clone(), |s| s.opacity(0.0)).child(
+                        d.when(!cx.has_active_drag(), |d| {
+                            d.group_hover(group.clone(), |s| s.opacity(0.0))
+                        })
+                        .child(
                             div()
                                 .w(px(1.0))
-                                .h_full()
+                                .h(px(14.0))
                                 .bg(c(color::SEPARATOR))
                                 .group_hover(format!("tab-{}", next.unwrap_or(i + 1)), |s| {
                                     s.opacity(0.0)
@@ -5111,7 +5144,7 @@ impl Workspace {
         } else {
             0.0
         };
-        (f32::from(window.viewport_size().width) - NAV_RAIL_W - side).max(0.0)
+        (f32::from(window.viewport_size().width) - self.navigation_rail_width() - side).max(0.0)
     }
 
     fn files_width(&self, window: &Window, cx: &App) -> f32 {
@@ -5556,7 +5589,7 @@ impl Render for Workspace {
                 // Keyboard / menu-bar route to the same menu a right-click opens (shown beside the sidebar).
                 if let Some(id) = ws.selected.clone().filter(|id| id != "local") {
                     let at = gpui::point(
-                        px(NAV_RAIL_W + ws.session_sidebar_width(window) - 24.0),
+                        px(ws.navigation_rail_width() + ws.session_sidebar_width(window) - 24.0),
                         px(ws.bar_height() + 120.0),
                     );
                     ws.open_menu(MenuTarget::Session(id), at, cx)
@@ -5908,7 +5941,7 @@ pub(crate) enum ListMark {
     Nothing,
 }
 
-/// The list form for an environment. One rule for every list: sidebar tree, Hosts cards and list view, tunnels.
+/// The list form for an environment in Hosts cards, list view and tunnels.
 pub(crate) fn list_mark(env: Option<&str>) -> ListMark {
     match env_style(env.map(str::trim).filter(|e| !e.is_empty())) {
         None => ListMark::Nothing,
@@ -6584,6 +6617,9 @@ impl Workspace {
     }
 
     fn home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        const PAGE_INSET: f32 = 24.0;
+        const CARD_GAP: f32 = 12.0;
+
         let f = self.filter.trim().to_string();
         let focused = self.home_focus.is_focused(window);
         let searching = !f.is_empty();
@@ -6623,22 +6659,20 @@ impl Workspace {
                 if !recent.is_empty() && saved.len() > RECENT_SHORTCUT_MIN {
                     groups.push((text(cx, "hosts-recent", "Recent"), recent, None));
                 }
-                let mut by_tag = std::collections::BTreeMap::<String, (String, Vec<&Entry>)>::new();
-                for name in self.all_tag_names() {
-                    by_tag.insert(name.to_lowercase(), (name, Vec::new()));
-                }
+                let mut by_tag = std::collections::HashMap::<String, Vec<&Entry>>::new();
                 for &entry in &saved {
                     for tag in entry.tag_names() {
-                        by_tag
-                            .entry(tag.to_lowercase())
-                            .or_insert_with(|| (tag, Vec::new()))
-                            .1
-                            .push(entry);
+                        by_tag.entry(tag.to_lowercase()).or_default().push(entry);
                     }
                 }
-                for (name, entries) in by_tag.into_values() {
-                    if !entries.is_empty() {
-                        groups.push((tag_group_label(&name), entries, Some(vec![name])));
+                let default_group_index = groups.len();
+                let index = &self.tree.index;
+                for &folder in &index.root_folders {
+                    if let Some(name) =
+                        crate::session_tree::section_tag(&index.folders[folder as usize].path)
+                        && let Some(entries) = by_tag.remove(&name.to_lowercase())
+                    {
+                        groups.push((tag_group_label(name), entries, Some(vec![name.into()])));
                     }
                 }
                 let unfiled: Vec<&Entry> = saved
@@ -6646,13 +6680,16 @@ impl Workspace {
                     .copied()
                     .filter(|entry| entry.tag_names().is_empty())
                     .collect();
-                // Keep the top-level target visible even when every host is in a group.
+                // Keep a top-level target when there are no other sections.
                 if !unfiled.is_empty() || groups.is_empty() {
-                    groups.push((
-                        text(cx, "sessions-tag-untagged", "Untagged"),
-                        unfiled,
-                        Some(Vec::new()),
-                    ));
+                    groups.insert(
+                        default_group_index,
+                        (
+                            text(cx, "sessions-tag-untagged", "Untagged"),
+                            unfiled,
+                            Some(Vec::new()),
+                        ),
+                    );
                 }
             }
         }
@@ -6664,7 +6701,7 @@ impl Workspace {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px_6()
+            .px(px(PAGE_INSET))
             .flex()
             .flex_col();
         if total == 0 {
@@ -6780,9 +6817,12 @@ impl Workspace {
                 .into_any_element();
         }
         // DES-007 R2 #5: columns resolve to the page edge (gap 12, cards 240-340 px).
-        let inner = (self.main_width(window, cx) - 48.0).max(240.0);
-        let cols = ((inner + 12.0) / (264.0 + 12.0)).floor().max(1.0);
-        let card_w = ((inner - 12.0 * (cols - 1.0)) / cols).clamp(240.0, 340.0);
+        let inner = (self.main_width(window, cx) - 2.0 * PAGE_INSET).max(240.0);
+        let columns = ((inner + CARD_GAP) / (264.0 + CARD_GAP)).floor().max(1.0);
+        // Round down so flex wrapping cannot push the last card to the next row due to fractional widths.
+        let card_w = ((inner - CARD_GAP * (columns - 1.0)) / columns)
+            .floor()
+            .clamp(240.0, 340.0);
         let cards: usize = groups.iter().map(|(_, entries, _)| entries.len()).sum();
         let mut key = 0usize;
         for (title, entries, folder) in groups {
@@ -6791,7 +6831,7 @@ impl Workspace {
                 break;
             }
             let group = folder.as_deref();
-            let mut grid = div().flex().flex_wrap().gap_3();
+            let mut grid = div().flex().flex_wrap().gap(px(CARD_GAP));
             for e in entries.iter().take(HOME_CARDS_MAX - key) {
                 grid = grid.child(self.host_card(key, e, searching, group, card_w, cx));
                 key += 1;
@@ -7220,12 +7260,14 @@ impl Workspace {
     }
 
     fn all_tag_names(&self) -> Vec<String> {
-        let mut names: Vec<_> = jettyterm_sessions::env_labels::installed()
+        let definitions = jettyterm_sessions::env_labels::installed();
+        let mut names: Vec<_> = definitions
             .labels()
             .iter()
             .map(|l| l.name.clone())
             .collect();
         names.extend(self.session_tag_names());
+        definitions.sort_display_names(&mut names);
         names
     }
 
@@ -10623,7 +10665,7 @@ mod tests {
             .collect()
     }
 
-    /// ENV_COLOUR_R1 §8.2: one list form per environment, chosen by one function every list uses.
+    /// ENV_COLOUR_R1 §8.2: shared environment marker styles for lists that show them.
     #[test]
     fn lists_draw_prod_as_a_plate_and_everything_else_quietly() {
         for v in ["prod", "production", "PROD", " Production "] {
@@ -10645,9 +10687,8 @@ mod tests {
             "blank = unclassified"
         );
 
-        // Every list goes through `env_marker`; no list draws a tinted `env_plate` any more.
+        // Lists that display tags draw them through the shared marker.
         let lists = [
-            ("sidebar_tree.rs", code(include_str!("sidebar_tree.rs"))),
             ("tunnels_view.rs", code(include_str!("tunnels_view.rs"))),
             ("workspace.rs", code(include_str!("workspace.rs"))),
         ];
@@ -10660,6 +10701,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn sidebar_host_rows_omit_tag_badges() {
+        let sidebar = code(include_str!("sidebar_tree.rs"));
+        let row = sidebar.split_once("fn session_row(").unwrap().1;
+        let row = row.split_once("fn tree_lock_reason(").unwrap().0;
+        assert!(!row.contains("env_marker("));
+        assert!(env_plate_calls(row).is_empty());
     }
 
     /// ENV_COLOUR_R1 §8.3: the filled PROD surfaces are unchanged (strip, tab, palette, confirmations, auth card,
@@ -11061,6 +11111,82 @@ colour = "red"
     }
 
     #[test]
+    fn workspace_tabs_reorder_by_drag() {
+        in_profile("workspace::hosts_ui_tests::drag_workspace_tabs");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by workspace_tabs_reorder_by_drag"]
+    fn drag_workspace_tabs(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 0);
+        cx.simulate_resize(gpui::size(px(1440.0), px(700.0)));
+        let keys = ws.update_in(cx, |ws, window, cx| {
+            ws.bar_pinned = false;
+            ws.sidebar_open = false;
+            let entry = Entry {
+                name: "Remote desktop".into(),
+                host: "192.0.2.1".into(),
+                kind: Kind::Rdp,
+                ..Entry::default()
+            };
+            let view = cx.new(|cx| crate::rdp_view::RdpView::new(&entry, false, window, cx));
+            ws.tabs.push(Tab::Rdp(view));
+            // Keep the terminal idle so a real PTY thread never wakes GPUI's test scheduler.
+            ws.open_stream(
+                StreamSpec {
+                    connecting: None,
+                    connect: Box::new(|| {
+                        loop {
+                            std::thread::park();
+                        }
+                    }),
+                },
+                Identity::Local {
+                    shell: "test shell".into(),
+                },
+                None,
+                window,
+                cx,
+            );
+            [ws.tabs[0].key(), ws.tabs[1].key(), ws.tabs[2].key()]
+        });
+        cx.run_until_parked();
+
+        let (first, second) = ws.read_with(cx, |ws, _| {
+            let bounds = ws.tab_bounds.borrow();
+            (bounds[&keys[1]], bounds[&keys[2]])
+        });
+        if crate::platform::IS_MAC {
+            let blank = cx
+                .debug_bounds("tab-bar-blank")
+                .expect("blank titlebar area")
+                .center();
+            cx.simulate_mouse_down(blank, MouseButton::Left, Modifiers::none());
+            ws.read_with(cx, |ws, _| assert_eq!(ws.window_drag_start, Some(blank)));
+            cx.simulate_mouse_up(second.center(), MouseButton::Left, Modifiers::none());
+            ws.read_with(cx, |ws, _| assert!(ws.window_drag_start.is_none()));
+        }
+        drag_workspace_item(cx, first.center(), second.center());
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(
+                ws.tabs.iter().map(Tab::key).collect::<Vec<_>>(),
+                [keys[0], keys[2], keys[1]]
+            );
+            assert_eq!(ws.tabs[ws.active].key(), keys[2]);
+        });
+        let (home, remote) = ws.read_with(cx, |ws, _| {
+            let bounds = ws.tab_bounds.borrow();
+            (bounds[&keys[0]], bounds[&keys[1]])
+        });
+        let after_home = gpui::point(home.right() + px(2.0), home.center().y);
+        drag_workspace_item(cx, remote.center(), after_home);
+        ws.read_with(cx, |ws, _| {
+            assert_eq!(ws.tabs.iter().map(Tab::key).collect::<Vec<_>>(), keys);
+            assert_eq!(ws.tabs[ws.active].key(), keys[2]);
+        });
+    }
+
+    #[test]
     fn navigation_rail_context_menu_opens() {
         in_profile("workspace::hosts_ui_tests::navigation_rail_labels_menu");
     }
@@ -11100,6 +11226,10 @@ colour = "red"
             cx.run_until_parked();
 
             let width = cx.debug_bounds("cb-split").unwrap().size.width;
+            let rail = cx.debug_bounds("navigation-rail").unwrap();
+            let sidebar = cx.debug_bounds("session-sidebar").unwrap();
+            assert_eq!(rail.size.width, px(if visible { 60.0 } else { 40.0 }));
+            assert_eq!(sidebar.origin.x, rail.right());
             if visible {
                 assert_eq!(width, labelled_width);
             } else {
@@ -11137,9 +11267,16 @@ colour = "red"
 
     #[test]
     fn session_sidebar_width_obeys_drag_limits() {
-        assert_eq!(clamp_sidebar_width(100.0, 1600.0), SIDEBAR_MIN_W);
-        assert_eq!(clamp_sidebar_width(600.0, 1600.0), SIDEBAR_MAX_W);
-        assert_eq!(clamp_sidebar_width(600.0, 700.0), 320.0);
+        assert_eq!(
+            clamp_sidebar_width(100.0, 1600.0, NAV_RAIL_LABEL_W),
+            SIDEBAR_MIN_W
+        );
+        assert_eq!(
+            clamp_sidebar_width(600.0, 1600.0, NAV_RAIL_LABEL_W),
+            SIDEBAR_MAX_W
+        );
+        assert_eq!(clamp_sidebar_width(600.0, 700.0, NAV_RAIL_LABEL_W), 320.0);
+        assert_eq!(clamp_sidebar_width(600.0, 700.0, NAV_RAIL_ICON_W), 340.0);
     }
 
     #[test]
@@ -11231,7 +11368,7 @@ colour = "red"
             let bounds = cx
                 .debug_bounds(id)
                 .unwrap_or_else(|| panic!("missing {id}"));
-            assert!(bounds.size.width <= px(NAV_RAIL_W));
+            assert!(bounds.size.width <= cx.debug_bounds("navigation-rail").unwrap().size.width);
             assert!(bounds.origin.x < content.origin.x);
             assert_eq!(rail_x.get_or_insert(bounds.origin.x), &bounds.origin.x);
             if let Some(y) = previous_y {
@@ -11491,8 +11628,14 @@ colour = "red"
         ws.read_with(cx, |ws, cx| {
             let home = ws.home_filter.read(cx);
             let sidebar = ws.side_filter.read(cx);
-            assert_eq!(home.placeholder(), "搜索已保存的会话");
-            assert_eq!(sidebar.placeholder(), "筛选会话树");
+            assert_eq!(home.placeholder(), "搜索已保存的主机");
+            assert_eq!(sidebar.placeholder(), "筛选主机树");
+            assert_eq!(text(cx, "sessions-title", "Sessions"), "主机");
+            assert_eq!(text(cx, "hosts-new-session", "New session"), "新建主机");
+            assert_eq!(
+                text(cx, "sessions-new-here", "New session here…"),
+                "在此新建主机…"
+            );
             assert_eq!(home.text(), "imported-000");
             assert_eq!(sidebar.text(), "imported-000");
             assert_eq!(ws.filter, "imported-000");
@@ -11504,6 +11647,132 @@ colour = "red"
     #[test]
     fn the_hosts_page_only_lists_saved_sessions() {
         in_profile("workspace::hosts_ui_tests::user_ssh_config_does_not_add_hosts");
+    }
+
+    #[test]
+    fn moving_tags_reorders_settings_sidebar_and_host_cards() {
+        in_profile("workspace::hosts_ui_tests::move_tags_in_settings");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by moving_tags_reorders_settings_sidebar_and_host_cards"]
+    fn move_tags_in_settings(cx: &mut TestAppContext) {
+        use jettyterm_sessions::env_labels::{self, EnvColour, EnvLabel, EnvLabels};
+
+        profile(0);
+        let path = env_labels::path().expect("profile path");
+        let mut store = Store::load(path.clone()).expect("host store");
+        for (name, address) in [("Alpha", "192.0.2.1"), ("Legacy", "192.0.2.2")] {
+            store
+                .add(Entry {
+                    name: format!("{name} host"),
+                    host: address.into(),
+                    environment: Some(name.into()),
+                    ..Entry::default()
+                })
+                .unwrap();
+        }
+        drop(store);
+        let definitions = EnvLabels::new(vec![EnvLabel {
+            name: "Alpha".into(),
+            colour: EnvColour::Red,
+            production_like: true,
+        }])
+        .unwrap();
+        definitions.save(&path, &EnvLabels::defaults()).unwrap();
+        let (ws, cx) = cx.add_window_view(Workspace::new);
+        cx.simulate_resize(gpui::size(px(1440.0), px(900.0)));
+        ws.update_in(cx, |ws, window, cx| ws.open_tag_settings(window, cx));
+        cx.run_until_parked();
+
+        let y = |cx: &mut VisualTestContext, id| {
+            cx.debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"))
+                .top()
+        };
+        let click = |cx: &mut VisualTestContext, id| {
+            let point = cx.debug_bounds(id).unwrap().center();
+            cx.simulate_click(point, Modifiers::none());
+            cx.run_until_parked();
+        };
+        assert!(y(cx, "envl-arrow-up-Alpha") < y(cx, "envl-arrow-up-Legacy"));
+        click(cx, "envl-arrow-up-Legacy");
+        assert!(y(cx, "envl-arrow-up-Legacy") < y(cx, "envl-arrow-up-Alpha"));
+        click(cx, "envl-arrow-down-Legacy");
+        assert!(y(cx, "envl-arrow-up-Alpha") < y(cx, "envl-arrow-up-Legacy"));
+        click(cx, "envl-arrow-up-Legacy");
+
+        ws.read_with(cx, |ws, _| {
+            let index = &ws.tree.index;
+            let groups: Vec<_> = ws
+                .tree
+                .rows
+                .iter()
+                .filter_map(|row| {
+                    let crate::session_tree::Row::Folder { folder, .. } = row else {
+                        return None;
+                    };
+                    crate::session_tree::section_tag(&index.folders[*folder as usize].path)
+                })
+                .collect();
+            assert_eq!(groups, ["Legacy", "Alpha"]);
+        });
+        ws.update_in(cx, |ws, window, cx| {
+            ws.home_list = Some(false);
+            ws.activate(0, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(y(cx, "host-group-Legacy") < y(cx, "host-group-Alpha"));
+
+        let saved = EnvLabels::load(&path).unwrap();
+        let mut names = vec!["Alpha".into(), "Legacy".into(), "New".into()];
+        saved.sort_display_names(&mut names);
+        assert_eq!(names, ["Legacy", "Alpha", "New"]);
+        assert_eq!(saved.labels(), definitions.labels());
+    }
+
+    #[test]
+    fn default_hosts_appear_between_recent_and_tagged_hosts() {
+        in_profile("workspace::hosts_ui_tests::default_host_group_position");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by default_hosts_appear_between_recent_and_tagged_hosts"]
+    fn default_host_group_position(cx: &mut TestAppContext) {
+        profile(RECENT_SHORTCUT_MIN);
+        let data = jettyterm_sessions::data_dir().expect("data dir");
+        let mut store = Store::load(data.join(jettyterm_sessions::PROFILE_DB_FILE)).expect("store");
+        store
+            .add(Entry {
+                name: "Default host".into(),
+                host: "192.0.2.9".into(),
+                ..Entry::default()
+            })
+            .expect("add default host");
+        let tagged = store
+            .add(Entry {
+                name: "Tagged host".into(),
+                host: "192.0.2.10".into(),
+                environment: Some("lab".into()),
+                ..Entry::default()
+            })
+            .expect("add tagged host");
+        drop(store);
+
+        let (ws, cx) = cx.add_window_view(Workspace::new);
+        ws.update(cx, |ws, cx| {
+            ws.home_list = Some(false);
+            ws.recent = vec![tagged];
+            cx.notify();
+        });
+        cx.simulate_resize(gpui::size(px(1920.0), px(990.0)));
+        cx.run_until_parked();
+
+        let recent = cx.debug_bounds("host-card-0").expect("recent host");
+        let default = cx.debug_bounds("host-group-").expect("default group");
+        let tagged = cx.debug_bounds("host-group-lab").expect("tagged group");
+        assert!(recent.bottom() <= default.top());
+        assert!(default.bottom() <= tagged.top());
     }
 
     #[test]
@@ -11540,7 +11809,7 @@ colour = "red"
 
         let alpha = cx.debug_bounds("host-card-0").expect("Alpha card");
         let beta = cx.debug_bounds("host-card-1").expect("Beta card");
-        drag_host_card(cx, beta.center(), alpha.center());
+        drag_workspace_item(cx, beta.center(), alpha.center());
 
         let mut ordered: Vec<Entry> = ws.read_with(cx, |ws, _| {
             ws.saved_entries()
@@ -11567,7 +11836,7 @@ colour = "red"
             destination.origin.x + destination.size.width - px(24.0),
             destination.center().y,
         );
-        drag_host_card(cx, beta.center(), destination_area);
+        drag_workspace_item(cx, beta.center(), destination_area);
 
         ws.read_with(cx, |ws, _| {
             let moved = ws
@@ -11628,7 +11897,7 @@ colour = "red"
         assert_eq!(tag(cx), ["lab"]);
     }
 
-    fn drag_host_card(
+    fn drag_workspace_item(
         cx: &mut VisualTestContext,
         from: gpui::Point<gpui::Pixels>,
         to: gpui::Point<gpui::Pixels>,
@@ -11676,6 +11945,47 @@ colour = "red"
     #[test]
     fn the_hosts_cards_scroll_with_the_wheel() {
         in_profile("workspace::hosts_ui_tests::cards_scroll");
+    }
+
+    #[test]
+    fn narrowing_the_sidebar_keeps_five_host_columns() {
+        in_profile("workspace::hosts_ui_tests::host_columns_during_sidebar_resize");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by narrowing_the_sidebar_keeps_five_host_columns"]
+    fn host_columns_during_sidebar_resize(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 6);
+        ws.update(cx, |ws, cx| {
+            ws.home_list = Some(false);
+            ws.navigation_labels = false;
+            ws.sidebar_width = Some(220.0);
+            cx.notify();
+        });
+        cx.simulate_resize(gpui::size(px(1920.0), px(990.0)));
+        cx.run_until_parked();
+
+        let check_row = |cx: &mut VisualTestContext| {
+            let first = cx.debug_bounds("host-card-0").expect("first host");
+            let fifth = cx.debug_bounds("host-card-4").expect("fifth host");
+            let sixth = cx.debug_bounds("host-card-5").expect("sixth host");
+            assert_eq!(first.top(), fifth.top(), "five hosts fit on the first row");
+            assert!(fifth.right() <= px(1920.0 - 24.0), "{fifth:?}");
+            assert!(sixth.top() > first.top(), "sixth host starts the next row");
+        };
+        check_row(cx);
+        let handle = cx.debug_bounds("session-sidebar-resize").unwrap().center();
+        drag_workspace_item(cx, handle, gpui::point(handle.x - px(25.0), handle.y));
+        ws.read_with(cx, |ws, _| assert_eq!(ws.sidebar_width, Some(200.0)));
+        check_row(cx);
+
+        cx.simulate_resize(gpui::size(px(1420.0), px(990.0)));
+        cx.run_until_parked();
+        let first = cx.debug_bounds("host-card-0").unwrap();
+        let fourth = cx.debug_bounds("host-card-3").unwrap();
+        let fifth = cx.debug_bounds("host-card-4").unwrap();
+        assert_eq!(first.top(), fourth.top());
+        assert!(fifth.top() > first.top());
     }
 
     /// REG-134 (BUG-080), B14: 300 saved sessions in Cards view (200 cards drawn): the wheel over the cards moves

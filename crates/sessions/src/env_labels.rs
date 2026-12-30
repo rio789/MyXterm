@@ -147,6 +147,8 @@ fn prod_alias_is_production_like(label: &mut EnvLabel) {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvLabels {
     labels: Vec<EnvLabel>,
+    // Includes tags that only exist on saved hosts or in legacy groups.
+    display_order: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -155,6 +157,15 @@ struct File {
     version: u32,
     #[serde(default, rename = "label")]
     labels: Vec<EnvLabel>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    version: u32,
+    label: Vec<EnvLabel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    display_order: Vec<String>,
 }
 
 impl EnvLabels {
@@ -191,6 +202,40 @@ impl EnvLabels {
 
     pub fn labels(&self) -> &[EnvLabel] {
         &self.labels
+    }
+
+    pub fn sort_display_names(&self, names: &mut [String]) {
+        if self.display_order.is_empty() {
+            return;
+        }
+        let positions: std::collections::HashMap<_, _> = self
+            .display_order
+            .iter()
+            .map(String::as_str)
+            .zip(0..)
+            .collect();
+        // Unknown names follow the explicit order, retaining their original relative order.
+        names.sort_by_cached_key(|name| {
+            positions
+                .get(key(name).as_str())
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+    }
+
+    pub fn set_display_order(&mut self, names: &[String]) {
+        self.display_order = names.iter().map(|name| key(name)).collect();
+    }
+
+    pub fn replace_display_name(&mut self, old: &str, new: Option<&str>) {
+        let old = key(old);
+        if let Some(position) = self.display_order.iter().position(|name| *name == old) {
+            if let Some(new) = new {
+                self.display_order[position] = key(new);
+            } else {
+                self.display_order.remove(position);
+            }
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -325,21 +370,20 @@ impl EnvLabels {
     }
 
     fn encode(&self) -> std::io::Result<Vec<u8>> {
-        serde_json::to_vec(&File {
+        let bytes = serde_json::to_vec(&Stored {
             version: VERSION,
-            labels: self.labels.clone(),
+            label: self.labels.clone(),
+            display_order: self.display_order.clone(),
         })
-        .map_err(std::io::Error::other)
+        .map_err(std::io::Error::other)?;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(std::io::Error::other("Environment record too large"));
+        }
+        Ok(bytes)
     }
 
     fn decode(bytes: &[u8]) -> Result<Self, LabelError> {
         // Unlike a TOML export, a database record must explicitly include the list.
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Stored {
-            version: u32,
-            label: Vec<EnvLabel>,
-        }
         if bytes.len() as u64 > MAX_FILE {
             return Err(LabelError::File("Environment record too large".into()));
         }
@@ -351,7 +395,9 @@ impl EnvLabels {
                 stored.version
             )));
         }
-        Self::new(stored.label)
+        let mut labels = Self::new(stored.label)?;
+        labels.set_display_order(&stored.display_order);
+        Ok(labels)
     }
 
     /// Import only if no SQLite row exists. Another process may win the

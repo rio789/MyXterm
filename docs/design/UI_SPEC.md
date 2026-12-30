@@ -15,7 +15,7 @@ model for production. It also has to be visibly faster at everything. Breadth co
 
 ## 2. Layout: one skeleton, a chrome dial (R1 §1.3)
 Regions (**one command bar row**, amended by DES-006 / MENUBAR_R1: 36 px (DES-007), menu titles on Windows/Linux, four labelled buttons in two groups, command search, pin; pinned by default on every OS; unpinned it takes no space and shows as an overlay only on an explicit act (☰ in the tab bar, palette, View menu), never on hover; narrow windows drop the search text, then labels group by group, then fold the menus into ☰, then move buttons into »: never wrap or clip. Contextual actions still live at the right end of each identity strip, in tool-tab headers and in sidebar headers; DES-003 C2): **title row** (workspace switcher · the box · indicators: alerts / transfers / tunnels / broadcast / offline / policy) ·
-**rail** 76 px (New session, Connect, Local terminal, Tunnels, Network, Credentials, Settings, About, and a sidebar toggle at the bottom) · **sidebar** (one view, 220–420 px, default 260) ·
+**rail** 40 logical px with icons only, 60 logical px with labels (New session, Connect, Local terminal, Tunnels, Network, Credentials, Settings, About, and a sidebar toggle at the bottom) · **sidebar** (one view, 220–420 px, default 260) ·
 **work area** (tab bar → split tree of panes; each pane has an identity strip) · **docks** (right: Files; bottom: Transfers/Diagnostics/Search; closed by default) ·
 **status bar** 22 px.
 
@@ -473,7 +473,9 @@ No automatic re-collapse. tmux/screen show "local · tmux (contents not tracked)
 terminal resize (one row, single frame). **If detection misses a listed case on a platform, collapse is disabled there** (test in risk R1).
 
 ## 5. Production safety (R1 §2.47; cross-cutting, release-gating test suite)
-Always on for a PROD pane: `PROD` text tag in strip, tab, tree, status bar, Go-to rows and every confirmation; 3 px solid band
+The sidebar tree shows tags in group headers and leaves host rows free of tag badges.
+
+Always on for a PROD pane: `PROD` text tag in strip, tab, status bar, Go-to rows and every confirmation; 3 px solid band
 (staging hatch, lab dotted: environments differ without colour). Defaults, each configurable and lockable:
 multi-line paste always confirmed · right-click paste off · excluded from broadcast unless ticked · no auto-reconnect · no auto-connect on restore ·
 close confirms with host name · save/delete/overwrite/chmod confirms host+path · snippets go through preview · monitoring/AI off unless opted in per folder ·

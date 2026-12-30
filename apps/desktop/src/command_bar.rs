@@ -359,12 +359,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let cmds = crate::palette::commands();
+        let rail_width = self.navigation_rail_width();
         let item_height = if self.navigation_labels { 50.0 } else { 40.0 };
         let item_gap = if self.navigation_labels { 4.0 } else { 2.0 };
         let mut rail = div()
             .id("navigation-rail")
             .debug_selector(|| "navigation-rail".into())
-            .w(px(super::NAV_RAIL_W))
+            .w(px(rail_width))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -417,7 +418,7 @@ impl Workspace {
                 let tip = format!("{}: {}", text(cx, "navigation-theme", "Theme"), theme_label);
                 rail = rail.child(
                     focusable(div().id("nav-theme").debug_selector(|| "nav-theme".into()))
-                        .w(px(super::NAV_RAIL_W - 8.0))
+                        .w(px(rail_width - 8.0))
                         .h(px(item_height))
                         .flex_none()
                         .flex()
@@ -488,7 +489,7 @@ impl Workspace {
                     .id(button.id)
                     .debug_selector(move || selector.to_string()),
             )
-            .w(px(super::NAV_RAIL_W - 8.0))
+            .w(px(rail_width - 8.0))
             .h(px(item_height))
             .flex_none()
             .flex()
@@ -520,7 +521,7 @@ impl Workspace {
 
         // Only the topmost row spans the window above the rail.
         let column = div()
-            .w(px(super::NAV_RAIL_W))
+            .w(px(rail_width))
             .h_full()
             .flex_none()
             .flex()
@@ -635,6 +636,38 @@ impl Workspace {
         matches!(window.window_decorations(), Decorations::Client { .. })
     }
 
+    fn titlebar_drag_area(cx: &Context<Self>) -> gpui::Div {
+        div()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|ws, event: &MouseDownEvent, _, _| {
+                    ws.window_drag_start = Some(event.position);
+                }),
+            )
+            .on_mouse_down_out(cx.listener(|ws, _, _, _| {
+                ws.window_drag_start = None;
+            }))
+            .capture_any_mouse_up(cx.listener(|ws, event: &gpui::MouseUpEvent, _, _| {
+                if event.button == MouseButton::Left {
+                    ws.window_drag_start = None;
+                }
+            }))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|ws, _, _, _| ws.window_drag_start = None),
+            )
+            .on_mouse_move(cx.listener(|ws, event: &gpui::MouseMoveEvent, window, cx| {
+                if !event.dragging() || cx.has_active_drag() || window.is_fullscreen() {
+                    ws.window_drag_start = None;
+                } else if let Some(start) = ws.window_drag_start
+                    && (event.position - start).magnitude() > 4.0
+                {
+                    ws.window_drag_start = None;
+                    window.start_window_move();
+                }
+            }))
+    }
+
     /// The command bar row. `overlay`: drawn over the window top while unpinned (peek).
     pub(super) fn command_bar(
         &mut self,
@@ -734,24 +767,11 @@ impl Workspace {
 
         // Empty space: drags the window; double-click zooms (macOS title-bar setting) or maximizes (Linux).
         row = row.child(
-            div()
+            Self::titlebar_drag_area(cx)
                 .id("cb-drag")
                 .flex_1()
                 .min_w(px(MIN_DRAG))
                 .h_full()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|ws, _: &MouseDownEvent, _, _| ws.drag_armed = true),
-                )
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|ws, _: &gpui::MouseUpEvent, _, _| ws.drag_armed = false),
-                )
-                .on_mouse_move(cx.listener(|ws, _: &gpui::MouseMoveEvent, window, _| {
-                    if std::mem::take(&mut ws.drag_armed) {
-                        window.start_window_move();
-                    }
-                }))
                 .on_click(|ev: &gpui::ClickEvent, window, _| {
                     if ev.click_count() == 2 {
                         if crate::platform::IS_MAC {
@@ -957,8 +977,9 @@ impl Workspace {
             .when(tab_bar_is_title_bar, |d| {
                 // The exposed tab bar doubles as the title bar. Keep interactive controls outside the window gesture.
                 d.child(
-                    div()
+                    Self::titlebar_drag_area(cx)
                         .id("tab-bar-blank")
+                        .debug_selector(|| "tab-bar-blank".into())
                         .flex_1()
                         .min_w_0()
                         .h_full()

@@ -157,7 +157,7 @@ impl Workspace {
             let path = env_labels::path().ok_or_else(|| tr(cx, "tags-path", "No data folder"))?;
             labels.save(&path, &now).map_err(|e| e.to_string())
         };
-        let changed = binding.is_none() || now.labels() != next.labels();
+        let changed = binding.is_none() || *now != next;
         let result = if changed { save(&next) } else { Ok(()) };
         match result {
             Ok(()) => {
@@ -264,6 +264,29 @@ impl Workspace {
         );
     }
 
+    fn env_label_move(&mut self, name: &str, offset: isize, cx: &mut Context<Self>) {
+        let mut names = self.all_tag_names();
+        let Some(from) = names.iter().position(|tag| same(tag, name)) else {
+            return;
+        };
+        let Some(to) = from
+            .checked_add_signed(offset)
+            .filter(|&to| to < names.len())
+        else {
+            return;
+        };
+        names.swap(from, to);
+        let mut next = (*env_labels::installed()).clone();
+        next.set_display_order(&names);
+        self.env_labels_commit(
+            format!("move {name}"),
+            next,
+            tr(cx, "tags-order-saved", "Tag order saved"),
+            None,
+            cx,
+        );
+    }
+
     fn env_label_rename(&mut self, cx: &mut Context<Self>) {
         let Some((old, input)) = self.envl.rename.clone() else {
             return;
@@ -284,6 +307,7 @@ impl Workspace {
         });
         match result {
             Ok(new) => {
+                next.replace_display_name(&old, Some(&new));
                 self.env_labels_commit(
                     "rename".into(),
                     next,
@@ -302,6 +326,7 @@ impl Workspace {
     fn env_label_delete(&mut self, name: String, cx: &mut Context<Self>) {
         let mut next = (*env_labels::installed()).clone();
         next.remove(&name);
+        next.replace_display_name(&name, None);
         self.env_labels_commit(
             "delete".into(),
             next,
@@ -472,6 +497,44 @@ impl Workspace {
                 .on_click(cx.listener(move |ws, _, _, cx| toggle(ws, cx)));
         }
         switch
+    }
+
+    fn env_move_button(
+        name: &str,
+        direction: &'static str,
+        offset: isize,
+        title: String,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let name = name.to_owned();
+        let id = format!("envl-{direction}-{name}");
+        div()
+            .id(gpui::SharedString::from(id.clone()))
+            .debug_selector(move || id)
+            .size(px(24.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(size::R_SM))
+            .child(icon(
+                direction,
+                14.0,
+                if enabled {
+                    color::TEXT_SECONDARY
+                } else {
+                    color::TEXT_TERTIARY
+                },
+            ))
+            .when(!enabled, |d| d.opacity(0.45))
+            .when(enabled, |d| {
+                focusable(d)
+                    .cursor_pointer()
+                    .hover(|d| d.bg(c(color::HOVER)))
+                    .tooltip(crate::files_panel::tip(title, &[]))
+                    .on_click(cx.listener(move |ws, _, _, cx| ws.env_label_move(&name, offset, cx)))
+            })
     }
 
     /// The colour swatches; `pick` gets the chosen colour.
@@ -670,24 +733,15 @@ impl Workspace {
                 "Cannot load environment labels. All tags receive PROD guards until repaired.",
             ))));
         }
-        let extra = self.session_tag_names();
-        let rows = labels
-            .labels()
-            .iter()
-            .cloned()
-            .chain(extra.iter().map(|name| EnvLabel {
-                name: name.clone(),
-                colour: EnvColour::Blue,
-                production_like: false,
-            }));
-        for (i, l) in rows.enumerate() {
-            let name = l.name.clone();
-            let n = usage(&entries, &name);
-            let defined = labels.get(&name).is_some();
+        let names = self.all_tag_names();
+        for (i, name) in names.iter().enumerate() {
+            let n = usage(&entries, name);
+            let label = labels.get(name);
+            let defined = label.is_some();
             let edit = name.clone();
             let (n1, n2, n3) = (name.clone(), name.clone(), name.clone());
-            let prod = l.production_like;
-            let fixed_prod = jettyterm_sessions::is_prod_alias(&name);
+            let prod = label.is_some_and(|l| l.production_like);
+            let fixed_prod = jettyterm_sessions::is_prod_alias(name);
             let colour_editable = !fixed_prod && !prod;
             card = card.child(
                 row()
@@ -700,7 +754,7 @@ impl Workspace {
                     )
                     .child(Self::env_swatches(
                         &format!("envl-{i}"),
-                        defined.then_some(l.colour),
+                        label.map(|l| l.colour),
                         colour_editable || !defined,
                         cx,
                         move |ws, colour, cx| {
@@ -746,6 +800,27 @@ impl Workspace {
                         },
                     ))
                     .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .child(Self::env_move_button(
+                                name,
+                                "arrow-up",
+                                -1,
+                                tr(cx, "tags-move-up", "Move up"),
+                                i > 0,
+                                cx,
+                            ))
+                            .child(Self::env_move_button(
+                                name,
+                                "arrow-down",
+                                1,
+                                tr(cx, "tags-move-down", "Move down"),
+                                i + 1 < names.len(),
+                                cx,
+                            )),
+                    )
+                    .child(
                         Self::button_kind(
                             ("envl-edit", i),
                             "",
@@ -776,7 +851,7 @@ impl Workspace {
                     ),
             );
             if let Some((old, input)) = &self.envl.rename
-                && old == &name
+                && old == name
             {
                 card = card.child(
                     row()
@@ -805,7 +880,7 @@ impl Workspace {
                 );
             }
         }
-        if labels.is_empty() && extra.is_empty() {
+        if names.is_empty() {
             card = card.child(
                 row().child(div().text_color(c(color::TEXT_SECONDARY)).child(tr(
                     cx,

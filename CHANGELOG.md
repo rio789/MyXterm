@@ -24,7 +24,11 @@ New entries go under `## [Unreleased]`. Before a release is tagged, rename that 
 - **VNC engine in the packages (PROTO-004)**: the macOS app, the Windows zip, MSI and MSIX, and the Linux tar.gz, .deb, .rpm and AppImage carry MyXterm's VNC helper (`myxterm-vnc-engine`) next to the app, like the RDP helper, so Settings > Remote desktop > VNC client can offer the built-in tab. Checked by the release workflow's package-content checks; not yet run in a release.
 
 ### Changed
+- **Tag order (SESS-002).** Move a tag up or down in Manage tags to reorder the sidebar and Hosts card groups. The profile remembers the order.
+- **Host card layout (SESS-002).** Narrowing the sidebar keeps all host card columns that fit in the available space. The Default group appears below Recent and above tag groups.
+- **Hosts (SESS-002).** Simplified Chinese uses “主机” for saved hosts on the Hosts page and in the sidebar. Sidebar host rows omit inline tag badges.
 - **Navigation labels (APP-001).** The left navigation rail's Show labels and Hide labels menu items also control the tab-bar command labels.
+- **Navigation rail (APP-001).** The icon-only rail is 40 logical pixels wide. Showing labels uses a 60-pixel rail.
 - **Environment labels (SESS-122).** JettyTerm imports `environments.toml` once into the profile database and keeps the original file. Manual import and export still use TOML.
 - **Saved credentials (VAULT-105).** JettyTerm now encrypts local credentials in SQLite with one key held by the OS. The new list starts empty. Existing sessions remain, but you need to re-enter credentials and select them again. JettyTerm leaves old keychain entries untouched.
 - The desktop app is now named JettyTerm. Cargo builds the `jettyterm` executable. Local macOS bundles are named `JettyTerm.app`. The app keeps its existing data paths and bundle identifier.
@@ -51,6 +55,8 @@ New entries go under `## [Unreleased]`. Before a release is tagged, rename that 
 - **The RDP engine never writes its memory to disk on a crash**: the helper process behind each RDP tab now turns core dumps off before it reads anything from the app (on Linux it also refuses debugger attachment from other processes of the same user), because its memory can hold the password, TLS keys and the remote screen. An internal error on any of its threads now ends the whole helper at once (the tab shows that the engine stopped) instead of leaving a process with a dead session, and its message no longer includes text that may have come from the server. The memory ceiling is in force from the helper's first allocation. The code that keeps the helper alive exactly as long as its tab is now shared with the coming VNC engine (ADR-0014). Windows still relies on its own crash reporting settings. Covered by automated tests.
 
 ### Fixed
+- **Tab reordering (TERM-003).** Drag a workspace tab into the gap between tabs to place it there. The Hosts tab stays pinned.
+- **macOS title bar (APP-001).** Drag the blank title bar to move the window. A drag starting on a tab stays with the tab.
 - **Compare workspace (EDIT-103).** The compact comparison history stays below the tab bar and above the status bar.
 - **RDP and VNC certificate card, "Why" line**: an untrusted certificate is now explained in words ("Not signed by an authority this computer trusts (self-signed, or a private CA).", "Expired.", "Not issued for this host name.") instead of the TLS library's internal error text. A message the system gives that MyXterm doesn't know is still shown, escaped, after "The system refused it:".
 

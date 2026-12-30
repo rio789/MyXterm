@@ -3,8 +3,8 @@
 //! recursive counts, and each entry's lower-cased search text is computed here once, so a filter keystroke is a
 //! scan of precomputed strings.
 //!
-//! Order (R1 §1.2): folders first, then sessions, at every level; case-insensitive natural order (`sw-2` before
-//! `sw-10`). Collapse state lives in app settings, keyed by folder path.
+//! Tag groups follow the order from Manage tags. Legacy folder trees use case-insensitive natural order
+//! (`sw-2` before `sw-10`). Collapse state lives in app settings, keyed by folder path.
 //!
 //! Pure data: no GPUI, so the 10k-session benchmark (`benchmarks/tree-index`) compiles this file as is.
 
@@ -138,6 +138,7 @@ impl Index {
             ..Self::default()
         };
         let all = ix.ensure(&[ALL.into()]);
+        let default_folder = ix.ensure(&[UNTAGGED.into()]);
         let mut tags = HashMap::new();
         let mut ensure_tag = |ix: &mut Self, name: String| {
             *tags
@@ -159,16 +160,7 @@ impl Index {
                 ix.folders[f as usize].sessions.push(i as u32);
             }
         }
-        let default_folder = ix.ensure(&[UNTAGGED.into()]);
         ix.folders[default_folder as usize].sessions = untagged;
-        ix.root_folders[1..].sort_by(|a, b| match (*a == default_folder, *b == default_folder) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => natural_cmp(
-                ix.folders[*a as usize].name(),
-                ix.folders[*b as usize].name(),
-            ),
-        });
         ix.sort_sessions(entries);
         for f in &mut ix.folders {
             f.total = f.sessions.len() as u32;

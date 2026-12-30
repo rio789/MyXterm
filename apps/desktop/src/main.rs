@@ -614,6 +614,8 @@ fn main() {
                     appears_transparent: platform::IS_MAC,
                     traffic_light_position: Some(point(px(12.0), px(10.0))),
                 }),
+                // Only the app's blank titlebar areas can start a window drag on macOS.
+                app_owns_titlebar_drag: platform::IS_MAC,
                 // Linux: ask for server-side decorations; compositors without them (GNOME Wayland) fall back to
                 // client-side, and the top row then draws the window controls itself.
                 window_decorations: (!platform::IS_MAC).then_some(gpui::WindowDecorations::Server),
