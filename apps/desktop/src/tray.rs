@@ -76,8 +76,23 @@ pub enum TrayAction {
 struct NativeTray {
     summary: Cell<ActivitySummary>,
     update: Box<dyn Fn(Labels)>,
+    left_click_menu: Box<dyn Fn(bool)>,
 }
 impl gpui::Global for NativeTray {}
+
+pub fn set_left_click_menu(menu: bool, cx: &App) {
+    if let Some(tray) = cx.try_global::<NativeTray>() {
+        (tray.left_click_menu)(menu);
+    }
+}
+
+fn show_on_click(
+    menu: bool,
+    button: tray_icon::MouseButton,
+    state: tray_icon::MouseButtonState,
+) -> bool {
+    !menu && button == tray_icon::MouseButton::Left && state == tray_icon::MouseButtonState::Up
+}
 
 pub fn refresh_activity(summary: ActivitySummary, cx: &App) {
     if let Some(tray) = cx.try_global::<NativeTray>() {
@@ -169,6 +184,7 @@ pub fn install_native(
         menu::{Menu, MenuEvent, MenuItem},
     };
     let (tx, rx) = unbounded();
+    let click_tx = tx.clone();
     let menu = Menu::new();
     let labels = Labels::new(ActivitySummary::default(), cx);
     let activity = MenuItem::new(labels.activity, false, None);
@@ -201,11 +217,39 @@ pub fn install_native(
         .map_err(|e| e.to_string())?;
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
+        .with_menu_on_left_click(false)
+        .with_menu_on_right_click(true)
         .with_tooltip(labels.tooltip)
         .with_icon(icon)
         .build()
         .map_err(|e| e.to_string())?;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use tray_icon::TrayIconEvent;
+    let menu_enabled = Arc::new(AtomicBool::new(false));
+    let click_mode = menu_enabled.clone();
+    let id = tray.id().clone();
+    TrayIconEvent::set_event_handler(Some(move |event| {
+        if let TrayIconEvent::Click {
+            id: source,
+            button,
+            button_state,
+            ..
+        } = event
+            && source == id
+            && show_on_click(click_mode.load(Ordering::Relaxed), button, button_state)
+        {
+            let _ = click_tx.unbounded_send(TrayAction::ShowWindow);
+        }
+    }));
+    let click_tray = tray.clone();
     cx.set_global(NativeTray {
+        left_click_menu: Box::new(move |menu| {
+            menu_enabled.store(menu, Ordering::Relaxed);
+            click_tray.set_show_menu_on_left_click(menu);
+        }),
         summary: Cell::default(),
         update: Box::new(move |labels| {
             activity.set_text(labels.activity);
@@ -222,6 +266,20 @@ pub fn install_native(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tray_only_shows_on_left_release_in_window_mode() {
+        use tray_icon::{
+            MouseButton::{Left, Right},
+            MouseButtonState::{Down, Up},
+        };
+        for menu in [false, true] {
+            assert_eq!(show_on_click(menu, Left, Up), !menu);
+            assert!(!show_on_click(menu, Left, Down));
+            assert!(!show_on_click(menu, Right, Down));
+            assert!(!show_on_click(menu, Right, Up));
+        }
+    }
+
     #[test]
     fn official_icon_is_colored_transparent_and_retina_sized() {
         let pixels = icon_pixels().unwrap();
@@ -266,6 +324,7 @@ mod tests {
         cx.update(|cx| {
             cx.set_global(NativeTray {
                 summary: Cell::default(),
+                left_click_menu: Box::new(|_| {}),
                 update: Box::new(move |labels| capture.borrow_mut().push(labels)),
             });
             install_initial_language(Language::English, cx);

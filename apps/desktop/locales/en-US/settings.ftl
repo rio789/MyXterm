@@ -852,3 +852,7 @@ vnc-clipboard-latin1-unsupported = Text not pasted. This VNC connection uses Lat
 vnc-clipboard-null-character = Text not pasted. The clipboard contains a null character.
 vnc-clipboard-size-limit = Text not pasted. JettyTerm can send up to 64 KiB of VNC clipboard text.
 vnc-clipboard-no-remote-text = No new clipboard text arrived from the remote desktop. Select text in the remote app and copy it again.
+settings-row-tray-left-click-menu-label = Menu bar icon left-click
+settings-row-tray-left-click-menu-help = Right-click always opens the menu.
+settings-tray-show = Show window
+settings-tray-menu = Open menu

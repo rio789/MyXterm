@@ -238,6 +238,15 @@ impl Workspace {
         self.store.as_ref().map(|s| s.entries()).unwrap_or(&[])
     }
 
+    // Match the settings swatch. Production warnings still use their own guards.
+    pub(super) fn tag_folder_colour(&self, tag: &str) -> Option<u32> {
+        self.tree
+            .definitions
+            .get(tag)
+            .map(|label| label_role(label.colour))
+            .or_else(|| env_style(Some(tag)).map(|(colour, _)| colour))
+    }
+
     /// Rebuilds the index and rows if (and only if) something they derive from changed.
     pub(super) fn refresh_tree(&mut self) {
         let revision = self.store.as_ref().map_or(0, |s| s.revision());
@@ -1193,15 +1202,7 @@ impl Workspace {
         // ENV_COLOUR_R1 §7.2: one filled glyph, closed whether expanded or not (the chevron is the only expansion
         // signal). Only the drop target uses the open variant. Untagged folder rows use the default drop tint
         // (ACCENT, or TEXT in high contrast) and dim when empty at rest.
-        let tag_colour = st::section_tag(&path).and_then(|tag| {
-            // Use the same colour as the settings swatch. Production warnings still use
-            // the production colour through their existing guards.
-            self.tree
-                .definitions
-                .get(tag)
-                .map(|label| label_role(label.colour))
-                .or_else(|| env_style(Some(tag)).map(|(colour, _)| colour))
-        });
+        let tag_colour = st::section_tag(&path).and_then(|tag| self.tag_folder_colour(tag));
         let glyph_colour = tag_colour.unwrap_or_else(|| {
             if drop_here {
                 if hc { color::TEXT } else { color::ACCENT }
@@ -1214,15 +1215,11 @@ impl Workspace {
             .when(empty && !drop_here && tag_colour.is_none(), |d| {
                 d.opacity(0.5)
             })
-            .child(icon(
-                if drop_here {
-                    "tree-folder-open"
-                } else {
-                    "tree-folder"
-                },
-                16.0,
-                glyph_colour,
-            ))
+            .child(if drop_here {
+                icon("tree-folder-open", 16.0, glyph_colour)
+            } else {
+                closed_folder_icon(glyph_colour)
+            })
             .into_any_element();
         div()
             .id(("folder-row", i))

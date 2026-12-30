@@ -71,3 +71,13 @@
 - 采用正式 Trail 彩色圆角图标的 32×32 RGBA 版本，以每点 2 像素显示为 16×16 点，保留原有透明边缘。应用语言初始化、切换、语言包刷新均直接更新托盘，用缓存的计数生成本地化文案。
 - macOS arm64 定向测试 12 项通过，5 个标记 ignored 的隔离用例由父测试启动。新增 official_icon_is_colored_transparent_and_retina_sized 和 language_refreshes_native_labels_without_activity_change，扩展 summary_contains_counts_only，覆盖中英文往返、空闲、计数及英文单复数。
 - cargo check --locked -p jettyterm-desktop、cargo fmt --all -- --check、git diff --check 通过。为保留运行中的旧包，使用 xtask bundle-macos --fast 独立输出目录打包。重新验签通过，独立 HOME 实例启动后窗口可见。未实测物理 Retina 屏幕观感、原生菜单切换及真实连接连续性。
+
+## 追加需求 2026-12-30（左键行为）
+
+6. 更新第 2 项的菜单入口。macOS 默认单击左键直接显示并聚焦原窗口，已显示时也不隐藏、不新建、不弹菜单。右键始终打开原菜单。外观设置提供中英文“显示窗口”和“打开菜单”选项，立即生效、重启保留，可重置。保留关窗保活、摘要和退出确认。
+
+### 第 6 项验证
+
+2026-12-30 macOS arm64 定向测试共 39 项通过，4 个 ignored 子用例由父测试隔离启动。覆盖左右键按下与释放的路由判断、设置界面切换、旧配置默认值、保存与重新读取、关窗保活、摘要和退出保护。cargo check --locked -p jettyterm-desktop、cargo fmt --all -- --check、git diff --check、cargo xtask bundle-macos --fast 和 codesign --verify --deep --strict 通过。Fast 包为临时签名，未公证。
+
+未启动新实例。原生点击、实机聚焦、完整重启和在线会话连续性未验证。人工验收时分别在隐藏及已显示状态左击，检查原窗口恢复聚焦且窗口数不变。切换菜单模式，检查左右键均打开菜单，重启后复查并重置。

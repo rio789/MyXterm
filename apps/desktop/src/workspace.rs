@@ -657,6 +657,7 @@ pub struct Workspace {
     info: Option<String>,
     toasts: Vec<toasts::Toast>,
     toast_seq: u64,
+    tray_left_click_menu: bool,
     toast_seconds: u8,
     toolbar_seconds: u8,
     /// The toast under the pointer (its timer waits).
@@ -898,6 +899,8 @@ pub(crate) fn target_from_entry(e: &Entry) -> Result<SshTarget, String> {
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Workspace {
         let (settings, settings_notice) = crate::app_settings::load();
+        #[cfg(target_os = "macos")]
+        crate::tray::set_left_click_menu(settings.tray_left_click_menu, cx);
         crate::i18n::install_initial_language(settings.language, cx);
         cx.set_global(settings.default_editor);
         let side_filter = cx.new(|cx| {
@@ -1036,6 +1039,7 @@ impl Workspace {
             info: None,
             toasts: Vec::new(),
             toast_seq: 0,
+            tray_left_click_menu: settings.tray_left_click_menu,
             toast_seconds: settings.toast_seconds,
             toolbar_seconds: {
                 cx.set_global(crate::remote_view::toolbar::HideDelay(
@@ -5840,6 +5844,10 @@ pub(crate) fn mark_of(col: u32) -> u32 {
     }
 }
 
+fn closed_folder_icon(colour: u32) -> gpui::Svg {
+    icon("tree-folder", 16.0, colour)
+}
+
 /// Display a tag group using its configured spelling or the standard environment abbreviation.
 fn tag_group_label(name: &str) -> String {
     env_label(name)
@@ -6583,14 +6591,30 @@ impl Workspace {
             .into_any_element()
     }
 
+    fn home_tag_icon(&self, tag: &str) -> gpui::Div {
+        let colour = self.tag_folder_colour(tag).unwrap_or(color::FOLDER);
+        let selector = format!("home-tag-icon-{tag}");
+        div()
+            .flex_none()
+            .debug_selector(move || selector)
+            .child(closed_folder_icon(colour))
+    }
+
     /// Group header (DES-007 §5.5): name, count, and a plain-text environment summary ("1 prod · 4 staging"),
     /// most severe first (ENV_COLOUR_R1 §3).
-    fn section_header(title: String, entries: &[&Entry], cx: &App) -> gpui::Div {
+    fn section_header(
+        &self,
+        title: String,
+        tag: Option<&str>,
+        entries: &[&Entry],
+        cx: &App,
+    ) -> gpui::Div {
         let mix = env_summary(entries.iter().copied());
         let mut d = div()
             .flex()
             .items_center()
             .gap_2()
+            .when_some(tag, |d, tag| d.child(self.home_tag_icon(tag)))
             .child(
                 div()
                     .text_size(px(size::UI_TEXT))
@@ -6877,7 +6901,12 @@ impl Workspace {
                                 },
                             ))
                     })
-                    .child(Self::section_header(title, &entries, cx))
+                    .child(self.section_header(
+                        title,
+                        group.and_then(|path| path.first()).map(String::as_str),
+                        &entries,
+                        cx,
+                    ))
                     .child(grid)
                     .when_some(folder, |d, folder| {
                         d.on_mouse_down(
@@ -7235,11 +7264,21 @@ impl Workspace {
                             .w(px(200.0))
                             .flex_none()
                             .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
+                            .flex()
+                            .items_center()
+                            .gap_2()
                             .text_size(px(size::UI_SECONDARY))
                             .text_color(c(color::TEXT_SECONDARY))
-                            .child(e.tag_names().join(" · ")),
+                            .when_some(e.primary_environment(), |d, tag| {
+                                d.child(self.home_tag_icon(tag)).child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(tag.to_owned()),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -8064,6 +8103,7 @@ impl Workspace {
     fn save_settings(&mut self) {
         let s = crate::app_settings::Settings {
             language: Default::default(),
+            tray_left_click_menu: self.tray_left_click_menu,
             toast_seconds: self.toast_seconds,
             toolbar_seconds: self.toolbar_seconds,
             theme: self.theme_choice,
@@ -11855,6 +11895,23 @@ colour = "red"
         cx.run_until_parked();
         assert!(y(cx, "host-group-Legacy") < y(cx, "host-group-Alpha"));
 
+        assert!(cx.debug_bounds("home-tag-icon-Alpha").is_some());
+        assert!(cx.debug_bounds("home-tag-icon-Legacy").is_some());
+        ws.update(cx, |ws, cx| {
+            assert_eq!(ws.tag_folder_colour("Alpha"), Some(color::PROD));
+            let mut labels = definitions.labels().to_vec();
+            labels[0].production_like = false;
+            labels[0].colour = EnvColour::Blue;
+            env_labels::install(EnvLabels::new(labels).unwrap());
+            ws.refresh_tree();
+            assert_eq!(ws.tag_folder_colour("Alpha"), Some(color::ENV_BLUE));
+            ws.home_list = Some(true);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("home-tag-icon-Alpha").is_some());
+        assert!(cx.debug_bounds("home-tag-icon-Legacy").is_some());
+
         let saved = EnvLabels::load(&path).unwrap();
         let mut names = vec!["Alpha".into(), "Legacy".into(), "New".into()];
         saved.sort_display_names(&mut names);
@@ -11902,6 +11959,8 @@ colour = "red"
         let recent = cx.debug_bounds("host-card-0").expect("recent host");
         let default = cx.debug_bounds("host-group-").expect("default group");
         let tagged = cx.debug_bounds("host-group-lab").expect("tagged group");
+        assert!(cx.debug_bounds("home-tag-icon-").is_none());
+        assert!(cx.debug_bounds("home-tag-icon-lab").is_some());
         assert!(recent.bottom() <= default.top());
         assert!(default.bottom() <= tagged.top());
     }
@@ -13416,6 +13475,39 @@ mod settings_scroll_ui_tests {
     #[test]
     fn the_settings_page_scrolls() {
         in_profile("workspace::settings_scroll_ui_tests::settings_scroll_child");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn tray_left_click_settings_apply_and_save() {
+        in_profile("workspace::settings_scroll_ui_tests::tray_settings_child");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile"]
+    fn tray_settings_child(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 0);
+        ws.update_in(cx, |ws, window, cx| {
+            ws.open_settings(window, cx);
+            ws.settings_search
+                .as_ref()
+                .unwrap()
+                .update(cx, |search, cx| {
+                    search.set_text("tray", cx);
+                });
+        });
+        cx.run_until_parked();
+        for (id, menu) in [
+            ("set-tray-left-click-1", true),
+            ("set-tray-left-click-0", false),
+        ] {
+            let point = cx.debug_bounds(id).expect("tray option").center();
+            cx.simulate_click(point, Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(ws.read_with(cx, |ws, _| ws.tray_left_click_menu), menu);
+            assert_eq!(crate::app_settings::load().0.tray_left_click_menu, menu);
+        }
     }
 
     #[test]

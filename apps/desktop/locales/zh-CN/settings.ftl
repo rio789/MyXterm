@@ -853,3 +853,7 @@ vnc-clipboard-latin1-unsupported = 无法粘贴。此 VNC 连接使用 Latin-1�
 vnc-clipboard-null-character = 无法粘贴。剪贴板文本含有空字符。
 vnc-clipboard-size-limit = 无法粘贴。JettyTerm 最多可发送 64 KiB 的 VNC 剪贴板文本。
 vnc-clipboard-no-remote-text = 未收到远端发来的新剪贴板文本。请在远端应用中选中文字后再复制一次。
+settings-row-tray-left-click-menu-label = 左键单击托盘图标
+settings-row-tray-left-click-menu-help = 右键单击始终打开菜单。
+settings-tray-show = 显示窗口
+settings-tray-menu = 打开菜单

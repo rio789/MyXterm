@@ -151,6 +151,8 @@ pub struct Settings {
     #[serde(default)]
     pub theme: ThemeChoice,
     #[serde(default)]
+    pub tray_left_click_menu: bool,
+    #[serde(default)]
     pub language: crate::i18n::Language,
     /// The command bar is a layout row (pinned) or hidden until asked for (unpinned). Pinned on first run.
     #[serde(default = "yes")]
@@ -456,6 +458,7 @@ impl Default for Settings {
             toast_seconds: default_toast_seconds(),
             toolbar_seconds: default_toolbar_seconds(),
             theme: ThemeChoice::default(),
+            tray_left_click_menu: false,
             language: crate::i18n::Language::default(),
             command_bar_pinned: true,
             command_bar_labels: true,
@@ -777,6 +780,23 @@ mod tests {
 
     fn write_record(path: &Path, value: &[u8]) {
         profile_db::update(path, KEY, |_| Ok::<_, io::Error>(value.to_vec())).expect("write");
+    }
+
+    #[test]
+    fn tray_left_click_defaults_to_show_and_survives_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(profile_db::FILE_NAME);
+        write_record(&path, br#"{"theme":"dark"}"#);
+        let (mut file, mut settings, _) = SettingsFile::open(path.clone());
+        assert!(!settings.tray_left_click_menu);
+        for menu in [true, false] {
+            settings.tray_left_click_menu = menu;
+            file.save(&settings).unwrap();
+            assert_eq!(
+                SettingsFile::open(path.clone()).1.tray_left_click_menu,
+                menu
+            );
+        }
     }
 
     #[test]

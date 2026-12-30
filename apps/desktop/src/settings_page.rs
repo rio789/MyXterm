@@ -25,7 +25,7 @@ pub(crate) struct SettingDef {
     pub needs: Needs,
 }
 
-pub(crate) const SETTINGS: [SettingDef; 38] = [
+pub(crate) const SETTINGS: [SettingDef; 38 + cfg!(target_os = "macos") as usize] = [
     SettingDef {
         id: "theme",
         section: "Appearance",
@@ -56,6 +56,15 @@ pub(crate) const SETTINGS: [SettingDef; 38] = [
             "简体中文",
             "语言",
         ],
+        needs: Needs::Now,
+    },
+    #[cfg(target_os = "macos")]
+    SettingDef {
+        id: "tray_left_click_menu",
+        section: "Appearance",
+        label: "Menu bar icon left-click",
+        help: "Right-click always opens the menu.",
+        synonyms: &["tray", "托盘", "菜单栏", "左键"],
         needs: Needs::Now,
     },
     SettingDef {
@@ -644,6 +653,8 @@ impl Workspace {
         let d = crate::app_settings::Settings::default();
         match id {
             "theme" => self.theme_choice != d.theme,
+            #[cfg(target_os = "macos")]
+            "tray_left_click_menu" => self.tray_left_click_menu != d.tray_left_click_menu,
             "language" => language(cx) != d.language,
             "toolbar_seconds" => self.toolbar_seconds != d.toolbar_seconds,
             "toast_seconds" => self.toast_seconds != d.toast_seconds,
@@ -695,6 +706,11 @@ impl Workspace {
         let d = crate::app_settings::Settings::default();
         match id {
             "theme" => return self.set_theme_choice(d.theme, window, cx),
+            #[cfg(target_os = "macos")]
+            "tray_left_click_menu" => {
+                self.tray_left_click_menu = d.tray_left_click_menu;
+                crate::tray::set_left_click_menu(self.tray_left_click_menu, cx);
+            }
             "language" => return self.set_settings_language(d.language, cx),
             "toolbar_seconds" => {
                 self.toolbar_seconds = d.toolbar_seconds;
@@ -938,6 +954,25 @@ impl Workspace {
         let changed = self.setting_changed(id, cx);
         let control: gpui::AnyElement = match id {
             "theme" => self.theme_segments(locked.is_none(), cx).into_any_element(),
+            #[cfg(target_os = "macos")]
+            "tray_left_click_menu" => self
+                .segmented_control(
+                    "set-tray-left-click",
+                    &[
+                        text(cx, "settings-tray-show", "Show window"),
+                        text(cx, "settings-tray-menu", "Open menu"),
+                    ],
+                    usize::from(self.tray_left_click_menu),
+                    locked.is_none(),
+                    cx,
+                    |ws, i, cx| {
+                        ws.tray_left_click_menu = i == 1;
+                        crate::tray::set_left_click_menu(ws.tray_left_click_menu, cx);
+                        ws.save_settings();
+                        cx.notify();
+                    },
+                )
+                .into_any_element(),
             "language" => self
                 .language_picker(locked.is_none(), cx)
                 .into_any_element(),
@@ -1998,6 +2033,7 @@ impl Workspace {
             let on = i == selected;
             track = track.child(
                 focusable(div().id((group, i)))
+                    .debug_selector(move || format!("{group}-{i}"))
                     .h(px(26.0))
                     .px(px(10.0))
                     .flex()
@@ -2070,9 +2106,11 @@ impl Workspace {
 }
 
 /// Element ids of the per-row Reset buttons, in [`SETTINGS`] order.
-const SETTING_RESET_IDS: [&str; 38] = [
+const SETTING_RESET_IDS: [&str; SETTINGS.len()] = [
     "reset-theme",
     "reset-language",
+    #[cfg(target_os = "macos")]
+    "reset-tray-left-click",
     "reset-toast-seconds",
     "reset-pin",
     "reset-labels",
