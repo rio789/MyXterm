@@ -7,7 +7,80 @@
 //! The target is the tab's key, resolved when a row runs (R1 M1).
 
 use super::*;
-use crate::tab_menu::{self, Action, Facts, Row, TabKind};
+use crate::tab_menu::{self, Action, DisabledReason, Facts, Row, TabKind};
+
+impl Action {
+    pub(super) fn menu_label(self, cx: &App) -> String {
+        let (key, fallback) = match self {
+            Self::ConnectTab => ("tab-menu-connect-tab", "Connect"),
+            Self::Reconnect => ("tab-menu-reconnect", "Reconnect"),
+            Self::Duplicate => ("tab-menu-duplicate", "Duplicate tab"),
+            Self::Rename => ("tab-menu-rename", "Rename tab…"),
+            Self::EditSession => ("tab-menu-edit-session", "Edit session…"),
+            Self::OpenFiles => ("tab-menu-open-files", "Open Files (SFTP)"),
+            Self::SplitRight => ("tab-menu-split-right", "Split right"),
+            Self::CopyAddress => ("tab-menu-copy-address", "Copy host address"),
+            Self::CopySsh => ("tab-menu-copy-ssh", "Copy SSH command"),
+            Self::ChangePassword => ("tab-menu-change-password", "Change saved password…"),
+            Self::MoveLeft => ("tab-menu-move-left", "Move tab left"),
+            Self::MoveRight => ("tab-menu-move-right", "Move tab right"),
+            Self::Disconnect => ("tab-menu-disconnect", "Disconnect"),
+            Self::Close => ("tab-menu-close", "Close tab"),
+            Self::MoveMore => ("tab-menu-move-more", "Move tab ›"),
+            Self::CopyMore => ("tab-menu-copy-more", "Copy ›"),
+            Self::Back => ("tab-menu-back", "‹ Back"),
+            Self::CloseLeft => ("tab-menu-close-left", "Close tabs to the left"),
+            Self::CloseOthers => ("tab-menu-close-others", "Close all other tabs"),
+            Self::CloseRight => ("tab-menu-close-right", "Close tabs to the right"),
+            Self::NewLocal => ("tab-menu-new-local", "New local terminal"),
+            Self::NewSession => ("tab-menu-new-session", "New session…"),
+            Self::Connect => ("tab-menu-connect", "Connect…"),
+            Self::ReopenClosed => ("tab-menu-reopen-closed", "Reopen closed tab"),
+        };
+        text(cx, key, fallback)
+    }
+}
+
+impl DisabledReason {
+    pub(super) fn localized(self, cx: &App) -> String {
+        let (key, fallback) = match self {
+            Self::NothingDropped => (
+                "tab-menu-no-dropped-connection",
+                "No dropped connection in this tab.",
+            ),
+            Self::NothingClosed => (
+                "tab-menu-no-closed-tabs",
+                "No tab closed in this window yet.",
+            ),
+            Self::UnsavedSession => ("tab-menu-unsaved-session", "Not a saved session."),
+            Self::SerialInUse => (
+                "tab-menu-serial-in-use",
+                "A serial port can only be open in one tab.",
+            ),
+            Self::UnsavedTelnet => (
+                "tab-menu-unsaved-telnet",
+                "Save this Telnet session to duplicate it.",
+            ),
+            Self::SessionEnded => (
+                "tab-menu-session-ended",
+                "The session has ended: reconnect first.",
+            ),
+            Self::InvalidHost => (
+                "tab-menu-invalid-host",
+                "The host name has characters a shell would misread.",
+            ),
+            Self::InvalidUser => (
+                "tab-menu-invalid-user",
+                "The user name has characters a shell would misread.",
+            ),
+            Self::InvalidJump => (
+                "tab-menu-invalid-jump",
+                "A jump host has characters a shell would misread.",
+            ),
+        };
+        text(cx, key, fallback)
+    }
+}
 
 /// Runs `ssh … -O exit` off the UI thread and reaps it (bounded: ssh answers from the local socket).
 fn end_control_master(args: Vec<String>) {
@@ -186,7 +259,7 @@ impl Workspace {
             .and_then(|id| self.entry_by_id(&id).cloned());
         let edit = match &saved {
             Some(_) => Ok(()),
-            None => Err("Not a saved session"),
+            None => Err(DisabledReason::UnsavedSession),
         };
         let mut f = Facts {
             kind: TabKind::Tool,
@@ -222,17 +295,15 @@ impl Workspace {
                         f.kind = TabKind::Remote;
                         f.address = !matches!(id, Identity::Serial { .. });
                         f.duplicate = match id {
-                            Identity::Serial { .. } => {
-                                Err("A serial port can only be open in one tab")
-                            }
+                            Identity::Serial { .. } => Err(DisabledReason::SerialInUse),
                             Identity::Telnet { .. } if saved.is_none() => {
-                                Err("Save this Telnet session to duplicate it")
+                                Err(DisabledReason::UnsavedTelnet)
                             }
                             _ => Ok(()),
                         };
                         if let Identity::Ssh(target) = id {
                             f.files = Some(if v.exited() {
-                                Err("The session has ended: reconnect first")
+                                Err(DisabledReason::SessionEnded)
                             } else {
                                 Ok(())
                             });
@@ -260,7 +331,7 @@ impl Workspace {
                 f.kind = TabKind::Cold;
                 f.edit = match t.saved.panes.first().and_then(|p| p.session.as_deref()) {
                     Some(id) if self.entry_by_id(id).is_some() => Ok(()),
-                    _ => Err("Not a saved session"),
+                    _ => Err(DisabledReason::UnsavedSession),
                 };
             }
             _ => {}
@@ -290,13 +361,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The close section opens in place: the menu stays, the keyboard cursor goes to its first row.
-        if matches!(
-            action,
-            Action::CloseMore | Action::MoveMore | Action::CopyMore | Action::Back
-        ) {
+        // Submenus open in place with the keyboard cursor on the first action.
+        if matches!(action, Action::MoveMore | Action::CopyMore | Action::Back) {
             self.menu_section = match action {
-                Action::CloseMore => tab_menu::Section::Close,
                 Action::MoveMore => tab_menu::Section::Move,
                 Action::CopyMore => tab_menu::Section::Copy,
                 _ => tab_menu::Section::Main,
@@ -362,7 +429,9 @@ impl Workspace {
                 self.give_focus_back(window, cx);
                 if let Some(host) = self.tab_address(&self.tabs[i], cx) {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(host.clone()));
-                    self.info = Some(format!("Copied {host}"));
+                    self.info = Some(
+                        text(cx, "tab-menu-copied-address", "Copied $host").replace("$host", &host),
+                    );
                 }
             }
             (Action::CopySsh, Some(i)) => {
@@ -378,10 +447,24 @@ impl Workspace {
                     ) {
                         Ok(cmd) => {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(cmd));
-                            self.info = Some(format!("Copied the ssh command for {}", target.host));
+                            self.info = Some(
+                                text(
+                                    cx,
+                                    "tab-menu-copied-ssh",
+                                    "Copied the SSH command for $host",
+                                )
+                                .replace("$host", &target.host),
+                            );
                         }
                         Err(why) => {
-                            self.banner = Some(format!("Can't copy the ssh command: {why}."))
+                            self.banner = Some(
+                                text(
+                                    cx,
+                                    "tab-menu-copy-ssh-failed",
+                                    "Can’t copy the SSH command: $reason",
+                                )
+                                .replace("$reason", &why.localized(cx)),
+                            )
                         }
                     }
                 }
@@ -479,10 +562,7 @@ impl Workspace {
             "escape" => self.dismiss_tab_menu(window, cx),
             "right" => {
                 if let Some(r) = self.menu_cursor.and_then(|c| rows.get(c))
-                    && matches!(
-                        r.action,
-                        Action::CloseMore | Action::MoveMore | Action::CopyMore
-                    )
+                    && matches!(r.action, Action::MoveMore | Action::CopyMore)
                 {
                     let a = r.action;
                     self.run_menu_action(key, a, window, cx);
@@ -548,7 +628,7 @@ impl Workspace {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(r.label.clone()),
+                        .child(action.menu_label(cx)),
                 )
                 .when_some(r.shortcut, |d, s| d.child(Self::menu_shortcut(s)))
                 .child(
@@ -571,7 +651,7 @@ impl Workspace {
                     .into_any_element(),
                 Err(why) => row
                     .text_color(c(color::TEXT_TERTIARY))
-                    .tooltip(crate::files_panel::tip(format!("{why}."), &[]))
+                    .tooltip(crate::files_panel::tip(why.localized(cx), &[]))
                     .into_any_element(),
             });
         }
@@ -588,7 +668,7 @@ impl Workspace {
                     .max_w(px(300.0))
                     .text_size(px(size::CAPTION))
                     .text_color(c(color::TEXT_TERTIARY))
-                    .child(format!("{why}.")),
+                    .child(why.localized(cx)),
             );
         }
         items
@@ -850,8 +930,9 @@ impl Workspace {
             .get(&key)
             .cloned()
             .unwrap_or_else(|| self.tab_title(&self.tabs[i], cx));
+        let placeholder = text(cx, "tab-menu-rename-placeholder", "Tab name");
         let input = cx.new(|cx| {
-            TextInput::new("Tab name", &current, cx)
+            TextInput::new(&placeholder, &current, cx)
                 .bare()
                 .first_line_paste()
                 .max_len(tab_menu::MAX_TITLE * 4)

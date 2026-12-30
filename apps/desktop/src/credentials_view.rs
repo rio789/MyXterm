@@ -106,7 +106,7 @@ fn notify(level: ToastLevel, msg: Message, cx: &mut Context<CredentialsView>) {
 
 enum FormMode {
     Add,
-    Rotate { id: String, label: String },
+    Edit { id: String },
 }
 
 /// Reference fields for the external sources (only the chosen provider's are shown).
@@ -527,21 +527,22 @@ struct CredShape {
 }
 
 /// The credential form's Tab order: every control it draws, in visual order (name, type, source, login name, optional
-/// host scope, the secret or the password manager's fields and Test, checkboxes, Cancel, Save). Changing a secret
-/// shows only the password or passphrase, Cancel and Save. Tab wraps from the last stop to the first.
+/// host scope, the secret or the password manager's fields and Test, checkboxes, Cancel, Save).
+/// Tab wraps from the last stop to the first.
 fn cred_tab_order(s: &CredShape) -> Vec<CredStop> {
-    let mut v = Vec::new();
+    let mut v = vec![CredStop::Name];
     if s.adding {
         v.extend([
-            CredStop::Name,
             CredStop::Kind(Kind::Password),
             CredStop::Kind(Kind::SshPrivateKey),
             CredStop::Source(None),
             CredStop::Source(Some(ProviderKind::OnePassword)),
             CredStop::Source(Some(ProviderKind::Bitwarden)),
             CredStop::Source(Some(ProviderKind::KeePassXc)),
-            CredStop::LoginName,
         ]);
+    }
+    if s.adding || s.kind == Kind::Password {
+        v.push(CredStop::LoginName);
     }
     match s.source.filter(|_| s.adding) {
         Some(_) if s.kind == Kind::SshPrivateKey => v.push(CredStop::Fingerprint),
@@ -701,11 +702,14 @@ impl Form {
                 "Leave blank to enter at connection time",
             ),
             FormMode::Add => ("credentials-placeholder-secret", "Enter password"),
-            FormMode::Rotate { .. } if self.kind == Kind::KeyPassphrase => (
-                "credentials-placeholder-rotate-passphrase",
-                "Enter new passphrase",
+            FormMode::Edit { .. } if self.kind == Kind::KeyPassphrase => (
+                "credentials-keep-passphrase",
+                "Leave blank to keep the current passphrase",
             ),
-            FormMode::Rotate { .. } => ("credentials-placeholder-rotate", "Enter new password"),
+            FormMode::Edit { .. } => (
+                "credentials-keep-password",
+                "Leave blank to keep the current password",
+            ),
         };
         self.secret.update(cx, |input, cx| {
             input.reserve_reveal_space(self.kind == Kind::SshPrivateKey, cx)
@@ -1058,48 +1062,26 @@ impl CredentialsView {
     }
 
     fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let form = Form {
-            imported: None,
-            key_task: None,
-            remember: false,
-            fingerprint: cx.new(|cx| {
-                TextInput::new("SHA256:…", "", cx)
-                    .mono()
-                    .first_line_paste()
-                    .max_len(256)
-            }),
-            mode: FormMode::Add,
-            label: Self::field(false, cx),
-            username: Self::field(true, cx),
-            secret: Self::secret_field(cx),
-            kind: Kind::Password,
-            presence: false,
-            source: None,
-            ext: Self::external_fields(cx),
-            test: TestState::Idle,
-            show_cli: false,
-            test_cancel: None,
-            _test: None,
-            error: None,
-            stops: RefCell::default(),
-        };
-        if let Some(old) = self.form.take() {
-            old.discard(cx);
+        if !self.is_busy() {
+            self.open_form(None, window, cx);
         }
-        window.focus(&form.label.focus_handle(cx), cx);
-        self.form = Some(form);
-        self.form_locale_revision = None;
-        cx.notify();
     }
 
-    fn open_rotate(
+    fn open_form(
         &mut self,
-        id: String,
-        label: String,
-        kind: Kind,
+        credential: Option<Credential>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (mode, kind, label, username) = match credential {
+            Some(c) => (
+                FormMode::Edit { id: c.id },
+                c.kind,
+                c.label,
+                c.username.unwrap_or_default(),
+            ),
+            None => (FormMode::Add, Kind::Password, String::new(), String::new()),
+        };
         let form = Form {
             imported: None,
             key_task: None,
@@ -1110,7 +1092,7 @@ impl CredentialsView {
                     .first_line_paste()
                     .max_len(256)
             }),
-            mode: FormMode::Rotate { id, label },
+            mode,
             label: Self::field(false, cx),
             username: Self::field(true, cx),
             secret: Self::secret_field(cx),
@@ -1125,13 +1107,37 @@ impl CredentialsView {
             error: None,
             stops: RefCell::default(),
         };
+        form.label
+            .update(cx, |input, cx| input.set_text(&label, cx));
+        form.username
+            .update(cx, |input, cx| input.set_text(&username, cx));
         if let Some(old) = self.form.take() {
             old.discard(cx);
         }
-        window.focus(&form.secret.focus_handle(cx), cx);
+        window.focus(&form.label.focus_handle(cx), cx);
         self.form = Some(form);
         self.form_locale_revision = None;
         cx.notify();
+    }
+
+    fn open_edit(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_busy() || self.form.is_some() || self.password_display.is_some() {
+            return;
+        }
+        self.store_job(
+            message!("reading-details", "Reading credential details…"),
+            move |s| s.details(&id).map_err(|e| e.to_string()),
+            |view, result, window, cx| match result {
+                Ok(credential) => view.open_form(Some(credential), window, cx),
+                Err(error) => notify(
+                    ToastLevel::Error,
+                    message!("read-details-failed", "Could not read credential details: %error%", "%error%" => operation_error(error)),
+                    cx,
+                ),
+            },
+            window,
+            cx,
+        );
     }
 
     /// The credential fields shared by both storage choices (name, type, login and presence).
@@ -1629,11 +1635,19 @@ impl CredentialsView {
         if self.busy.is_some() || self.store.is_err() {
             return;
         }
+        let label = form.label.read(cx).text().trim().to_owned();
+        if matches!(form.mode, FormMode::Edit { .. }) && label.is_empty() {
+            form.error = Some(message!("name-required", "Give the credential a name."));
+            window.focus(&form.label.focus_handle(cx), cx);
+            cx.notify();
+            return;
+        }
         // Validate before clearing the inputs. The password leaves the field as a zeroizing secret.
         let password = form.secret.read(cx);
+        let has_secret = !password.is_empty();
         let verdict = if let Some(problem) = password.input_problem() {
             Err(problem)
-        } else if password.is_empty() {
+        } else if !has_secret && matches!(form.mode, FormMode::Add) {
             Err(crate::secure_input::Again::Empty)
         } else {
             Ok(())
@@ -1682,17 +1696,29 @@ impl CredentialsView {
                     cx,
                 );
             }
-            FormMode::Rotate { ref id, ref label } => {
-                let (id, label) = (id.clone(), label.clone());
-                let id2 = id.clone();
+            FormMode::Edit { ref id } => {
+                let username = form.username.read(cx).text().trim().to_owned();
+                let rotated = has_secret.then(|| id.clone());
+                let id = id.clone();
+                let saved_label = label.clone();
                 self.store_job(
-                    message!("saving-rotation", "Saving the new secret of “%label%” in %store%…", "%label%" => label.as_str(), "%store%" => localized_store()),
-                    move |s| s.rotate(&id2, &secret).map_err(|e| e.to_string()),
+                    message!("saving-edit", "Saving changes to “%label%”…", "%label%" => label.as_str()),
+                    move |s| {
+                        let mut credential = s.details(&id).map_err(|e| e.to_string())?;
+                        credential.label = label;
+                        if credential.kind == Kind::Password {
+                            credential.username = (!username.is_empty()).then_some(username);
+                        }
+                        s.update_with_secret(&id, credential.clone(), has_secret.then_some(&secret))
+                            .map_err(|e| e.to_string())?;
+                        crate::vault_io::remember_details(&credential);
+                        Ok(())
+                    },
                     move |v, r, window, cx| {
                         v.saved(
                             r,
-                            message!("saved-rotation", "Updated the secret of “%label%”.", "%label%" => label),
-                            Some(id),
+                            message!("saved-edit", "Updated “%label%”.", "%label%" => saved_label),
+                            rotated,
                             window,
                             cx,
                         )
@@ -2176,14 +2202,7 @@ impl CredentialsView {
         };
         let (title, adding) = match &form.mode {
             FormMode::Add => (text(cx, "credentials-new", "New credential"), true),
-            FormMode::Rotate { label, .. } => {
-                let title = if form.kind == Kind::KeyPassphrase {
-                    message!("rotate-passphrase-title", "Change passphrase for “%label%”", "%label%" => label.as_str())
-                } else {
-                    message!("rotate-title", "Change password for “%label%”", "%label%" => label.as_str())
-                };
-                (title.render(cx), false)
-            }
+            FormMode::Edit { .. } => (text(cx, "credentials-edit-title", "Edit credential"), false),
         };
         // Every chip, checkbox and button has the form's own stop handle, so Tab follows `cred_tab_order` (BUG-077).
         let kind_chip = |k: Kind, id: &'static str, cx: &mut Context<Self>| {
@@ -2290,13 +2309,17 @@ impl CredentialsView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(color::TEXT))
                     .child(title),
-            );
+            )
+            .child(row(
+                if adding {
+                    text(cx, "credentials-name", "Name")
+                } else {
+                    text(cx, "credentials-display-name", "Display name")
+                },
+                form.label.clone().into_any_element(),
+            ));
         if adding {
             d = d
-                .child(row(
-                    text(cx, "credentials-name", "Name"),
-                    form.label.clone().into_any_element(),
-                ))
                 .child(row(
                     text(cx, "credentials-type", "Type"),
                     div()
@@ -2334,11 +2357,13 @@ impl CredentialsView {
                                 .into_any_element(),
                         ))
                     },
-                )
-                .child(row(
-                    text(cx, "credentials-username", "Username"),
-                    form.username.clone().into_any_element(),
-                ))
+                );
+        }
+        if adding || form.kind == Kind::Password {
+            d = d.child(row(
+                text(cx, "credentials-username", "Username"),
+                form.username.clone().into_any_element(),
+            ));
         }
         match form.source.filter(|_| adding) {
             Some(_) if form.kind == Kind::SshPrivateKey => {
@@ -2854,112 +2879,132 @@ impl Render for CredentialsView {
                 ))
             }
             Ok(store) => {
-                let mut list = div()
-                    .flex()
-                    .flex_col()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(c(color::SEPARATOR))
-                    .overflow_hidden();
+                let mut cards = div().flex().flex_wrap().gap(px(12.0));
+                let light = crate::theme::theme() == crate::theme::Theme::Light;
                 for (i, e) in store.list().iter().enumerate() {
                     let used = self.usage.get(&e.id).copied().unwrap_or(0);
                     let rejected = crate::ssh_tab::is_rejected(&e.id);
-                    let (id1, id2, label, kind) = (e.id.clone(), e.id.clone(), e.label.clone(), e.kind);
                     let confirming = self.confirm_delete.as_deref() == Some(e.id.as_str());
-                    list = list.child(
-                        div()
-                            .id(("cred", i))
-                            // At least one row high, taller when the name or its line wraps: a fixed 44 px cut the
-                            // top of the name and the bottom of "used by N sessions" off on a narrow window.
-                            .min_h(px(44.0))
-                            .py_1()
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .bg(c(color::SURFACE))
-                            .when(i > 0, |d| d.border_t_1().border_color(c(color::SEPARATOR)))
-                            .child(
-                                icon(
-                                    if e.kind == Kind::Password { "key" } else { "lock" },
-                                    16.0,
-                                    color::TEXT_SECONDARY,
-                                )
-                                .flex_none(),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().text_color(c(color::TEXT)).child(e.label.clone()))
-                                    .child(
-                                        div()
-                                            .text_size(px(size::CAPTION))
-                                            .text_color(c(color::TEXT_TERTIARY))
-                                            .child(credential_summary(e.kind, e.provider, used, rejected).render(cx)),
-                                    ),
-                            )
-                            .when_some(e.provider, |d, p| {
-                                d.child(plate(p.name().to_uppercase(), color::TEXT_SECONDARY, false))
-                            })
-                            .when(e.require_presence, |d| d.child(plate(text(cx, "credentials-badge-confirm", "CONFIRM"), color::ACCENT, false)))
-                            // A server refused it in this run: it isn't sent again until "Change password" (VAULT-101).
-                            .when(rejected, |d| {
-                                d.child(plate(text(cx, "credentials-badge-rejected", "REJECTED"), color::ERROR, false))
-                            })
-                            .when(e.provider.is_none() && e.kind == Kind::Password, |d| {
-                                let (id, label) = (e.id.clone(), e.label.clone());
-                                d.child(
-                                    Workspace::button(
-                                        "cred-show-password",
-                                        "eye",
-                                        text(cx, "credentials-show-password", "Show password"),
-                                        false,
-                                    )
-                                    .id(("show-password", i))
-                                    .h(px(28.0))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.show_password(id.clone(), label.clone(), window, cx);
-                                    })),
-                                )
-                            })
-                            // An external secret is changed in its password manager, not here.
-                            .when(e.provider.is_none() && e.kind != Kind::SshPrivateKey, |d| {
-                                d.child(
-                                    Workspace::button(
-                                        "cred-rotate",
-                                        "refresh",
-                                        if e.kind == Kind::Password { text(cx, "credentials-change-password", "Change password") } else { text(cx, "credentials-change-passphrase", "Change passphrase") },
-                                        false,
-                                    )
-                                        .id(("rotate", i))
-                                        .h(px(28.0))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.open_rotate(id1.clone(), label.clone(), kind, window, cx)
-                                        })),
-                                )
-                            })
-                            .child(
+                    let edit_id = e.id.clone();
+                    let delete_id = e.id.clone();
+                    let local = e.provider.is_none();
+                    let actions = div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .when(local && e.kind == Kind::Password, |d| {
+                            let id = e.id.clone();
+                            let label = e.label.clone();
+                            d.child(
                                 Workspace::button(
-                                    "cred-del",
-                                    "close",
-                                    if confirming {
-                                        if used > 0 { text(cx, "credentials-forget-in-use", "Forget, used by sessions?") } else { text(cx, "credentials-forget-confirm", "Click to forget") }
-                                    } else {
-                                        text(cx, "credentials-forget", "Forget")
-                                    },
+                                    "cred-show-password",
+                                    "eye",
+                                    text(cx, "credentials-show-password", "Show password"),
                                     false,
                                 )
-                                .id(("del", i))
-                                .h(px(28.0))
-                                .when(confirming, |d| d.text_color(c(color::ERROR)))
-                                .on_click(cx.listener(move |this, _, window, cx| this.delete(&id2, window, cx))),
-                            ),
+                                .px_2()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.show_password(id.clone(), label.clone(), window, cx);
+                                })),
+                            )
+                        })
+                        .when(local && e.kind != Kind::SshPrivateKey, |d| {
+                            d.child(
+                                Workspace::button(
+                                    "cred-edit",
+                                    "edit",
+                                    text(cx, "credentials-edit", "Edit"),
+                                    false,
+                                )
+                                .px_2()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_edit(edit_id.clone(), window, cx)
+                                })),
+                            )
+                        })
+                        .child(
+                            Workspace::button(
+                                "cred-del",
+                                "close",
+                                if confirming {
+                                    if used > 0 {
+                                        text(cx, "credentials-forget-in-use", "Forget, used by sessions?")
+                                    } else {
+                                        text(cx, "credentials-forget-confirm", "Click to forget")
+                                    }
+                                } else {
+                                    text(cx, "credentials-forget", "Forget")
+                                },
+                                false,
+                            )
+                            .px_2()
+                            .when(confirming, |d| d.text_color(c(color::ERROR)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.delete(&delete_id, window, cx)
+                            })),
+                        );
+                    cards = cards.child(
+                        div()
+                            .id(("cred", i))
+                            .debug_selector(move || format!("credential-card-{i}"))
+                            .w(px(308.0))
+                            .max_w_full()
+                            .flex_none()
+                            .flex()
+                            .flex_col()
+                            .justify_between()
+                            .gap_3()
+                            .p_3()
+                            .rounded(px(size::R_LG))
+                            .bg(c(if light { color::RAISED } else { color::SURFACE }))
+                            .border_1()
+                            .border_color(if light { gpui::transparent_black() } else { c(color::BORDER) })
+                            .shadow(crate::theme::elevation(1))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        icon(
+                                            if e.kind == Kind::Password { "key" } else { "lock" },
+                                            32.0,
+                                            color::TEXT_TERTIARY,
+                                        )
+                                        .flex_none(),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(div().font_weight(FontWeight::MEDIUM).child(e.label.clone()))
+                                            .child(
+                                                div()
+                                                    .text_size(px(size::CAPTION))
+                                                    .text_color(c(color::TEXT_TERTIARY))
+                                                    .child(credential_summary(e.kind, e.provider, used, rejected).render(cx)),
+                                            )
+                                            .when(e.require_presence || rejected, |d| {
+                                                d.child(
+                                                    div().flex().flex_wrap().gap_1().pt_1()
+                                                        .when(e.require_presence, |d| d.child(plate(
+                                                            text(cx, "credentials-badge-confirm", "CONFIRM"),
+                                                            color::ACCENT,
+                                                            false,
+                                                        )))
+                                                        .when(rejected, |d| d.child(plate(
+                                                            text(cx, "credentials-badge-rejected", "REJECTED"),
+                                                            color::ERROR,
+                                                            false,
+                                                        ))),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .child(actions),
                     );
                 }
-                body = body.child(list);
+                body = body.child(cards);
             }
         }
 
@@ -2977,7 +3022,6 @@ impl Render for CredentialsView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(size::TOOL_PAGE))
                     .px_6()
                     .py_6()
                     .flex()
@@ -2997,8 +3041,8 @@ impl Render for CredentialsView {
                 .into_any_element()
         } else if let Some(form) = &self.form {
             let title = match &form.mode {
-                FormMode::Add => "New credential",
-                FormMode::Rotate { .. } => "Change credential",
+                FormMode::Add => text(cx, "credentials-new", "New credential"),
+                FormMode::Edit { .. } => text(cx, "credentials-edit-title", "Edit credential"),
             };
             div()
                 .size_full()
@@ -3107,6 +3151,66 @@ mod tests {
                 );
             });
         }
+    }
+
+    #[gpui::test]
+    fn credential_cards_wrap_and_edit_starts_with_an_empty_password(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = Box::new(jettyterm_vault::MemoryStore::new()) as Box<dyn SecretStore>;
+        let mut store = CredentialStore::load(dir.path().join("test.db"), secrets).unwrap();
+        let mut credential = Credential::new("Lab login", Kind::Password);
+        credential.username = Some("ops".into());
+        let id = store
+            .add(credential, &Secret::from_slice(b"fixture"))
+            .unwrap();
+        for i in 1..5 {
+            let credential = Credential::new(&format!("Login {i}"), Kind::Password);
+            store
+                .add(credential, &Secret::from_slice(b"fixture"))
+                .unwrap();
+        }
+        let credential = store.details(&id).unwrap();
+
+        cx.update(|app| crate::i18n::install_initial_language(crate::i18n::Language::English, app));
+        let (view, cx) = cx.add_window_view(|_, cx| CredentialsView {
+            scroll: crate::page_scroll::PageScroll::new(),
+            store: Ok(store),
+            usage: HashMap::new(),
+            form: None,
+            form_locale_revision: None,
+            confirm_delete: None,
+            password_display: None,
+            password_display_task: None,
+            busy: None,
+            _job: None,
+            keyring_problem: None,
+            focus: cx.focus_handle(),
+            _probe: None,
+        });
+        cx.simulate_resize(gpui::size(px(1660.0), px(700.0)));
+        cx.run_until_parked();
+        let first = cx.debug_bounds("credential-card-0").unwrap();
+        let fifth = cx.debug_bounds("credential-card-4").unwrap();
+        assert_eq!(first.top(), fifth.top());
+        assert!(fifth.left() > first.right());
+
+        cx.simulate_resize(gpui::size(px(400.0), px(700.0)));
+        cx.run_until_parked();
+        let first = cx.debug_bounds("credential-card-0").unwrap();
+        let second = cx.debug_bounds("credential-card-1").unwrap();
+        assert_eq!(first.left(), second.left());
+        assert!(second.top() > first.bottom());
+
+        view.update_in(cx, |view, window, cx| {
+            view.open_form(Some(credential), window, cx)
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, app| {
+            let form = view.form.as_ref().unwrap();
+            assert_eq!(form.label.read(app).text(), "Lab login");
+            assert_eq!(form.username.read(app).text(), "ops");
+            assert!(form.secret.read(app).is_empty());
+        });
     }
 
     #[test]
@@ -3247,12 +3351,20 @@ mod tests {
         );
         assert_eq!(tab_from(&order, CredStop::Presence, true), CredStop::Cancel);
         assert!(!order.contains(&CredStop::Kind(Kind::KeyPassphrase)));
-        // Changing a secret: only the password field and the buttons.
-        let rotate = cred_tab_order(&CredShape {
+        let edit = cred_tab_order(&CredShape {
             adding: false,
             ..adding(None)
         });
-        assert_eq!(rotate, [CredStop::Secret, CredStop::Cancel, CredStop::Save]);
+        assert_eq!(
+            edit,
+            [
+                CredStop::Name,
+                CredStop::LoginName,
+                CredStop::Secret,
+                CredStop::Cancel,
+                CredStop::Save
+            ]
+        );
     }
 
     /// With a password manager as the source its reference fields and Test take the secret's place.
@@ -3330,16 +3442,6 @@ mod tests {
         assert!(focus < ret, "focus is set before returning");
         let job = submit.find("self.store_job(").expect("a store job");
         assert!(check < refused && refused < job, "refused before any write");
-    }
-
-    /// Credential rows grow with their two lines instead of clipping the name and usage count.
-    #[test]
-    fn rows_grow_to_fit_their_contents() {
-        let src = include_str!("credentials_view.rs");
-        let code = src.split("#[cfg(test)]\nmod tests").next().unwrap_or(src);
-        let row = &code[code.find(".id((\"cred\", i))").unwrap()..];
-        let row = &row[..row.find(".px_3()").unwrap()];
-        assert!(row.contains(".min_h(px(44.0))") && !row.contains(".h(px(44.0))"));
     }
 
     /// The wiring: Tab in a field reaches `on_key` and Tab on a control arrives as FocusNextControl /

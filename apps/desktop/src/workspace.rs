@@ -370,7 +370,7 @@ impl Tab {
         match self {
             Tab::SshLogin(v) => v.view.read(cx).entry.name.clone(),
             Tab::Terminal(t) => t.pane().view.read(cx).title().to_string(),
-            Tab::About(_) => "About JettyTerm".into(),
+            Tab::About(_) => text(cx, "navigation-about", "About"),
             Tab::Credentials(_) => text(cx, "menus-command-a-creds", "Credentials"),
             Tab::Tunnels(_) => text(cx, "menus-command-a-tunnels", "Tunnels"),
             Tab::NetTools(_) => text(cx, "menus-command-a-nettools", "Network tools"),
@@ -4312,13 +4312,6 @@ impl Workspace {
         let total = self.store.as_ref().map_or(0, |s| s.entries().len());
         let sidebar_width = self.session_sidebar_width(window);
         let title_actions_width = if self.tree.locked { 80.0 } else { 52.0 };
-        let title_inset = self.top_inset();
-        let show_brand = title_inset > 0.0;
-        let brand_inset = (title_inset - self.navigation_rail_width()).max(0.0) + 6.0;
-        let brand_width =
-            TITLE_BRAND_W.min(sidebar_width - brand_inset - title_actions_width - 9.0);
-        let show_title = !show_brand
-            || sidebar_width >= brand_inset + TITLE_BRAND_W + 58.0 + title_actions_width + 9.0;
         let list = self.tree_list(cx);
         let has_filter = !self.filter.is_empty();
         div()
@@ -4341,51 +4334,36 @@ impl Workspace {
                 }),
             )
             .child(
-                // Title row: same plane and height as the tab bar so the traffic lights sit on one strip.
                 div()
                     .h(px(size::TAB_BAR))
                     .flex_none()
+                    .pl_3()
                     .pr_2()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .bg(c(color::APP))
                     .border_b_1()
                     .border_color(c(color::SEPARATOR))
-                    .bg(c(color::SURFACE))
-                    .when(show_brand, |d| {
-                        d.child(Self::title_brand().ml(px(brand_inset)).w(px(brand_width)))
-                    })
-                    .when(!show_brand, |d| {
-                        d.child(div().w(px(title_actions_width)).flex_none())
-                    })
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .flex()
-                            .justify_center()
-                            .when(show_title, |d| {
-                                d.child(
-                                    div()
-                                        .flex()
-                                        .items_baseline()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .text_size(px(size::UI_TEXT))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(c(color::TEXT))
-                                                .child(text(cx, "sessions-title", "Sessions")),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(size::UI_SECONDARY))
-                                                .text_color(c(color::TEXT_TERTIARY))
-                                                .child(total.to_string()),
-                                        ),
-                                )
-                            }),
+                            .items_baseline()
+                            .gap_2()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(text(cx, "sessions-title", "Sessions")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(size::UI_SECONDARY))
+                                    .text_color(c(color::TEXT_TERTIARY))
+                                    .child(total.to_string()),
+                            ),
                     )
                     .child(
                         div()
@@ -4535,16 +4513,13 @@ impl Workspace {
         let n_tabs = self.tabs.len();
         // Refilled by the drawn pills' prepaint: a tab that moved into the overflow list has no position.
         self.tab_bounds.borrow_mut().clear();
-        let show_sessions = self.session_sidebar_visible();
-        let show_brand = !show_sessions && self.top_inset() > 0.0;
-        let lead = if show_brand {
-            (self.top_inset() - self.navigation_rail_width()).max(0.0) + 6.0
-        } else {
-            4.0
-        };
+        let inset = self.top_inset();
+        let show_brand = inset > 0.0;
+        let lead = if show_brand { inset + 6.0 } else { 4.0 };
         let mut bar = div()
             .debug_selector(|| "workspace-tab-bar".into())
             .h(px(size::TAB_BAR))
+            .w_full()
             .flex_none()
             .flex()
             .items_center()
@@ -4560,13 +4535,7 @@ impl Workspace {
         // tab and Hosts) and a trailing "N open" button that lists them all.
         let order: Vec<usize> = {
             use crate::tab_overflow as ov;
-            let side = if show_sessions {
-                self.session_sidebar_width(window)
-            } else {
-                0.0
-            };
-            let avail =
-                f32::from(window.viewport_size().width) - self.navigation_rail_width() - side;
+            let avail = f32::from(window.viewport_size().width);
             let home = self.tabs.iter().position(|t| matches!(t, Tab::Home));
             let fixed = lead
                 + if show_brand { TITLE_BRAND_W } else { 0.0 }
@@ -4939,6 +4908,7 @@ impl Workspace {
         let update = self.updates_indicator(cx);
         let remote_active = matches!(self.tabs.get(self.active), Some(Tab::Rdp(_) | Tab::Vnc(_)));
         let hints_min_width = if remote_active { 1160.0 } else { 760.0 };
+        let show_hints = f32::from(window.viewport_size().width) >= hints_min_width;
         let mut left = div()
             .debug_selector(|| "status-left".into())
             .flex()
@@ -5111,7 +5081,7 @@ impl Workspace {
                 d.child(div().flex_1())
             })
             .children(update)
-            .when(self.main_width(window, cx) >= hints_min_width, |d| {
+            .when(show_hints, |d| {
                 // A selected host on Hosts: the keys for it, with "Connect to PROD" said out loud (R2 S1).
                 let sel = matches!(self.tabs.get(self.active), Some(Tab::Home))
                     .then(|| {
@@ -5349,15 +5319,7 @@ impl Render for Workspace {
             }
             _ => None,
         };
-        let full_width_status = show_comparison_history
-            || matches!(
-                self.tabs.get(self.active),
-                Some(Tab::Home | Tab::Rdp(_) | Tab::Vnc(_))
-            )
-            || self.ssh_status_active(cx);
-        let rail = self
-            .navigation_rail(full_width_status, cx)
-            .into_any_element();
+        let rail = self.navigation_rail(cx).into_any_element();
         let edges = self.csd_resize_edges(window);
         let show_sessions = self.session_sidebar_visible();
         div()
@@ -5633,7 +5595,7 @@ impl Render for Workspace {
                 if let Some(id) = ws.selected.clone().filter(|id| id != "local") {
                     let at = gpui::point(
                         px(ws.navigation_rail_width() + ws.session_sidebar_width(window) - 24.0),
-                        px(ws.bar_height() + 120.0),
+                        px(ws.bar_height() + size::TAB_BAR + 120.0),
                     );
                     ws.open_menu(MenuTarget::Session(id), at, cx)
                 }
@@ -5645,6 +5607,7 @@ impl Render for Workspace {
                 cx.listener(|ws, _: &NewFolder, window, cx| ws.start_new_folder(None, window, cx)),
             )
             .children(bar)
+            .child(self.tab_bar(window, cx))
             .child(
                 div()
                     .flex_1()
@@ -5661,7 +5624,6 @@ impl Render for Workspace {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(self.tab_bar(window, cx))
                             .when_some(self.data_notice.clone(), |d, b| {
                                 d.child(self.banner_bar(b, true, cx))
                             })
@@ -5695,11 +5657,10 @@ impl Render for Workspace {
                                     .when(self.dock_visible(cx), |d| {
                                         d.child(self.files_column(window, cx))
                                     }),
-                            )
-                            .when(!full_width_status, |d| d.child(self.status_bar(window, cx))),
+                            ),
                     ),
             )
-            .when(full_width_status, |d| d.child(self.status_bar(window, cx)))
+            .child(self.status_bar(window, cx))
             .children(peek)
             .children(edges)
             .when_some(self.editor.clone(), |d, e| d.child(e))
@@ -11188,6 +11149,84 @@ colour = "red"
     }
 
     #[test]
+    fn workspace_status_bar_spans_the_window_with_many_tabs() {
+        in_profile("workspace::hosts_ui_tests::workspace_status_bar_layout");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by workspace_status_bar_spans_the_window_with_many_tabs"]
+    fn workspace_status_bar_layout(cx: &mut TestAppContext) {
+        let (ws, cx) = open(cx, 1);
+        let tabs = ws.update_in(cx, |ws, window, cx| {
+            ws.open_credentials(window, cx);
+            ws.open_about(window, cx);
+            ws.open_tunnels(window, cx);
+            ws.open_nettools(window, cx);
+            ws.open_settings(window, cx);
+            for shell in ["zsh", "bash"] {
+                let spec = StreamSpec {
+                    connecting: None,
+                    connect: Box::new(|| {
+                        loop {
+                            std::thread::park();
+                        }
+                    }),
+                };
+                let view = TerminalView::open_stream_seeded(
+                    spec,
+                    Identity::Local {
+                        shell: shell.into(),
+                    },
+                    b"",
+                    cx,
+                )
+                .expect("test terminal");
+                let pane = ws.wire_pane(view, None, window, cx);
+                ws.tabs.push(Tab::Terminal(TermTab::single(pane, cx)));
+            }
+            ws.tabs.len()
+        });
+        assert_eq!(tabs, 8);
+
+        for (width, sidebar_open) in [(1920.0, true), (900.0, true), (900.0, false)] {
+            cx.simulate_resize(gpui::size(px(width), px(700.0)));
+            for index in 0..tabs {
+                ws.update_in(cx, |ws, window, cx| {
+                    ws.sidebar_open = sidebar_open;
+                    ws.activate(index, window, cx);
+                });
+                cx.run_until_parked();
+                let bar = cx.debug_bounds("workspace-status-bar").expect("status bar");
+                let tabs = cx.debug_bounds("workspace-tab-bar").expect("tab bar");
+                let rail = cx.debug_bounds("navigation-rail").expect("navigation rail");
+                assert_eq!(tabs.left(), px(0.0));
+                assert_eq!(tabs.right(), px(width));
+                assert_eq!(rail.top(), tabs.bottom());
+                assert_eq!(bar.left(), px(0.0));
+                assert_eq!(bar.right(), px(width));
+                assert_eq!(bar.bottom(), px(700.0));
+                assert_eq!(rail.bottom(), bar.top());
+                let sidebar = cx.debug_bounds("session-sidebar");
+                assert_eq!(
+                    sidebar.map(|bounds| bounds.bottom()),
+                    sidebar_open.then(|| bar.top())
+                );
+                assert_eq!(
+                    sidebar.map(|bounds| bounds.top()),
+                    sidebar_open.then(|| tabs.bottom())
+                );
+                assert_eq!(
+                    cx.debug_bounds("session-sidebar-resize")
+                        .map(|bounds| bounds.top()),
+                    sidebar_open.then(|| tabs.bottom())
+                );
+                let left = cx.debug_bounds("status-left").expect("status contents");
+                assert_eq!(left.left(), bar.left() + px(8.0));
+            }
+        }
+    }
+
+    #[test]
     fn vnc_identity_uses_the_bottom_status_bar() {
         in_profile("workspace::hosts_ui_tests::vnc_status_layout");
     }
@@ -11295,8 +11334,10 @@ colour = "red"
             assert!(bar.left() > rail.left() && bar.left() <= rail.left() + px(12.0));
             assert!(bar.left() < desktop.left());
             assert!(bar.top() >= px(700.0 - size::STATUS_BAR));
-            assert!(desktop.bottom() <= bar.top());
-            assert_eq!(rail.bottom(), desktop.bottom());
+            let status = cx.debug_bounds("workspace-status-bar").unwrap();
+            assert_eq!(rail.bottom(), status.top());
+            // The remote desktop is inset by the workspace's session border.
+            assert_eq!(desktop.bottom() + px(2.0), status.top());
             assert!(cx.debug_bounds("rdp-disconnect").is_none());
         }
         cx.update(|window, cx| ws.update(cx, |ws, cx| ws.activate(0, window, cx)));
@@ -11396,10 +11437,12 @@ colour = "red"
             cx.run_until_parked();
             let brand = cx
                 .debug_bounds("window-title-brand")
-                .expect("sidebar title");
+                .expect("window title with sidebar open");
             let sidebar = cx.debug_bounds("session-sidebar").expect("sidebar");
+            let home = ws.read_with(cx, |ws, _| ws.tab_bounds.borrow()[&keys[0]]);
             assert!(brand.left() >= px(TRAFFIC_LIGHTS_W));
-            assert!(brand.right() < sidebar.right());
+            assert!(brand.right() <= home.left());
+            assert!(brand.bottom() <= sidebar.top());
 
             ws.update(cx, |ws, cx| {
                 ws.bar_pinned = true;
@@ -11557,6 +11600,7 @@ colour = "red"
         use crate::i18n::{Language, change_language_in_memory};
 
         let (ws, cx) = open(cx, 0);
+        cx.simulate_resize(gpui::size(px(1440.0), px(760.0)));
         ws.read_with(cx, |ws, _| {
             assert!(
                 !ws.tree
@@ -11567,6 +11611,7 @@ colour = "red"
         });
         let ids = [
             "nav-new",
+            "nav-sidebar",
             "nav-search",
             "nav-local",
             "nav-tunnels",
@@ -11576,7 +11621,6 @@ colour = "red"
             "nav-theme",
             "nav-settings",
             "nav-about",
-            "nav-sidebar",
         ];
         ws.update(cx, |ws, cx| {
             ws.sidebar_open = true;
@@ -11602,8 +11646,15 @@ colour = "red"
             }
             previous_y = Some(bounds.origin.y);
         }
-        let pinned = ids.map(|id| cx.debug_bounds(id).unwrap());
-        assert!(pinned[0].origin.y >= px(size::COMMAND_BAR));
+        let rail = cx.debug_bounds("navigation-rail").unwrap();
+        let offset = |id, button: gpui::Bounds<gpui::Pixels>, rail: gpui::Bounds<gpui::Pixels>| {
+            let y = match id {
+                "nav-theme" | "nav-settings" | "nav-about" => rail.bottom() - button.bottom(),
+                _ => button.top() - rail.top(),
+            };
+            gpui::point(button.left() - rail.left(), y)
+        };
+        let positions = ids.map(|id| offset(id, cx.debug_bounds(id).unwrap(), rail));
         for (pin, peek) in [(false, false), (false, true), (true, false)] {
             ws.update(cx, |ws, cx| {
                 ws.bar_pinned = pin;
@@ -11611,8 +11662,12 @@ colour = "red"
                 cx.notify();
             });
             cx.run_until_parked();
-            for (id, expected) in ids.into_iter().zip(pinned) {
-                assert_eq!(cx.debug_bounds(id), Some(expected), "{id}: {pin}, {peek}");
+            let rail = cx.debug_bounds("navigation-rail").unwrap();
+            let tabs = cx.debug_bounds("workspace-tab-bar").unwrap();
+            assert_eq!(rail.top(), tabs.bottom());
+            for (id, expected) in ids.into_iter().zip(positions) {
+                let bounds = cx.debug_bounds(id).unwrap();
+                assert_eq!(offset(id, bounds, rail), expected, "{id}: {pin}, {peek}");
             }
         }
         assert!(cx.debug_bounds("cb-new").is_none());
@@ -11730,7 +11785,7 @@ colour = "red"
             .expect("new tab control with sidebar closed")
             .origin
             .x;
-        assert!(closed_content_x < open_content_x);
+        assert_eq!(closed_content_x, open_content_x);
 
         for pinned in [false, true] {
             ws.update(cx, |ws, cx| {
@@ -11739,11 +11794,7 @@ colour = "red"
             });
             cx.run_until_parked();
             let rail = cx.debug_bounds("navigation-rail").unwrap();
-            let top = if pinned {
-                size::COMMAND_BAR
-            } else {
-                size::TAB_BAR
-            };
+            let top = size::TAB_BAR + if pinned { size::COMMAND_BAR } else { 0.0 };
             assert_eq!(rail.origin.y, px(top));
             let height = cx.update(|window, _| window.viewport_size().height);
             assert_eq!(rail.bottom(), height - px(size::STATUS_BAR));
@@ -11806,17 +11857,21 @@ colour = "red"
             ws.open_tunnels(window, cx);
             ws.open_nettools(window, cx);
             ws.open_credentials(window, cx);
+            ws.open_about(window, cx);
         });
 
         for (language, expected) in [
             (
                 Language::English,
-                ["Tunnels", "Network tools", "Credentials"],
+                ["Tunnels", "Network tools", "Credentials", "About"],
             ),
-            (Language::SimplifiedChinese, ["隧道", "网络工具", "凭据"]),
+            (
+                Language::SimplifiedChinese,
+                ["隧道", "网络工具", "凭据", "关于"],
+            ),
             (
                 Language::English,
-                ["Tunnels", "Network tools", "Credentials"],
+                ["Tunnels", "Network tools", "Credentials", "About"],
             ),
         ] {
             cx.update(|_, cx| change_language_in_memory(language, cx));
@@ -11828,6 +11883,135 @@ colour = "red"
                     .collect();
                 assert_eq!(titles, expected);
             });
+        }
+    }
+
+    #[test]
+    fn the_tab_context_menus_follow_the_interface_language() {
+        in_profile("workspace::hosts_ui_tests::tab_menu_language_switch");
+    }
+
+    #[gpui::test]
+    #[ignore = "runs in a throw-away profile, started by the_tab_context_menus_follow_the_interface_language"]
+    fn tab_menu_language_switch(cx: &mut TestAppContext) {
+        use crate::i18n::{Language, change_language_in_memory};
+        use crate::tab_menu::{Action, Section};
+
+        let (ws, cx) = open(cx, 0);
+        let (about, ssh) = ws.update_in(cx, |ws, window, cx| {
+            ws.open_about(window, cx);
+            let about = ws.tabs[ws.active].key();
+            let spec = StreamSpec {
+                connecting: None,
+                connect: Box::new(|| {
+                    loop {
+                        std::thread::park();
+                    }
+                }),
+            };
+            let view = TerminalView::open_stream_seeded(
+                spec,
+                Identity::Ssh(crate::connect::parse("ops@192.0.2.4").unwrap()),
+                b"",
+                cx,
+            )
+            .unwrap();
+            let pane = ws.wire_pane(view, None, window, cx);
+            ws.tabs.push(Tab::Terminal(TermTab::single(pane, cx)));
+            let ssh = ws.tabs.last().unwrap().key();
+            (about, ssh)
+        });
+        let cases = [
+            (
+                MenuTarget::Tab(about),
+                Section::Main,
+                Action::CloseOthers,
+                "Close all other tabs",
+                "关闭所有其他标签页",
+            ),
+            (
+                MenuTarget::Tab(about),
+                Section::Move,
+                Action::MoveRight,
+                "Move tab right",
+                "向右移动标签页",
+            ),
+            (
+                MenuTarget::Tab(about),
+                Section::Main,
+                Action::CloseRight,
+                "Close tabs to the right",
+                "关闭右侧标签页",
+            ),
+            (
+                MenuTarget::Tab(ssh),
+                Section::Main,
+                Action::CloseLeft,
+                "Close tabs to the left",
+                "关闭左侧标签页",
+            ),
+            (
+                MenuTarget::Tab(ssh),
+                Section::Main,
+                Action::Reconnect,
+                "Reconnect",
+                "重新连接",
+            ),
+            (
+                MenuTarget::Tab(ssh),
+                Section::Main,
+                Action::OpenFiles,
+                "Open Files (SFTP)",
+                "打开文件（SFTP）",
+            ),
+            (
+                MenuTarget::Tab(ssh),
+                Section::Copy,
+                Action::CopySsh,
+                "Copy SSH command",
+                "复制 SSH 命令",
+            ),
+            (
+                MenuTarget::Strip,
+                Section::Main,
+                Action::ReopenClosed,
+                "Reopen closed tab",
+                "重新打开已关闭的标签页",
+            ),
+        ];
+        for (target, section, action, en, zh) in cases {
+            ws.update_in(cx, |ws, window, cx| {
+                ws.menu_section = Section::Main;
+                ws.open_tab_menu(target, gpui::point(px(100.0), px(40.0)), false, window, cx);
+                ws.menu_section = section;
+            });
+            for (language, expected) in [(Language::English, en), (Language::SimplifiedChinese, zh)]
+            {
+                cx.update(|_, cx| change_language_in_memory(language, cx));
+                cx.run_until_parked();
+                ws.read_with(cx, |ws, app| {
+                    let menu = ws
+                        .menu
+                        .as_ref()
+                        .expect("menu stays open through language changes");
+                    let row = ws
+                        .menu_rows(&menu.target, app)
+                        .into_iter()
+                        .find(|row| row.action == action)
+                        .expect("menu row");
+                    assert_eq!(row.action.menu_label(app), expected);
+                    if action == Action::Reconnect {
+                        let reason = row.enabled.unwrap_err().localized(app);
+                        assert_eq!(
+                            reason,
+                            match language {
+                                Language::English => "No dropped connection in this tab.",
+                                Language::SimplifiedChinese => "此标签页没有已断开的连接。",
+                            }
+                        );
+                    }
+                });
+            }
         }
     }
 

@@ -79,12 +79,19 @@ const BUTTONS: [Btn; 5] = [
 ];
 const GROUPS: usize = 2;
 
-const NAV_BUTTONS: [Btn; 7] = [
+const NAV_BUTTONS: [Btn; 8] = [
     Btn {
         cmd: "a-new",
         id: "nav-new",
         label: "New session",
         label_key: "navigation-new-session",
+        group: 0,
+    },
+    Btn {
+        cmd: "a-sidebar",
+        id: "nav-sidebar",
+        label: "Hide sessions sidebar",
+        label_key: "navigation-hide-sidebar",
         group: 0,
     },
     Btn {
@@ -131,7 +138,7 @@ const NAV_BUTTONS: [Btn; 7] = [
     },
 ];
 
-const NAV_BOTTOM_BUTTONS: [Btn; 3] = [
+const NAV_BOTTOM_BUTTONS: [Btn; 2] = [
     Btn {
         cmd: "a-settings",
         id: "nav-settings",
@@ -144,13 +151,6 @@ const NAV_BOTTOM_BUTTONS: [Btn; 3] = [
         id: "nav-about",
         label: "About",
         label_key: "navigation-about",
-        group: 0,
-    },
-    Btn {
-        cmd: "a-sidebar",
-        id: "nav-sidebar",
-        label: "Hide sessions sidebar",
-        label_key: "navigation-hide-sidebar",
         group: 0,
     },
 ];
@@ -353,11 +353,7 @@ fn blocked_toolbar_tip(label: &str, why: &str, cx: &App) -> String {
 
 impl Workspace {
     /// The vertical rail keeps frequent session and tool commands within reach.
-    pub(super) fn navigation_rail(
-        &mut self,
-        full_width_status: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(super) fn navigation_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let cmds = crate::palette::commands();
         let rail_width = self.navigation_rail_width();
         let item_height = if self.navigation_labels { 50.0 } else { 40.0 };
@@ -366,18 +362,14 @@ impl Workspace {
             .id("navigation-rail")
             .debug_selector(|| "navigation-rail".into())
             .w(px(rail_width))
-            .flex_1()
-            .min_h_0()
+            .h_full()
+            .flex_none()
             .overflow_y_scroll()
             .flex()
             .flex_col()
             .items_center()
             .gap(px(item_gap))
-            // Reserve the same space above the buttons when the command bar hides or overlays the rail.
             .pt(px(10.0))
-            .when(self.sidebar_open, |d| {
-                d.pt(px(10.0 + size::COMMAND_BAR - self.bar_height()))
-            })
             .pb(px(10.0))
             .bg(c(color::SURFACE))
             .border_r_1()
@@ -446,7 +438,9 @@ impl Workspace {
             };
             let blocked = self.command_blocked(button.cmd, cx);
             let enabled = blocked.is_none();
-            let label = if button.cmd == "a-sidebar" {
+            let is_sidebar = button.cmd == "a-sidebar";
+            let icon_name = if is_sidebar { "server" } else { cmd.icon };
+            let label = if is_sidebar {
                 text(
                     cx,
                     if self.sidebar_open {
@@ -475,7 +469,7 @@ impl Workspace {
             };
             let action = cmd.action;
             let selector = button.id;
-            let active = (button.cmd == "a-sidebar" && self.sidebar_open)
+            let active = (is_sidebar && self.sidebar_open)
                 || (button.cmd == "a-compare" && self.show_comparison_history());
             let fg = if !enabled {
                 color::TEXT_TERTIARY
@@ -512,38 +506,14 @@ impl Workspace {
                     }))
             })
             .tooltip(crate::files_panel::tip(tip, &[]))
-            .child(icon(cmd.icon, 18.0, fg))
+            .child(icon(icon_name, 18.0, fg))
             .when(self.navigation_labels, |item| {
                 item.child(div().w_full().text_center().child(label))
             });
             rail = rail.child(item);
         }
 
-        // Only the topmost row spans the window above the rail.
-        let column = div()
-            .w(px(rail_width))
-            .h_full()
-            .flex_none()
-            .flex()
-            .flex_col();
-        if self.sidebar_open {
-            return column.child(rail);
-        }
-        let extension = || {
-            div()
-                .w_full()
-                .flex_none()
-                .bg(c(color::APP))
-                .border_color(c(color::SEPARATOR))
-        };
-        column
-            .when(!self.bar_pinned, |d| {
-                d.child(extension().h(px(size::TAB_BAR)).border_b_1())
-            })
-            .child(rail)
-            .when(!full_width_status, |d| {
-                d.child(extension().h(px(size::STATUS_BAR)).border_t_1())
-            })
+        rail
     }
 
     /// The focused pane's SSH target as shown to the user (`user@host[:port]`, plus `via jump`), and whether that
@@ -575,7 +545,7 @@ impl Workspace {
         }
     }
 
-    /// Left padding the top row of the sidebar / tab bar needs for the macOS traffic lights: none while the bar
+    /// Left padding the tab bar needs for the macOS traffic lights: none while the command bar
     /// (which then holds them) is pinned.
     pub(super) fn top_inset(&self) -> f32 {
         if crate::platform::IS_MAC && !self.bar_pinned {

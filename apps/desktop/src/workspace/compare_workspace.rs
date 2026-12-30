@@ -1547,8 +1547,10 @@ mod tests {
         let assert_history_layout = |cx: &mut VisualTestContext| {
             let history = cx.debug_bounds("compare-history").unwrap();
             let tabs = cx.debug_bounds("workspace-tab-bar").unwrap();
+            let rail = cx.debug_bounds("navigation-rail").unwrap();
             let status = cx.debug_bounds("workspace-status-bar").unwrap();
-            assert_eq!(history.left(), tabs.left());
+            assert_eq!(history.left(), rail.right());
+            assert_eq!(tabs.left(), rail.left());
             assert!(history.top() >= tabs.bottom());
             assert_eq!(history.bottom(), status.top());
             assert_eq!(status.left(), px(0.0));

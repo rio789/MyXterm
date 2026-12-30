@@ -350,7 +350,7 @@ impl Workspace {
     /// it is shown (as a restored workspace's do); anything remote waits for its own Connect, PROD rules included.
     pub(super) fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(saved) = self.wsp.closed.pop() else {
-            self.info = Some(format!("{}.", crate::tab_menu::NOTHING_CLOSED));
+            self.info = Some(crate::tab_menu::DisabledReason::NothingClosed.localized(cx));
             cx.notify();
             return;
         };

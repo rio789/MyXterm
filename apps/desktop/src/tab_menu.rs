@@ -34,15 +34,15 @@ pub(crate) struct Facts {
     /// A pane of the tab is dropped (its reconnect bar shows).
     pub dropped: bool,
     /// Duplicate: `Err(reason)` greys it (serial port, unsaved Telnet).
-    pub duplicate: Result<(), &'static str>,
+    pub duplicate: Result<(), DisabledReason>,
     /// Edit session…: `Err(reason)` greys it (not a saved session).
-    pub edit: Result<(), &'static str>,
+    pub edit: Result<(), DisabledReason>,
     /// Open Files: `None` hides it (not SSH), `Err` greys it.
-    pub files: Option<Result<(), &'static str>>,
+    pub files: Option<Result<(), DisabledReason>>,
     /// Copy host address: `None` hides it (local, serial).
     pub address: bool,
     /// Copy SSH command: `None` hides it (not SSH), `Err` greys it (a field failed validation).
-    pub ssh_command: Option<Result<(), &'static str>>,
+    pub ssh_command: Option<Result<(), DisabledReason>>,
     /// The tab's saved session signs in with a login password MyXterm stores: "Change saved password…".
     pub password: bool,
     /// A remote session of the tab is up (terminal panes or the RDP connection): Disconnect is offered.
@@ -63,7 +63,6 @@ pub(crate) struct Facts {
 pub(crate) enum Section {
     #[default]
     Main,
-    Close,
     Move,
     Copy,
 }
@@ -87,8 +86,6 @@ pub(crate) enum Action {
     MoveRight,
     Disconnect,
     Close,
-    /// Opens the "close several tabs" section (others / left / right) in place of the menu's rows.
-    CloseMore,
     /// Opens the "Move tab" section (left / right) in place of the menu's rows.
     MoveMore,
     /// Opens the "Copy" section (host address / SSH command) when the menu would pass 12 rows.
@@ -127,21 +124,19 @@ impl Action {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
     pub action: Action,
-    pub label: String,
     /// Access key (lower case), shown at the right of the row.
     pub key: &'static str,
     /// `Err(reason)`: greyed, the reason shown with the row.
-    pub enabled: Result<(), &'static str>,
+    pub enabled: Result<(), DisabledReason>,
     /// This platform's shortcut text, only when it acts on this tab right now.
     pub shortcut: Option<&'static str>,
     /// Rows of one group sit together; a separator goes between groups.
     pub group: u8,
 }
 
-fn row(action: Action, label: impl Into<String>, k: &'static str, group: u8) -> Row {
+fn row(action: Action, k: &'static str, group: u8) -> Row {
     Row {
         action,
-        label: label.into(),
         key: k,
         enabled: Ok(()),
         shortcut: None,
@@ -211,11 +206,19 @@ pub(crate) fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize, keep: usize) 
     }
 }
 
-/// Why Reconnect is greyed on a remote tab whose sessions are all up.
-pub(crate) const NOTHING_DROPPED: &str = "No dropped connection in this tab";
-
-/// Why Reopen closed tab is greyed.
-pub(crate) const NOTHING_CLOSED: &str = "No tab closed in this window yet";
+/// Why an action is temporarily unavailable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DisabledReason {
+    NothingDropped,
+    NothingClosed,
+    UnsavedSession,
+    SerialInUse,
+    UnsavedTelnet,
+    SessionEnded,
+    InvalidHost,
+    InvalidUser,
+    InvalidJump,
+}
 
 /// How many closed tabs "Reopen closed tab" remembers (newest first; older ones are forgotten).
 pub(crate) const CLOSED_MAX: usize = 10;
@@ -240,19 +243,19 @@ pub(crate) fn rows(f: &Facts) -> Vec<Row> {
             enabled: if f.dropped {
                 Ok(())
             } else {
-                Err(NOTHING_DROPPED)
+                Err(DisabledReason::NothingDropped)
             },
-            ..row(Action::Reconnect, "Reconnect", "r", 1)
+            ..row(Action::Reconnect, "r", 1)
         });
     }
     if f.kind == TabKind::Cold {
-        out.push(row(Action::ConnectTab, "Connect", "k", 1));
+        out.push(row(Action::ConnectTab, "k", 1));
     }
     // 2. The tab itself.
     if terminal {
         out.push(Row {
             enabled: f.duplicate,
-            ..row(Action::Duplicate, "Duplicate tab", "d", 2)
+            ..row(Action::Duplicate, "d", 2)
         });
     }
     if matches!(
@@ -261,24 +264,19 @@ pub(crate) fn rows(f: &Facts) -> Vec<Row> {
     ) {
         out.push(Row {
             shortcut: shortcut(RENAME_SHORTCUT),
-            ..row(Action::Rename, "Rename tab…", "n", 2)
+            ..row(Action::Rename, "n", 2)
         });
     }
     if f.can_left || f.can_right {
-        out.push(row(Action::MoveMore, "Move tab \u{203a}", "m", 2));
+        out.push(row(Action::MoveMore, "m", 2));
     }
     if matches!(f.kind, TabKind::Remote | TabKind::Rdp | TabKind::Cold) {
         out.push(Row {
             enabled: f.edit,
-            ..row(Action::EditSession, "Edit session…", "e", 2)
+            ..row(Action::EditSession, "e", 2)
         });
         if f.password {
-            out.push(row(
-                Action::ChangePassword,
-                "Change saved password…",
-                "p",
-                2,
-            ));
+            out.push(row(Action::ChangePassword, "p", 2));
         }
     }
     // 3. Tools on the tab's visible pane.
@@ -288,55 +286,61 @@ pub(crate) fn rows(f: &Facts) -> Vec<Row> {
         out.push(Row {
             enabled: files,
             shortcut: shortcut(key("⌘⇧L", "Ctrl+Shift+L")),
-            ..row(Action::OpenFiles, "Open Files (SFTP)", "f", 3)
+            ..row(Action::OpenFiles, "f", 3)
         });
     }
     if terminal {
         out.push(Row {
             shortcut: shortcut(SPLIT_RIGHT_SHORTCUT),
-            ..row(Action::SplitRight, "Split right", "s", 3)
+            ..row(Action::SplitRight, "s", 3)
         });
     }
     // 4. Copy (never gated: copying acts on no host).
     if matches!(f.kind, TabKind::Remote | TabKind::Rdp) && f.address {
-        out.push(row(Action::CopyAddress, "Copy host address", "a", 4));
+        out.push(row(Action::CopyAddress, "a", 4));
     }
     if f.kind == TabKind::Remote
         && let Some(ssh) = f.ssh_command
     {
         out.push(Row {
             enabled: ssh,
-            ..row(Action::CopySsh, "Copy SSH command", "h", 4)
+            ..row(Action::CopySsh, "h", 4)
         });
     }
     // 5. Ending, last and furthest from the pointer. Disconnect keeps the tab; live sessions always go through the
-    // close sheet. Closing several tabs is one row that opens its own section, so no tab's menu passes 12 rows.
+    // close sheet. Bulk close actions are listed beside Close tab.
     if matches!(f.kind, TabKind::Remote | TabKind::Rdp) && f.live_remote {
-        out.push(row(Action::Disconnect, "Disconnect", "x", 5));
+        out.push(row(Action::Disconnect, "x", 5));
     }
     out.push(Row {
         shortcut: shortcut(key("⌘W", "Ctrl+Shift+W")),
-        ..row(Action::Close, "Close tab", "c", 5)
+        ..row(Action::Close, "c", 5)
     });
-    if f.others > 0 {
-        out.push(row(Action::CloseMore, "Close other tabs \u{203a}", "o", 5));
+    for (action, key, count) in [
+        (Action::CloseOthers, "o", f.others),
+        (Action::CloseLeft, "l", f.left),
+        (Action::CloseRight, "t", f.right),
+    ] {
+        if count > 0 {
+            out.push(row(action, key, 5));
+        }
     }
-    // No menu passes 12 rows: the two Copy rows become one section row when they would.
+    // The two Copy rows become one section row when the menu would exceed its row limit.
     if out.len() > MAX_ROWS
         && let Some(at) = out.iter().position(|r| r.action == Action::CopyAddress)
         && out.get(at + 1).is_some_and(|r| r.action == Action::CopySsh)
     {
-        out.splice(at..at + 2, [row(Action::CopyMore, "Copy \u{203a}", "y", 4)]);
+        out.splice(at..at + 2, [row(Action::CopyMore, "y", 4)]);
     }
     out
 }
 
-/// The most rows a tab menu shows (R1).
-pub(crate) const MAX_ROWS: usize = 12;
+/// The most rows a tab menu shows, including direct bulk close actions.
+pub(crate) const MAX_ROWS: usize = 14;
 
 /// The "Copy" section: host address, SSH command, Back.
 pub(crate) fn copy_rows(f: &Facts) -> Vec<Row> {
-    let mut out = vec![row(Action::Back, "\u{2039} Back", "b", 0)];
+    let mut out = vec![row(Action::Back, "b", 0)];
     out.extend(
         rows(&Facts {
             password: false,
@@ -353,7 +357,6 @@ pub(crate) fn copy_rows(f: &Facts) -> Vec<Row> {
 pub(crate) fn section_rows(f: &Facts, s: Section) -> Vec<Row> {
     match s {
         Section::Main => rows(f),
-        Section::Close => close_rows(f),
         Section::Move => move_rows(f),
         Section::Copy => copy_rows(f),
     }
@@ -362,49 +365,18 @@ pub(crate) fn section_rows(f: &Facts, s: Section) -> Vec<Row> {
 /// The "Move tab" section: one place left / right (hidden at an end), Back. Shortcuts as everywhere (active tab).
 pub(crate) fn move_rows(f: &Facts) -> Vec<Row> {
     let shortcut = |s: &'static str| f.active.then_some(s);
-    let mut out = vec![row(Action::Back, "\u{2039} Back", "b", 0)];
+    let mut out = vec![row(Action::Back, "b", 0)];
     if f.can_left {
         out.push(Row {
             shortcut: shortcut(MOVE_LEFT_SHORTCUT),
-            ..row(Action::MoveLeft, "Move tab left", "l", 1)
+            ..row(Action::MoveLeft, "l", 1)
         });
     }
     if f.can_right {
         out.push(Row {
             shortcut: shortcut(MOVE_RIGHT_SHORTCUT),
-            ..row(Action::MoveRight, "Move tab right", "r", 1)
+            ..row(Action::MoveRight, "r", 1)
         });
-    }
-    out
-}
-
-/// The "Close other tabs" section: all others, to the left, to the right (each hidden when it closes nothing), and
-/// Back. Every one goes through the close guard.
-pub(crate) fn close_rows(f: &Facts) -> Vec<Row> {
-    let mut out = vec![row(Action::Back, "\u{2039} Back", "b", 0)];
-    if f.others > 0 {
-        out.push(row(
-            Action::CloseOthers,
-            format!("Close all other tabs ({})", f.others),
-            "o",
-            1,
-        ));
-    }
-    if f.left > 0 {
-        out.push(row(
-            Action::CloseLeft,
-            format!("Close tabs to the left ({})", f.left),
-            "l",
-            1,
-        ));
-    }
-    if f.right > 0 {
-        out.push(row(
-            Action::CloseRight,
-            format!("Close tabs to the right ({})", f.right),
-            "t",
-            1,
-        ));
     }
     out
 }
@@ -415,20 +387,20 @@ pub(crate) fn strip_rows(closed: usize) -> Vec<Row> {
     vec![
         Row {
             shortcut: Some(key("⌘T", "Ctrl+Shift+T")),
-            ..row(Action::NewLocal, "New local terminal", "t", 1)
+            ..row(Action::NewLocal, "t", 1)
         },
         Row {
             shortcut: Some(key("⌘N", "Ctrl+Shift+N")),
-            ..row(Action::NewSession, "New session…", "n", 1)
+            ..row(Action::NewSession, "n", 1)
         },
-        row(Action::Connect, "Connect…", "c", 1),
+        row(Action::Connect, "c", 1),
         Row {
             enabled: if closed > 0 {
                 Ok(())
             } else {
-                Err(NOTHING_CLOSED)
+                Err(DisabledReason::NothingClosed)
             },
-            ..row(Action::ReopenClosed, "Reopen closed tab", "r", 2)
+            ..row(Action::ReopenClosed, "r", 2)
         },
     ]
 }
@@ -540,12 +512,12 @@ pub(crate) fn ssh_command(
     host: &str,
     port: Option<u16>,
     jump: Option<&str>,
-) -> Result<String, &'static str> {
+) -> Result<String, DisabledReason> {
     if !crate::connect::valid_host(host) {
-        return Err("The host name has characters a shell would misread");
+        return Err(DisabledReason::InvalidHost);
     }
     if user.is_some_and(|u| !crate::connect::valid_user(u)) {
-        return Err("The user name has characters a shell would misread");
+        return Err(DisabledReason::InvalidUser);
     }
     let jumps: Vec<&str> = jump
         .map(|j| {
@@ -556,7 +528,7 @@ pub(crate) fn ssh_command(
         })
         .unwrap_or_default();
     if jumps.iter().any(|j| !valid_jump(j)) {
-        return Err("A jump host has characters a shell would misread");
+        return Err(DisabledReason::InvalidJump);
     }
     let mut out = String::from("ssh");
     if let Some(p) = port.filter(|p| *p != 22) {
@@ -635,7 +607,9 @@ mod tests {
                 CopySsh,
                 Disconnect,
                 Close,
-                CloseMore
+                CloseOthers,
+                CloseLeft,
+                CloseRight
             ]
         );
         // Telnet / serial: no Files, no SSH command; serial has no address either.
@@ -653,7 +627,9 @@ mod tests {
                 SplitRight,
                 Disconnect,
                 Close,
-                CloseMore
+                CloseOthers,
+                CloseLeft,
+                CloseRight
             ]
         );
         // Nothing live (all dropped): no Disconnect.
@@ -662,7 +638,15 @@ mod tests {
         // A local shell has nothing to disconnect: Close tab is the same act.
         assert_eq!(
             actions(&facts(TabKind::Local)),
-            [Duplicate, Rename, SplitRight, Close, CloseMore]
+            [
+                Duplicate,
+                Rename,
+                SplitRight,
+                Close,
+                CloseOthers,
+                CloseLeft,
+                CloseRight
+            ]
         );
         assert_eq!(
             actions(&facts(TabKind::Rdp)),
@@ -672,16 +656,22 @@ mod tests {
                 CopyAddress,
                 Disconnect,
                 Close,
-                CloseMore
+                CloseOthers,
+                CloseLeft,
+                CloseRight
             ]
         );
         for k in [TabKind::Commander, TabKind::Tool] {
-            assert_eq!(actions(&facts(k)), [Close, CloseMore], "{k:?}");
+            assert_eq!(
+                actions(&facts(k)),
+                [Close, CloseOthers, CloseLeft, CloseRight],
+                "{k:?}"
+            );
         }
     }
 
     /// "Change saved password…" only for a tab whose saved session has a stored login password (SSH, Telnet, serial,
-    /// RDP, a cold tab), next to Edit session; never more than 12 rows: the Copy rows fold into a section then.
+    /// RDP, a cold tab), next to Edit session. The Copy rows fold into a section when the menu is full.
     #[test]
     fn change_saved_password_shows_only_with_a_stored_password() {
         for k in [TabKind::Remote, TabKind::Rdp, TabKind::Cold] {
@@ -702,7 +692,7 @@ mod tests {
             f.password = true;
             assert!(!actions(&f).contains(&ChangePassword), "{k:?}");
         }
-        // The fullest SSH tab (dropped, movable, a stored password): 12 rows, Copy folded into its section.
+        // The fullest SSH tab (dropped, movable, a stored password) folds Copy into its section.
         let mut ssh = facts(TabKind::Remote);
         ssh.dropped = true;
         ssh.can_left = true;
@@ -723,30 +713,26 @@ mod tests {
     }
 
     #[test]
-    fn the_close_section_lists_others_left_and_right_and_hides_empty_ones() {
-        let f = facts(TabKind::Remote);
-        let a: Vec<Action> = close_rows(&f).iter().map(|r| r.action).collect();
-        assert_eq!(a, [Back, CloseOthers, CloseLeft, CloseRight]);
-        assert_eq!(close_rows(&f)[2].label, "Close tabs to the left (1)");
+    fn the_main_menu_lists_bulk_closes_and_hides_empty_ones() {
+        let f = facts(TabKind::Tool);
+        let menu = rows(&f);
+        assert_eq!(actions(&f), [Close, CloseOthers, CloseLeft, CloseRight]);
+        assert_eq!(action_for_key(&menu, "o"), Some(CloseOthers));
+        assert_eq!(action_for_key(&menu, "l"), Some(CloseLeft));
+        assert_eq!(action_for_key(&menu, "t"), Some(CloseRight));
         let mut first = f.clone();
         first.left = 0;
-        let a: Vec<Action> = close_rows(&first).iter().map(|r| r.action).collect();
-        assert_eq!(a, [Back, CloseOthers, CloseRight]);
-        // Only tab besides Hosts: no section at all.
+        first.right = 3;
+        assert_eq!(actions(&first), [Close, CloseOthers, CloseRight]);
         let mut alone = f;
         alone.others = 0;
         alone.left = 0;
         alone.right = 0;
-        assert!(!actions(&alone).contains(&CloseMore));
-        let keys: Vec<&str> = close_rows(&facts(TabKind::Tool))
-            .iter()
-            .map(|r| r.key)
-            .collect();
-        assert_eq!(keys, ["b", "o", "l", "t"]);
+        assert_eq!(actions(&alone), [Close]);
     }
 
     #[test]
-    fn no_kind_exceeds_twelve_rows_and_access_keys_are_unique() {
+    fn all_kinds_respect_the_row_limit_and_use_unique_access_keys() {
         for k in [
             TabKind::Local,
             TabKind::Remote,
@@ -786,9 +772,9 @@ mod tests {
     #[test]
     fn state_greys_with_a_reason_and_kind_hides() {
         let mut f = facts(TabKind::Remote);
-        f.duplicate = Err("A serial port can only be open in one tab");
-        f.edit = Err("Not a saved session");
-        f.ssh_command = Some(Err("bad"));
+        f.duplicate = Err(DisabledReason::SerialInUse);
+        f.edit = Err(DisabledReason::UnsavedSession);
+        f.ssh_command = Some(Err(DisabledReason::InvalidHost));
         let r = rows(&f);
         let get = |a| r.iter().find(|x| x.action == a).unwrap();
         assert!(get(Duplicate).enabled.is_err());
@@ -798,7 +784,7 @@ mod tests {
         assert_eq!(action_for_key(&r, "d"), None);
         assert_eq!(action_for_key(&r, "c"), Some(Close));
         // RC1 S5.04: nothing dropped greys Reconnect with the reason; it is never hidden on a remote tab.
-        assert_eq!(get(Reconnect).enabled, Err(NOTHING_DROPPED));
+        assert_eq!(get(Reconnect).enabled, Err(DisabledReason::NothingDropped));
         assert_eq!(
             rows(&f)[0].action,
             Reconnect,
@@ -814,12 +800,15 @@ mod tests {
         f.dropped = false;
         // A local shell that is still running has nothing to reconnect: no row.
         assert!(!actions(&facts(TabKind::Local)).contains(&Reconnect));
-        // Nothing to close beyond this tab: the section is hidden, not greyed.
+        // Nothing to close beyond this tab: bulk close rows are hidden.
         f.others = 0;
         f.left = 0;
         f.right = 0;
         let a = actions(&f);
-        assert!(!a.contains(&CloseMore));
+        assert!(
+            !a.iter()
+                .any(|a| matches!(a, CloseOthers | CloseLeft | CloseRight))
+        );
     }
 
     /// RC1 S5.04: the strip menu offers Reopen closed tab, greyed with the reason until a tab was closed; the
@@ -832,7 +821,7 @@ mod tests {
                 .find(|r| r.action == ReopenClosed)
                 .expect("Reopen closed tab row")
         };
-        assert_eq!(row(0).enabled, Err(NOTHING_CLOSED));
+        assert_eq!(row(0).enabled, Err(DisabledReason::NothingClosed));
         assert_eq!(action_for_key(&strip_rows(0), "r"), None);
         assert_eq!(row(1).enabled, Ok(()));
         assert_eq!(action_for_key(&strip_rows(1), "r"), Some(ReopenClosed));
@@ -937,7 +926,7 @@ mod tests {
         let mut worst = facts(TabKind::Remote);
         worst.dropped = true;
         worst.can_left = true;
-        assert_eq!(rows(&worst).len(), 12);
+        assert_eq!(rows(&worst).len(), MAX_ROWS);
     }
 
     #[test]

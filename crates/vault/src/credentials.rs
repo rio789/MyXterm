@@ -1187,7 +1187,17 @@ impl<S: SecretStore> CredentialStore<S> {
     /// Replaces the metadata of credential `id` (the id itself and the secret are kept): label, kind and presence go
     /// to the index, user name and hosts (and kind) to the credential record. If saving the index fails, the previous
     /// credential record is restored (best effort).
-    pub fn update(&mut self, id: &str, mut credential: Credential) -> Result<()> {
+    pub fn update(&mut self, id: &str, credential: Credential) -> Result<()> {
+        self.update_with_secret(id, credential, None)
+    }
+
+    /// Saves metadata and an optional replacement local secret together, keeping the credential id.
+    pub fn update_with_secret(
+        &mut self,
+        id: &str,
+        mut credential: Credential,
+        replacement: Option<&Secret>,
+    ) -> Result<()> {
         self.generation += 1;
         let pos = self
             .index
@@ -1199,12 +1209,20 @@ impl<S: SecretStore> CredentialStore<S> {
         let (_, old_rec) = self.record(id)?;
         old_rec.kind.reject_ssh()?;
         credential.kind.reject_ssh()?;
+        if let Some(secret) = replacement {
+            check_credential_secret(secret)?;
+            if old_rec.source.is_some() || credential.source.is_some() {
+                return Err(Error::Invalid(
+                    "change a password manager’s secret in that password manager".into(),
+                ));
+            }
+        }
         let secret = match (&old_rec.source, &credential.source) {
             (_, Some(src)) => {
                 src.validate()?;
                 Secret::new(Vec::new())
             }
-            (None, None) => Secret::from_slice(old_rec.secret.expose()),
+            (None, None) => Secret::from_slice(replacement.unwrap_or(&old_rec.secret).expose()),
             (Some(_), None) => {
                 return Err(Error::Invalid(
                     "this credential has no stored secret; create a new credential to keep the secret in the keychain".into(),
@@ -1227,6 +1245,9 @@ impl<S: SecretStore> CredentialStore<S> {
             let _ = self.secrets.set(id, &old_rec.encode());
             self.adopt_disk();
             return Err(e);
+        }
+        if replacement.is_some() {
+            self.rejected.remove(id);
         }
         Ok(())
     }
@@ -1689,6 +1710,76 @@ mod tests {
             "the secret survived the refused delete"
         );
         assert_eq!(b.get(&id).unwrap().label, "Renamed in A too");
+    }
+
+    #[test]
+    fn edit_preserves_the_reference_and_only_replaces_a_supplied_password() {
+        let path = tmp("edit");
+        let backend = MemoryStore::new();
+        let mut store = CredentialStore::load(&path, &backend).unwrap();
+        let original = sample();
+        let id = store
+            .add(original.clone(), &Secret::from_slice(b"old"))
+            .unwrap();
+
+        let mut edited = store.details(&id).unwrap();
+        edited.label = "New name".into();
+        edited.username = Some("ops".into());
+        store.update_with_secret(&id, edited.clone(), None).unwrap();
+
+        let read = CredentialStore::load(&path, &backend).unwrap();
+        let saved = read.details(&id).unwrap();
+        assert_eq!(saved.label, "New name");
+        assert_eq!(saved.username.as_deref(), Some("ops"));
+        assert_eq!(saved.hosts, original.hosts);
+        assert_eq!(saved.require_presence, original.require_presence);
+        assert_eq!(read.password_for_display(&id).unwrap().expose(), b"old");
+
+        edited.label = "Another name".into();
+        edited.username = Some("admin".into());
+        assert!(
+            store
+                .update_with_secret(&id, edited.clone(), Some(&Secret::new(Vec::new())))
+                .is_err()
+        );
+        assert_eq!(store.details(&id).unwrap().label, "New name");
+        assert_eq!(store.password_for_display(&id).unwrap().expose(), b"old");
+
+        store.mark_rejected(&id);
+        store
+            .update_with_secret(&id, edited, Some(&Secret::from_slice(b"new")))
+            .unwrap();
+        assert!(!store.is_rejected(&id));
+        let read = CredentialStore::load(&path, &backend).unwrap();
+        assert_eq!(read.details(&id).unwrap().label, "Another name");
+        assert_eq!(
+            read.details(&id).unwrap().username.as_deref(),
+            Some("admin")
+        );
+        assert_eq!(read.password_for_display(&id).unwrap().expose(), b"new");
+    }
+
+    #[test]
+    fn conflicting_edit_rolls_back_the_replacement_password() {
+        let path = tmp("edit-conflict");
+        let backend = MemoryStore::new();
+        let mut first = CredentialStore::load(&path, &backend).unwrap();
+        let id = first.add(sample(), &Secret::from_slice(b"old")).unwrap();
+        let mut other = CredentialStore::load(&path, &backend).unwrap();
+        let mut edit = other.details(&id).unwrap();
+        first.rename(&id, "Saved elsewhere").unwrap();
+        edit.label = "Conflicting name".into();
+        edit.username = Some("other-user".into());
+        assert!(
+            other
+                .update_with_secret(&id, edit, Some(&Secret::from_slice(b"new")))
+                .is_err()
+        );
+
+        let saved = other.details(&id).unwrap();
+        assert_eq!(saved.label, "Saved elsewhere");
+        assert_eq!(saved.username, sample().username);
+        assert_eq!(other.password_for_display(&id).unwrap().expose(), b"old");
     }
 
     #[test]

@@ -38,6 +38,7 @@ icons!(
     "desktop",
     "disconnected",
     "download",
+    "edit",
     "eye",
     "eye-off",
     "file",
