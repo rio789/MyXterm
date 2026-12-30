@@ -80,6 +80,7 @@ const ROW_H: f32 = 28.0;
 const HOME_SCROLL_END: f32 = 24.0;
 /// Room for the macOS traffic lights in the transparent title bar.
 const TRAFFIC_LIGHTS_W: f32 = 78.0;
+const TITLE_BRAND_W: f32 = 92.0;
 
 fn hosts_search_placeholder(cx: &App) -> String {
     text(cx, "hosts-search-placeholder", "Search saved sessions")
@@ -4309,15 +4310,21 @@ impl Workspace {
     fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filter_focused = self.filter_focus.is_focused(window);
         let total = self.store.as_ref().map_or(0, |s| s.entries().len());
-        let title_actions_width = self
-            .top_inset()
-            .max(if self.tree.locked { 80.0 } else { 52.0 });
+        let sidebar_width = self.session_sidebar_width(window);
+        let title_actions_width = if self.tree.locked { 80.0 } else { 52.0 };
+        let title_inset = self.top_inset();
+        let show_brand = title_inset > 0.0;
+        let brand_inset = (title_inset - self.navigation_rail_width()).max(0.0) + 6.0;
+        let brand_width =
+            TITLE_BRAND_W.min(sidebar_width - brand_inset - title_actions_width - 9.0);
+        let show_title = !show_brand
+            || sidebar_width >= brand_inset + TITLE_BRAND_W + 58.0 + title_actions_width + 9.0;
         let list = self.tree_list(cx);
         let has_filter = !self.filter.is_empty();
         div()
             .id("session-sidebar")
             .debug_selector(|| "session-sidebar".into())
-            .w(px(self.session_sidebar_width(window)))
+            .w(px(sidebar_width))
             .h_full()
             .flex_none()
             .flex()
@@ -4346,27 +4353,39 @@ impl Workspace {
                     .border_b_1()
                     .border_color(c(color::SEPARATOR))
                     .bg(c(color::SURFACE))
-                    .child(div().w(px(title_actions_width)).flex_none())
+                    .when(show_brand, |d| {
+                        d.child(Self::title_brand().ml(px(brand_inset)).w(px(brand_width)))
+                    })
+                    .when(!show_brand, |d| {
+                        d.child(div().w(px(title_actions_width)).flex_none())
+                    })
                     .child(
-                        div().flex_1().min_w_0().flex().justify_center().child(
-                            div()
-                                .flex()
-                                .items_baseline()
-                                .gap_2()
-                                .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .justify_center()
+                            .when(show_title, |d| {
+                                d.child(
                                     div()
-                                        .text_size(px(size::UI_TEXT))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(c(color::TEXT))
-                                        .child(text(cx, "sessions-title", "Sessions")),
+                                        .flex()
+                                        .items_baseline()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_size(px(size::UI_TEXT))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(c(color::TEXT))
+                                                .child(text(cx, "sessions-title", "Sessions")),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(size::UI_SECONDARY))
+                                                .text_color(c(color::TEXT_TERTIARY))
+                                                .child(total.to_string()),
+                                        ),
                                 )
-                                .child(
-                                    div()
-                                        .text_size(px(size::UI_SECONDARY))
-                                        .text_color(c(color::TEXT_TERTIARY))
-                                        .child(total.to_string()),
-                                ),
-                        ),
+                            }),
                     )
                     .child(
                         div()
@@ -4517,6 +4536,12 @@ impl Workspace {
         // Refilled by the drawn pills' prepaint: a tab that moved into the overflow list has no position.
         self.tab_bounds.borrow_mut().clear();
         let show_sessions = self.session_sidebar_visible();
+        let show_brand = !show_sessions && self.top_inset() > 0.0;
+        let lead = if show_brand {
+            (self.top_inset() - self.navigation_rail_width()).max(0.0) + 6.0
+        } else {
+            4.0
+        };
         let mut bar = div()
             .debug_selector(|| "workspace-tab-bar".into())
             .h(px(size::TAB_BAR))
@@ -4527,7 +4552,10 @@ impl Workspace {
             .bg(c(color::APP))
             .border_b_1()
             .border_color(c(color::SEPARATOR))
-            .when(!show_sessions, |d| d.pl(px(self.top_inset().max(4.0))));
+            .pl(px(lead))
+            .when(show_brand, |d| {
+                d.child(Self::title_brand().w(px(TITLE_BRAND_W)))
+            });
         // APP_REVIEW_R1 #6: when the tabs don't fit at their minimum width, draw the ones that do (always the active
         // tab and Hosts) and a trailing "N open" button that lists them all.
         let order: Vec<usize> = {
@@ -4539,13 +4567,9 @@ impl Workspace {
             };
             let avail =
                 f32::from(window.viewport_size().width) - self.navigation_rail_width() - side;
-            let lead = if show_sessions {
-                4.0
-            } else {
-                self.top_inset().max(4.0)
-            };
             let home = self.tabs.iter().position(|t| matches!(t, Tab::Home));
             let fixed = lead
+                + if show_brand { TITLE_BRAND_W } else { 0.0 }
                 + home.map_or(0.0, |_| ov::HOME_W + ov::TAB_GAP)
                 + ov::NEW_TAB_W
                 + self.tab_bar_tail_w(window, cx);
@@ -11332,6 +11356,10 @@ colour = "red"
             (bounds[&keys[1]], bounds[&keys[2]])
         });
         if crate::platform::IS_MAC {
+            let brand = cx.debug_bounds("window-title-brand").expect("window title");
+            let home = ws.read_with(cx, |ws, _| ws.tab_bounds.borrow()[&keys[0]]);
+            assert!(brand.left() >= px(TRAFFIC_LIGHTS_W));
+            assert!(brand.right() <= home.left());
             let blank = cx
                 .debug_bounds("tab-bar-blank")
                 .expect("blank titlebar area")
@@ -11359,6 +11387,29 @@ colour = "red"
             assert_eq!(ws.tabs.iter().map(Tab::key).collect::<Vec<_>>(), keys);
             assert_eq!(ws.tabs[ws.active].key(), keys[2]);
         });
+        if crate::platform::IS_MAC {
+            ws.update(cx, |ws, cx| {
+                ws.sidebar_open = true;
+                ws.sidebar_width = Some(SIDEBAR_MIN_W);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let brand = cx
+                .debug_bounds("window-title-brand")
+                .expect("sidebar title");
+            let sidebar = cx.debug_bounds("session-sidebar").expect("sidebar");
+            assert!(brand.left() >= px(TRAFFIC_LIGHTS_W));
+            assert!(brand.right() < sidebar.right());
+
+            ws.update(cx, |ws, cx| {
+                ws.bar_pinned = true;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let brand = cx.debug_bounds("window-title-brand").expect("pinned title");
+            let tabs = cx.debug_bounds("workspace-tab-bar").expect("tab bar");
+            assert!(brand.bottom() <= tabs.top());
+        }
     }
 
     #[test]

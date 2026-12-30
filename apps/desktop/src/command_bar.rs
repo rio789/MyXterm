@@ -585,6 +585,31 @@ impl Workspace {
         }
     }
 
+    pub(super) fn title_brand() -> gpui::Div {
+        div()
+            .debug_selector(|| "window-title-brand".into())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                gpui::img(crate::assets::APP_ICON)
+                    .size(px(20.0))
+                    .flex_none(),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(size::UI_SECONDARY))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c(color::TEXT_SECONDARY))
+                    .child(crate::about::NAME),
+            )
+    }
+
     fn metrics(&mut self, window: &Window, cx: &App) -> &Metrics {
         let revision = revision(cx);
         if self
@@ -676,6 +701,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mac = crate::platform::IS_MAC;
+        let show_brand = mac && !overlay;
         let csd = Self::csd(window);
         let avail = f32::from(window.viewport_size().width);
         let m = self.metrics(window, cx);
@@ -684,7 +710,12 @@ impl Workspace {
         let controls = if csd { self.caption_count(window) } else { 0 };
         let f = fit(&FitInput {
             avail,
-            lead: if mac { TRAFFIC_LIGHTS_W } else { 0.0 },
+            lead: if mac { TRAFFIC_LIGHTS_W } else { 0.0 }
+                + if show_brand {
+                    TITLE_BRAND_W + ROW_GAP
+                } else {
+                    0.0
+                },
             menus: (!mac).then_some(menu_w),
             label_w: &[],
             groups: &[],
@@ -726,7 +757,10 @@ impl Workspace {
                         }
                     }))
             })
-            .when(mac, |d| d.child(div().w(px(TRAFFIC_LIGHTS_W)).flex_none()));
+            .when(mac, |d| d.child(div().w(px(TRAFFIC_LIGHTS_W)).flex_none()))
+            .when(show_brand, |d| {
+                d.child(Self::title_brand().w(px(TITLE_BRAND_W)))
+            });
 
         // Menu titles (Windows/Linux).
         if !mac {
