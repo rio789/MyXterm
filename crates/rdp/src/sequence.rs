@@ -30,6 +30,7 @@ enum Step {
     Tls,
     /// The helper asked for the password (certificate verified), for CredSSP (`true`) or Client Info (`false`).
     Verified(bool),
+    LegacyPassword,
     Connected(bool),
     /// Following a server redirection (after an NLA sign-in).
     Redirecting,
@@ -42,6 +43,7 @@ pub struct Sequence {
     pin: Option<[u8; 32]>,
     step: Step,
     handovers: u8,
+    legacy_login: Option<bool>,
 }
 
 /// Why an event was refused (shown in the error card).
@@ -62,6 +64,15 @@ impl Sequence {
             pin,
             step: Step::Start,
             handovers: 0,
+            legacy_login: None,
+        }
+    }
+
+    /// Standard RDP may request credentials only when the user chose to send them for this attempt.
+    pub fn legacy(with_credentials: bool) -> Sequence {
+        Sequence {
+            legacy_login: Some(with_credentials),
+            ..Self::new(NlaPolicy::Prefer, None)
         }
     }
 
@@ -89,6 +100,7 @@ impl Sequence {
             (self.step, phase),
             (_, Engine)
                 | (Step::Start, Connect | X224)
+                | (Step::LegacyPassword, Connect)
                 | (Step::Tls, Tls)
                 | (Step::Verified(true), CredSsp | Capabilities)
                 | (Step::Verified(false), Capabilities)
@@ -110,6 +122,33 @@ impl Sequence {
             }
             (_, Event::Closed { .. }) => Ended,
             (_, Event::HelloAck { .. }) => return Err(OutOfOrder("second hello")),
+            (Start, Event::NeedPassword { nla: false, .. }) if self.legacy_login == Some(true) => {
+                LegacyPassword
+            }
+            (Start, Event::Connected { nla: false, .. }) if self.legacy_login == Some(false) => {
+                Connected(false)
+            }
+            (LegacyPassword, Event::Connected { nla: false, .. }) => Connected(false),
+            (_, Event::Stage(Stage::Tls) | Event::NeedPassword { .. })
+                if self.legacy_login.is_some() =>
+            {
+                return Err(OutOfOrder(
+                    "unexpected TLS stage or password request in legacy RDP",
+                ));
+            }
+            (
+                _,
+                Event::ClipboardReady
+                | Event::RemoteText(_)
+                | Event::RemoteTextTooLarge
+                | Event::NeedText { .. }
+                | Event::RemoteFiles { .. }
+                | Event::RemoteFilesRefused { .. }
+                | Event::RemoteChunk { .. }
+                | Event::ChunkFailed
+                | Event::NeedChunk { .. }
+                | Event::ServeRefused { .. },
+            ) if self.legacy_login.is_some() => return Err(OutOfOrder("clipboard in legacy RDP")),
             (Connected(true), Event::Stage(Stage::Redirecting))
                 if self.handovers < MAX_HANDOVERS =>
             {
@@ -573,4 +612,61 @@ mod tests {
             .is_err()
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_sequence_accepts_graphics_but_never_tls_credentials_or_clipboard() {
+    let connected = Event::Connected {
+        width: 1024,
+        height: 768,
+        nla: false,
+    };
+    assert!(
+        Sequence::new(NlaPolicy::Prefer, None)
+            .check(&connected)
+            .is_err()
+    );
+    let mut legacy = Sequence::legacy(false);
+    assert!(legacy.check(&Event::Stage(Stage::Tls)).is_err());
+    assert!(
+        legacy
+            .check(&Event::NeedPassword {
+                nonce: 1,
+                nla: false
+            })
+            .is_err()
+    );
+    legacy.check(&connected).unwrap();
+    legacy.check(&Event::FrameEnd).unwrap();
+    assert!(legacy.check(&Event::ClipboardReady).is_err());
+    assert!(legacy.check(&Event::Stage(Stage::Redirecting)).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_login_requires_one_password_request_before_graphics() {
+    let mut seq = Sequence::legacy(true);
+    let connected = Event::Connected {
+        width: 1024,
+        height: 768,
+        nla: false,
+    };
+    let request = Event::NeedPassword {
+        nonce: 1,
+        nla: false,
+    };
+    assert!(seq.check(&connected).is_err());
+    assert!(
+        seq.check(&Event::NeedPassword {
+            nonce: 1,
+            nla: true
+        })
+        .is_err()
+    );
+    seq.check(&request).unwrap();
+    assert!(seq.check(&request).is_err());
+    assert_eq!(seq.nla(), None);
+    seq.check(&connected).unwrap();
+    assert_eq!(seq.nla(), Some(false));
 }

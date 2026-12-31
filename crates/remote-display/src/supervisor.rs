@@ -249,6 +249,17 @@ impl<P: Protocol> Client<P> {
         request: P::Request,
         notify: Box<dyn Fn() + Send + Sync>,
     ) -> std::io::Result<Client<P>> {
+        Self::spawn_with_env(engine, request, notify, &[])
+    }
+
+    /// Starts a helper with fixed process defaults in addition to the allow-listed environment.
+    /// Callers must use constants here, never user-supplied variables or inherited environment.
+    pub fn spawn_with_env(
+        engine: &Path,
+        request: P::Request,
+        notify: Box<dyn Fn() + Send + Sync>,
+        defaults: &[(&'static str, &'static str)],
+    ) -> std::io::Result<Client<P>> {
         let mut child = Process::new(engine)
             .arg("--engine")
             .stdin(Stdio::piped())
@@ -257,6 +268,7 @@ impl<P: Protocol> Client<P> {
             .stderr(Stdio::null())
             .env_clear()
             .envs(child_env(std::env::vars_os(), cfg!(windows)))
+            .envs(defaults.iter().copied())
             .spawn()?;
         // Windows: the helper dies with the job when the app's handle closes, also if the app is killed.
         #[cfg(windows)]

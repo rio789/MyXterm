@@ -6,11 +6,10 @@
 //!
 //! The app treats the helper as untrusted (it relays server data): [`Event::decode`] rejects anything malformed,
 //! and every rect and size is checked again against the framebuffer before use ([`crate::Framebuffer`]).
-//! The password is never in [`Command::Connect`] (never argv or environment either): the helper asks for it with
-//! [`Event::NeedPassword`] only after the TLS handshake verified the server's certificate (OS trust or pin), on the
-//! NLA and the TLS-only path alike, and the app answers once with [`Command::Password`] (possibly empty: sign in on
-//! the server's own screen). So nothing reads a password, typed or from the keychain, before the certificate
-//! decision. The encoded message is a zeroizing buffer.
+//! The password is kept out of the connect request, command line and environment. IronRDP asks for it after
+//! certificate verification (OS trust or pin). The Standard RDP helper asks after establishing client-to-server
+//! encryption on an explicitly authorized credential attempt. The app answers once in a zeroizing buffer.
+//! On the TLS-only path, an empty answer asks the server to show its own sign-in screen.
 
 use jettyterm_tlstrust::CertInfo;
 use std::io::{self, Read, Write};
@@ -420,11 +419,8 @@ pub enum Event {
     /// Dynamic resize is not available on this server: the pane scales locally.
     ResizeUnavailable,
     RefreshUnavailable,
-    /// The certificate is verified (OS trust or the pin): the helper now needs the password, for CredSSP (`nla`) or
-    /// for the Client Info PDU (TLS without NLA, the server selected PROTOCOL_SSL). Sent on both paths. The app
-    /// answers with [`Command::Password`]; no password exists in the helper before. `nla` is relayed from the
-    /// cleartext X.224 selection: it picks which card the app shows, never whether a secret is released (that rests
-    /// on the session's policy and the app's host record).
+    /// Request the password for CredSSP or Client Info. IronRDP asks after certificate verification.
+    /// The Standard RDP helper asks after establishing encryption, only when the user chose to send credentials.
     NeedPassword {
         nonce: u64,
         nla: bool,

@@ -320,7 +320,13 @@ impl SessionEditor {
             } else if self.advanced_open && focus(Check::Tofu.into()) {
                 self.cert_tofu = !self.cert_tofu;
             } else if self.advanced_open && focus(Check::RequireNla.into()) {
-                self.require_nla = !self.require_nla;
+                self.toggle_require_nla();
+            } else if cfg!(target_os = "macos")
+                && self.advanced_open
+                && self.rdp_builtin()
+                && focus(Check::RdpLegacy.into())
+            {
+                self.toggle_rdp_legacy();
             } else if self.advanced_open && focus(Check::LegacyGraphics.into()) {
                 self.legacy_graphics = !self.legacy_graphics;
             } else {

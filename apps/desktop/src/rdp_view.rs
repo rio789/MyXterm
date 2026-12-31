@@ -202,6 +202,7 @@ pub(crate) enum CardStop {
     /// "Remember this password …".
     Remember,
     Connect,
+    LegacyManual,
     SystemClient,
 }
 
@@ -589,7 +590,7 @@ pub(crate) enum Source {
 }
 
 /// Decides when a connection's password may be read (security review finding on the first slice): only when the
-/// helper reports a verified certificate (`Event::NeedPassword`), at most once per connection, and never again
+/// connection sequence accepts `Event::NeedPassword`, at most once per connection, and never again
 /// after the server rejected the credentials (no automatic retry with the same secret: the user is asked).
 ///
 /// Every gate has its own generation (one per connection attempt) and remembers the helper's nonce, so a slow
@@ -820,6 +821,7 @@ struct CardFocus {
     use_credential: FocusHandle,
     remember: FocusHandle,
     connect: FocusHandle,
+    legacy_manual: FocusHandle,
     system: FocusHandle,
 }
 
@@ -832,6 +834,7 @@ pub struct RdpView {
     prod: bool,
     /// PROD: when the first Connect press armed; a second within [`PROD_ARM`] connects (UI_SPEC §5).
     armed: Option<std::time::Instant>,
+    armed_legacy_login: bool,
     /// The session's "Require NLA" setting.
     policy: NlaPolicy,
     /// The session's "legacy bitmap graphics" setting, and a one-time "Reconnect with legacy graphics".
@@ -984,6 +987,7 @@ pub struct Endpoint {
     pub host: String,
     pub port: u16,
     pub user: String,
+    legacy: bool,
 }
 
 impl Endpoint {
@@ -997,13 +1001,15 @@ impl Endpoint {
                 .to_ascii_lowercase(),
             port: entry.port.unwrap_or(RDP_PORT),
             user: entry.user.as_deref().unwrap_or("").trim().to_lowercase(),
+            legacy: entry.desktop.rdp_legacy
+                && entry.desktop.nla != jettyterm_sessions::RdpNla::Require,
         }
     }
 }
 
 /// The open RDP tab that already shows saved session `id` at `want`, given each tab's (session id, endpoint): the
 /// session id and the whole endpoint must match. A tab of another session on the same host, or of this session
-/// opened before its host, port or user was edited, is never it.
+/// opened before its host, port, user or legacy security mode was edited, is never it.
 pub fn find_tab<'a>(
     tabs: impl IntoIterator<Item = (Option<&'a str>, &'a Endpoint)>,
     id: &str,
@@ -1041,6 +1047,7 @@ impl RdpView {
             .environment
             .as_deref()
             .is_some_and(jettyterm_sessions::is_prod_env);
+        let endpoint = Endpoint::of(entry);
         let credential = crate::ssh_tab::credential_label(entry);
         // Refused earlier in this run (the password was changed on the server): the card asks for the new one.
         let refused = credential
@@ -1113,12 +1120,13 @@ impl RdpView {
             this.focus_card_field(window, cx)
         });
         RdpView {
-            endpoint: Endpoint::of(entry),
+            endpoint,
             entry: entry.clone(),
             host,
             port,
             prod,
             armed: None,
+            armed_legacy_login: false,
             policy: nla_policy(entry),
             legacy_graphics: entry.desktop.legacy_graphics,
             legacy_once: false,
@@ -1149,6 +1157,7 @@ impl RdpView {
                 use_credential: cx.focus_handle().tab_stop(true),
                 remember: cx.focus_handle().tab_stop(true),
                 connect: cx.focus_handle().tab_stop(true),
+                legacy_manual: cx.focus_handle().tab_stop(true),
                 system: cx.focus_handle().tab_stop(true),
             },
             captured: false,
@@ -2142,7 +2151,8 @@ impl RdpView {
             })
     }
 
-    /// Skip only the sign-in form. The helper still verifies the certificate before requesting a secret.
+    /// Skip the sign-in card on an explicit connection using a complete saved credential.
+    /// The helper still gets the password only at its protocol's credential request.
     pub(crate) fn connect_after_layout_if_ready(&mut self, cx: &mut Context<Self>) {
         self.connect_after_layout = matches!(self.phase, Phase::Card) && self.saved_login_ready(cx);
         cx.notify();
@@ -2150,6 +2160,15 @@ impl RdpView {
 
     /// Connect pressed (or Reconnect).
     fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.connect_with_login(false, window, cx);
+    }
+
+    fn connect_with_login(
+        &mut self,
+        legacy_login: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((width, height)) = self.pane_size() else {
             return;
         };
@@ -2166,7 +2185,13 @@ impl RdpView {
             return;
         }
         // Before anything is started or dialled: a pin file that can't be read stops here (BUG-068).
-        let pin = match stored_pin(&self.host, self.port) {
+        let legacy = self.endpoint.legacy;
+        let manual = legacy && !legacy_login;
+        let pin = match if legacy {
+            Ok(None)
+        } else {
+            stored_pin(&self.host, self.port)
+        } {
             Ok(pin) => pin,
             Err(e) => {
                 self.armed = None;
@@ -2175,14 +2200,20 @@ impl RdpView {
                 return;
             }
         };
+        if legacy && self.armed_legacy_login != legacy_login {
+            self.armed = None;
+            self.armed_legacy_login = legacy_login;
+        }
         if self.prod && !prod_confirmed(self.armed, std::time::Instant::now()) {
             self.armed = Some(std::time::Instant::now());
             self.card_error = Some(
-                tr(
-                    cx,
-                    "rdp-confirm",
-                    "PROD: press Connect again within %seconds% s to connect to %host%.",
-                )
+                (if legacy_login {
+                    tr(cx, "rdp-legacy-confirm-login", "PROD: press Connect with credentials again within %seconds% s to send them to %host%.")
+                } else if manual {
+                    tr(cx, "rdp-legacy-confirm-manual", "PROD: press Sign in on Windows again within %seconds% s to connect to %host%.")
+                } else {
+                    tr(cx, "rdp-confirm", "PROD: press Connect again within %seconds% s to connect to %host%.")
+                })
                 .replace("%seconds%", &PROD_ARM.as_secs().to_string())
                 .replace("%host%", &self.address()),
             );
@@ -2190,24 +2221,45 @@ impl RdpView {
             return;
         }
         self.armed = None;
-        let Some(engine) = jettyterm_rdp::engine_path() else {
+        let engine = if legacy {
+            jettyterm_rdp::legacy_engine_path()
+        } else {
+            jettyterm_rdp::engine_path()
+        };
+        let Some(engine) = engine else {
             self.phase = Phase::Ended {
-                text: format!(
-                    "The RDP engine ({}) isn't installed next to JettyTerm. Use Open in system client.",
-                    jettyterm_rdp::ENGINE_NAME
-                ),
+                text: if legacy {
+                    tr(
+                        cx,
+                        "rdp-legacy-security-unavailable",
+                        "This build does not include the macOS FreeRDP compatibility helper.",
+                    )
+                } else {
+                    format!(
+                        "The RDP engine ({}) isn't installed next to JettyTerm. Use Open in system client.",
+                        jettyterm_rdp::ENGINE_NAME
+                    )
+                },
                 error: true,
                 summary: None,
             };
             cx.notify();
             return;
         };
-        let typed_user = self.user.read(cx).text().trim().to_string();
-        let policy = self.policy;
+        let typed_user = if manual {
+            String::new()
+        } else {
+            self.user.read(cx).text().trim().to_string()
+        };
+        let policy = if legacy {
+            NlaPolicy::Prefer
+        } else {
+            self.policy
+        };
         // Nothing secret is read here: the typed password stays in its field and the keychain is not touched
-        // until the helper reports a verified certificate (`Event::NeedPassword`, see `password_requested`).
+        // until the helper requests it after securing the selected transport.
         // A credential refused by a server in this run (maybe in another tab) is never released: type the new one.
-        if self.use_credential && self.refused_credential().is_some() {
+        if !manual && self.use_credential && self.refused_credential().is_some() {
             self.use_credential = false;
             self.update_saved = jettyterm_vault::remember::update_ticked(self.prod);
             // The card now says it was refused and shows the password field.
@@ -2215,10 +2267,13 @@ impl RdpView {
             cx.notify();
             return;
         }
-        let use_credential = self.use_credential && self.credential.is_some();
+        let use_credential = !manual && self.use_credential && self.credential.is_some();
         // An input method still composing, or typed text the field dropped: what it holds isn't what was typed, so
         // nothing is sent (BUG-088, PR #174 review F2).
-        if !use_credential && let Some(why) = self.password.read(cx).input_problem() {
+        if !manual
+            && !use_credential
+            && let Some(why) = self.password.read(cx).input_problem()
+        {
             self.card_error = Some(crate::secure_input::problem_text(why).into());
             cx.notify();
             return;
@@ -2230,7 +2285,7 @@ impl RdpView {
         // NLA required: credentials are needed up front. Otherwise the server may pick TLS and show its own
         // sign-in screen, so an empty card is fine (an NLA server is answered with a card, see
         // `password_requested`).
-        if policy == NlaPolicy::Require {
+        if legacy_login || policy == NlaPolicy::Require {
             let have_secret = if use_credential {
                 self.credential.is_some()
             } else {
@@ -2250,8 +2305,13 @@ impl RdpView {
         self.connect_user = user.clone();
         let (domain, username) = split_domain(&user);
         self.requested = (width, height);
-        self.sequence = Some(jettyterm_rdp::Sequence::new(policy, pin));
-        let legacy_graphics = self.legacy_graphics || std::mem::take(&mut self.legacy_once);
+        self.sequence = Some(if legacy {
+            jettyterm_rdp::Sequence::legacy(legacy_login)
+        } else {
+            jettyterm_rdp::Sequence::new(policy, pin)
+        });
+        let legacy_graphics =
+            legacy || self.legacy_graphics || std::mem::take(&mut self.legacy_once);
         let request = ConnectRequest {
             address_host: self.host.clone(),
             address_port: self.port,
@@ -2264,7 +2324,7 @@ impl RdpView {
             username,
             domain,
             legacy_graphics,
-            clipboard: if !CLIPBOARD_ALLOWED.load(Ordering::Relaxed) {
+            clipboard: if legacy || !CLIPBOARD_ALLOWED.load(Ordering::Relaxed) {
                 ClipboardMode::Off
             } else if self.prod {
                 ClipboardMode::Text
@@ -2279,13 +2339,15 @@ impl RdpView {
         self.clip_offered = None;
         self.remote_held = None;
         let wake = self.wake.clone();
-        match Client::spawn(
-            &engine,
-            request,
-            Box::new(move || {
-                let _ = wake.unbounded_send(());
-            }),
-        ) {
+        let notify = Box::new(move || {
+            let _ = wake.unbounded_send(());
+        });
+        let client = if legacy {
+            jettyterm_rdp::client::spawn_legacy(&engine, request, notify)
+        } else {
+            Client::spawn(&engine, request, notify)
+        };
+        match client {
             Ok(cl) => {
                 self.client = Some(cl);
                 self.phase = Phase::Connecting(Stage::Connecting);
@@ -2328,7 +2390,8 @@ impl RdpView {
             credential: self.credential.is_some(),
             // With the saved credential ticked the password's place is the hint, not a field.
             password: !(self.use_credential && self.credential.is_some()),
-            remember: self.refused_credential().is_some() || self.can_remember(),
+            remember: !self.endpoint.legacy
+                && (self.refused_credential().is_some() || self.can_remember()),
             connect: tab_supported(&self.entry).is_ok(),
         }
     }
@@ -2340,13 +2403,23 @@ impl RdpView {
             CardStop::Password => self.password.read(cx).focus_handle(cx),
             CardStop::Remember => self.card_focus.remember.clone(),
             CardStop::Connect => self.card_focus.connect.clone(),
+            CardStop::LegacyManual => self.card_focus.legacy_manual.clone(),
             CardStop::SystemClient => self.card_focus.system.clone(),
         }
     }
 
+    fn active_card_stops(&self) -> Vec<CardStop> {
+        let shape = self.card_shape();
+        let mut stops = card_stops(shape);
+        if self.endpoint.legacy && shape.connect {
+            stops.insert(stops.len() - 1, CardStop::LegacyManual);
+        }
+        stops
+    }
+
     /// The card's stop that has the keyboard, if any.
     fn focused_card_stop(&self, window: &Window, cx: &App) -> Option<CardStop> {
-        card_stops(self.card_shape())
+        self.active_card_stops()
             .into_iter()
             .find(|s| self.card_handle(*s, cx).is_focused(window))
     }
@@ -2354,7 +2427,7 @@ impl RdpView {
     /// Tab / Shift+Tab on the sign-in card: the next or previous control, wrapping inside the card (see
     /// [`card_tab`]). Wherever the keyboard is on the card (a field, a checkbox, a button or the pane), Tab stays on it.
     fn tab_card(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let stops = card_stops(self.card_shape());
+        let stops = self.active_card_stops();
         let from = self.focused_card_stop(window, cx);
         if let Some(to) = card_tab(&stops, from, back) {
             let h = self.card_handle(to, cx);
@@ -2423,9 +2496,8 @@ impl RdpView {
             .map(|(id, label, _)| (id.clone(), label.clone()))
     }
 
-    /// The helper verified the certificate and asks for the password (`nla`: for CredSSP, else for the Client Info
-    /// PDU). NLA: read it now and send it. TLS without NLA: only for a host the user accepted that for; otherwise
-    /// ask first (consent or downgrade card), nothing read until then.
+    /// The sequence accepted the password request. Explicit Standard RDP sign-in and NLA can supply it now.
+    /// TLS without NLA requires host consent before reading the password.
     fn password_requested(
         &mut self,
         source: Source,
@@ -2437,6 +2509,9 @@ impl RdpView {
             && let Some(why) = self.password.read(cx).input_problem()
         {
             return self.back_to_card(Some(crate::secure_input::problem_text(why).into()), cx);
+        }
+        if self.endpoint.legacy {
+            return self.supply_password(source, nonce, false, cx);
         }
         if nla {
             let nothing_typed = source == Source::Typed && self.password.read(cx).is_empty();
@@ -2525,7 +2600,7 @@ impl RdpView {
         cx.notify();
     }
 
-    /// The helper verified the certificate and asks for the password: read it now (and only now) and send it.
+    /// Read and send the password after the connection’s consent and transport checks.
     /// `remember`: a typed password may be held for "Remember this password" (NLA only).
     fn supply_password(
         &mut self,
@@ -2570,8 +2645,7 @@ impl RdpView {
                 let host = self.host.clone();
                 let prod = self.prod;
                 let generation = self.gate.generation();
-                // The keychain may block (or ask the user): never on the UI thread. NLA is encrypted; a PROD session
-                // never gets an any-host credential.
+                // The keychain may block (or ask the user). A PROD session never gets an any-host credential.
                 let read = cx.background_executor().spawn(async move {
                     crate::ssh_tab::release_to(
                         &id,
@@ -2875,6 +2949,7 @@ impl RdpView {
                     self.phase = Phase::Connected;
                     self.remote = (width, height);
                     self.nla = nla;
+                    self.resize_unavailable = self.endpoint.legacy;
                     self.handovers = 0;
                     if !self.visible {
                         self.send(&[Command::Visible(false)]);
@@ -3551,6 +3626,7 @@ impl RdpView {
             // on a PROD host Connect needs two, never one Enter seen twice).
             Phase::Card
                 if key == "enter"
+                    && !self.endpoint.legacy
                     && !matches!(
                         self.focused_card_stop(window, cx),
                         Some(CardStop::Connect | CardStop::SystemClient)
@@ -3659,6 +3735,15 @@ impl RdpView {
         };
         // Connected: what the connection did (cross-checked by the Sequence), for the whole life of the tab.
         let (sec_text, sec_col, sec_warn) = match (&self.phase, self.policy) {
+            _ if self.endpoint.legacy => (
+                tr(
+                    cx,
+                    "rdp-legacy-security-status",
+                    "RDP · legacy compatibility",
+                ),
+                color::WARN,
+                true,
+            ),
             (Phase::Connected, _) if self.nla && self.handovers > 0 => (
                 tr(cx, "rdp-handover", "NLA · handed over"),
                 color::OK,
@@ -3808,6 +3893,14 @@ impl RdpView {
     }
 
     fn sign_in_card(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut body = div().flex().flex_col().gap_2();
+        if self.endpoint.legacy {
+            body = body.child(Self::note(tr(
+                cx,
+                "rdp-legacy-security-disclosure",
+                "Legacy RDP cannot verify the server’s identity. Connect with credentials sends them to this host. Continue only if you trust the host and your network.",
+            ), color::WARN));
+        }
         let username = tr(
             cx,
             "rdp-username",
@@ -3824,7 +3917,6 @@ impl RdpView {
                 cx.notify();
             }
         });
-        let mut body = div().flex().flex_col().gap_2();
         {
             body = body.child(self.user.clone());
             let refused = self.refused_credential().cloned();
@@ -3900,6 +3992,9 @@ impl RdpView {
                     }
                 }
                 None => body = body.child(self.password.clone()),
+            }
+            if self.endpoint.legacy {
+                return self.finish_sign_in_card(body, cx);
             }
             if let Some((_, label, _)) = &refused {
                 body = body.child(checkbox(
@@ -4001,6 +4096,10 @@ impl RdpView {
                 ));
             }
         }
+        self.finish_sign_in_card(body, cx)
+    }
+
+    fn finish_sign_in_card(&self, mut body: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         let tunnel = tab_supported(&self.entry).err();
         if let Some(t) = &tunnel {
             body = body.child(Self::note(t.clone(), color::WARN));
@@ -4033,12 +4132,30 @@ impl RdpView {
                         crate::workspace::Workspace::button(
                             "rdp-connect",
                             "plug",
-                            tr(cx, "rdp-connect", "Connect"),
+                            if self.endpoint.legacy {
+                                tr(cx, "rdp-legacy-connect-login", "Connect with credentials")
+                            } else {
+                                tr(cx, "rdp-connect", "Connect")
+                            },
                             true,
                         )
                         .track_focus(&self.card_focus.connect)
-                        .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.connect_with_login(this.endpoint.legacy, window, cx);
+                        })),
                     )
+                    .when(self.endpoint.legacy, |d| {
+                        d.child(
+                            crate::workspace::Workspace::button(
+                                "rdp-legacy-manual",
+                                "plug",
+                                tr(cx, "rdp-legacy-manual", "Sign in on Windows"),
+                                false,
+                            )
+                            .track_focus(&self.card_focus.legacy_manual)
+                            .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
+                        )
+                    })
                 })
                 .child(
                     self.system_client_button(cx)
@@ -4407,11 +4524,13 @@ impl RdpView {
             tr(cx, "rdp-reconnect", "Reconnect"),
             !system_first,
         )
-        .on_click(cx.listener(|this, _, _, cx| {
-            // Back to the card: credentials are asked again (none were kept).
+        .on_click(cx.listener(move |this, _, _, cx| {
             this.phase = Phase::Card;
             this.card_error = None;
-            this.focus_field = true;
+            if this.endpoint.legacy && !error {
+                this.connect_after_layout_if_ready(cx);
+            }
+            this.focus_field = !this.connect_after_layout;
             cx.notify();
         }));
         let system = self.system_client_button_styled(system_first, cx);
@@ -4464,15 +4583,18 @@ impl Render for RdpView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The canvas measures the desktop during prepaint. Servers without Display Control
         // keep the initial resolution for the whole session.
-        if self.connect_after_layout && self.pane_size().is_some() {
+        let opening_saved_session = self.connect_after_layout;
+        if opening_saved_session && self.pane_size().is_some() {
             self.connect_after_layout = false;
             cx.on_next_frame(window, |view, window, cx| {
                 if matches!(view.phase, Phase::Card) && view.saved_login_ready(cx) {
                     if view.pane_size().is_some() {
-                        view.connect(window, cx);
+                        view.connect_with_login(view.endpoint.legacy, window, cx);
                     } else {
                         view.connect_after_layout = true;
                     }
+                } else {
+                    cx.notify();
                 }
             });
         }
@@ -4590,6 +4712,7 @@ impl Render for RdpView {
 
         let overlay = match &self.phase {
             Phase::Connected => None,
+            Phase::Card if opening_saved_session => None,
             Phase::Card => Some(self.sign_in_card(cx)),
             Phase::Connecting(s) => Some(self.connecting_card(*s, cx)),
             Phase::Trust(info) => Some(self.trust_card(info, cx)),
@@ -5044,7 +5167,7 @@ mod tests {
         let ended = &src[src.find("\"rdp-reconnect\",").unwrap()..];
         let ended = &ended[..ended.find("let body = body.child(").unwrap()];
         assert_eq!(
-            ended.matches("this.focus_field = true;").count(),
+            ended.matches("this.focus_field = ").count(),
             2,
             "both Reconnect buttons"
         );
@@ -5669,11 +5792,21 @@ mod card_ui_tests {
 
     #[gpui::test]
     fn saved_login_waits_for_the_desktop_canvas(cx: &mut TestAppContext) {
+        saved_login_waits_for_layout(cx, false);
+    }
+
+    #[gpui::test]
+    fn saved_legacy_login_waits_for_the_desktop_canvas(cx: &mut TestAppContext) {
+        saved_login_waits_for_layout(cx, true);
+    }
+
+    fn saved_login_waits_for_layout(cx: &mut TestAppContext, legacy: bool) {
         let (rdp, cx) = card(cx, Some("ops"));
         cx.simulate_resize(gpui::size(px(1818.0), px(934.0)));
         cx.run_until_parked();
         let desktop = cx.debug_bounds("rdp-desktop").unwrap();
         rdp.update(cx, |v, cx| {
+            v.endpoint.legacy = legacy;
             v.credential = Some(("test".into(), "lab".into(), None));
             v.use_credential = true;
             v.connect_after_layout_if_ready(cx);
@@ -5696,6 +5829,33 @@ mod card_ui_tests {
         cx.run_until_parked();
         assert!(rdp.read_with(cx, |v, _| !v.connect_after_layout
             && matches!(v.phase, Phase::Card)));
+    }
+
+    #[gpui::test]
+    fn legacy_rdp_keeps_both_login_actions_when_a_username_is_missing(cx: &mut TestAppContext) {
+        let (rdp, cx) = card(cx, None);
+        rdp.update(cx, |v, cx| {
+            v.endpoint.legacy = true;
+            v.credential = Some(("test".into(), "lab".into(), None));
+            v.use_credential = true;
+            v.connect_after_layout_if_ready(cx);
+            assert!(!v.connect_after_layout);
+            assert_eq!(
+                v.active_card_stops(),
+                [
+                    CardStop::User,
+                    CardStop::UseCredential,
+                    CardStop::Connect,
+                    CardStop::LegacyManual,
+                    CardStop::SystemClient,
+                ]
+            );
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.focus(&rdp.read(cx).card_focus.connect.clone(), cx));
+        press(cx, "tab");
+        assert_eq!(focused(&rdp, cx), Some(CardStop::LegacyManual));
+        assert!(rdp.read_with(cx, |v, _| v.client.is_none()));
     }
 
     #[gpui::test]

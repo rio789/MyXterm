@@ -28,6 +28,26 @@ pub fn engine_path() -> Option<PathBuf> {
     )
 }
 
+/// The macOS compatibility helper is separate so an unavailable FreeRDP library cannot break IronRDP.
+pub const LEGACY_ENGINE_NAME: &str = "jettyterm-rdp-legacy-engine";
+
+pub fn legacy_engine_path() -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    supervisor::resolve_engine(LEGACY_ENGINE_NAME, None, &exe, false)
+}
+
+/// WinPR needs a home path during initialization. Use macOS's empty, system-owned directory.
+pub fn spawn_legacy(
+    engine: &Path,
+    request: ConnectRequest,
+    notify: Box<dyn Fn() + Send + Sync>,
+) -> std::io::Result<Client> {
+    Client::spawn_with_env(engine, request, notify, &[("HOME", "/var/empty")])
+}
+
 fn resolve_engine(
     over: Option<std::ffi::OsString>,
     exe: &Path,

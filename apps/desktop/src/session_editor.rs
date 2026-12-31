@@ -151,6 +151,7 @@ enum Check {
     Fullscreen,
     Tofu,
     RequireNla,
+    RdpLegacy,
     LegacyGraphics,
     RequireTls,
     Compress,
@@ -165,6 +166,7 @@ impl Check {
             Check::Fullscreen => "o-fullscreen",
             Check::Tofu => "o-tofu",
             Check::RequireNla => "o-require-nla",
+            Check::RdpLegacy => "o-rdp-legacy",
             Check::LegacyGraphics => "o-legacy-graphics",
             Check::RequireTls => "o-require-tls",
             Check::Compress => "o-compress",
@@ -387,6 +389,7 @@ fn tab_order(s: &Shape) -> Vec<Stop> {
             Stop::from(C::Fullscreen),
             C::Tofu.into(),
             C::RequireNla.into(),
+            C::RdpLegacy.into(),
             C::LegacyGraphics.into(),
         ]);
     }
@@ -573,6 +576,9 @@ fn kind_name(k: Kind) -> &'static str {
     k.name()
 }
 
+const RDP_LEGACY_LABEL: &str = "RDP (legacy compatibility)";
+const RDP_LEGACY_HINT: &str = "JettyTerm cannot verify the server’s identity. Sign in manually on Windows. JettyTerm will not autofill saved passwords.";
+
 fn editor_label(cx: &App, label: &str) -> String {
     let key = match label {
         "Authentication" => "session-authentication",
@@ -602,6 +608,8 @@ fn editor_label(cx: &App, label: &str) -> String {
         "FreeRDP: trust the certificate on first use" => "session-rdp-trust-certificate",
         "only the first certificate is trusted" => "session-rdp-trust-certificate-hint",
         jettyterm_rdp::REQUIRE_NLA_SETTING => "session-rdp-require-nla",
+        RDP_LEGACY_LABEL => "session-rdp-legacy",
+        RDP_LEGACY_HINT => "session-rdp-legacy-hint",
         "servers without NLA (xrdp, for example) are refused; off, JettyTerm asks once per host before TLS without NLA" => {
             "session-rdp-require-nla-hint"
         }
@@ -840,6 +848,7 @@ pub struct SessionEditor {
     embed: Option<bool>,
     /// RDP in a tab: NLA required (otherwise NLA and TLS are offered, TLS only with the user's consent per host).
     require_nla: bool,
+    rdp_legacy: bool,
     /// RDP in a tab: no graphics pipeline (bitmap updates only).
     legacy_graphics: bool,
     /// VNC in a tab: TLS only (session option `require_tls`).
@@ -1413,6 +1422,9 @@ impl SessionEditor {
             cert_tofu: base.desktop.cert_tofu,
             embed: base.desktop.embed,
             require_nla: base.desktop.nla == jettyterm_sessions::RdpNla::Require,
+            rdp_legacy: base.kind == Kind::Rdp
+                && base.desktop.rdp_legacy
+                && base.desktop.nla != jettyterm_sessions::RdpNla::Require,
             legacy_graphics: base.desktop.legacy_graphics,
             require_tls: base.desktop.require_tls,
             // A tunnelled identity needs the via session's host: read once the tunnel hosts arrive.
@@ -1600,6 +1612,7 @@ impl SessionEditor {
     ) -> Result<Entry, String> {
         let mut e = self.base.clone();
         e.kind = self.kind;
+        e.desktop.rdp_legacy = false;
         e.set_tags(self.tags.clone());
         e.credential = self.credential.clone();
         // Session logging follows application defaults. The editor no longer exposes per-session logging.
@@ -1673,6 +1686,7 @@ impl SessionEditor {
                     } else {
                         jettyterm_sessions::RdpNla::Prefer
                     },
+                    rdp_legacy: rdp && self.rdp_builtin() && self.rdp_legacy,
                     legacy_graphics: rdp && self.legacy_graphics,
                     // The user's own tick only: a lock derived from PROD or the TLS record is never written here.
                     require_tls: !rdp && self.require_tls,
@@ -4988,6 +5002,20 @@ impl SessionEditor {
         self.tunnel_via.is_none() && self.embed.unwrap_or(self.is_new || self.rdp_default_tab)
     }
 
+    fn toggle_require_nla(&mut self) {
+        self.require_nla = !self.require_nla;
+        if self.require_nla {
+            self.rdp_legacy = false;
+        }
+    }
+
+    fn toggle_rdp_legacy(&mut self) {
+        self.rdp_legacy = !self.rdp_legacy;
+        if self.rdp_legacy {
+            self.require_nla = false;
+        }
+    }
+
     fn desktop_clients(&self) -> &'static [(Option<bool>, &'static str, &'static str)] {
         let engines = if self.kind == Kind::Rdp {
             &RDP_ENGINES
@@ -5164,8 +5192,21 @@ impl SessionEditor {
         let options = if self.rdp_builtin() {
             let builtin = div().flex().flex_col().gap_1()
             .child(self.checkbox(Check::RequireNla, self.require_nla, jettyterm_rdp::REQUIRE_NLA_SETTING,
-                None, |t| t.require_nla = !t.require_nla, cx))
-            .child(hint("servers without NLA (xrdp, for example) are refused; off, JettyTerm asks once per host before TLS without NLA", cx))
+                None, Self::toggle_require_nla, cx))
+            .when(!self.rdp_legacy, |d| {
+                d.child(hint("servers without NLA (xrdp, for example) are refused; off, JettyTerm asks once per host before TLS without NLA", cx))
+            })
+            .when(cfg!(target_os = "macos"), |d| {
+                d.child(self.checkbox(
+                    Check::RdpLegacy,
+                    self.rdp_legacy,
+                    RDP_LEGACY_LABEL,
+                    None,
+                    Self::toggle_rdp_legacy,
+                    cx,
+                ))
+                .child(hint(RDP_LEGACY_HINT, cx))
+            })
             .child(self.checkbox(Check::LegacyGraphics, self.legacy_graphics, jettyterm_rdp::LEGACY_GRAPHICS_SETTING,
                 None, |t| t.legacy_graphics = !t.legacy_graphics, cx))
             .child(hint("uses less memory and CPU in the RDP engine but more network traffic (on xrdp: 4-6x less memory, a third less CPU, 1.5x the bytes for scrolling text); GNOME Remote Desktop has no other graphics and refuses the connection", cx));
@@ -6478,6 +6519,7 @@ mod tests {
                     c(C::Fullscreen),
                     c(C::Tofu),
                     c(C::RequireNla),
+                    c(C::RdpLegacy),
                     c(C::LegacyGraphics),
                 ]),
             ),
@@ -6750,6 +6792,7 @@ mod tests {
                 C::Fullscreen,
                 C::Tofu,
                 C::RequireNla,
+                C::RdpLegacy,
                 C::LegacyGraphics,
                 C::RequireTls,
                 C::Compress,
@@ -7265,6 +7308,10 @@ mod tag_ui_tests {
                     assert_eq!(user.left() - client.left(), client.right() - port.right());
                     assert!(client.right() <= px(w));
                     assert!(e.rendered.borrow().contains(&Check::RequireNla.into()));
+                    assert_eq!(
+                        e.rendered.borrow().contains(&Check::RdpLegacy.into()),
+                        cfg!(target_os = "macos")
+                    );
                 });
             }
         }
@@ -7292,7 +7339,12 @@ mod tag_ui_tests {
         }));
         cx.simulate_keystrokes("space tab space");
         focus(&ed, Group::OpenIn.into(), cx);
-        cx.simulate_keystrokes("enter home enter tab space tab space");
+        cx.simulate_keystrokes("enter home enter tab space");
+        if cfg!(target_os = "macos") {
+            cx.simulate_keystrokes("tab");
+            assert!(focused(&ed, Check::RdpLegacy.into(), cx));
+        }
+        cx.simulate_keystrokes("tab space");
         assert!(ed.read_with(cx, |e, _| e.rdp_builtin()
             && e.require_nla
             && e.legacy_graphics
@@ -7409,6 +7461,102 @@ mod tag_ui_tests {
             assert!(e.build(app).unwrap().credential.is_none());
             assert!(e.credential.is_none());
             assert!(!e.rendered.borrow().contains(&Group::SignIn.into()));
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn rdp_legacy_security_is_exclusive_and_saves_only_for_the_builtin_client(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::i18n::{Language, change_language_in_memory, install_initial_language};
+        use jettyterm_sessions::RdpNla;
+
+        cx.update(|app| install_initial_language(Language::English, app));
+        let mut entry = jettyterm_sessions::entry("Workstation", "win.example", None, None);
+        entry.kind = Kind::Rdp;
+        entry.desktop.embed = Some(true);
+        entry.desktop.rdp_legacy = true;
+        entry.desktop.legacy_graphics = true;
+        let (ed, cx) = cx.add_window_view(|window, cx| {
+            SessionEditor::new(Some(&entry), Vec::new(), Vec::new(), Vec::new(), window, cx)
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_resize(gpui::size(px(1280.), px(800.)));
+        cx.run_until_parked();
+        focus(&ed, Button::Advanced.into(), cx);
+        cx.simulate_keystrokes("enter");
+
+        ed.read_with(cx, |e, app| {
+            let saved = e.build(app).unwrap().desktop;
+            assert!(saved.rdp_legacy && saved.legacy_graphics);
+            assert_eq!(saved.nla, RdpNla::Prefer);
+            assert_eq!(
+                editor_label(app, RDP_LEGACY_LABEL),
+                "RDP (legacy compatibility)"
+            );
+            assert_eq!(editor_label(app, RDP_LEGACY_HINT), RDP_LEGACY_HINT);
+        });
+        cx.update(|_, app| change_language_in_memory(Language::SimplifiedChinese, app));
+        ed.read_with(cx, |_, app| {
+            assert_eq!(editor_label(app, RDP_LEGACY_LABEL), "RDP（旧系统兼容）");
+            assert_eq!(
+                editor_label(app, RDP_LEGACY_HINT),
+                "JettyTerm 无法验证服务器身份。请在 Windows 登录界面手动登录。JettyTerm 不会自动填充已保存的密码。"
+            );
+        });
+        cx.run_until_parked();
+
+        focus(&ed, Check::RequireNla.into(), cx);
+        cx.simulate_keystrokes("space tab");
+        assert!(focused(&ed, Check::RdpLegacy.into(), cx));
+        ed.read_with(cx, |e, app| {
+            let saved = e.build(app).unwrap().desktop;
+            assert!(!saved.rdp_legacy && saved.legacy_graphics);
+            assert_eq!(saved.nla, RdpNla::Require);
+        });
+        let legacy_point = ed.read_with(cx, |e, _| {
+            e.stop_bounds.borrow()[&Check::RdpLegacy.into()].center()
+        });
+        cx.simulate_click(legacy_point, gpui::Modifiers::none());
+        ed.read_with(cx, |e, app| {
+            let saved = e.build(app).unwrap().desktop;
+            assert!(saved.rdp_legacy && saved.legacy_graphics);
+            assert_eq!(saved.nla, RdpNla::Prefer);
+        });
+        let nla_point = ed.read_with(cx, |e, _| {
+            e.stop_bounds.borrow()[&Check::RequireNla.into()].center()
+        });
+        cx.simulate_click(nla_point, gpui::Modifiers::none());
+        assert!(ed.read_with(cx, |e, _| e.require_nla && !e.rdp_legacy));
+
+        focus(&ed, Check::RdpLegacy.into(), cx);
+        cx.simulate_keystrokes("enter");
+        assert!(ed.read_with(cx, |e, _| !e.require_nla && e.rdp_legacy));
+        cx.simulate_keystrokes("space");
+        ed.read_with(cx, |e, app| {
+            let saved = e.build(app).unwrap().desktop;
+            assert!(!saved.rdp_legacy && saved.legacy_graphics);
+            assert_eq!(saved.nla, RdpNla::Prefer);
+        });
+        cx.simulate_keystrokes("space");
+
+        focus(&ed, Group::OpenIn.into(), cx);
+        cx.simulate_keystrokes("enter end enter");
+        ed.read_with(cx, |e, app| {
+            assert!(!e.rendered.borrow().contains(&Check::RdpLegacy.into()));
+            assert!(!e.build(app).unwrap().desktop.rdp_legacy);
+        });
+        cx.simulate_keystrokes("enter home enter");
+        ed.update(cx, |e, app| {
+            assert!(e.build(app).unwrap().desktop.rdp_legacy);
+            e.tunnel_via = Some("edge".into());
+            assert!(!e.build(app).unwrap().desktop.rdp_legacy);
+            e.tunnel_via = None;
+            e.set_kind(Kind::Vnc, app);
+            assert!(!e.build(app).unwrap().desktop.rdp_legacy);
+            e.set_kind(Kind::Ssh, app);
+            assert!(!e.build(app).unwrap().desktop.rdp_legacy);
         });
     }
 

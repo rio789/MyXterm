@@ -118,3 +118,11 @@ rdp-upload-progress = 正在将$what复制到远程桌面（$done / $total）…
 rdp-upload-complete = 已将$what复制到远程桌面（$total）。
 rdp-upload-ready-one = 1 个文件已放入远程剪贴板，请在远程文件夹中按 Ctrl+V 粘贴。
 rdp-upload-ready-many = $count 个文件已放入远程剪贴板，请在远程文件夹中按 Ctrl+V 粘贴。
+
+rdp-legacy-security-status = RDP · 旧系统兼容
+rdp-legacy-security-disclosure = 旧版 RDP 无法验证服务器身份。选择「使用账号密码连接」会向这台主机发送凭据。请在信任主机和当前网络时继续。
+rdp-legacy-connect-login = 使用账号密码连接
+rdp-legacy-manual = 在 Windows 上登录
+rdp-legacy-confirm-login = 生产环境：请在 %seconds% 秒内再次点击「使用账号密码连接」，将凭据发送给 %host%。
+rdp-legacy-confirm-manual = 生产环境：请在 %seconds% 秒内再次点击「在 Windows 上登录」，连接到 %host%。
+rdp-legacy-security-unavailable = 此构建未包含 macOS FreeRDP 兼容引擎。

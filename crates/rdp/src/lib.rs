@@ -11,13 +11,14 @@
 //! - Pin decisions use `jettyterm-tlstrust`, shared with FTPS (B2): the helper runs the TLS handshake with MyXterm's
 //!   own verifier, so a changed certificate on a pinned host is a hard stop before anything secret is sent.
 //!
-//! Security invariants: Standard RDP Security is never offered or accepted; a session either requires NLA or
+//! IronRDP security invariants: Standard RDP Security is never offered or accepted; a session either requires NLA or
 //! offers NLA and TLS (the server picks, NLA when it can); the helper asks for the password only after the
 //! certificate is verified, on both paths, and on the TLS path the app releases it only after the user accepted TLS
 //! without NLA for that host; the app checks the order of everything the helper says
 //! ([`Sequence`]); no clipboard, drive, audio or printer channel is registered in the helper. Smart-card sign-in
 //! code is in the helper's build (IronRDP's connector enables `sspi`'s `scard` feature) but unreachable: it only
-//! runs with smart-card credentials, which the helper never creates.
+//! runs with smart-card credentials, which the helper never creates. Explicit legacy sessions on macOS use a
+//! separate FreeRDP helper and accept input only on the remote screen.
 
 #![forbid(unsafe_code)]
 
@@ -28,7 +29,9 @@ pub mod negotiation;
 pub mod proto;
 pub mod sequence;
 
-pub use client::{Client, ENGINE_NAME, Update, engine_path};
+pub use client::{
+    Client, ENGINE_NAME, LEGACY_ENGINE_NAME, Update, engine_path, legacy_engine_path,
+};
 pub use framebuffer::{Damage, Framebuffer, Rect};
 pub use proto::{ConnectRequest, Event, FailKind, FailPhase, NlaPolicy, Stage};
 pub use sequence::Sequence;

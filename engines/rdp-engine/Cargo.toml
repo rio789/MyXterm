@@ -16,6 +16,11 @@ license = "Apache-2.0"
 name = "jettyterm-rdp-engine"
 path = "src/main.rs"
 
+[[bin]]
+name = "jettyterm-rdp-legacy-engine"
+path = "freerdp/main.rs"
+required-features = ["freerdp-legacy"]
+
 [dependencies]
 jettyterm-rdp = { path = "../../crates/rdp" }
 jettyterm-tlstrust = { path = "../../crates/tlstrust" }
@@ -51,6 +56,8 @@ x509-parser = { version = "0.18", default-features = false }
 zeroize = "1.7"
 
 [features]
+# macOS development bundle, using the separately installed FreeRDP 3 libraries.
+freerdp-legacy = []
 # AVC420/AVC444 (H.264). A stub: enabling it fails the build with the reason (OpenH264 licensing is the owner's
 # decision). The decoder hook is `AvcRefused` in src/gfx.rs.
 h264 = []

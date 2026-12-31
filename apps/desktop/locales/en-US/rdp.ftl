@@ -106,3 +106,11 @@ rdp-upload-progress = Copying $what to the remote: $done of $total…
 rdp-upload-complete = Copied $what to the remote ($total).
 rdp-upload-ready-one = 1 file on the remote clipboard: paste it into a remote folder (Ctrl+V).
 rdp-upload-ready-many = $count files on the remote clipboard: paste them into a remote folder (Ctrl+V).
+
+rdp-legacy-security-status = RDP · legacy compatibility
+rdp-legacy-security-disclosure = Legacy RDP cannot verify the server’s identity. Connect with credentials sends them to this host. Continue only if you trust the host and your network.
+rdp-legacy-connect-login = Connect with credentials
+rdp-legacy-manual = Sign in on Windows
+rdp-legacy-confirm-login = PROD: press Connect with credentials again within %seconds% s to send them to %host%.
+rdp-legacy-confirm-manual = PROD: press Sign in on Windows again within %seconds% s to connect to %host%.
+rdp-legacy-security-unavailable = This build does not include the macOS FreeRDP compatibility helper.

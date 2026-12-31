@@ -855,9 +855,15 @@ enum PasswordDisplay {
     Visible(Secret),
 }
 
+enum StoreProgress {
+    Inline(Message),
+    ReadingDetails { slow: bool },
+}
+
 pub struct CredentialsView {
     /// The page's scroll position and scrollbar (BUG-110).
     pub(crate) scroll: crate::page_scroll::PageScroll,
+    card_columns: u16,
     store: Result<Store, String>,
     /// credential id → number of saved sessions that reference it.
     usage: HashMap<String, usize>,
@@ -866,9 +872,8 @@ pub struct CredentialsView {
     confirm_delete: Option<String>,
     password_display: Option<(String, PasswordDisplay)>,
     password_display_task: Option<Task<()>>,
-    /// A secret-store operation is running on the vault thread (BUG-019): what it is doing ("Saving ... in the macOS
-    /// Keychain…"), later why it is slow. Save, Delete and the toggles wait while it is set.
-    busy: Option<Message>,
+    /// A secret-store operation is running on the vault thread (BUG-019). Store actions wait while it is set.
+    busy: Option<StoreProgress>,
     _job: Option<Task<()>>,
     /// Linux without a Secret Service provider: why nothing can be stored (never a plaintext fallback).
     keyring_problem: Option<String>,
@@ -934,6 +939,7 @@ impl CredentialsView {
             });
         CredentialsView {
             scroll: crate::page_scroll::PageScroll::new(),
+            card_columns: 1,
             store: open_store(),
             usage,
             form: None,
@@ -963,13 +969,13 @@ impl CredentialsView {
     }
 
     /// Runs `job` with a freshly opened store on the vault thread, never on the UI thread (BUG-019: RC1 froze in
-    /// `SecItemAdd`). While it runs, `busy` is shown and the store's buttons wait; after
-    /// [`crate::vault_io::STORE_TIMEOUT`] the text says the store hasn't answered and the job keeps waiting. `done`
+    /// `SecItemAdd`). While it runs, the store's buttons wait. Editing shows a status only after
+    /// [`crate::vault_io::STORE_TIMEOUT`], when the job keeps waiting. `done`
     /// gets the outcome on the UI thread, after the index was re-read. One job at a time; writes are serialized with
     /// "Remember this password". Nothing falls back to another store (ADR-0008).
     fn store_job<T: Send + 'static>(
         &mut self,
-        busy: Message,
+        busy: StoreProgress,
         job: impl FnOnce(&mut Store) -> Result<T, String> + Send + 'static,
         done: impl FnOnce(&mut Self, Result<T, String>, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
@@ -978,6 +984,7 @@ impl CredentialsView {
         if self.busy.is_some() {
             return;
         }
+        let reading_details = matches!(busy, StoreProgress::ReadingDetails { .. });
         self.busy = Some(busy);
         let rx = crate::vault_io::spawn(move || {
             let _one_at_a_time = crate::vault_io::write_lock();
@@ -992,7 +999,11 @@ impl CredentialsView {
                 crate::vault_io::Waited::Done(r) => r,
                 crate::vault_io::Waited::Late(rx) => {
                     let _ = this.update(cx, |v, cx| {
-                        v.busy = Some(slow_store_message());
+                        v.busy = Some(if reading_details {
+                            StoreProgress::ReadingDetails { slow: true }
+                        } else {
+                            StoreProgress::Inline(slow_store_message())
+                        });
                         cx.notify();
                     });
                     rx.await.ok()
@@ -1125,7 +1136,7 @@ impl CredentialsView {
             return;
         }
         self.store_job(
-            message!("reading-details", "Reading credential details…"),
+            StoreProgress::ReadingDetails { slow: false },
             move |s| s.details(&id).map_err(|e| e.to_string()),
             |view, result, window, cx| match result {
                 Ok(credential) => view.open_form(Some(credential), window, cx),
@@ -1183,7 +1194,7 @@ impl CredentialsView {
         let provider = cred.source.as_ref().map(ExternalRef::kind);
         let label = cred.label.clone();
         self.store_job(
-            message!("saving-reference", "Saving “%label%”…", "%label%" => label.as_str()),
+            StoreProgress::Inline(message!("saving-reference", "Saving “%label%”…", "%label%" => label.as_str())),
             move |store| {
                 let id = store.add_external(cred).map_err(|e| e.to_string())?;
                 if let Ok(c) = store.details(&id) {
@@ -1567,7 +1578,9 @@ impl CredentialsView {
         let remember = f.remember;
         let label = cred.label.clone();
         self.store_job(
-            message!("saving-reference","Saving “%label%”…","%label%" => label.as_str()),
+            StoreProgress::Inline(
+                message!("saving-reference","Saving “%label%”…","%label%" => label.as_str()),
+            ),
             move |store| {
                 if let (Some(key), Some(pass)) = (&material.key, &material.passphrase)
                     && jettyterm_ssh::verify_private_key(key.expose(), Some(pass.expose())).is_err()
@@ -1675,7 +1688,7 @@ impl CredentialsView {
                 };
                 let label = cred.label.clone();
                 self.store_job(
-                    message!("saving-local", "Saving “%label%” in %store%…", "%label%" => label.as_str(), "%store%" => localized_store()),
+                    StoreProgress::Inline(message!("saving-local", "Saving “%label%” in %store%…", "%label%" => label.as_str(), "%store%" => localized_store())),
                     move |s| {
                         let id = s.add(cred, &secret).map_err(|e| e.to_string())?;
                         if let Ok(c) = s.details(&id) {
@@ -1702,7 +1715,7 @@ impl CredentialsView {
                 let id = id.clone();
                 let saved_label = label.clone();
                 self.store_job(
-                    message!("saving-edit", "Saving changes to “%label%”…", "%label%" => label.as_str()),
+                    StoreProgress::Inline(message!("saving-edit", "Saving changes to “%label%”…", "%label%" => label.as_str())),
                     move |s| {
                         let mut credential = s.details(&id).map_err(|e| e.to_string())?;
                         credential.label = label;
@@ -1779,7 +1792,7 @@ impl CredentialsView {
             .map_or_else(|| id.to_string(), |r| r.label.clone());
         let id = id.to_string();
         self.store_job(
-            message!("deleting", "Removing “%label%” from %store%…", "%label%" => label.as_str(), "%store%" => localized_store()),
+            StoreProgress::Inline(message!("deleting", "Removing “%label%” from %store%…", "%label%" => label.as_str(), "%store%" => localized_store())),
             move |s| {
                 let gone = s.delete(&id).map_err(|e| e.to_string())?;
                 crate::vault_io::forget_details(&id);
@@ -2185,24 +2198,27 @@ impl CredentialsView {
     }
 
     fn form_view(&self, form: &Form, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let row = |label: String, control: gpui::AnyElement| {
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .min_h(px(32.0))
-                .child(
-                    div()
-                        .w(px(150.0))
-                        .flex_none()
-                        .text_color(c(color::TEXT_SECONDARY))
-                        .child(label),
-                )
-                .child(div().flex_1().min_w_0().child(control))
-        };
         let (title, adding) = match &form.mode {
             FormMode::Add => (text(cx, "credentials-new", "New credential"), true),
             FormMode::Edit { .. } => (text(cx, "credentials-edit-title", "Edit credential"), false),
+        };
+        let row = |label: String, control: gpui::AnyElement| {
+            div()
+                .flex()
+                .when(adding, |d| d.items_center().gap_3().min_h(px(32.0)))
+                .when(!adding, |d| d.flex_col().gap_1())
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(c(color::TEXT_SECONDARY))
+                        .when(adding, |d| d.w(px(150.0)))
+                        .when(!adding, |d| {
+                            d.text_size(px(size::UI_SECONDARY))
+                                .font_weight(FontWeight::MEDIUM)
+                        })
+                        .child(label),
+                )
+                .child(div().min_w_0().when(adding, |d| d.flex_1()).child(control))
         };
         // Every chip, checkbox and button has the form's own stop handle, so Tab follows `cred_tab_order` (BUG-077).
         let kind_chip = |k: Kind, id: &'static str, cx: &mut Context<Self>| {
@@ -2303,9 +2319,10 @@ impl CredentialsView {
             .flex()
             .flex_col()
             .gap_2()
+            .when(!adding, |d| d.p_5().gap_3())
             .child(
                 div()
-                    .text_size(px(14.0))
+                    .text_size(px(if adding { 14.0 } else { 16.0 }))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(color::TEXT))
                     .child(title),
@@ -2578,6 +2595,13 @@ impl CredentialsView {
                 .items_center()
                 .gap_3()
                 .pt_1()
+                .when(!adding, |d| {
+                    d.flex_wrap()
+                        .justify_end()
+                        .pt_3()
+                        .border_t_1()
+                        .border_color(c(color::BORDER))
+                })
                 .child(
                     div()
                         .flex_1()
@@ -2606,7 +2630,7 @@ impl CredentialsView {
                 .child(
                     Workspace::button(
                         "cred-cancel",
-                        "close",
+                        if adding { "close" } else { "" },
                         text(cx, "credentials-cancel", "Cancel"),
                         false,
                     )
@@ -2622,10 +2646,12 @@ impl CredentialsView {
                 .child(
                     Workspace::button(
                         "cred-save",
-                        "lock",
+                        if adding { "lock" } else { "" },
                         if self.is_busy() {
                             text(cx, "credentials-saving-button", "Saving…")
-                        } else if adding && form.source.is_some() {
+                        } else if !adding {
+                            text(cx, "credentials-save-edit", "Save")
+                        } else if form.source.is_some() {
                             text(cx, "credentials-save-reference-button", "Save reference")
                         } else {
                             text(cx, "credentials-save-system", "Save to system store")
@@ -2767,6 +2793,8 @@ fn credential_summary(
 
 impl Render for CredentialsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        const CARD_GAP: f32 = 12.0;
+        const CARD_MIN_WIDTH: f32 = 300.0;
         let locale_revision = revision(cx);
         if self.form_locale_revision != Some(locale_revision)
             && let Some(form) = &self.form
@@ -2776,14 +2804,15 @@ impl Render for CredentialsView {
         }
         let header = div()
             .flex()
-            .items_center()
-            .gap_3()
+            .items_start()
+            .gap_4()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
+                    .gap_1()
                     .child(
                         div()
                             .text_size(px(20.0))
@@ -2841,7 +2870,7 @@ impl Render for CredentialsView {
                     .child(message!("keyring-problem", "Passwords can't be stored on this computer right now: %error%.", "%error%" => p.as_str()).render(cx)),
             );
         }
-        if let Some(b) = &self.busy {
+        if let Some(StoreProgress::Inline(b)) = &self.busy {
             let b = b.render(cx);
             // The secret-store operation in progress (BUG-019): the window stays usable meanwhile.
             body = body.child(
@@ -2879,7 +2908,38 @@ impl Render for CredentialsView {
                 ))
             }
             Ok(store) => {
-                let mut cards = div().flex().flex_wrap().gap(px(12.0));
+                let columns = self.card_columns;
+                let view = cx.weak_entity();
+                // Measure the grid itself so the sidebar and Files dock also affect its column count.
+                let mut cards = div()
+                    .relative()
+                    .w_full()
+                    .flex_none()
+                    .grid()
+                    .grid_cols(columns)
+                    .gap(px(CARD_GAP))
+                    .child(
+                        gpui::canvas(
+                            move |bounds, _, cx| {
+                                let width = f32::from(bounds.size.width);
+                                let next = ((width + CARD_GAP) / (CARD_MIN_WIDTH + CARD_GAP))
+                                    .floor()
+                                    .max(1.0) as u16;
+                                if next != columns {
+                                    let view = view.clone();
+                                    cx.defer(move |cx| {
+                                        let _ = view.update(cx, |view, cx| {
+                                            view.card_columns = next;
+                                            cx.notify();
+                                        });
+                                    });
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    );
                 let light = crate::theme::theme() == crate::theme::Theme::Light;
                 for (i, e) in store.list().iter().enumerate() {
                     let used = self.usage.get(&e.id).copied().unwrap_or(0);
@@ -2891,7 +2951,7 @@ impl Render for CredentialsView {
                     let actions = div()
                         .flex()
                         .flex_wrap()
-                        .gap_1()
+                        .gap_2()
                         .when(local && e.kind == Kind::Password, |d| {
                             let id = e.id.clone();
                             let label = e.label.clone();
@@ -2938,6 +2998,7 @@ impl Render for CredentialsView {
                                 false,
                             )
                             .px_2()
+                            .ml_auto()
                             .when(confirming, |d| d.text_color(c(color::ERROR)))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.delete(&delete_id, window, cx)
@@ -2947,14 +3008,12 @@ impl Render for CredentialsView {
                         div()
                             .id(("cred", i))
                             .debug_selector(move || format!("credential-card-{i}"))
-                            .w(px(308.0))
-                            .max_w_full()
-                            .flex_none()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .justify_between()
                             .gap_3()
-                            .p_3()
+                            .p_4()
                             .rounded(px(size::R_LG))
                             .bg(c(if light { color::RAISED } else { color::SURFACE }))
                             .border_1()
@@ -2966,18 +3025,32 @@ impl Render for CredentialsView {
                                     .items_center()
                                     .gap_3()
                                     .child(
-                                        icon(
-                                            if e.kind == Kind::Password { "key" } else { "lock" },
-                                            32.0,
-                                            color::TEXT_TERTIARY,
-                                        )
-                                        .flex_none(),
+                                        div()
+                                            .size(px(32.0))
+                                            .flex_none()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(size::R_MD))
+                                            .bg(c(color::HOVER))
+                                            .child(icon(
+                                                if e.kind == Kind::Password { "key" } else { "lock" },
+                                                18.0,
+                                                color::TEXT_SECONDARY,
+                                            )),
                                     )
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .child(div().font_weight(FontWeight::MEDIUM).child(e.label.clone()))
+                                            .child(
+                                                div()
+                                                    .id("cred-label")
+                                                    .truncate()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .tooltip(crate::files_panel::tip(e.label.clone(), &[]))
+                                                    .child(e.label.clone()),
+                                            )
                                             .child(
                                                 div()
                                                     .text_size(px(size::CAPTION))
@@ -3031,47 +3104,74 @@ impl Render for CredentialsView {
                     .child(body),
             );
         // BUG-110: the scroll position and the scrollbar.
-        let page = self.scroll.wrap(page).into_any_element();
+        let page = div()
+            .size_full()
+            .relative()
+            .child(self.scroll.wrap(page))
+            .when(
+                matches!(
+                    self.busy,
+                    Some(StoreProgress::ReadingDetails { slow: true })
+                ),
+                |d| {
+                    let status = slow_store_message().render(cx);
+                    d.child(
+                        div()
+                            .id("cred-reading-slow")
+                            .debug_selector(|| "cred-reading-slow".into())
+                            .role(gpui::Role::Status)
+                            .aria_label(status.clone())
+                            .absolute()
+                            .bottom_4()
+                            .right_6()
+                            .max_w(gpui::relative(0.85))
+                            .px_3()
+                            .py_2()
+                            .rounded(px(size::R_MD))
+                            .border_1()
+                            .border_color(c(color::BORDER))
+                            .bg(c(color::RAISED))
+                            .text_size(px(size::UI_SECONDARY))
+                            .text_color(c(color::TEXT_SECONDARY))
+                            .shadow(crate::theme::elevation(1))
+                            .child(status),
+                    )
+                },
+            );
         if let Some((label, state)) = &self.password_display {
-            div()
-                .size_full()
-                .relative()
-                .child(page)
-                .child(self.password_dialog(label, state, cx))
-                .into_any_element()
+            page.child(self.password_dialog(label, state, cx))
         } else if let Some(form) = &self.form {
-            let title = match &form.mode {
-                FormMode::Add => text(cx, "credentials-new", "New credential"),
-                FormMode::Edit { .. } => text(cx, "credentials-edit-title", "Edit credential"),
+            let (title, width) = match &form.mode {
+                FormMode::Add => (text(cx, "credentials-new", "New credential"), 900.0),
+                FormMode::Edit { .. } => {
+                    (text(cx, "credentials-edit-title", "Edit credential"), 440.0)
+                }
             };
-            div()
-                .size_full()
-                .relative()
-                .child(page)
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(crate::theme::scrim())
-                        .occlude()
-                        .child(
-                            div()
-                                .id("credential-form-dialog")
-                                .track_focus(&self.focus)
-                                .role(gpui::Role::Dialog)
-                                .aria_label(title)
-                                .w(px(900.0))
-                                .max_w(gpui::relative(0.92))
-                                .max_h(gpui::relative(0.9))
-                                .overflow_y_scroll()
-                                .shadow(crate::theme::elevation(3))
-                                .child(self.form_view(form, cx)),
-                        ),
-                )
-                .into_any_element()
+            page.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(crate::theme::scrim())
+                    .occlude()
+                    .child(
+                        div()
+                            .id("credential-form-dialog")
+                            .debug_selector(|| "credential-form-dialog".into())
+                            .track_focus(&self.focus)
+                            .role(gpui::Role::Dialog)
+                            .aria_label(title)
+                            .w(px(width))
+                            .max_w(gpui::relative(0.92))
+                            .max_h(gpui::relative(0.9))
+                            .overflow_y_scroll()
+                            .rounded(px(size::R_LG))
+                            .shadow(crate::theme::elevation(3))
+                            .child(self.form_view(form, cx)),
+                    ),
+            )
         } else {
             page
         }
@@ -3090,6 +3190,7 @@ mod tests {
         let (view, cx) = cx.add_window_view(|window, cx| {
             let mut view = CredentialsView {
                 scroll: crate::page_scroll::PageScroll::new(),
+                card_columns: 1,
                 store: Err("test store".into()),
                 usage: HashMap::new(),
                 form: None,
@@ -3163,7 +3264,7 @@ mod tests {
         let id = store
             .add(credential, &Secret::from_slice(b"fixture"))
             .unwrap();
-        for i in 1..5 {
+        for i in 1..6 {
             let credential = Credential::new(&format!("Login {i}"), Kind::Password);
             store
                 .add(credential, &Secret::from_slice(b"fixture"))
@@ -3174,6 +3275,7 @@ mod tests {
         cx.update(|app| crate::i18n::install_initial_language(crate::i18n::Language::English, app));
         let (view, cx) = cx.add_window_view(|_, cx| CredentialsView {
             scroll: crate::page_scroll::PageScroll::new(),
+            card_columns: 1,
             store: Ok(store),
             usage: HashMap::new(),
             form: None,
@@ -3190,21 +3292,66 @@ mod tests {
         cx.simulate_resize(gpui::size(px(1660.0), px(700.0)));
         cx.run_until_parked();
         let first = cx.debug_bounds("credential-card-0").unwrap();
+        let second = cx.debug_bounds("credential-card-1").unwrap();
         let fifth = cx.debug_bounds("credential-card-4").unwrap();
+        let sixth = cx.debug_bounds("credential-card-5").unwrap();
         assert_eq!(first.top(), fifth.top());
-        assert!(fifth.left() > first.right());
+        assert_eq!(second.left() - first.right(), px(12.0));
+        assert_eq!(sixth.top() - first.bottom(), px(12.0));
+        assert_eq!(sixth.left(), first.left());
+        assert_eq!(sixth.size.width, first.size.width);
+        assert_eq!(fifth.right(), px(1636.0));
 
         cx.simulate_resize(gpui::size(px(400.0), px(700.0)));
         cx.run_until_parked();
         let first = cx.debug_bounds("credential-card-0").unwrap();
         let second = cx.debug_bounds("credential-card-1").unwrap();
         assert_eq!(first.left(), second.left());
-        assert!(second.top() > first.bottom());
+        assert_eq!(second.top() - first.bottom(), px(12.0));
+        assert_eq!(first.right(), px(376.0));
+
+        let scroll = view.read_with(cx, |view, _| view.scroll.handle.clone());
+        let offset = gpui::point(px(0.0), px(-40.0));
+        assert!(scroll.max_offset().y >= -offset.y);
+        scroll.set_offset(offset);
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let background_card = cx.debug_bounds("credential-card-1").unwrap();
+
+        for slow in [false, true] {
+            view.update(cx, |view, cx| {
+                view.busy = Some(StoreProgress::ReadingDetails { slow });
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("cred-reading-slow").is_some(), slow);
+            assert_eq!(cx.debug_bounds("credential-card-1"), Some(background_card));
+            assert_eq!(scroll.offset(), offset);
+        }
 
         view.update_in(cx, |view, window, cx| {
-            view.open_form(Some(credential), window, cx)
+            view.busy = None;
+            view.open_form(Some(credential.clone()), window, cx);
         });
         cx.run_until_parked();
+        assert!(cx.debug_bounds("cred-reading-slow").is_none());
+        assert_eq!(cx.debug_bounds("credential-card-1"), Some(background_card));
+        assert_eq!(scroll.offset(), offset);
+        let dialog = cx.debug_bounds("credential-form-dialog").unwrap();
+        assert_eq!(dialog.size.width, px(368.0));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("credential-form-dialog").is_none());
+        assert_eq!(cx.debug_bounds("credential-card-1"), Some(background_card));
+        assert_eq!(scroll.offset(), offset);
+
+        view.update_in(cx, |view, window, cx| {
+            view.open_form(Some(credential), window, cx);
+        });
+        cx.simulate_resize(gpui::size(px(1660.0), px(700.0)));
+        cx.run_until_parked();
+        let dialog = cx.debug_bounds("credential-form-dialog").unwrap();
+        assert_eq!(dialog.size.width, px(440.0));
         view.read_with(cx, |view, app| {
             let form = view.form.as_ref().unwrap();
             assert_eq!(form.label.read(app).text(), "Lab login");

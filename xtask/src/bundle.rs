@@ -9,6 +9,7 @@ use std::process::Command;
 
 const BUNDLE_ID: &str = "org.jettyterm.JettyTerm";
 const EXECUTABLE: &str = "JettyTerm";
+const LEGACY_RDP_ENGINE: &str = "jettyterm-rdp-legacy-engine";
 /// Where the app icon lives in the repo, and the files copied into `Contents/Resources`.
 const ICON_DIR: &str = "packaging/icon/macos";
 const ICON_FILES: [&str; 2] = ["AppIcon.icns", "Assets.car"];
@@ -42,6 +43,7 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
         return Err(format!("{profile} build failed"));
     }
     build_rdp_engine(root, profile)?;
+    let legacy_rdp = profile == "fast" && build_legacy_rdp_engine(root, profile)?;
     let out = root.join("target").join(profile);
     let app = out.join(MAC_APP_BUNDLE);
     let macos = app.join("Contents/MacOS");
@@ -90,14 +92,18 @@ pub fn macos(root: &Path, profile: &str) -> Result<String, String> {
         info_plist(&version, &commit),
     )
     .map_err(|e| e.to_string())?;
-    adhoc_sign(
-        &app,
-        &[
-            macos.join("jettyterm-rdp-engine"),
-            macos.join("jettyterm-vnc-engine"),
-            macos.join("jettyterm-compare-engine"),
-        ],
-    )?;
+    let mut helpers = vec![
+        macos.join("jettyterm-rdp-engine"),
+        macos.join("jettyterm-vnc-engine"),
+        macos.join("jettyterm-compare-engine"),
+    ];
+    if legacy_rdp {
+        let destination = macos.join(LEGACY_RDP_ENGINE);
+        std::fs::copy(out.join(LEGACY_RDP_ENGINE), &destination)
+            .map_err(|e| format!("copy FreeRDP compatibility helper: {e}"))?;
+        helpers.push(destination);
+    }
+    adhoc_sign(&app, &helpers)?;
     Ok(format!(
         "built {} ({version}, {commit}, {profile}); ad-hoc signed, not notarized",
         app.display()
@@ -299,6 +305,42 @@ pub fn build_rdp_engine(root: &Path, profile: &str) -> Result<(), String> {
         return Err(format!("RDP engine {profile} build failed"));
     }
     Ok(())
+}
+
+/// The local Fast bundle uses externally installed FreeRDP libraries and does not redistribute them.
+fn build_legacy_rdp_engine(root: &Path, profile: &str) -> Result<bool, String> {
+    let sdk = Command::new("pkg-config")
+        .args(["--exists", "freerdp3 = 3.33.2", "winpr3 = 3.33.2"])
+        .status()
+        .is_ok_and(|status| status.success());
+    if !sdk {
+        eprintln!("FreeRDP 3.33.2 SDK unavailable; omitting the RDP compatibility helper.");
+        return Ok(false);
+    }
+    let status = Command::new("cargo")
+        .args([
+            "build",
+            "--locked",
+            "--profile",
+            profile,
+            "--manifest-path",
+            "engines/rdp-engine/Cargo.toml",
+            "--target-dir",
+            "target",
+            "--features",
+            "freerdp-legacy",
+            "--bin",
+            LEGACY_RDP_ENGINE,
+        ])
+        .current_dir(root)
+        .status()
+        .map_err(|e| format!("cargo: {e}"))?;
+    if !status.success() {
+        return Err(format!(
+            "FreeRDP compatibility helper {profile} build failed"
+        ));
+    }
+    Ok(true)
 }
 
 /// `MYXTERM_VERSION` (set by the release workflow from the tag), else the desktop crate's version.

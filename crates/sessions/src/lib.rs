@@ -435,6 +435,9 @@ pub struct DesktopOptions {
     /// old `tls_without_nla = true` (which meant what is now the default; read, never written).
     #[serde(default, skip_serializing_if = "is_prefer")]
     pub nla: RdpNla,
+    /// Built-in RDP: opt in to legacy RDP security and sign in on the Windows desktop.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rdp_legacy: bool,
     /// RDP in a tab: don't use the graphics pipeline (MS-RDPEGFX), bitmap updates only.
     #[serde(default, skip_serializing_if = "is_false")]
     pub legacy_graphics: bool,
@@ -462,6 +465,8 @@ struct DesktopOptionsFile {
     #[serde(default)]
     nla: Option<RdpNla>,
     #[serde(default)]
+    rdp_legacy: bool,
+    #[serde(default)]
     legacy_graphics: bool,
     #[serde(default)]
     require_tls: bool,
@@ -486,6 +491,7 @@ impl From<DesktopOptionsFile> for DesktopOptions {
             cert_tofu: f.cert_tofu,
             embed: f.embed,
             nla,
+            rdp_legacy: f.rdp_legacy,
             legacy_graphics: f.legacy_graphics,
             require_tls: f.require_tls,
             vnc_sftp_credential: f.vnc_sftp_credential,
@@ -2850,6 +2856,29 @@ mod tests {
         assert!(d.legacy_graphics);
     }
 
+    #[test]
+    fn rdp_legacy_round_trips_and_is_absent_by_default() {
+        let p = tmp("rdp-legacy");
+        let mut s = Store::load(&p).expect("load");
+        let mut rdp = entry("win", "win.example", None, None);
+        rdp.kind = Kind::Rdp;
+        rdp.desktop.embed = Some(true);
+        let plain = s.add(rdp.clone()).expect("add default");
+        assert!(!payload(&p).contains("rdp_legacy"));
+
+        rdp.desktop.rdp_legacy = true;
+        let id = s.add(rdp).expect("add legacy");
+        assert!(payload(&p).contains("\"rdp_legacy\":true"));
+        let mut r = Store::load(&p).expect("reload");
+        assert!(!r.get(&plain).expect("default").desktop.rdp_legacy);
+        let mut saved = r.get(&id).expect("legacy").clone();
+        assert!(saved.desktop.rdp_legacy);
+        assert_eq!(saved.desktop.nla, RdpNla::Prefer);
+        saved.desktop.rdp_legacy = false;
+        assert!(r.update(saved).expect("clear legacy"));
+        assert!(!payload(&p).contains("rdp_legacy"));
+    }
+
     /// PROTO-004: `require_tls` is written only when ticked and reads back.
     #[test]
     fn vnc_require_tls_round_trips_and_is_absent_by_default() {
@@ -2888,6 +2917,7 @@ mod tests {
         s.update(e).expect("rewrite");
         let text = payload(&p);
         assert!(!text.contains("tls_without_nla"), "{text}");
+        assert!(!text.contains("rdp_legacy"), "{text}");
         assert!(text.contains("\"nla\":\"require\""), "{text}");
         // Unknown keys are still refused.
         write_fixture(
